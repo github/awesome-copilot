@@ -160,6 +160,10 @@ checks, baseline/patched regression, final-image binary comparison, TLS HTTP/2
 smoke test, and real Kubernetes Ingress test. Adapt it to each selected CVE and
 target; do not retain a previous CVE, architecture or Kubernetes version as a
 hidden constant. Keep the workflow and test helpers with the fix in the PR.
+Record the effective runtime configuration and loaded modules in the disposable
+CI fixture as described in the recipe. Include any ConfigMap overrides and
+custom templates that affect the fix. Recheck the affected evidence when those
+inputs change, even if the image digest stays the same.
 Build the applicability matrix from the component version, compiled modules and
 deployed configuration. A module may be present but not exercised by the chosen
 fixture; report that CVE's behavioral check as NOT RUN. Do not credit an HTTP/2
@@ -204,7 +208,10 @@ Use permitted read-only APIs to check desired pins, rollout status and **every
 serving replica's** platform image ID, including old replicas still serving.
 Probe ordinary traffic through the intended endpoint and observe readiness and
 restarts. Follow the environment's access rules; in-pod commands are not required
-to establish deployment identity. Keep this result separate from CI evidence.
+to establish deployment identity. Compare the deployed configuration inputs
+and module sources against the tested configuration using permitted evidence.
+Record runtime verification as NOT RUN if the effective inputs cannot be
+verified with the available access. Keep this result separate from CI evidence.
 
 ## Finish with a confidence summary
 
@@ -219,7 +226,8 @@ Always provide a summary, including on failure or a partial run:
 - A per-CVE evidence table: **check | PASS / FAIL / NOT RUN / NOT APPLICABLE |
   exact revision or artifact | evidence link | limitation**. Explain every
   exclusion and distinguish source inclusion, behavioral regression, final-image
-  identity, integration compatibility, publication and live deployment.
+  identity, effective runtime inputs, integration compatibility, publication
+  and live deployment.
 - Separate confidence statements for the CI artifact and any published or live
   artifact, followed by one recommended next action. Headline the requested
   deliverable's status; a verified CI image cannot make an untested published
@@ -254,14 +262,16 @@ value and link with the run's real evidence):
 >   `0123456789abcdef...`, retained for 14 days. No registry image was published.
 >
 > For CVE-2026-123007, let **S** be the full tested Git commit and **I**
-> the retained platform image config digest. Substitute both exact values
-> and the corresponding job or artifact URLs in the completed report.
+> the retained platform image config digest. Let **F** be the revision of
+> the fixture inputs. Substitute these exact values and the corresponding
+> job or artifact URLs in the completed report.
 >
 > | Check | Result | Revision or artifact | Evidence link | Limitation |
 > | --- | --- | --- | --- | --- |
 > | Patch inclusion | PASS | S | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | Source only |
 > | Behavioral regression | NOT RUN | S | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | No targeted regression was run |
 > | Final-image binary identity | PASS | I | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | Linux/amd64 only |
+> | Effective runtime inputs | PASS | I + F | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | Tested chart and fixture configuration only |
 > | TLS and HTTP/2 negotiation | PASS | I | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | Protocol compatibility only |
 > | Ingress routing | PASS | I | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | One Kubernetes version |
 > | Registry publication | NOT RUN | I | [Job record](https://github.com/example-org/ingress-nginx-maintained/actions/runs/123456789) | CI artifact only |

@@ -38,6 +38,7 @@ target cannot run, report the missing coverage rather than marking it passed.
 | Patch in native builder | Apply patches before compilation, failing immediately on errors. Check the source used by the actual compiler, not an unrelated checkout. Verify each patch at the correct stage; later patches may overlap, requiring intermediate reverse checks or equivalent source assertions. Capture source/patch hashes and build logs. |
 | CVE-specific behavioral regression | Run the same fixed-behavior expectation on equivalent baseline and patched production code. The baseline must fail for the intended vulnerability condition and the patched code pass, while normal/boundary cases remain valid. Build/startup failure is not a successful negative control. Keep any malformed-input fixture confined to the disposable environment. |
 | Final-image identity | Hash the resolved rebuilt executable and affected modules in the native builder and completed controller image for each platform. Require equality. For reused controller/helpers, compare against the exact stock platform image; for rebuilt ones, compare against their builder outputs. For package fixes, verify installed revisions and resolved libraries. For source-built libraries, compare the library resolved by each dynamic consumer with its builder hash. For static linkage, verify the build used the patched library and compare the final consumer with its rebuilt output. |
+| Effective runtime inputs | In the Kubernetes fixture, verify that the running controller uses the expected rendered configuration, templates and modules. Bind the result to the image and fixture inputs as described below. |
 | Final-image smoke | Run `nginx -t` with the shipped modules and exercise the packaged binary over TLS. Start the controller and require at least one generated-configuration load/reload so duplicate static/dynamic modules and template incompatibilities fail. Assert negotiated protocol and application result; an HTTP/1.1 fallback must fail an HTTP/2 test. Add a real gRPC backend/client and require successful RPC status when gRPC is in scope. |
 | Kubernetes ingress integration | Load the exact tested image into a disposable kind cluster, install the selected chart, create a real TLS Ingress and observable backend, and verify the protocol, routing, rewrites and expected error behavior described below. |
 
@@ -85,10 +86,26 @@ These HTTP/2 route checks are a reusable compatibility baseline. They do not
 replace the CVE-specific regression or establish that every feature of an older
 controller works on the selected Kubernetes minor.
 
+## Verify effective runtime inputs
+
+- Record the chart revision and fixture values alongside the image digest.
+  Check the running Pod's arguments and mounts for configuration or module
+  overrides. Include representative ConfigMap overrides and custom templates
+  when they affect the fix.
+- After a successful configuration load or reload, check the affected settings
+  in the active generated configuration. Verify the source and checksum of any
+  template or separately supplied module relevant to the fix. For a dynamic
+  module, confirm that the running NGINX workers loaded the expected artifact.
+- Record the non-secret input revisions or checksums and sanitized assertions.
+  An unexpected override or module is a FAIL. Use NOT RUN when the fixture
+  cannot verify a required input. Re-run the affected checks whenever a relevant
+  configuration or module changes.
+
 ## Retained evidence and job results
 
 Upload the tested image archive, its checksum, the backport manifest, per-platform
-executable/module hashes, sanitized logs and per-CVE results. Give artifacts
+executable/module hashes, effective runtime input evidence, sanitized logs and
+per-CVE results. Give artifacts
 explicit retention and retrieval links; preserve useful diagnostics on failure.
 Write archive checksum entries relative to the artifact's downloaded extraction
 root (normally the archive basename), then verify `sha256sum -c` works after a
