@@ -40,13 +40,32 @@ When you need account-scoped pre-trade margin simulations (`arena_preview_order`
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install feraterra-sdk==4.9.3
+.venv/bin/pip install feraterra-sdk==4.9.5
 ```
 
-Configure `.vscode/mcp.json` in read-only mode by default (or remove `--read-only` only when the user explicitly authorizes testnet trading):
+Passing `--testnet` only points the server at `https://testnet.feraterra.app` — it starts **unauthenticated** by default and does **not** automatically create an ephemeral account on startup. To bind an existing account securely, prompt for `ARENA_ACCOUNT_ID`, `ARENA_API_KEY`, and `ARENA_API_SECRET` via VS Code MCP `inputs` (`password: true`) or pass `--creds-file` pointing to a gitignored credentials JSON file. Keep `--read-only` enabled by default and remove it only when the user explicitly authorizes testnet mutations:
 
 ```json
 {
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "arena-account-id",
+      "description": "Arena Exchange numeric account_id"
+    },
+    {
+      "type": "promptString",
+      "id": "arena-api-key",
+      "description": "Arena Exchange HMAC API key",
+      "password": true
+    },
+    {
+      "type": "promptString",
+      "id": "arena-api-secret",
+      "description": "Arena Exchange HMAC API secret",
+      "password": true
+    }
+  ],
   "servers": {
     "feraterra-testnet": {
       "type": "stdio",
@@ -56,17 +75,26 @@ Configure `.vscode/mcp.json` in read-only mode by default (or remove `--read-onl
         "--read-only",
         "--max-order-notional-usd",
         "5000"
-      ]
+      ],
+      "env": {
+        "ARENA_ACCOUNT_ID": "${input:arena-account-id}",
+        "ARENA_API_KEY": "${input:arena-api-key}",
+        "ARENA_API_SECRET": "${input:arena-api-secret}"
+      }
     }
   }
 }
 ```
 
+- **Session-scoped wallet onboarding (without pre-existing API keys):** When `.venv/bin/feraterra-mcp --testnet` runs **without** `--read-only` and **without** static `ARENA_API_KEY` / `--creds-file` credentials, an agent can authenticate or generate an ephemeral EIP-191 session wallet inside that MCP server process via `arena_login_wallet` or `arena_onboard_and_deposit` (`generate_ephemeral: true`).
+- **Zero-install Node.js `stdio` alternative:** `npx -y feraterra-mcp` (`feraterra-mcp` on npm, Node.js `>=20`, zero runtime dependencies) also provides a local `stdio` server (`FERATERRA_API_URL=https://testnet.feraterra.app`, with optional `FERATERRA_ACCOUNT_ID`, `FERATERRA_API_KEY`, and `FERATERRA_API_SECRET`).
+- **Process isolation:** Calling `client.login_with_wallet(signer)` in a standalone Python script (shown below) authenticates only that Python `ArenaHttpClient` instance and does **not** configure or share credentials with the `.vscode/mcp.json` server process.
+
 ## Tool Selection & Auth Boundaries
 
-The MCP server exposes 24 `ToolAnnotations`-tagged tools (`9` read-only). Choose the right surface based on authentication state:
+The Python `feraterra-mcp` server exposes 24 `ToolAnnotations`-tagged tools in total. The table below lists the **9 read-only tools subset (`readOnlyHint: true`)**:
 
-| Intent | MCP Tool | Works on Unauthenticated Remote HTTP? | Notes |
+| Intent | MCP Tool (`readOnlyHint: true` Subset) | Works on Unauthenticated Remote HTTP? | Notes |
 | --- | --- | --- | --- |
 | Check daemon health, `wal_seq`, and conservation | `arena_health_and_manifest` | Yes | Returns protocol manifest and `wal_seq` |
 | List active markets, unified symbols, and BBOs | `arena_list_markets` | Yes | Filter by `kind` (`spot`, `perp`, `formula_perp`, `bounded_claim`, `spread_book`) |
@@ -78,7 +106,9 @@ The MCP server exposes 24 `ToolAnnotations`-tagged tools (`9` read-only). Choose
 | Inspect balances, positions, IMR/MMR, open orders | `arena_get_account_portfolio` | Requires auth (`local stdio`) | Hidden on unauthenticated public HTTP gateway |
 | Verify withdrawal vouchers & Merkle escape proofs | `arena_get_withdrawals_and_escape_proof` | Requires auth (`local stdio`) | Verifies `ARENA_ESCAPE_LEAF_V1_4` proofs |
 
-If `arena_preview_order` is called against the unauthenticated public HTTP endpoint, the server returns `{"auth_required": true, "http_status": 401}` rather than guessing standalone margin. Switch to a local authenticated `feraterra-mcp --testnet` session for account-aware margin previews.
+**Discovering all available tools (`tools/list`):** Query the configured MCP server's `tools/list` response at runtime to discover every currently enabled tool (including mutating tools such as `arena_login_wallet`, `arena_onboard_and_deposit`, `arena_place_order`, `arena_replace_two_sided_quote`, `arena_modify_order`, `arena_cancel_orders`, and `arena_request_withdrawal`), along with each tool's exact JSON `inputSchema` and `ToolAnnotations` (`readOnlyHint`, `destructiveHint`). Running with `--read-only` (or connecting to the public remote HTTP endpoint) omits mutating tools from `tools/list`, and `arena_request_withdrawal` requires `--allow-withdrawals` to execute.
+
+If `arena_preview_order` is called against the unauthenticated public HTTP endpoint, the server returns `{"auth_required": true, "http_status": 401}` rather than guessing standalone margin. Switch to an authenticated local `feraterra-mcp --testnet` session for account-aware margin previews.
 
 ## Critical Protocol Rules & Fixed-Point Scales
 
@@ -93,6 +123,7 @@ Never use floating-point math when constructing raw Arena REST or 64-byte `Arena
 ### Python SDK Pattern: Discovery, Ledger Verification & Stateless Preview
 
 ```python
+import os
 from feraterra_sdk import (
     ArenaCcxtAdapter,
     ArenaHttpClient,
@@ -100,15 +131,23 @@ from feraterra_sdk import (
     verify_ledger_tip,
 )
 
+# Independently trusted Base Sepolia Clearinghouse.operator() address
+TRUSTED_TESTNET_OPERATOR = os.environ.get(
+    "ARENA_EXPECTED_OPERATOR_ADDRESS",
+    "0x563494e8A08066A065A8A66B932219C7A36Ed61f",
+)
+
 # Connect to public Base Sepolia testnet (https://testnet.feraterra.app)
 client = ArenaHttpClient.testnet()
 
-# 1. Cryptographically verify the signed WAL state root (ARENA_LEDGER_TIP_V2_1)
+# 1. Verify the signed WAL state root (ARENA_LEDGER_TIP_V2_1) against the trusted operator
 tip = client.ledger_tip()
-is_valid = verify_ledger_tip(tip, allow_self_asserted_signer=True)
+is_valid = verify_ledger_tip(tip, expected_operator_address=TRUSTED_TESTNET_OPERATOR)
+if not is_valid:
+    raise RuntimeError("Ledger tip signature failed trusted operator verification")
 print(f"wal_seq={tip['wal_seq']} state_root={tip['state_root']} verified={is_valid}")
 
-# 2. Ephemeral EIP-191 testnet login (no browser or KYC; never hardcode private keys)
+# 2. Ephemeral EIP-191 testnet login for this Python client only (does not configure .vscode/mcp.json)
 signer = EthWalletSigner()
 session = client.login_with_wallet(signer)
 account_id = int(session["account_id"])
@@ -133,11 +172,13 @@ When generating typed clients or checking live market parameters on an Arena dep
 
 - `GET https://testnet.feraterra.app/llms.txt` — Concise protocol specification, fixed-point scales, EIP-191 login challenge format, and endpoint summary.
 - `GET https://testnet.feraterra.app/openapi.json` — Complete OpenAPI `3.1.0` schema.
-- `GET https://testnet.feraterra.app/faucet/status` — Base Sepolia (`chain_id=84532`) `Clearinghouse` contract address and collateral token metadata.
+- `GET https://testnet.feraterra.app/faucet/status` — Base Sepolia (`chain_id=84532`) `Clearinghouse` L2 vault address, faucet limits, and collateral token metadata.
 
 ## Limitations & Safety Guardrails
 
-- **Always preview before mutating:** Run `arena_preview_order` (`POST /order/preview`) and ask for explicit user confirmation of symbol, side, size, limit price, and post-trade initial margin before invoking any order-placing, faucet, or withdrawal tool.
+- **Order placement preflight (`arena_place_order`, `arena_replace_two_sided_quote`, `arena_modify_order`):** Run `arena_preview_order` (`POST /order/preview`) first and require explicit user confirmation of symbol, side, size, limit price, and post-trade initial margin (`post_imr_micro`) before submitting.
+- **Testnet faucet preflight (`arena_onboard_and_deposit` with `request_faucet: true`):** Check `GET /faucet/status` for active drip limits/cooldowns if needed, and require explicit user confirmation of the Base Sepolia network (`chain_id=84532`), target wallet/account, and requested testnet collateral amount before invoking.
+- **Withdrawal preflight (`arena_request_withdrawal`):** Order previews do not model collateral withdrawals. Query `arena_get_account_portfolio` first to verify free withdrawable collateral and open margin obligations (requires `--allow-withdrawals` and `--allowed-withdrawal-recipients` on the local server), then require explicit user confirmation of the recipient EVM address, withdrawal amount, and remaining free margin before submitting.
 - **Point-in-time snapshots:** Order book reads and `previewOrder` outputs are bound to the returned `wal_seq`; fast order books can move before a subsequent live order arrives.
-- **Secret hygiene:** Never embed wallet private keys, `ARENA_API_SECRET`, or bearer tokens in source files, shell history, or prompts; load credentials from environment variables (`ARENA_API_KEY`, `ARENA_API_SECRET`) or a gitignored key file.
+- **Secret hygiene:** Never embed wallet private keys, `ARENA_API_SECRET`, or bearer tokens in source files, shell history, or prompts; load credentials from MCP secret `inputs`, environment variables (`ARENA_API_KEY`, `ARENA_API_SECRET`), or a gitignored `--creds-file`.
 - **Testnet scope:** Assets and balances on `https://testnet.feraterra.app` (`chain_id=84532`) are Base Sepolia test tokens with no monetary value.
