@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
-import { readPowerPoint } from "./import.mjs";
+import { createImportImageReader, readPowerPoint } from "./import.mjs";
 import { collectEntry, openPptxArchive } from "./pptx-archive.mjs";
 import { setLocale } from "./i18n.mjs";
 import { createPowerPoint, writePowerPoint } from "./export.mjs";
@@ -68,6 +68,58 @@ test("all chart types produce native editable PPTX and reload their data", async
         const svg = slideSvg(deck, deck.slides[0]);
         if (chartType === "pie") assert.match(svg, /33.3%/);
         if (chartType === "line") assert.match(svg, /<polyline/);
+    }
+});
+
+test("image references share one encoded value while every occurrence consumes serialized budget", async () => {
+    let reads = 0;
+    const archive = { read: async () => { reads++; return Uint8Array.of(1, 2, 3); } };
+    const expected = "data:image/png;base64,AQID", read = createImportImageReader(archive, 2 * expected.length);
+    assert.equal(await read("picture.png", 3), expected);
+    assert.equal(await read("picture.png", 3), expected);
+    await assert.rejects(read("second.png", 3), /20 MB/);
+    assert.equal(reads, 1);
+});
+
+test("a full slide stops before encoding another picture", async (t) => {
+    const zip = await JSZip.loadAsync(await output(source())), path = "ppt/slides/slide1.xml";
+    const xml = await zip.file(path).async("string"), heading = xml.match(/<p:sp>[\s\S]*?<\/p:sp>/)[0];
+    zip.file(path, xml.replace(heading, () => heading.repeat(80)));
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+    const encode = t.mock.method(globalThis, "btoa");
+    await assert.rejects(readPowerPoint(bytes, DOMParser), /limit of 80 elements/);
+    assert.equal(encode.mock.callCount(), 0);
+});
+
+test("import warns for lost shape styling, mixed runs and merged tables; color inherits past an uncolored run", async () => {
+    const zip = await JSZip.loadAsync(await output(source())), path = "ppt/slides/slide1.xml";
+    const xml = await zip.file(path).async("string");
+    const shape = xml.match(/<p:sp>[\s\S]*?<\/p:sp>/)[0];
+    const altered = shape.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:defRPr></a:pPr><a:r><a:rPr lang="en-US"/><a:t>Mixed </a:t></a:r><a:r><a:rPr b="1"/><a:t>runs</a:t></a:r></a:p></p:txBody>`);
+    const outline = shape.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/,"").replace(/<a:prstGeom[\s\S]*?<\/a:prstGeom>/,'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>').replace("</p:spPr>","<a:ln><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln></p:spPr>");
+    zip.file(path, xml.replace(shape, altered + outline).replace("<a:tc>", '<a:tc gridSpan="2">'));
+    const result = await readPowerPoint(await zip.generateAsync({ type: "uint8array" }), DOMParser);
+    assert.equal(result.deck.slides[0].elements.find(e => e.text === "Mixed runs").color.toLowerCase(), "#ffffff");
+    for (const warning of ["Mixed text formatting", "shape fills", "merged cells"]) assert.ok(result.warnings.some(w => w.includes(warning)), warning);
+    assert.ok(!result.deck.slides[0].elements.some(e => e.type === "table"));
+    assert.ok(result.deck.slides[0].elements.some(e => e.type === "chart"));
+});
+
+test("chart caches retain their indexed pairing; incomplete caches and combination charts warn and skip", async () => {
+    const zip = await JSZip.loadAsync(await output(source()));
+    const path = Object.keys(zip.files).find(name => /^ppt\/charts\/chart\d+\.xml$/.test(name)), xml = await zip.file(path).async("string");
+    const read = async (changed) => {
+        assert.notEqual(changed, xml); zip.file(path, changed);
+        return readPowerPoint(await zip.generateAsync({ type: "uint8array" }), DOMParser);
+    };
+    const reversed = xml.replace(/(<c:pt idx="0"><c:v>10<\/c:v><\/c:pt>)(<c:pt idx="1"><c:v>20<\/c:v><\/c:pt>)/, "$2$1");
+    assert.deepEqual((await read(reversed)).deck.slides[0].elements.find(e => e.type === "chart").values, [10, 20]);
+    for (const [changed, warning] of [[xml.replace('idx="1"><c:v>20', 'idx="2"><c:v>20'), "cached data"],
+        [xml.replace("</c:lineChart>", "</c:lineChart><c:barChart><c:ser/></c:barChart>"), "multiple series"]]) {
+        const result = await read(changed);
+        assert.ok(!result.deck.slides[0].elements.some(e => e.type === "chart"));
+        assert.ok(result.deck.slides[0].elements.some(e => e.type === "table"));
+        assert.ok(result.warnings.some(w => w.includes(warning)));
     }
 });
 

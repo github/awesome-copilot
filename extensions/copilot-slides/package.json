@@ -10,7 +10,8 @@
   "devDependencies": {
     "@xmldom/xmldom": "0.9.12",
     "jszip": "3.10.2",
-    "pptxgenjs": "4.0.1"
+    "pptxgenjs": "4.0.1",
+    "slimdom": "4.3.5"
   },
   "overrides": {
     "image-size": "2.0.3"

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 const pairs = [
     ["vendor/pptxgen.min.js", "node_modules/pptxgenjs/dist/pptxgen.min.js"],
     ["vendor/jszip.min.js", "node_modules/jszip/dist/jszip.min.js"],
+    ["vendor/slimdom.esm.js", "node_modules/slimdom/dist/slimdom.esm.js"],
 ];
 for (const [vendored, original] of pairs) {
     const source = new URL(original, import.meta.url);

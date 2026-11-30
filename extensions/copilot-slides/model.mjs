@@ -8,7 +8,7 @@ export const DEFAULT_THEME = Object.freeze({
 });
 export const isDefaultTheme = (theme) => Object.entries(DEFAULT_THEME).every(([key, value]) => theme[key] === value);
 const fail = (message) => { throw new DeckError("invalid_deck", message); };
-const MAX_DECK_BYTES = 20_000_000;
+export const MAX_DECK_BYTES = 20_000_000;
 const tooLarge = () => fail("Deck exceeds the 20 MB limit.");
 const str = (v, max, fallback = "") => {
     v ??= fallback;
@@ -17,7 +17,7 @@ const str = (v, max, fallback = "") => {
 };
 const color = (v, fallback) => {
     v ??= fallback;
-    if (!/^#[a-fA-F0-9]{6}$/.test(v)) fail("Colors must be six-digit hex values.");
+    if (typeof v !== "string" || !/^#[a-fA-F0-9]{6}$/.test(v)) fail("Colors must be six-digit hex values.");
     return v;
 };
 const num = (v, min, max) => {

@@ -27,9 +27,12 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
     let origin;
     const server = createServer(async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
+        ["/pptx-xml.mjs", ["pptx-xml.mjs", "text/javascript"]], ["/pptx-worker-channel.mjs", ["pptx-worker-channel.mjs", "text/javascript"]],
+        ["/pptx-import-worker.mjs", ["pptx-import-worker.mjs", "text/javascript"]],
+        ["/vendor/slimdom.esm.js", ["vendor/slimdom.esm.js", "text/javascript"]],
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Referrer-Policy", "no-referrer");
-        res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'");
+        res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'");
         try {
             if (req.headers.host !== new URL(origin).host) throw new DeckError("forbidden", "Invalid host.");
             const url = new URL(req.url, origin);

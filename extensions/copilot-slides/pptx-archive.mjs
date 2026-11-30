@@ -1,6 +1,7 @@
 import { t } from "./i18n.mjs";
 
 const LIMIT = 60_000_000;
+export const MAX_PPTX_BYTES = 22_000_000;
 const invalid = () => new Error(t("The ZIP index is invalid."));
 const tooLarge = () => new Error(t("PPTX files larger than 60 MB when extracted are not supported."));
 
@@ -30,8 +31,8 @@ export async function collectEntry(stream, size, budget) {
 
 // Only classic single-disk STORE/DEFLATE ZIPs are supported. The same index that
 // is validated here supplies the exact compressed ranges used for extraction.
-export function openPptxArchive(bytes) {
-    if (bytes.length > 22_000_000) throw new Error(t("The PPTX must be 22 MB or smaller."));
+export function openPptxArchive(bytes, { readBytes = LIMIT } = {}) {
+    if (bytes.length > MAX_PPTX_BYTES) throw new Error(t("The PPTX must be 22 MB or smaller."));
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const u16 = (at) => view.getUint16(at, true), u32 = (at) => view.getUint32(at, true);
     const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -78,6 +79,10 @@ export function openPptxArchive(bytes) {
         async read(name) {
             const entry = entries.get(name);
             if (!entry) throw invalid();
+            // A cached layout/master can be consumed once per slide. Bound that
+            // logical work separately from the once-only decompression budget.
+            if (entry.size > readBytes) throw new Error(t("PPTX part reads exceed the cumulative import limit."));
+            readBytes -= entry.size;
             if (!entry.content) {
                 let offset = entry.data;
                 const stop = offset + entry.packed;

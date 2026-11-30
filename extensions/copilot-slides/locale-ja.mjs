@@ -173,6 +173,8 @@ export const JA = {
     "The PPTX has no theme to extract.": "PPTXに抽出できるテーマがありません。",
     "Apply the theme extracted from the PPTX?": "PPTXから抽出したテーマを適用しますか？",
     "Things that couldn't be reproduced (total: {count}):\n{list}\nAll items are saved to the open questions.": "再現できない点（全{count}件）:\n{list}\n全件は確認事項に保存します。",
+    "Embedded images exceed the deck's 20 MB limit.": "埋め込み画像だけでデッキの上限（20 MB）を超えています。",
+    "Couldn't read the embedded image dimensions.": "埋め込み画像の寸法を読み取れませんでした。",
     "Replace the current deck with the imported presentation?\nSlides: {count}\nCompatibility is not complete. The original PPTX is not modified.{issues}": "{count}枚を読み込み、現在の資料を置き換えますか？\n完全な互換性はありません。元のPPTXは変更しません。{issues}",
     "Imported deck": "読み込んだ資料",
     "Couldn't import the PPTX. {message}": "PPTXを読み込めません。{message}",
@@ -268,3 +270,11 @@ export const JA = {
     "The image has no opaque pixels, so colors can't be extracted.": "画像に不透明な画素がなく、色を抽出できません。",
     "Choose a Copilot Slides theme JSON (version 1).": "Copilot SlidesのテーマJSON（version 1）を選んでください。",
 };
+    // PowerPoint worker and XML preflight
+    "The PPTX XML exceeds the import complexity limit.": "PPTX内のXMLが複雑すぎるため、読み込めません。",
+    "A PPTX XML part exceeds the size limit.": "PPTX内のXMLファイルがサイズの上限を超えています。",
+    "PPTX part reads exceed the cumulative import limit.": "PPTX内のファイルの合計読み込み量が上限を超えています。",
+    "The PowerPoint import worker is unavailable.": "PowerPointの読み込み処理を開始できませんでした。",
+    "Another PowerPoint import is already running.": "別のPowerPointファイルを読み込んでいます。",
+    "PowerPoint import timed out.": "PowerPointの読み込みが制限時間内に完了しませんでした。",
+    "The PowerPoint import result is too large.": "PowerPointの読み込み結果がサイズの上限を超えています。",

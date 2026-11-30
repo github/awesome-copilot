@@ -1,14 +1,10 @@
-import { DEFAULT_THEME, validateDeck } from "./model.mjs";
+import { DEFAULT_THEME, MAX_DECK_BYTES, validateDeck } from "./model.mjs";
 import { t } from "./i18n.mjs";
 import { openPptxArchive } from "./pptx-archive.mjs";
+import { importInWorker } from "./pptx-worker-channel.mjs";
+import { createXmlQueries, createXmlReader } from "./pptx-xml.mjs";
 
-const all = (node, name) => Array.from(node?.getElementsByTagNameNS("*", name) || []);
-const first = (node, name) => all(node, name)[0];
 const attr = (node, name) => node?.getAttribute(name);
-const children = (node) => Array.from(node?.childNodes || []).filter((child) => child.nodeType === 1);
-const direct = (node, name) => children(node).find((child) => child.localName === name);
-const text = (node) => all(node, "p").map((p) => children(p).map((part) =>
-    part.localName === "br" ? "\n" : all(part, "t").map((t) => t.textContent).join("")).join("")).join("\n");
 const relId = (node, local) => node?.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", local);
 
 function asBase64(bytes) {
@@ -18,18 +14,16 @@ function asBase64(bytes) {
     return pieces.join("");
 }
 
-export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
-    const zip = openPptxArchive(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));
+export async function readPowerPoint(buffer, Parser) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    // A Window never parses a presentation, even if passed its native DOMParser.
+    // The converter runs only in the dedicated worker or explicitly injected Node tests.
+    if (typeof window !== "undefined" || !Parser) return importInWorker(bytes);
+    const zip = openPptxArchive(bytes);
     const warnings = new Set();
     const warn = (message) => warnings.add(message);
-    async function xml(path, optional = false) {
-        if (!zip.entry(path)) { if (optional) return null; throw new Error(t("A required PPTX file is missing: {path}", { path })); }
-        const source = new TextDecoder().decode(await zip.read(path));
-        if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error(t("XML containing a DTD can't be imported."));
-        const doc = new Parser().parseFromString(source, "application/xml");
-        if (first(doc, "parsererror")) throw new Error(t("Invalid XML: {path}", { path }));
-        return doc;
-    }
+    const xml = createXmlReader(zip, Parser);
+    const { all, first, children, direct, text } = createXmlQueries();
     async function relationships(path) {
         const slash = path.lastIndexOf("/");
         const rel = await xml(`${path.slice(0, slash + 1)}_rels/${path.slice(slash + 1)}.rels`, true);
@@ -103,7 +97,7 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
         if (transforms.some((t) => ["1", "true"].includes(attr(t, "flipH")) || ["1", "true"].includes(attr(t, "flipV")))) warn(t("Element flipping was not reproduced."));
         return { x, y, w: Math.min(w, 1280 - x), h: Math.min(h, 720 - y) };
     };
-    const slides = [];
+    const slides = [], readImage = createImportImageReader(zip);
     for (const [index, path] of slidePaths.entries()) {
         const doc = await xml(path), relations = await relationships(path), elements = [];
         const note = (message) => warn(t("Slide {n}: {message}", { n: index + 1, message }));
@@ -126,7 +120,13 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
         const slideTargets = new Map(), identity = { sx: 1, sy: 1, tx: 0, ty: 0 };
         const transition = first(doc, "transition");
         if (transition && !first(transition, "fade")) note(t("Transitions other than fade were not imported."));
-        const add = (e) => elements.push({ id: `element-${elements.length + 1}`, text: "", fontSize: 32, color: theme.foreground, ...e });
+        const checkRoom = () => {
+            if (elements.length >= 80) throw new Error(t("Slide {n} has more than the limit of 80 elements.", { n: index + 1 }));
+        };
+        const add = (e) => {
+            checkRoom();
+            elements.push({ id: `element-${elements.length + 1}`, text: "", fontSize: 32, color: theme.foreground, ...e });
+        };
         async function visit(node, sourceRelations, parent = identity, fromSlide = false, depth = 0) {
             if (["nvGrpSpPr", "grpSpPr"].includes(node.localName) || (!fromSlide && placeholder(node))) return;
             const start = elements.length;
@@ -155,24 +155,27 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
             if (!box) { note(t("Elements without coordinates or outside the slide were skipped.")); return; }
             if (node.localName === "sp") {
                 const body = first(node, "txBody"), content = body ? text(body) : "";
-                const runs = all(body, "rPr");
+                const textRuns = all(body, "r"), firstRunStyle = direct(textRuns[0], "rPr");
                 const textType = attr(placeholder(sources[1] || node), "type");
                 const masterStyle = direct(first(master, "txStyles"), ["title", "ctrTitle"].includes(textType) ? "titleStyle" : textType === "body" ? "bodyStyle" : "otherStyle");
                 const styleSources = [body, ...sources.slice(1).map((s) => first(s, "txBody")), masterStyle].filter(Boolean);
-                const styles = [runs[0], ...styleSources.map((s) => first(s, "defRPr"))].filter(Boolean);
+                const styles = [firstRunStyle, ...styleSources.map((s) => first(s, "defRPr"))].filter(Boolean);
                 const style = styles[0];
-                if (new Set(runs.map((run) => run.toString())).size > 1) note(t("Mixed text formatting was unified to the first run's formatting."));
+                const markup = (run) => run?.outerHTML ?? run?.toString() ?? "";
+                const initial = markup(firstRunStyle);
+                if (textRuns.some((r) => markup(direct(r, "rPr")) !== initial)) note(t("Mixed text formatting was unified to the first run's formatting."));
                 const sz = Number(styles.map((s) => attr(s, "sz")).find((value) => value)) / 100 / .75 || 32;
                 const shape = sources.map((s) => attr(first(direct(s, "spPr"), "prstGeom"), "prst")).find(Boolean);
                 const fill = sources.map((s) => children(direct(s, "spPr")).find((n) => ["solidFill", "noFill"].includes(n.localName))).find(Boolean);
                 if (fill?.localName === "solidFill" && ["rect", "ellipse"].includes(shape)) add({ ...box, type: "shape", shape, color: colorOf(fill, theme.accent) });
-                else if (fill?.localName === "solidFill" || (shape && !["rect", "ellipse"].includes(shape))) note(t("Some shape fills, outlines and special shapes were not reproduced."));
+                else if (!content || fill?.localName === "solidFill" || (shape && !["rect", "ellipse"].includes(shape))) note(t("Some shape fills, outlines and special shapes were not reproduced."));
                 if (content) {
                     if (content.length > 8000 || sz < 8 || sz > 96) { note(t("Text exceeding the character or font-size limits was skipped.")); return; }
                     const spacing = Number(attr(first(body, "spcPct"), "val")) / 100000;
                     add({ ...box, type: "text", text: content, fontSize: sz, bold: attr(style, "b") === "1",
                         align: ({ ctr: "center", r: "right" })[attr(first(body, "pPr"), "algn")] || "left",
-                        lineHeight: spacing >= 1 && spacing <= 3 ? spacing : 1.2, color: colorOf(style, theme.foreground) });
+                        lineHeight: spacing >= 1 && spacing <= 3 ? spacing : 1.2,
+                        color: styles.map((s) => colorOf(direct(s, "solidFill"))).find(Boolean) || theme.foreground });
                     if (first(body, "latin") || first(body, "ea")) note(t("Individual fonts were unified to the deck's theme font."));
                 }
             } else if (node.localName === "pic") {
@@ -180,27 +183,45 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
                 const file = relation && zip.entry(relation.path);
                 if (!file || !/\.(png|jpe?g)$/i.test(relation.path)) { note(t("Images other than embedded PNG/JPEG were skipped.")); return; }
                 if (file.size > 4_000_000) { note(t("Images larger than 4 MB were skipped.")); return; }
-                const image = asBase64(await zip.read(relation.path));
+                checkRoom();
+                const src = await readImage(relation.path, file.size);
                 if (first(node, "srcRect")) note(t("Image cropping was not reproduced."));
                 const alt = attr(first(node, "cNvPr"), "descr") || "";
                 if (alt.length > 500) note(t("Image descriptions longer than 500 characters were shortened."));
-                add({ ...box, type: "image", src: `data:image/${/\.png$/i.test(relation.path) ? "png" : "jpeg"};base64,${image}`, alt: alt.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "") });
+                add({ ...box, type: "image", src, alt: alt.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "") });
             } else if (first(node, "tbl")) {
-                const rows = all(first(node, "tbl"), "tr").map((row) => children(row).filter((c) => c.localName === "tc").map((cell) => text(cell)));
-                if (!rows.length || rows.length > 20 || !rows[0].length || rows[0].length > 10 || rows.some((r) => r.length !== rows[0].length || r.some((c) => c.length > 1000))) {
+                const cells = all(first(node, "tbl"), "tr").map((row) => children(row).filter((c) => c.localName === "tc"));
+                if (!cells.length || cells.length > 20 || !cells[0].length || cells[0].length > 10 || cells.some((row) =>
+                    row.length !== cells[0].length || row.some((cell) => ["rowSpan", "gridSpan"].some((key) => Number(attr(cell, key)) > 1) ||
+                        ["hMerge", "vMerge"].some((key) => ["true", "1"].includes(attr(cell, key)))))) {
                     note(t("Tables with merged cells or exceeding the size limits were skipped.")); return;
                 }
+                const rows = cells.map((row) => row.map(text));
+                if (rows.some((row) => row.some((cell) => cell.length > 1000))) { note(t("Tables with merged cells or exceeding the size limits were skipped.")); return; }
                 add({ ...box, type: "table", rows, fontSize: 24 });
                 note(t("Table cell widths, heights and formatting were converted to even default formatting."));
             } else if (first(node, "chart")) {
                 const relation = sourceRelations.get(relId(first(node, "chart"), "id"));
                 const chart = relation && await xml(relation.path);
                 const plot = first(chart, "plotArea"), kind = children(plot).find((p) => ["barChart", "lineChart", "pieChart"].includes(p.localName));
-                const series = all(kind, "ser");
-                if (!kind || series.length !== 1) { note(t("Charts with multiple series or unsupported types were skipped.")); return; }
-                const labels = all(first(series[0], "cat"), "pt").map((pt) => first(pt, "v")?.textContent || "");
-                const values = all(first(series[0], "val"), "pt").map((pt) => Number(first(pt, "v")?.textContent));
-                if (!labels.length || labels.length > 12 || labels.some((label) => label.length > 60) || labels.length !== values.length || values.some((v) => !Number.isFinite(v) || v < 0 || v > 1e12)) {
+                const series = all(plot, "ser");
+                if (!kind || series.length !== 1 || series[0].parentNode !== kind) { note(t("Charts with multiple series or unsupported types were skipped.")); return; }
+                // Reorder complete caches by index. Missing or duplicate positions cannot be
+                // represented by the editor's dense arrays without changing the meaning.
+                const cache = (node) => {
+                    const points = all(node, "pt"), count = Number(attr(first(node, "ptCount"), "val") ?? points.length);
+                    if (!points.length || points.length > 12 || count !== points.length) return null;
+                    const data = new Map();
+                    for (const pt of points) {
+                        const raw = attr(pt, "idx"), value = direct(pt, "v");
+                        if (!raw || !/^\d+$/.test(raw) || !value || Number(raw) >= count || data.has(Number(raw))) return null;
+                        data.set(Number(raw), value.textContent);
+                    }
+                    return Array.from({ length: count }, (_, i) => data.get(i));
+                };
+                const labels = cache(first(series[0], "cat")), rawValues = cache(first(series[0], "val"));
+                const values = rawValues?.map((v) => v.trim() ? Number(v) : NaN);
+                if (!labels || !values || labels.some((label) => label.length > 60) || labels.length !== values.length || values.some((v) => !Number.isFinite(v) || v < 0 || v > 1e12)) {
                     note(t("Charts without cached data or with out-of-range values were skipped.")); return;
                 }
                 add({ ...box, type: "chart", chartType: kind.localName.replace("Chart", ""), labels, values, color: colorOf(first(series[0], "spPr"), theme.accent) });
@@ -243,7 +264,6 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
             }
             if (unsupported || !recognized) note(t("Unsupported object animations were not imported."));
         }
-        if (elements.length > 80) throw new Error(t("Slide {n} has more than the limit of 80 elements.", { n: index + 1 }));
         const noteRel = [...relations.values()].find((r) => r.type === "notesSlide");
         const notesDoc = noteRel && await xml(noteRel.path);
         const notes = all(notesDoc, "sp").filter((sp) => attr(first(sp, "ph"), "type") === "body").map((sp) => text(first(sp, "txBody"))).join("\n");
@@ -256,4 +276,16 @@ export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
     if (questions.length > 100) questions.splice(99, questions.length - 99, t("Many elements are unsupported. Compare every slide with the original PowerPoint."));
     const deck = validateDeck({ id: "imported", title: t("Imported presentation"), version: 0, theme, slides, openQuestions: questions }, "imported");
     return { deck, warnings: [...warnings], brand: theme, brandAvailable: Boolean(themeDoc && Object.keys(colors).length) };
+}
+
+export function createImportImageReader(zip, remaining = MAX_DECK_BYTES) {
+    const cache = new Map();
+    return async (path, size) => {
+        const prefix = `data:image/${/\.png$/i.test(path) ? "png" : "jpeg"};base64,`;
+        // A shared image is encoded once, but its data URL appears at every use in saved JSON.
+        remaining -= prefix.length + 4 * Math.ceil(size / 3);
+        if (remaining < 0) throw new Error(t("Embedded images exceed the deck's 20 MB limit."));
+        if (!cache.has(path)) cache.set(path, prefix + asBase64(await zip.read(path)));
+        return cache.get(path);
+    };
 }
