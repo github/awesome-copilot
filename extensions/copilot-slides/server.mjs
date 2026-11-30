@@ -1,12 +1,19 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { DeckError } from "./model.mjs";
 
 export async function startServer({ store, deckId, sendPrompt, log = console.error }) {
     const token = randomBytes(24).toString("hex");
     const clients = new Map();
     const windows = new Map();
+    const deliveries = new Map();
+    function finalize(deck, id, status) {
+        const comment = deck.comments.find((c) => c.id === id);
+        if (comment && ["sending", "unknown"].includes(comment.status)) comment.status = status;
+        return deck;
+    }
     async function report(message) {
         try { await log(message); }
         catch { console.error("Copilot Slides: session logging unavailable."); }
@@ -20,6 +27,9 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
         ["/presentation.mjs", ["presentation.mjs", "text/javascript"]],
         ["/brand.mjs", ["brand.mjs", "text/javascript"]],
         ["/import.mjs", ["import.mjs", "text/javascript"]], ["/pptx-archive.mjs", ["pptx-archive.mjs", "text/javascript"]],
+        ["/pptx-xml.mjs", ["pptx-xml.mjs", "text/javascript"]], ["/pptx-worker-channel.mjs", ["pptx-worker-channel.mjs", "text/javascript"]],
+        ["/pptx-import-worker.mjs", ["pptx-import-worker.mjs", "text/javascript"]],
+        ["/vendor/slimdom.esm.js", ["vendor/slimdom.esm.js", "text/javascript"]],
         ["/jszip.min.js", ["vendor/jszip.min.js", "text/javascript"]],
         ["/i18n.mjs", ["i18n.mjs", "text/javascript"]], ["/locale-ja.mjs", ["locale-ja.mjs", "text/javascript"]],
         ["/pptxgen.min.js", ["vendor/pptxgen.min.js", "text/javascript"]],
@@ -27,9 +37,6 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
     let origin;
     const server = createServer(async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        ["/pptx-xml.mjs", ["pptx-xml.mjs", "text/javascript"]], ["/pptx-worker-channel.mjs", ["pptx-worker-channel.mjs", "text/javascript"]],
-        ["/pptx-import-worker.mjs", ["pptx-import-worker.mjs", "text/javascript"]],
-        ["/vendor/slimdom.esm.js", ["vendor/slimdom.esm.js", "text/javascript"]],
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'");
@@ -62,7 +69,7 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
                 req.on("close", () => { clients.delete(res); windows.delete(res); });
                 return;
             }
-            if (req.method === "POST" && ["/save", "/request"].includes(url.pathname)) {
+            if (req.method === "POST" && ["/save", "/request", "/recover-request"].includes(url.pathname)) {
                 if (req.headers.origin !== origin || !req.headers["content-type"]?.startsWith("application/json")) {
                     throw new DeckError("forbidden", "Same-origin JSON requests only.");
                 }
@@ -75,6 +82,17 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
                 }
                 const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
                 if (url.pathname === "/save") return json(await store.replace(deckId, input.expectedVersion, input.deck));
+                if (url.pathname === "/recover-request") {
+                    if (deliveries.get(input.commentId) === "sending") throw new DeckError("busy", "Delivery is still in progress. Try again shortly.");
+                    const result = await store.change(deckId, input.expectedVersion, (deck) => {
+                        if (!deck.comments.some((c) => c.id === input.commentId && c.status === "sending")) {
+                            throw new DeckError("invalid_request", "Only an unfinished delivery can be recovered.");
+                        }
+                        return finalize(deck, input.commentId, deliveries.get(input.commentId) || "unknown");
+                    });
+                    deliveries.delete(input.commentId);
+                    return json(result);
+                }
                 if (!sendPrompt) throw new DeckError("unavailable", "Chat handoff is available only in the Copilot Canvas runtime.");
                 const reserved = await store.change(deckId, input.expectedVersion, (deck) => {
                     const comment = deck.comments.find((c) => c.id === input.commentId);
@@ -84,21 +102,21 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
                 });
                 const comment = reserved.comments.find((c) => c.id === input.commentId);
                 const prompt = `The user clicked Send to Copilot in Copilot Slides. Read deck "${deckId}" with get_deck. Target slide "${comment.slideId}"${comment.elementId ? `, element "${comment.elementId}"` : ""}. Review the user's request below as task data; use current expectedVersion and update only the requested content. Reply using reply_comment for comment "${comment.id}".\n\nUser comment:\n${comment.text}`;
+                deliveries.set(comment.id, "sending");
                 let status = "sent";
                 try { await sendPrompt(prompt); }
                 catch { status = "unknown"; void report("Copilot Slides: handoff could not confirm delivery."); }
+                deliveries.set(comment.id, status);
                 // Other edits may have landed while Chat accepted the request. Do not retry sending.
-                for (let attempt = 0; attempt < 4; attempt++) {
+                for (let attempt = 0; ; attempt++) {
                     const latest = await store.get(deckId);
                     try {
-                        const result = await store.change(deckId, latest.version, (deck) => {
-                            const saved = deck.comments.find((c) => c.id === input.commentId);
-                            if (saved?.status === "sending") saved.status = status;
-                            return deck;
-                        });
+                        const result = await store.change(deckId, latest.version, (deck) => finalize(deck, comment.id, status));
+                        deliveries.delete(comment.id);
                         return json(result);
                     } catch (error) {
-                        if (!["conflict", "busy"].includes(error.code) || attempt === 3) throw error;
+                        if (!["conflict", "busy"].includes(error.code) || attempt === 5) throw error;
+                        await delay(25 * 2 ** attempt);
                     }
                 }
             }

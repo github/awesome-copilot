@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -332,6 +332,54 @@ test("comments require an explicit request; duplicate delivery is rejected", asy
     assert.match(sent[0], /Make the title clearer/);
     assert.equal((await send("/request", { expectedVersion: saved.version, commentId: "comment" })).status, 400);
     assert.equal(sent.length, 1);
+});
+
+test("delivery status backs off on contention; recovery never sends a second prompt", async (t) => {
+    let deliveries = 0, release, scenario = "brief";
+    const { send, store, directory } = await setup(t, { sendPrompt: async () => {
+        deliveries++;
+        const lock = join(directory, "test.json.lock");
+        await mkdir(lock);
+        release = () => rm(lock, { recursive: true });
+        if (scenario === "brief") void delay(70).then(release);
+    } });
+    const deck = sample(); deck.comments = ["brief", "long", "restart"].map((id) => ({ id, slideId: "first", text: "Synthetic request" }));
+    await store.replace("test", 0, deck);
+    const submit = async (id, route) => send(route, { expectedVersion: (await store.get("test")).version, commentId: id });
+    assert.equal((await (await submit("brief", "/request")).json()).comments[0].status, "sent");
+    scenario = "long";
+    const failure = await submit("long", "/request");
+    assert.equal(failure.status, 409);
+    assert.match((await failure.json()).error, /test\.json\.lock.*no writer is active/);
+    await release();
+    const saved = await store.get("test");
+    const recovery = { commentId: "long", expectedVersion: saved.version };
+    assert.equal((await send("/recover-request", recovery, { Origin: "https://invalid.example" })).status, 403);
+    assert.equal((await send("/recover-request", { ...recovery, expectedVersion: saved.version - 1 })).status, 409);
+    assert.equal((await store.get("test")).version, saved.version);
+    assert.equal((await (await submit("long", "/recover-request")).json()).comments[1].status, "sent");
+    assert.equal((await submit("long", "/request")).status, 400);
+    await store.change("test", (await store.get("test")).version, (d) => { d.comments[2].status = "sending"; return d; });
+    assert.equal((await (await submit("restart", "/recover-request")).json()).comments[2].status, "unknown");
+    assert.equal(deliveries, 2);
+});
+
+test("deck saves use private POSIX permissions", { skip: process.platform === "win32" }, async (t) => {
+    const { store, directory } = await setup(t);
+    await store.replace("test", 0, sample());
+    assert.equal((await stat(join(directory, "test.json"))).mode & 0o777, 0o600);
+});
+
+test("non-string colors are rejected by the model and HTTP save without changing the saved revision", async (t) => {
+    const { store, send } = await setup(t);
+    const input = sample(); await store.replace("test", 0, input);
+    for (const where of [input.theme, input.slides[0].elements[0]]) {
+        const key = where === input.theme ? "accent" : "color", valid = where[key]; where[key] = ["#ffffff"];
+        assert.throws(() => validateDeck(input, "test"), /six-digit/);
+        assert.equal((await send("/save", { expectedVersion: 1, deck: input })).status, 400);
+        where[key] = valid;
+    }
+    assert.equal((await store.get("test")).version, 1);
 });
 
 test("unconfirmed delivery remains explicit and is not retried", async (t) => {

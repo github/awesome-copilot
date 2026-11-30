@@ -61,12 +61,12 @@ export function createDeckStore(directory) {
             throw new DeckError("invalid_version", "expectedVersion must be a non-negative integer.");
         }
         const file = deckPath(id);
-        await mkdir(directory, { recursive: true });
+        await mkdir(directory, { recursive: true, mode: 0o700 });
         const lock = `${file}.lock`;
         try {
             await mkdir(lock);
         } catch (error) {
-            if (error.code === "EEXIST") throw new DeckError("busy", "This deck is being saved by another operation. Retry shortly.");
+            if (error.code === "EEXIST") throw new DeckError("busy", `Deck lock ${id}.json.lock is held. Retry shortly. If it persists, verify no writer is active before removing the leftover lock.`);
             throw error;
         }
         try {
@@ -79,7 +79,7 @@ export function createDeckStore(directory) {
                 id, allowImageRefs ? imageResolver(current) : undefined);
             const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
             try {
-                await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+                await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx", mode: 0o600 });
                 await rename(temporary, file);
             } finally {
                 await rm(temporary, { force: true });
