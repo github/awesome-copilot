@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
-import { buildSteps, navigateBuild } from "./presentation.mjs";
+import { buildSteps, navigateBuild, reconcileSelection } from "./presentation.mjs";
 import { emptyDeck, validateDeck } from "./model.mjs";
 import { createPowerPoint, writePowerPoint } from "./export.mjs";
 import { readPowerPoint } from "./import.mjs";
-import { exportHtml, slideSvg } from "./render.mjs";
+import { exportHtml, slideSvg, textLines } from "./render.mjs";
 
 const fixture = () => validateDeck({ ...emptyDeck("build-test"), slides: [
     { id: "opening", title: "Builds", elements: [
@@ -39,6 +39,22 @@ test("click builds group equal orders and navigate both ways without resetting a
         assert.deepEqual(state, expected);
     }
     assert.deepEqual(navigateBuild([], state, 1), { slideId: undefined, build: 0 });
+});
+
+test("replacing or removing the viewed slide never carries its reveal step onto the fallback", () => {
+    const slides = fixture().slides.filter((s) => !s.skipped);
+    assert.deepEqual(reconcileSelection(slides, "opening", 8), { slideId: "opening", build: 2 });
+    assert.deepEqual(reconcileSelection(slides, "hidden", 2), { slideId: "opening", build: 0 });
+    assert.deepEqual(reconcileSelection([], "opening", 2), { slideId: undefined, build: 0 });
+    assert.deepEqual(navigateBuild(slides, { slideId: "deleted", build: 2 }, 1), { slideId: "opening", build: 0 });
+});
+
+test("wrap whole words and explicit paragraphs; split oversized words and unspaced Japanese by grapheme", () => {
+    const wrap = (text, chars) => textLines(text, chars * 6.5, 10, "sans-serif");
+    assert.deepEqual(wrap("Customer satisfaction improved significantly", 25), ["Customer satisfaction", "improved significantly"]);
+    assert.deepEqual(wrap("abc\n\n日本語文章\nx", 3), ["abc", "", "日本語", "文章", "x"]);
+    assert.deepEqual(wrap("x abcd ef", 3), ["x", "abc", "d", "ef"]);
+    assert.deepEqual(wrap("a👩‍💻b", 1), ["a", "👩‍💻", "b"]);
 });
 
 test("animation data is validated and static exports retain all content", () => {

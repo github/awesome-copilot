@@ -2,10 +2,16 @@ export function buildSteps(slide) {
     return [...new Set((slide?.elements || []).filter((e) => e.animation).map((e) => e.animation.step))].sort((a, b) => a - b);
 }
 
+export function reconcileSelection(slides, slideId, build) {
+    const slide = slides.find((s) => s.id === slideId);
+    if (!slide) return { slideId: slides[0]?.id, build: 0 };
+    return { slideId, build: Math.max(0, Math.min(buildSteps(slide).length, Number.isInteger(build) ? build : 0)) };
+}
+
 export function navigateBuild(slides, state, direction) {
     const visible = slides.filter((slide) => !slide.skipped);
-    if (!visible.length) return { slideId: undefined, build: 0 };
-    const index = Math.max(0, visible.findIndex((slide) => slide.id === state.slideId));
+    const index = visible.findIndex((slide) => slide.id === state.slideId);
+    if (index < 0) return { slideId: visible[0]?.id, build: 0 };
     const slide = visible[index], count = buildSteps(slide).length;
     const build = Math.max(0, Math.min(count, state.build));
     if (direction > 0) {

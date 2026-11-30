@@ -1,17 +1,31 @@
+import { shapeLabelColor } from "./brand.mjs";
+import { buildSteps, navigateBuild, showBuild } from "./presentation.mjs";
+import { getLocale, t } from "./i18n.mjs";
+
 export const escapeXml = (value) => String(value).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 let measureContext;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export const chartPalette = (accent) => [accent, "#8c0000", "#087f8c", "#804000", "#7638a3", "#286428", "#ad0066", "#545454", "#005b96", "#855f00", "#542437", "#4c6b50"];
 export function textLines(text, width, size, font, bold = false) {
     if (typeof document !== "undefined") measureContext ||= document.createElement("canvas").getContext("2d");
     if (measureContext) measureContext.font = `${bold ? "bold " : ""}${size}px ${font}`;
     const measure = (value) => measureContext ? measureContext.measureText(value).width : [...value].length * size * .65;
-    return text.split("\n").flatMap((paragraph) => {
+    return text.split(/\r\n?|\n/).flatMap((paragraph) => {
         const lines = [];
-        let line = "";
-        for (const char of paragraph) {
-            if (line && measure(line + char) > width) { lines.push(line); line = ""; }
-            line += char;
+        let line = "", spaces = "";
+        for (const token of paragraph.match(/\s+|\S+/gu) || []) {
+            if (/^\s/u.test(token)) { spaces = token; continue; }
+            const candidate = line + spaces + token;
+            spaces = "";
+            if (measure(candidate) <= width) { line = candidate; continue; }
+            if (line) { lines.push(line); line = ""; }
+            if (measure(token) <= width) { line = token; continue; }
+            // Unspaced Japanese and oversized words can break, but not inside a grapheme.
+            for (const { segment } of graphemes.segment(token)) {
+                if (line && measure(line + segment) > width) { lines.push(line); line = ""; }
+                line += segment;
+            }
         }
         lines.push(line);
         return lines;
@@ -27,14 +41,17 @@ function elementSvg(e, theme) {
     if (e.type === "shape") {
         const shape = e.shape === "ellipse" ? `<ellipse cx="${e.w / 2}" cy="${e.h / 2}" rx="${e.w / 2}" ry="${e.h / 2}" fill="${e.color}"/>` :
             `<rect width="${e.w}" height="${e.h}" fill="${e.color}"/>`;
-        return shape + textSvg({ ...e, color: theme.foreground }, theme);
+        return shape + textSvg({ ...e, color: shapeLabelColor(e.color, theme.foreground) }, theme);
     }
     if (e.type === "image") return `<image width="${e.w}" height="${e.h}" href="${escapeXml(e.src)}" preserveAspectRatio="xMidYMid meet"><title>${escapeXml(e.alt)}</title></image>`;
     if (e.type === "table") {
         const rh = e.h / e.rows.length, cw = e.w / e.rows[0].length;
-        return e.rows.map((row, r) => row.map((cell, c) =>
-            `<g transform="translate(${cw * c} ${rh * r})"><rect width="${cw}" height="${rh}" fill="${theme.background}" stroke="${theme.foreground}" stroke-width="1"/>${textSvg({ ...e, bold: r === 0 || e.bold }, theme, cell, cw, rh)}</g>`).join("")).join("");
+        return e.rows.map((row, r) => `<g role="row">${row.map((cell, c) =>
+            `<g role="${r === 0 ? "columnheader" : "cell"}" aria-label="${escapeXml(cell)}" transform="translate(${cw * c} ${rh * r})"><g aria-hidden="true"><rect width="${cw}" height="${rh}" fill="${theme.background}" stroke="${theme.foreground}" stroke-width="1"/>${textSvg({ ...e, bold: r === 0 || e.bold }, theme, cell, cw, rh)}</g></g>`).join("")}</g>`).join("");
     }
+    return `<svg width="${e.w}" height="${e.h}" overflow="hidden">${chartSvg(e, theme)}</svg>`;
+}
+function chartSvg(e, theme) {
     const max = Math.max(1, ...e.values), gap = e.w / e.values.length, chartHeight = Math.max(1, e.h - 70);
     const label = (x, y, text, anchor = "middle") => `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${theme.foreground}" font-family="${escapeXml(theme.fontFamily)}" font-size="18">${escapeXml(text)}</text>`;
     if (e.chartType === "pie") {
@@ -62,11 +79,27 @@ function elementSvg(e, theme) {
         return `<g><rect x="${i * gap + gap * .15}" y="${chartHeight - h + 25}" width="${gap * .7}" height="${h}" fill="${e.color}"/><text x="${(i + .5) * gap}" y="${Math.max(20, chartHeight - h + 18)}" text-anchor="middle" fill="${theme.foreground}" font-family="${escapeXml(theme.fontFamily)}" font-size="18">${value}</text><text x="${(i + .5) * gap}" y="${chartHeight + 50}" text-anchor="middle" fill="${theme.foreground}" font-family="${escapeXml(theme.fontFamily)}" font-size="18">${escapeXml(e.labels[i])}</text></g>`;
     }).join("");
 }
+function elementLabel(e, interactive) {
+    let name, detail = e.text;
+    switch (e.type) {
+        case "text": name = t("Text"); break;
+        case "shape": name = e.shape === "ellipse" ? t("Ellipse") : t("Rectangle"); break;
+        case "image": name = t("Image"); detail = e.alt; break;
+        case "table": name = t("Table"); detail ||= interactive ? e.rows[0].join(", ") : ""; break;
+        case "chart":
+            name = e.chartType === "pie" ? t("Pie chart") : e.chartType === "line" ? t("Line chart") : t("Bar chart");
+            detail = [e.text, ...e.labels.map((label, i) => `${label}: ${e.values[i]}`)].filter(Boolean).join("; ");
+            break;
+    }
+    return detail ? `${name}: ${detail}` : name;
+}
 export function slideSvg(deck, slide, { interactive = false, selected = null } = {}) {
     const steps = buildSteps(slide);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="${interactive ? "group" : "img"}" aria-label="${escapeXml(slide.title || t("Slide"))}"><rect width="1280" height="720" fill="${slide.background || deck.theme.background}"/>${slide.elements.map((e) =>
-        `<g transform="translate(${e.x} ${e.y})"${e.animation ? ` data-build="${steps.indexOf(e.animation.step) + 1}" data-animation="${e.animation.effect}"` : ""}${interactive ? ` data-element="${e.id}" role="button" tabindex="0" aria-label="${escapeXml(`${e.type}: ${e.text || e.alt || e.id}`)}"` : ""}>${interactive ? `<rect width="${e.w}" height="${e.h}" fill="transparent"/>` : ""}${elementSvg(e, deck.theme)}</g>`
-    ).join("")}${interactive && selected ? slide.elements.filter((e) => e.id === selected).map((e) =>
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="group" aria-label="${escapeXml(slide.title || t("Slide"))}"><rect aria-hidden="true" width="1280" height="720" fill="${slide.background || deck.theme.background}"/>${slide.elements.map((e) => {
+        const role = interactive ? "button" : e.type === "table" ? "table" : ["chart", "image"].includes(e.type) ? "img" : "group";
+        const drawing = elementSvg(e, deck.theme);
+        return `<g transform="translate(${e.x} ${e.y})" role="${role}" aria-label="${escapeXml(elementLabel(e, interactive))}"${e.animation ? ` data-build="${steps.indexOf(e.animation.step) + 1}" data-animation="${e.animation.effect}"` : ""}${interactive ? ` data-element="${e.id}" tabindex="0"` : ""}>${interactive ? `<rect width="${e.w}" height="${e.h}" fill="transparent"/>` : ""}${role === "table" ? drawing : `<g aria-hidden="true">${drawing}</g>`}</g>`;
+    }).join("")}${interactive && selected ? slide.elements.filter((e) => e.id === selected).map((e) =>
         `<rect x="${e.x}" y="${e.y}" width="${e.w}" height="${e.h}" fill="none" stroke="#0969da" stroke-width="3" pointer-events="none"/><rect data-resize="${e.id}" x="${e.x + e.w - 8}" y="${e.y + e.h - 8}" width="16" height="16" fill="#0969da"/>`).join("") : ""}</svg>`;
 }
 export function exportHtml(deck, { print = false } = {}) {
@@ -89,11 +122,11 @@ function go(delta){if(!slides.length)return;state=navigateBuild(metadata,state,d
 document.querySelector("#prev").onclick=()=>go(-1);document.querySelector("#next").onclick=()=>go(1);
 document.addEventListener("keydown",e=>{if(e.target.closest("input,textarea,select")||(e.target.closest("button")&&!["ArrowRight","ArrowLeft"].includes(e.key)))return;if(["ArrowRight","ArrowLeft"," "].includes(e.key)){e.preventDefault();go(e.key==="ArrowLeft"?-1:1)}});
 motion.addEventListener("change",()=>display());display();
+window.addEventListener("beforeprint",()=>slides.forEach(slide=>showBuild(slide,Infinity,false)));
+window.addEventListener("afterprint",()=>display());
 </script>`;
     return `<!doctype html><html lang="${getLocale()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeXml(deck.title)}</title><style>
-body{margin:0;background:#111;color:#fff;font:16px sans-serif}section{display:none;align-items:center;justify-content:center;min-height:100vh}section.active{display:flex}section.active[data-transition=fade]{animation:slide-fade .3s ease-out}@keyframes slide-fade{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){section.active[data-transition=fade]{animation:none}}svg{width:100%;height:auto;max-height:100vh}nav{position:fixed;bottom:10px;right:10px;display:flex;align-items:center;gap:8px;background:#111;padding:6px;border-radius:4px}button{padding:10px}.print-preview section{display:flex;min-height:0;margin:12px auto;max-width:1280px}.print-preview{padding-bottom:64px}@page{size:13.333333in 7.5in;margin:0}@media print{body,.print-preview{background:white;padding:0}section,section.active,.print-preview section{display:block;animation:none!important;width:13.333333in;height:7.5in;max-width:none;min-height:0;margin:0;break-after:page;overflow:hidden}section:last-of-type{break-after:auto}svg{width:100%;height:100%;max-height:none}[data-build]{visibility:visible!important;opacity:1!important;animation:none!important}nav{display:none}}
+body{margin:0;background:#111;color:#fff;font:16px sans-serif}section{display:none;align-items:center;justify-content:center;min-height:100vh}section.active{display:flex}section.active[data-transition=fade]{animation:slide-fade .3s ease-out}@keyframes slide-fade{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){section.active[data-transition=fade]{animation:none}}section>svg{width:100%;height:auto;max-height:100vh}nav{position:fixed;bottom:10px;right:10px;display:flex;align-items:center;gap:8px;background:#111;padding:6px;border-radius:4px}button{padding:10px}.print-preview section{display:flex;min-height:0;margin:12px auto;max-width:1280px}.print-preview{padding-bottom:64px}@page{size:13.333333in 7.5in;margin:0}@media print{body,.print-preview{background:white;padding:0}section,section.active,.print-preview section{display:block;animation:none!important;width:13.333333in;height:7.5in;max-width:none;min-height:0;margin:0;break-after:page;overflow:hidden}section:last-of-type{break-after:auto}section>svg{width:100%;height:100%;max-height:none}[data-build]{visibility:visible!important;opacity:1!important;animation:none!important}nav{display:none}}
 </style></head><body${print ? ' class="print-preview"' : ""}>${slides.map((slide, i) => `<section class="${i === 0 ? "active" : ""}" data-transition="${slide.transition === "fade" && !print ? "fade" : "none"}">${slideSvg(deck, slide)}</section>`).join("")}${controls}${script}</body></html>`;
 }
-import { buildSteps, navigateBuild, showBuild } from "./presentation.mjs";
-import { getLocale, t } from "./i18n.mjs";
 

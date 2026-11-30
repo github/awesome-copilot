@@ -3,8 +3,8 @@ import { validateDeck, DEFAULT_THEME, isDefaultTheme } from "./model.mjs";
 import { createPowerPoint, writePowerPoint } from "./export.mjs";
 import { renderDataEditor } from "./data-editor.mjs";
 import { readPowerPoint } from "./import.mjs";
-import { buildSteps, navigateBuild, showBuild } from "./presentation.mjs";
-import { contrastRatio, exportTheme, importTheme, themeFromPixels } from "./brand.mjs";
+import { buildSteps, navigateBuild, reconcileSelection, showBuild } from "./presentation.mjs";
+import { contrastRatio, exportTheme, importTheme, shapeLabelColor, themeFromPixels } from "./brand.mjs";
 import { applyLocale, resolveLocale, t } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -24,9 +24,15 @@ let stageKey = "";
 let build = 0;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const uid = (prefix) => `${prefix}-${crypto.randomUUID()}`;
+const viewSlides = () => presenting || presenterMode ? deck.slides.filter((s) => !s.skipped) : deck.slides;
 const current = () => deck?.slides.find((s) => s.id === slideId);
 const selected = () => current()?.elements.find((e) => e.id === elementId);
-const clone = (value) => structuredClone(value);
+// Decks contain plain JSON. Copy mutable containers, not the immutable image strings in them.
+function clone(value) {
+    if (Array.isArray(value)) return value.map(clone);
+    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clone(v)]));
+    return value;
+}
 const error = (message) => { $("error").textContent = message; $("error").hidden = !message; };
 const field = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value ?? ""; };
 const api = (path) => `${path}?token=${encodeURIComponent(token)}`;
@@ -98,8 +104,9 @@ function status() {
 }
 function accept(value, resetHistory = false) {
     deck = value;
-    if (!deck.slides.some((s) => s.id === slideId)) slideId = deck.slides[0]?.id;
-    build = Math.min(build, buildSteps(current()).length);
+    const selection = reconcileSelection(viewSlides(), slideId, build);
+    if (slideId !== selection.slideId) elementId = null;
+    ({ slideId, build } = selection);
     if (!current()?.elements.some((e) => e.id === elementId)) elementId = null;
     if (resetHistory) { undo = []; redo = []; }
     render();
@@ -118,20 +125,21 @@ async function flush() {
     status();
     try {
         const saved = await request("/save", { expectedVersion: draft.version, deck: draft });
-        if (sequence === sentSequence) { dirty = false; accept(saved); }
-        else { deck.version = saved.version; deck.updatedAt = saved.updatedAt; }
+        // The store saved our already normalized draft. Keep its shared strings across saves, too.
+        deck.version = saved.version; deck.updatedAt = saved.updatedAt;
+        if (sequence === sentSequence) dirty = false;
         if (pending && pending.version > saved.version) {
             if (dirty) conflict = true;
             else accept(pending, true);
         }
-        pending = null;
+        if (!conflict) pending = null;
         error("");
     } catch (e) {
         if (e.code === "conflict") conflict = true;
         error(t("Couldn't save. {message} Your draft is preserved on this screen.", { message: e.message }));
         throw e;
     } finally { saving = false; status(); }
-    if (dirty && !conflict) return flush();
+    if (dirty) return flush();
 }
 function schedule() {
     clearTimeout(timer);
@@ -168,7 +176,7 @@ function node(tag, text) { const element = document.createElement(tag); element.
 
 function renderStage() {
     const slide = current();
-    $("empty").hidden = Boolean(slide);
+    $("empty").hidden = Boolean(slide) || presenting;
     $("slide").hidden = !slide;
     const key = JSON.stringify([slide, deck.theme, presenting]);
     const changed = key !== stageKey;
@@ -195,7 +203,9 @@ function renderStage() {
             svg.append(rect);
         }
     }
-    $("page-count").textContent = slide ? `${deck.slides.indexOf(slide) + 1} / ${deck.slides.length}${presenting && buildSteps(slide).length ? ` · ${t("Step {current}/{total}", { current: build, total: buildSteps(slide).length })}` : ""}` : "0 / 0";
+    const slides = viewSlides();
+    $("page-count").textContent = slide ? `${slides.indexOf(slide) + 1} / ${slides.length}${presenting && buildSteps(slide).length ? ` · ${t("Step {current}/{total}", { current: build, total: buildSteps(slide).length })}` : ""}` : "0 / 0";
+    $("previous").disabled = $("next").disabled = !slide;
 }
 function render() {
     if (!deck) return;
@@ -283,19 +293,19 @@ function render() {
 }
 function choose(id, broadcast = true, nextBuild = 0) {
     $("inline-text").hidden = true;
-    slideId = id;
-    build = Math.max(0, Math.min(buildSteps(current()).length, Number.isInteger(nextBuild) ? nextBuild : 0));
+    ({ slideId, build } = reconcileSelection(viewSlides(), id, nextBuild));
     elementId = null;
     render();
     if (broadcast) channel.postMessage({ slideId, build });
 }
 function move(delta) {
+    if (!deck) return;
     if (presenting || presenterMode) {
         const next = navigateBuild(deck.slides, { slideId, build }, delta);
         choose(next.slideId, true, next.build);
         return;
     }
-    const slides = presenting || presenterMode ? deck.slides.filter((s) => !s.skipped) : deck.slides;
+    const slides = deck.slides;
     if (!slides.length) return;
     const index = Math.max(0, slides.findIndex((s) => s.id === slideId));
     choose(slides[Math.max(0, Math.min(slides.length - 1, index + delta))].id);
@@ -351,13 +361,17 @@ document.querySelectorAll("[data-add]").forEach((button) => {
 });
 $("image").onchange = async () => {
     const file = $("image").files[0];
-    if (!file) return;
+    if (!file || !current()) return;
+    const target = slideId, revision = sequence, version = deck.version;
     try {
         if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4000000) throw new Error(t("Choose a PNG or JPEG image of 4 MB or less."));
         const src = await new Promise((resolve, reject) => {
             const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error(t("Couldn't read the image."))); reader.readAsDataURL(file);
         });
         const image = new Image(); image.src = src; await image.decode();
+        if (slideId !== target || sequence !== revision || deck.version !== version || conflict || pending) {
+            throw new Error(t("The deck changed while the file was loading. Choose the file again."));
+        }
         const w = Math.min(800, image.naturalWidth), h = Math.min(480, w * image.naturalHeight / image.naturalWidth);
         mutate(() => { const e = baseElement("image", { w: h * image.naturalWidth / image.naturalHeight, h, src, alt: file.name }); current().elements.push(e); elementId = e.id; });
     } catch (e) { error(e.message); }
@@ -429,8 +443,7 @@ function endDrag(cancel = false) {
     else { render(); if (dirty) schedule(); }
     if (pending && pending.version > deck.version) {
         if (dirty) { conflict = true; clearTimeout(timer); status(); }
-        else accept(pending, true);
-        pending = null;
+        else { accept(pending, true); pending = null; }
     }
 }
 $("slide").addEventListener("pointerup", () => endDrag());
@@ -443,7 +456,7 @@ function editInline() {
     Object.assign(editor.style, { left: `${e.x / 12.8}%`, top: `${e.y / 7.2}%`, width: `${e.w / 12.8}%`, height: `${e.h / 7.2}%`,
         fontFamily: deck.theme.fontFamily, fontSize: `${e.fontSize * scale}px`, fontWeight: e.bold ? "700" : "400",
         lineHeight: String(e.lineHeight ?? 1.2),
-        textAlign: e.align, color: e.type === "shape" ? deck.theme.foreground : e.color,
+        textAlign: e.align, color: e.type === "shape" ? shapeLabelColor(e.color, deck.theme.foreground) : e.color,
         backgroundColor: e.type === "shape" ? e.color : current().background });
     editor.focus(); editor.select();
 }
@@ -459,9 +472,12 @@ $("slide").addEventListener("dblclick", () => { if (!presenting && selected()) e
 $("slide").addEventListener("keydown", (event) => {
     const target = event.target.closest("[data-element]");
     if (!target || presenting) return;
-    if (event.key === "Enter") { elementId = target.dataset.element; render(); editInline(); event.preventDefault(); }
+    if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault(); event.stopPropagation();
+        elementId = target.dataset.element; render(); editInline();
+    }
 });
-$("font-family").onchange = () => mutate((d) => { d.theme.fontFamily = $("font-family").value; });
+$("font-family").onchange = () => applyTheme({ fontFamily: $("font-family").value });
 function applyTheme(theme) {
     mutate((d) => {
         const old = clone(d.theme);
@@ -469,6 +485,7 @@ function applyTheme(theme) {
         for (const s of d.slides) {
             if (s.background === old.background) s.background = d.theme.background;
             for (const e of s.elements) {
+                if (e.type === "text") e.lineHeight ??= 1.2;
                 if (e.color === old.foreground) e.color = d.theme.foreground;
                 else if (e.color === old.accent) e.color = d.theme.accent;
             }
@@ -519,8 +536,9 @@ $("add-comment").onclick = () => {
     $("comment-text").value = "";
 };
 async function sendComment(commentId) {
+    try { await flush(); }
+    catch (e) { error(e.message); return; }
     try {
-        await flush();
         $("save-status").textContent = t("Sending to Chat…");
         document.querySelector("main").inert = true;
         document.querySelector("header").inert = true;
@@ -583,10 +601,11 @@ for (const id of ["import-pptx", "import-brand"]) $(id).onchange = async () => {
 document.querySelectorAll("[data-export]").forEach((button) => {
     button.onclick = async () => {
         try {
-            await flush();
             const type = button.dataset.export;
+            const snapshot = type === "pptx" || type === "pptx-basic" ? clone(deck) : null;
+            await flush();
             if (type === "json") return jsonDownload();
-            if (!deck.slides.some((s) => !s.skipped)) throw new Error(t("There are no slides to export."));
+            if (!(snapshot || deck).slides.some((s) => !s.skipped)) throw new Error(t("There are no slides to export."));
             if (type === "html") return download(new Blob([exportHtml(deck)], { type: "text/html" }), `${deck.id}.html`);
             if (type === "pdf") {
                 const url = URL.createObjectURL(new Blob([exportHtml(deck, { print: true })], { type: "text/html" }));
@@ -613,9 +632,9 @@ document.querySelectorAll("[data-export]").forEach((button) => {
                 return;
             }
             if (!window.PptxGenJS) throw new Error(t("Couldn't load the PowerPoint library. Reload the canvas."));
-            const pptx = createPowerPoint(deck, window.PptxGenJS, type === "pptx-basic");
-            const blob = new Blob([await writePowerPoint(deck, pptx, window.JSZip)], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
-            download(blob, `${deck.id}.pptx`);
+            const pptx = createPowerPoint(snapshot, window.PptxGenJS, type === "pptx-basic");
+            const blob = new Blob([await writePowerPoint(snapshot, pptx, window.JSZip)], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+            download(blob, `${snapshot.id}.pptx`);
         } catch (e) { error(t("Couldn't export. {message}", { message: e.message })); }
     };
 });
@@ -630,14 +649,15 @@ async function stopPresenting() {
         setTimeout(() => error(t("To end the presentation, close this window.")), 200);
         return;
     }
-    presenting = false; build = 0; document.body.classList.remove("presenting"); $("exit-present").hidden = true; render(); $("present").focus();
+    presenting = false; build = 0; document.body.classList.remove("presenting"); $("exit-present").hidden = true; accept(deck); $("present").focus();
     channel.postMessage({ slideId, build });
     if (document.fullscreenElement) try { await document.exitFullscreen(); } catch (e) { error(e.message); }
 }
 async function startInlinePresentation() {
     try {
         await flush();
-        const start = current() && !current().skipped ? slideId : deck.slides.find((s) => !s.skipped).id;
+        const start = current() && !current().skipped ? slideId : deck.slides.find((s) => !s.skipped)?.id;
+        if (!start) return;
         error("");
         presenting = true; elementId = null; build = 0; slideId = start;
         document.body.classList.add("presenting"); $("exit-present").hidden = false;
@@ -652,7 +672,8 @@ async function openView(mode) {
     $(mode).setAttribute("aria-busy", "true");
     try {
         await flush();
-        const start = current() && !current().skipped ? slideId : deck.slides.find((s) => !s.skipped).id;
+        const start = current() && !current().skipped ? slideId : deck.slides.find((s) => !s.skipped)?.id;
+        if (!start) return;
         const launchId = uid("window");
         const url = `${location.origin}/?mode=${mode}&slide=${encodeURIComponent(start)}&launch=${launchId}&lang=${locale}#${token}`;
         const features = mode === "present" ? `popup,left=0,top=0,width=${screen.availWidth},height=${screen.availHeight}` : "";
@@ -724,19 +745,19 @@ document.addEventListener("keydown", (event) => {
 });
 $("presenter").onclick = () => openView("presenter");
 function renderPresenter() {
-    const slides = deck.slides.filter((s) => !s.skipped);
-    let index = slides.findIndex((s) => s.id === slideId); if (index < 0) index = 0;
-    slideId = slides[index]?.id;
+    const slides = viewSlides(), index = slides.findIndex((s) => s.id === slideId);
     document.title = t("Presenter view · {title}", { title: deck.title });
     $("presenter-current").innerHTML = slides[index] ? slideSvg(deck, slides[index]) : "";
     showBuild($("presenter-current"), build, false, reducedMotion.matches);
     $("presenter-next").innerHTML = slides[index + 1] ? slideSvg(deck, slides[index + 1]) : "";
+    showBuild($("presenter-next"), 0, false, reducedMotion.matches);
+    $("presenter-prev").disabled = $("presenter-next-button").disabled = !slides.length;
     $("presenter-notes").textContent = slides[index]?.notes || t("No speaker notes.");
     $("presenter-title").textContent = `${deck.title} · ${slides.length ? index + 1 : 0} / ${slides.length}${buildSteps(slides[index]).length ? ` · ${t("Step {current}/{total}", { current: build, total: buildSteps(slides[index]).length })}` : ""}`;
 }
 channel.onmessage = ({ data }) => {
     if (data.request) { channel.postMessage({ slideId, build }); return; }
-    if (deck?.slides.some((s) => s.id === data.slideId)) choose(data.slideId, false, data.build);
+    if (deck && viewSlides().some((s) => s.id === data.slideId)) choose(data.slideId, false, data.build);
 };
 reducedMotion.addEventListener("change", () => {
     $("slide").getAnimations().forEach((animation) => animation.cancel());
@@ -763,10 +784,7 @@ try {
     accept(deck);
     $("chat-hint").textContent = capabilities.chat ? t("Only requests you send with the button go to Chat.") : t("Browser preview mode. Sending to Chat is available only inside Copilot.");
     if (presenterMode) channel.postMessage({ request: true });
-    if (presentWindow) {
-        const start = current() && !current().skipped ? slideId : deck.slides.find((s) => !s.skipped)?.id;
-        if (start) choose(start);
-    }
+    if (presentWindow && slideId) channel.postMessage({ slideId, build });
     if (presentWindow || presenterMode) readyLaunchId = viewParams.get("launch");
 } catch (e) { error(t("Couldn't load the deck. {message}", { message: e.message })); }
 const events = new EventSource(api("/events") + (readyLaunchId ? `&launch=${encodeURIComponent(readyLaunchId)}` : ""));
