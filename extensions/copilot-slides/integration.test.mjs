@@ -28,6 +28,12 @@ const sample = () => ({ ...emptyDeck("test"), slides: [
     { id: "first", title: "First", notes: "Notes", elements: [{ id: "text", type: "text", x: 40, y: 40, w: 600, h: 180, text: "Hello" }] },
     { id: "second", title: "Second", elements: [] },
 ] });
+const actions = (store, id = "test") => {
+    const options = createOptions(store);
+    return (name, input) => options.actions.find((a) => a.name === name).handler({
+        instanceId: "check", input: { deckId: id, ...input },
+    });
+};
 
 test("served browser libraries share JSZip for slides and chart workbooks", async (t) => {
     const { server, store } = await setup(t);
@@ -199,16 +205,102 @@ test("idle panels skip full file reads and both receive another process's atomic
 
 test("partial actions preserve other slides and comments; reorder is an exact permutation", async (t) => {
     const { store } = await setup(t);
-    await store.replace("test", 0, sample());
-    const options = createOptions(store);
-    const invoke = (name, input) => options.actions.find((a) => a.name === name).handler({ instanceId: "check", input: { deckId: "test", ...input } });
+    const input = sample();
+    input.comments = [{ id: "request", slideId: "first", elementId: "text", text: "Review", reply: "Done", status: "resolved" }];
+    await store.replace("test", 0, input);
+    const invoke = actions(store);
     const deck = await invoke("get_deck");
-    const changed = await invoke("update_slides", { expectedVersion: 1, slides: [{ ...deck.slides[0], title: "Revised" }] });
+    const summary = await invoke("update_slides", { expectedVersion: 1, slides: [{ ...deck.slides[0], title: "Revised" }] });
+    assert.deepEqual(summary, { id: "test", version: 2, slideCount: 2, slideIds: ["first"] });
+    const changed = await invoke("get_deck");
     assert.deepEqual(changed.slides[1], deck.slides[1]);
+    assert.deepEqual(changed.comments, deck.comments);
+    assert.equal(changed.slides[0].title, "Revised");
     assert.equal(changed.slides[0].notes, "Notes");
     await assert.rejects(invoke("reorder_slides", { expectedVersion: 2, slideIds: ["first", "first"] }), { code: "invalid_deck" });
     const reordered = await invoke("reorder_slides", { expectedVersion: 2, slideIds: ["second", "first"] });
-    assert.equal(reordered.slides[0].id, "second");
+    assert.deepEqual(reordered, { id: "test", version: 3, slideCount: 2, slideIds: ["second", "first"] });
+    assert.deepEqual((await invoke("get_deck")).slides, [changed.slides[1], changed.slides[0]]);
+});
+
+test("action results omit image bytes; references round-trip without changing stored or browser JSON", async (t) => {
+    const { store, server, send, directory } = await setup(t);
+    const invoke = actions(store);
+    const png = "data:image/png;base64,c3ludGhldGljUE5H";
+    const jpeg = "data:image/jpeg;base64,c3ludGhldGljSlBFRw==";
+    const assertCompact = (result) => assert.doesNotMatch(JSON.stringify(result), /base64|c3ludGhldGlj/);
+    const write = async (name, expectedVersion, input, affected) => {
+        const result = await invoke(name, { expectedVersion, ...input });
+        assertCompact(result);
+        assert.deepEqual(result, { id: "test", version: expectedVersion + 1, slideCount: 2, ...affected });
+    };
+    const input = sample();
+    input.openQuestions = ["Which photo?"];
+    input.comments = [{ id: "request", slideId: "first", text: "Keep both photos" }];
+    input.slides[0].elements.push({ id: "photo", type: "image", x: 0, y: 0, w: 2, h: 2, alt: "First photo", src: png });
+    await write("replace_deck", 0, { deck: input });
+    const compact = await invoke("get_deck");
+    assertCompact(compact);
+    const image = compact.slides[0].elements[1], ref = image.src;
+    assert.ok(ref);
+    const raw = await store.get("test");
+    assert.equal(raw.slides[0].elements[1].src, png);
+    raw.slides[0].elements[1].src = ref;
+    assert.deepEqual(compact, raw, "Only image src changes in the action view");
+    const first = { ...compact.slides[0], elements: [...compact.slides[0].elements, { ...image, id: "new", src: jpeg }] };
+    await write("update_slides", 1, { slides: [first] }, { slideIds: ["first"] });
+    const updated = await actions(createDeckStore(directory))("get_deck");
+    assertCompact(updated);
+    assert.equal(updated.slides[0].elements[1].src, ref, "Stable across versions and independent stores");
+    assert.notEqual(updated.slides[0].elements[2].src, ref);
+    // Move the existing PNG to a different slide/element ID using its reference.
+    updated.slides[0].elements.splice(1, 1);
+    updated.slides[1].elements.push({ ...image, id: "moved" });
+    await write("replace_deck", 2, { deck: updated });
+    await write("reorder_slides", 3, { slideIds: ["second", "first"] }, { slideIds: ["second", "first"] });
+    await write("reply_comment", 4, { commentId: "request", reply: "Kept both", resolved: true }, { commentId: "request" });
+
+    const reread = await invoke("get_deck");
+    assertCompact(reread);
+    assert.equal(reread.slides[0].elements[0].src, ref);
+    assert.equal(reread.comments[0].reply, "Kept both");
+    assert.equal(reread.comments[0].status, "resolved");
+    const state = await (await fetch(`${server.origin}/state?token=${server.token}`)).json();
+    assert.equal(state.slides[0].elements[0].src, png);
+    assert.equal(state.slides[1].elements[1].src, jpeg);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, "test.json"), "utf8")), state);
+    // The browser saves/exports self-contained JSON, never action-only references.
+    assert.equal((await send("/save", { expectedVersion: 5, deck: reread })).status, 400);
+    const saved = await send("/save", { expectedVersion: 5, deck: state });
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).slides[0].elements[0].src, png);
+});
+
+test("writes check the version before resolving references against the current deck only", async (t) => {
+    const { store } = await setup(t);
+    const image = { id: "photo", type: "image", x: 0, y: 0, w: 2, h: 2, src: "data:image/png;base64,QUJD" };
+    const deck = sample();
+    deck.slides[0].elements.push(image);
+    await store.replace("other", 0, { ...deck, id: "other" });
+    await store.replace("test", 0, deck);
+    const other = await actions(store, "other")("get_deck");
+    const invoke = actions(store);
+    const current = await invoke("get_deck");
+    const ref = current.slides[0].elements[1].src;
+    const wrongDeck = other.slides[0].elements[1].src;
+    assert.notEqual(ref, wrongDeck, "Identical image bytes in different decks do not share a reference");
+    for (const bad of [wrongDeck, `${ref}-unknown`]) {
+        current.slides[0].elements[1].src = bad;
+        for (const [action, input] of [["replace_deck", { deck: current }], ["update_slides", { slides: current.slides }]]) {
+            await assert.rejects(invoke(action, { expectedVersion: 0, ...input }), { code: "conflict" });
+            await assert.rejects(invoke(action, { expectedVersion: 1, ...input }), { code: "invalid_deck", message: /image reference/ });
+        }
+    }
+    assert.equal((await store.get("test")).version, 1);
+    await invoke("replace_deck", { expectedVersion: 1, deck: sample() });
+    current.slides[0].elements[1].src = ref;
+    await assert.rejects(invoke("update_slides", { expectedVersion: 2, slides: current.slides }), { message: /image reference/ });
+    assert.deepEqual((await store.get("test")).slides[0].elements.map((e) => e.id), ["text"]);
 });
 
 test("comments require an explicit request; duplicate delivery is rejected", async (t) => {

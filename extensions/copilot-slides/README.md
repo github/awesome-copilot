@@ -38,6 +38,10 @@ The canvas provides these actions:
 | `reorder_slides` | Puts the slides in a new order. Every slide ID must appear once |
 | `reply_comment` | Replies to a saved comment and optionally marks it resolved |
 
+`get_deck` still returns the complete deck object, except that each image `src` is an opaque reference instead of a base64 data URL. Pass the reference back unchanged to `replace_deck` or `update_slides` to reuse an image still present in the same deck, or pass an embedded PNG/JPEG data URL for a new image. The editor, saved JSON and exports still use embedded images.
+
+Write actions now return a summary instead of the deck: `id`, `version` and `slideCount`. `update_slides` also returns the updated `slideIds`, `reorder_slides` returns `slideIds` in saved order, and `reply_comment` returns `commentId`. Use `version` for the next write or call `get_deck` to read back the content.
+
 If `update_slides` removes an element, its comments and replies stay on the slide with `elementId: null`. Comments on surviving elements keep their targets.
 
 Opening the canvas accepts two inputs: `deckId`, and `locale` (`auto`, `en` or `ja`) to force the interface language.

@@ -49,12 +49,13 @@ export function validateTheme(sourceTheme = {}) {
     if (!theme.fontFamily.trim()) fail("Font family cannot be blank.");
     return theme;
 }
-export function validateDeck(input, id) {
+export function validateDeck(input, id, resolveImageSrc = (src) => src) {
     if (!input || input.id !== id || !isValidDeckId(id)) fail("Deck id must match a valid deckId.");
     if (input.schemaVersion !== undefined && input.schemaVersion !== 1) fail("Unsupported deck schema version.");
     const theme = validateTheme(input.theme);
     const slides = array(input.slides, 60);
     unique(slides);
+    let imageBytes = 0;
     const normalized = slides.map((slide) => {
         if (slide.transition !== undefined && !["none", "fade"].includes(slide.transition)) fail("Unsupported slide transition.");
         const elements = array(slide.elements, 80);
@@ -87,7 +88,10 @@ export function validateDeck(input, id) {
                     out.shape = e.shape;
                 }
                 if (e.type === "image") {
-                    out.src = str(e.src, 5500000);
+                    out.src = str(resolveImageSrc(e.src), 5500000);
+                    // Reused refs can expand far beyond the limit before we serialize the deck.
+                    imageBytes += out.src.length;
+                    if (imageBytes > MAX_DECK_BYTES) tooLarge();
                     if (!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(out.src)) fail("Images must be embedded PNG or JPEG files.");
                     out.alt = str(e.alt, 500);
                 }
@@ -148,7 +152,9 @@ export const elementSchema = {
         animation: { type: "object", additionalProperties: false, required: ["effect", "step"],
             description: "Optional click-to-reveal build. Equal step numbers reveal together; unspecified elements are visible immediately.",
             properties: { effect: { enum: ["appear", "fade"] }, step: { type: "integer", minimum: 1, maximum: 80 } } },
-        shape: { enum: ["rect", "ellipse"] }, src: text(5500000), alt: text(500),
+        shape: { enum: ["rect", "ellipse"] },
+        src: { ...text(5500000), description: "For images, reuse a src reference from get_deck on this deck, or supply a new embedded PNG/JPEG data URL." },
+        alt: text(500),
         chartType: { enum: ["bar", "line", "pie"] },
         rows: { type: "array", maxItems: 20, items: { type: "array", maxItems: 10, items: text(1000) } },
         labels: { type: "array", maxItems: 12, items: text(60) },

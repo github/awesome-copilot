@@ -1,7 +1,25 @@
+import { createHash } from "node:crypto";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DeckError, emptyDeck, isValidDeckId, validateDeck } from "./model.mjs";
 export { DeckError, emptyDeck, isValidDeckId } from "./model.mjs";
+
+const refPrefix = "image-ref:";
+const imageRef = (id, src) => `${refPrefix}${id}:${createHash("sha256").update(src).digest("hex")}`;
+function* images(deck) {
+    for (const slide of deck.slides) for (const element of slide.elements) {
+        if (element.type === "image") yield element;
+    }
+}
+function imageResolver(current) {
+    let sources;
+    return (src) => {
+        if (typeof src !== "string" || !src.startsWith(refPrefix)) return src;
+        sources ??= new Map(Array.from(images(current), (e) => [imageRef(current.id, e.src), e.src]));
+        if (!sources.has(src)) throw new DeckError("invalid_deck", "Unknown image reference for this deck. Read get_deck again.");
+        return sources.get(src);
+    };
+}
 
 export function createDeckStore(directory) {
     function deckPath(id) {
@@ -32,8 +50,13 @@ export function createDeckStore(directory) {
         } finally { await handle.close(); }
     }
     const get = async (id) => (await readSnapshot(id)).deck;
+    async function getForAction(id) {
+        const deck = await get(id);
+        for (const image of images(deck)) image.src = imageRef(id, image.src);
+        return deck;
+    }
 
-    async function change(id, expectedVersion, transform) {
+    async function change(id, expectedVersion, transform, { allowImageRefs = false } = {}) {
         if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
             throw new DeckError("invalid_version", "expectedVersion must be a non-negative integer.");
         }
@@ -52,7 +75,8 @@ export function createDeckStore(directory) {
                 throw new DeckError("conflict", `Deck version changed from ${expectedVersion} to ${current.version}. Read the latest version before updating.`);
             }
             const input = transform(structuredClone(current));
-            const next = validateDeck({ ...input, version: expectedVersion + 1, updatedAt: new Date().toISOString() }, id);
+            const next = validateDeck({ ...input, version: expectedVersion + 1, updatedAt: new Date().toISOString() },
+                id, allowImageRefs ? imageResolver(current) : undefined);
             const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
             try {
                 await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
@@ -66,9 +90,9 @@ export function createDeckStore(directory) {
         }
     }
 
-    const replace = (id, version, input) => change(id, version, (current) => ({
+    const replace = (id, version, input, options) => change(id, version, (current) => ({
         ...input, theme: input.theme === undefined ? current.theme : input.theme,
-    }));
+    }), options);
     async function updateSlides(id, version, slides) {
         return change(id, version, (deck) => {
             if (!Array.isArray(slides) || new Set(slides.map((s) => s.id)).size !== slides.length) throw new DeckError("invalid_deck", "Invalid slide updates.");
@@ -84,7 +108,7 @@ export function createDeckStore(directory) {
                 deck.slides[index] = slide;
             }
             return deck;
-        });
+        }, { allowImageRefs: true });
     }
     async function reorder(id, version, slideIds) {
         return change(id, version, (deck) => {
@@ -96,5 +120,5 @@ export function createDeckStore(directory) {
             return deck;
         });
     }
-    return { get, readSnapshot, replace, change, updateSlides, reorder };
+    return { get, readSnapshot, getForAction, replace, change, updateSlides, reorder };
 }
