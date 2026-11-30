@@ -513,7 +513,7 @@
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -532,7 +532,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "e86a60a721a39e6d8fa1621fcaa6750ad5e0e17d"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
