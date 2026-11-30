@@ -42,7 +42,7 @@ Codebase → Scan for controls against each ASI risk:
 | ASI02 | Tool Misuse and Exploitation | Tool allowlists, per-tool least privilege, argument validation, rate and cost limits |
 | ASI03 | Identity and Privilege Abuse | Per-agent identity, short-lived scoped credentials, no self-promotion, no unscoped privilege inheritance on delegation |
 | ASI04 | Agentic Supply Chain Vulnerabilities | Signed or hash-pinned plugins, tools, prompts and MCP servers, dependency pinning, SBOM |
-| ASI05 | Unexpected Code Execution (RCE) | No `eval()`/`exec()` or `shell=True` on agent-generated input, generated code run in a sandbox |
+| ASI05 | Unexpected Code Execution (RCE) | No `eval()`/`exec()` or `shell=True` on agent-generated input outside an isolated sandbox (separate process, non-root, no network by default, limited filesystem and resources) |
 | ASI06 | Memory & Context Poisoning | Validated memory and RAG writes, per-user or per-tenant segmentation, provenance, expiry of unverified entries |
 | ASI07 | Insecure Inter-Agent Communication | Authenticated and signed inter-agent messages, replay protection, no blind trust of peer agents |
 | ASI08 | Cascading Failures | Circuit breakers and quotas between agents, deterministic policy enforcement outside the planner, fail-closed |
@@ -167,13 +167,19 @@ Verify agent plugins, tools, prompts and MCP servers have integrity verification
 Verify that agent-generated code or model-influenced input cannot reach an interpreter or shell unchecked.
 
 **What to search for:**
-- No `eval()` or `exec()` on agent-generated code or content
+- No `eval()` or `exec()` on agent-generated code or content in the agent's own process, or anywhere that does not meet the isolation properties below
 - No `subprocess.run(shell=True)` or `os.system()` with model- or user-controlled input
-- Generated code runs in a sandbox (container, non-root, restricted network and filesystem)
 - Human approval or an allowlist for auto-executed commands
 
-**Failing:** `exec()` called on model output inside the agent loop.
-**Passing:** Generated code is statically checked, then run in an isolated sandbox with no network by default.
+**Isolation properties (all required for execution to count as sandboxed):**
+- A process boundary separate from the agent: container, microVM or separate OS process. Restricted globals passed to `exec` inside the agent's interpreter do not count.
+- Runs as non-root, with no added capabilities
+- No network by default; any egress goes through an explicit allowlist
+- Filesystem limited to a scratch or read-only workspace, with no host mounts and no access to the agent's credentials or environment secrets
+- CPU, memory and wall-clock limits, with the sandbox discarded after each run
+
+**Failing:** `exec()` called on model output inside the agent loop, including with restricted globals.
+**Passing:** Generated code is statically checked, then run in a sandbox that meets every isolation property above.
 
 ---
 
@@ -286,7 +292,7 @@ Project: my-agent-system
 | ASI02 Tool Misuse and Exploitation | PASS | Tool allowlist enforced in governance.py |
 | ASI03 Identity and Privilege Abuse | FAIL | Ring promotion requires attestation, but agents use string names and share credentials |
 | ASI04 Agentic Supply Chain Vulnerabilities | FAIL | No integrity manifests or plugin signing |
-| ASI05 Unexpected Code Execution (RCE) | PASS | No eval/exec on model output, generated code runs in a sandbox |
+| ASI05 Unexpected Code Execution (RCE) | PASS | No eval/exec on model output outside an isolated sandbox; generated code runs in one |
 | ASI06 Memory & Context Poisoning | FAIL | Shared vector store with no per-tenant namespaces |
 | ASI07 Insecure Inter-Agent Communication | FAIL | No identity verification between agents |
 | ASI08 Cascading Failures | PASS | Deterministic PolicyEvaluator, circuit breakers between agents |
@@ -314,7 +320,7 @@ Use these to rapidly assess an agent system:
 2. **Is there an explicit list of what tools the agent can call, each with least privilege?** (ASI02)
 3. **Does each agent have its own scoped credential, with no way to promote its own privileges?** (ASI03)
 4. **Are plugins, tools and prompts integrity-verified before use?** (ASI04)
-5. **Is model output kept away from `eval()`, `exec()` and the shell, with generated code run only in a sandbox?** (ASI05)
+5. **Is model output kept away from `eval()`, `exec()` and the shell, except inside an isolated sandbox (separate process, non-root, no network by default)?** (ASI05)
 6. **Is agent memory validated on write and segmented per user or tenant?** (ASI06)
 7. **Do agents authenticate each other and verify messages before acting on them?** (ASI07)
 8. **Is policy enforcement deterministic, and is there a circuit breaker between agents?** (ASI08)
