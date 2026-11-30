@@ -1,30 +1,43 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DeckError, emptyDeck, isValidDeckId, validateDeck } from "./model.mjs";
 export { DeckError, emptyDeck, isValidDeckId } from "./model.mjs";
 
 export function createDeckStore(directory) {
-    async function deckPath(id) {
+    function deckPath(id) {
         if (!isValidDeckId(id)) throw new DeckError("invalid_deck_id", "deckId must use lowercase letters, numbers, and hyphens.");
         return join(directory, `${id}.json`);
     }
 
-    async function get(id) {
-        const file = await deckPath(id);
+    async function readSnapshot(id, previousStamp) {
+        let handle;
         try {
-            return validateDeck(JSON.parse(await readFile(file, "utf8")), id);
+            handle = await open(deckPath(id), "r");
         } catch (error) {
-            if (error.code === "ENOENT") return emptyDeck(id);
-            if (error instanceof SyntaxError) throw new DeckError("corrupt_deck", `Saved deck ${id} is not valid JSON.`);
-            throw error;
+            if (error.code !== "ENOENT") throw error;
+            return previousStamp === null ? null : { stamp: null, deck: emptyDeck(id) };
         }
+        let stamp;
+        try {
+            // Stat and read the same open file, even if another process renames a new revision over it.
+            const { dev, ino, size, mtimeNs, ctimeNs } = await handle.stat({ bigint: true });
+            stamp = `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+            if (stamp === previousStamp) return null;
+            return { stamp, deck: validateDeck(JSON.parse(await handle.readFile("utf8")), id) };
+        } catch (error) {
+            if (error instanceof SyntaxError) error = new DeckError("corrupt_deck", `Saved deck ${id} is not valid JSON.`);
+            // Report invalid content once per revision. Never cache transient I/O errors.
+            if (error instanceof DeckError) error.snapshotStamp = stamp;
+            throw error;
+        } finally { await handle.close(); }
     }
+    const get = async (id) => (await readSnapshot(id)).deck;
 
     async function change(id, expectedVersion, transform) {
         if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
             throw new DeckError("invalid_version", "expectedVersion must be a non-negative integer.");
         }
-        const file = await deckPath(id);
+        const file = deckPath(id);
         await mkdir(directory, { recursive: true });
         const lock = `${file}.lock`;
         try {
@@ -62,6 +75,12 @@ export function createDeckStore(directory) {
             for (const slide of slides) {
                 const index = deck.slides.findIndex((s) => s.id === slide.id);
                 if (index < 0) throw new DeckError("not_found", `Unknown slide: ${slide.id}`);
+                if (Array.isArray(slide.elements)) {
+                    const remaining = new Set(slide.elements.map((e) => e?.id));
+                    for (const comment of deck.comments) {
+                        if (comment.slideId === slide.id && comment.elementId && !remaining.has(comment.elementId)) comment.elementId = null;
+                    }
+                }
                 deck.slides[index] = slide;
             }
             return deck;
@@ -77,5 +96,5 @@ export function createDeckStore(directory) {
             return deck;
         });
     }
-    return { get, replace, change, updateSlides, reorder };
+    return { get, readSnapshot, replace, change, updateSlides, reorder };
 }

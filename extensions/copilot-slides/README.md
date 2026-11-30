@@ -38,6 +38,8 @@ The canvas provides these actions:
 | `reorder_slides` | Puts the slides in a new order. Every slide ID must appear once |
 | `reply_comment` | Replies to a saved comment and optionally marks it resolved |
 
+If `update_slides` removes an element, its comments and replies stay on the slide with `elementId: null`. Comments on surviving elements keep their targets.
+
 Opening the canvas accepts two inputs: `deckId`, and `locale` (`auto`, `en` or `ja`) to force the interface language.
 
 A stale `expectedVersion` is rejected instead of overwriting newer work. The editor keeps a conflicting draft and lets you download it before you explicitly discard it. Two panels that open the same `deckId` show the same saved deck.
@@ -89,7 +91,7 @@ This is not a lossless round trip. Arbitrary shapes, mixed text styling, embedde
 - Decks are JSON files in `$COPILOT_HOME/extensions/copilot-slides/artifacts/decks/` (`~/.copilot` when `COPILOT_HOME` is not set). The panel ID is never a storage key, and the location does not change when the extension is updated.
 - Saves use a per-deck lock and an atomic rename. If the process crashes, a leftover `.json.lock` folder needs a manual look before you delete it, and never while another writer is active.
 - Nothing is sent to Copilot unless you press **Send to Copilot** or Copilot calls an action itself. Images, themes and decks are never uploaded.
-- The model holds up to 60 slides, 80 elements per slide, 200 comments and 100 open questions per deck.
+- The model holds up to 60 slides, 80 elements per slide, 200 comments and 100 open questions per deck. The normalized deck's compact JSON must fit in 20 MB (20,000,000 UTF-8 bytes), including embedded images.
 
 ## Security
 

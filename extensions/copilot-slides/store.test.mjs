@@ -53,6 +53,25 @@ test("rejects elements that exceed the slide bounds", async () => {
     });
 });
 
+test("updating slides retains every thread, detaching only removed element targets on updated slides", async () => {
+    await withStore(async (store) => {
+        const input = sampleDeck(), slide = input.slides[0];
+        slide.elements.push({ ...slide.elements[0], id: "keep" });
+        input.slides.push({ ...slide, id: "other" });
+        const thread = { id: "removed", slideId: "opening", elementId: "headline", text: "Question", reply: "Answered", status: "resolved" };
+        input.comments = [thread, { ...thread, id: "retained", elementId: "keep" }, { ...thread, id: "whole-slide", elementId: null },
+            { ...thread, id: "elsewhere", slideId: "other" }];
+        const saved = await store.replace("main", 0, input);
+        const update = { ...slide, elements: [{ ...slide.elements[1], text: "New content" }] };
+        const next = await store.updateSlides("main", 1, [update]);
+        assert.deepEqual(next.comments, [{ ...saved.comments[0], elementId: null }, ...saved.comments.slice(1)]);
+        assert.deepEqual(next.slides[1], saved.slides[1]);
+        await assert.rejects(store.updateSlides("main", 2, [{ ...update, elements: null }]), { code: "invalid_deck" });
+        await assert.rejects(store.replace("main", 2, { ...next, comments: [thread] }), { code: "invalid_deck" });
+        assert.deepEqual(await store.get("main"), next, "Invalid edits do not silently drop targets or commit");
+    });
+});
+
 test("unspecified new-deck design persists the default and readable text spacing", async () => {
     await withStore(async (store) => {
         const input = sampleDeck();

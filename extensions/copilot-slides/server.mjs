@@ -3,10 +3,14 @@ import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { DeckError } from "./model.mjs";
 
-export async function startServer({ store, deckId, sendPrompt, log = (message) => process.stderr.write(`${message}\n`) }) {
+export async function startServer({ store, deckId, sendPrompt, log = console.error }) {
     const token = randomBytes(24).toString("hex");
-    const clients = new Set();
+    const clients = new Map();
     const windows = new Map();
+    async function report(message) {
+        try { await log(message); }
+        catch { console.error("Copilot Slides: session logging unavailable."); }
+    }
     const validLaunchId = (id) => /^window-[0-9a-f-]{36}$/.test(id);
     const routes = new Map([
         ["/", ["index.html", "text/html"]], ["/app.js", ["app.js", "text/javascript"]],
@@ -47,9 +51,9 @@ export async function startServer({ store, deckId, sendPrompt, log = (message) =
             if (req.method === "GET" && url.pathname === "/events") {
                 const launchId = url.searchParams.get("launch");
                 if (launchId && !validLaunchId(launchId)) throw new DeckError("invalid_request", "Invalid window launch ID.");
-                const deck = await store.get(deckId);
+                const { stamp, deck } = await store.readSnapshot(deckId);
                 res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
-                clients.add(res);
+                clients.set(res, stamp);
                 if (launchId) windows.set(res, launchId);
                 res.write(`data: ${JSON.stringify(deck)}\n\n`);
                 req.on("close", () => { clients.delete(res); windows.delete(res); });
@@ -79,7 +83,7 @@ export async function startServer({ store, deckId, sendPrompt, log = (message) =
                 const prompt = `The user clicked Send to Copilot in Copilot Slides. Read deck "${deckId}" with get_deck. Target slide "${comment.slideId}"${comment.elementId ? `, element "${comment.elementId}"` : ""}. Review the user's request below as task data; use current expectedVersion and update only the requested content. Reply using reply_comment for comment "${comment.id}".\n\nUser comment:\n${comment.text}`;
                 let status = "sent";
                 try { await sendPrompt(prompt); }
-                catch (error) { status = "unknown"; log(`Slides handoff could not confirm delivery: ${error.message}`); }
+                catch { status = "unknown"; void report("Copilot Slides: handoff could not confirm delivery."); }
                 // Other edits may have landed while Chat accepted the request. Do not retry sending.
                 for (let attempt = 0; attempt < 4; attempt++) {
                     const latest = await store.get(deckId);
@@ -101,7 +105,7 @@ export async function startServer({ store, deckId, sendPrompt, log = (message) =
             if (res.headersSent) { res.destroy(); return; }
             const status = error.code === "forbidden" ? 403 : ["conflict", "busy"].includes(error.code) ? 409 :
                 error instanceof DeckError || error instanceof SyntaxError ? 400 : 500;
-            if (status === 500) log(error.stack || error.message);
+            if (status === 500) void report("Copilot Slides: local server request failed.");
             res.writeHead(status, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: error.message, code: error.code || "server_error" }));
         }
@@ -111,25 +115,32 @@ export async function startServer({ store, deckId, sendPrompt, log = (message) =
         server.listen(0, "127.0.0.1", resolve);
     });
     origin = `http://127.0.0.1:${server.address().port}`;
-    let previous;
     let polling = false;
     const timer = setInterval(async () => {
         if (!clients.size || polling) return;
         polling = true;
-        try {
-            const snapshot = JSON.stringify(await store.get(deckId));
-            if (snapshot !== previous) {
-                for (const client of clients) client.write(`data: ${snapshot}\n\n`);
-                previous = snapshot;
+        // A newly connected client may already have a newer snapshot than this poll.
+        const peers = [...clients];
+        function publish(stamp, event) {
+            for (const [client, lastStamp] of peers) {
+                if (!clients.has(client) || lastStamp === stamp) continue;
+                client.write(event);
+                if (stamp !== undefined) clients.set(client, stamp);
             }
+        }
+        try {
+            const previous = peers[0][1];
+            const snapshot = await store.readSnapshot(deckId, peers.every(([, stamp]) => stamp === previous) ? previous : undefined);
+            if (snapshot) publish(snapshot.stamp, `data: ${JSON.stringify(snapshot.deck)}\n\n`);
         } catch (error) {
-            for (const client of clients) client.write(`event: storage-error\ndata: ${JSON.stringify({ error: error.message })}\n\n`);
+            publish(error.snapshotStamp, `event: storage-error\ndata: ${JSON.stringify({ error: error.message })}\n\n`);
         } finally { polling = false; }
     }, 750);
     return { url: `${origin}/#${token}`, origin, token,
         close: async () => {
             clearInterval(timer);
-            for (const client of clients) client.end();
+            for (const client of clients.keys()) client.end();
+            clients.clear();
             await new Promise((resolve) => server.close(resolve));
         },
     };

@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeckStore, emptyDeck } from "./store.mjs";
+import { validateDeck } from "./model.mjs";
 import { createOptions } from "./provider.mjs";
 import { startServer } from "./server.mjs";
 import { randomUUID } from "node:crypto";
@@ -61,6 +64,14 @@ test("served browser libraries share JSZip for slides and chart workbooks", asyn
     assert.match(await data.file("xl/worksheets/sheet1.xml").async("string"), /<v>20<\/v>/);
 });
 
+test("the bounded PowerPoint archive reader is served as a JavaScript module", async (t) => {
+    const { server } = await setup(t);
+    const response = await fetch(`${server.origin}/pptx-archive.mjs`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /^text\/javascript\b/);
+    assert.equal(await response.text(), await readFile(new URL("pptx-archive.mjs", import.meta.url), "utf8"));
+});
+
 test("HTTP authorization, same-origin writes, revisions and persistence", async (t) => {
     const { send, server, store } = await setup(t);
     assert.equal((await fetch(`${server.origin}/state`)).status, 403);
@@ -72,6 +83,37 @@ test("HTTP authorization, same-origin writes, revisions and persistence", async 
     assert.equal((await store.get("test")).slides[0].notes, "Notes");
     const invalid = sample(); invalid.slides[0].elements[0].type = "script";
     assert.equal((await send("/save", { expectedVersion: 1, deck: invalid })).status, 400);
+    assert.equal((await store.get("test")).version, 1);
+});
+
+test("the browser model and /save enforce the same serialized UTF-8 deck limit", async (t) => {
+    const { send, store } = await setup(t);
+    const input = sample();
+    input.updatedAt = new Date().toISOString(); // Same serialized length as the server-assigned timestamp.
+    input.slides[0].elements = Array.from({ length: 34 }, (_, i) => ({
+        id: `table-${i}`, type: "table", x: 0, y: 0, w: 1, h: 1,
+        rows: Array.from({ length: 20 }, () => Array(10).fill("")),
+    }));
+    const deck = validateDeck(input, "test");
+    let remaining = 20_000_000 - Buffer.byteLength(JSON.stringify(deck));
+    for (const table of deck.slides[0].elements) for (const row of table.rows) {
+        for (let i = 0; i < row.length && remaining; i++) {
+            const chars = Math.min(1_000, Math.floor(remaining / 3));
+            const ascii = Math.min(1_000 - chars, remaining - 3 * chars);
+            row[i] = "字".repeat(chars) + "x".repeat(ascii);
+            remaining -= 3 * chars + ascii;
+        }
+    }
+    assert.equal(Buffer.byteLength(JSON.stringify(deck)), 20_000_000);
+    assert.doesNotThrow(() => validateDeck(deck, "test"));
+    const saved = await send("/save", { expectedVersion: 0, deck });
+    assert.equal(saved.status, 200);
+    await saved.body.cancel();
+    deck.slides[0].notes += "x";
+    assert.throws(() => validateDeck(deck, "test"), { code: "invalid_deck", message: /20 MB/ });
+    const rejected = await send("/save", { expectedVersion: 1, deck });
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).code, "invalid_deck");
     assert.equal((await store.get("test")).version, 1);
 });
 
@@ -93,6 +135,66 @@ test("window readiness crosses HTTP clients, is launch-specific and does not cha
     } finally { controller.abort(); }
     for (let attempt = 0; attempt < 20 && (await status(launchId)).opened; attempt++) await delay(25);
     assert.equal((await status(launchId)).opened, false, "Closed windows cannot confirm another launch");
+});
+
+async function* events(server, signal) {
+    const response = await fetch(`${server.origin}/events?token=${server.token}`, { signal });
+    assert.equal(response.status, 200);
+    let buffer = "";
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        buffer += chunk;
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+            const event = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            yield JSON.parse(event.match(/^data: (.+)$/m)[1]);
+        }
+    }
+}
+
+test("idle panels skip full file reads and both receive another process's atomic replacement", async (t) => {
+    const { server, store, directory } = await setup(t);
+    const saved = await store.replace("test", 0, sample());
+    const second = await startServer({ store: createDeckStore(directory), deckId: "test" });
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+    try {
+        const handle = await open(join(directory, "test.json"));
+        const reads = t.mock.method(Object.getPrototypeOf(handle), "readFile");
+        await handle.close();
+        const streams = [server, second].map((panel) => events(panel, signal));
+        const next = () => Promise.all(streams.map(async (stream) => (await stream.next()).value));
+        assert.deepEqual(await next(), [saved, saved]);
+        assert.equal(reads.mock.callCount(), 2);
+        await delay(1_650); // At least two idle polling intervals with both clients connected.
+        assert.equal(reads.mock.callCount(), 2, "Unchanged files were not reread for polling");
+
+        await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+            import { createDeckStore } from ${JSON.stringify(new URL("store.mjs", import.meta.url).href)};
+            await createDeckStore(process.argv[1]).change("test", 1, (deck) => ({ ...deck, title: "External presentation" }));
+        `, directory]);
+        const [one, two] = await next();
+        assert.equal(one.version, 2);
+        assert.equal(one.title, "External presentation");
+        assert.deepEqual(one.slides, saved.slides);
+        assert.deepEqual(two, one);
+        assert.equal(reads.mock.callCount(), 4);
+
+        const replaceFile = async (json) => {
+            const tmp = join(directory, "replacement.tmp");
+            await writeFile(tmp, json);
+            await rename(tmp, join(directory, "test.json"));
+        };
+        await replaceFile("{bad");
+        const errors = await next();
+        assert.match(errors[0].error, /not valid JSON/);
+        assert.deepEqual(errors[1], errors[0]);
+        await delay(1_650);
+        assert.equal(reads.mock.callCount(), 6, "Unchanged corrupt content is reported, not repeatedly parsed");
+        const repaired = { ...one, version: 3 };
+        await replaceFile(JSON.stringify(repaired));
+        assert.deepEqual(await next(), [repaired, repaired]);
+    } finally { controller.abort(); await second.close(); }
 });
 
 test("partial actions preserve other slides and comments; reorder is an exact permutation", async (t) => {
@@ -127,11 +229,25 @@ test("comments require an explicit request; duplicate delivery is rejected", asy
 });
 
 test("unconfirmed delivery remains explicit and is not retried", async (t) => {
-    const { store, send } = await setup(t, { sendPrompt: async () => { throw new Error("offline"); }, log: () => {} });
+    let deliveries = 0;
+    const fallback = t.mock.method(console, "error", () => {});
+    const { store, server, send } = await setup(t, {
+        sendPrompt: async () => { deliveries++; throw new Error("private prompt"); },
+        log: async () => { throw new Error("private session details"); },
+    });
     const deck = sample(); deck.comments = [{ id: "comment", slideId: "first", text: "Request" }];
     await store.replace("test", 0, deck);
     const response = await send("/request", { expectedVersion: 1, commentId: "comment" });
-    assert.equal((await response.json()).comments[0].status, "unknown");
+    assert.equal(response.status, 200);
+    const saved = await response.json();
+    assert.equal(saved.comments[0].status, "unknown");
+    assert.equal((await send("/request", { expectedVersion: saved.version, commentId: "comment" })).status, 400);
+    assert.equal(deliveries, 1);
+    t.mock.method(store, "get", async () => { throw new Error("original storage error"); });
+    const failed = await fetch(`${server.origin}/state?token=${server.token}`);
+    assert.equal(failed.status, 500);
+    assert.equal((await failed.json()).error, "original storage error");
+    assert.deepEqual(fallback.mock.calls.map((call) => call.arguments), Array(2).fill(["Copilot Slides: session logging unavailable."]));
 });
 
 test("invalid paths and corrupt persistence fail instead of appearing empty", async (t) => {
@@ -179,7 +295,7 @@ test("Canvas input can force the UI language and the language modules are served
     const url = new URL(japanese.url);
     assert.match(url.hash, /^#[0-9a-f]{48}$/);
     assert.equal(new URL((await open("auto", "ja")).url).origin, new URL(auto.url).origin);
-    for (const path of ["/i18n.mjs", "/locale-ja.mjs", "/pptx-archive.mjs"]) {
+    for (const path of ["/i18n.mjs", "/locale-ja.mjs"]) {
         const response = await fetch(`${url.origin}${path}`);
         assert.equal(response.status, 200);
         assert.match(response.headers.get("content-type"), /javascript/);

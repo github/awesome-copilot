@@ -8,6 +8,8 @@ export const DEFAULT_THEME = Object.freeze({
 });
 export const isDefaultTheme = (theme) => Object.entries(DEFAULT_THEME).every(([key, value]) => theme[key] === value);
 const fail = (message) => { throw new DeckError("invalid_deck", message); };
+const MAX_DECK_BYTES = 20_000_000;
+const tooLarge = () => fail("Deck exceeds the 20 MB limit.");
 const str = (v, max, fallback = "") => {
     v ??= fallback;
     if (typeof v !== "string" || v.length > max) fail(`Text exceeds ${max} characters or is not text.`);
@@ -122,7 +124,7 @@ export function validateDeck(input, id) {
         openQuestions: array(input.openQuestions ?? [], 100).map((q) => str(q, 1000)),
         comments: normalizedComments, updatedAt: input.updatedAt ?? null,
     };
-    if (JSON.stringify(result).length > 20000000) fail("Deck exceeds the 20 MB limit.");
+    if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_DECK_BYTES) tooLarge();
     return result;
 }
 export function emptyDeck(id) {
