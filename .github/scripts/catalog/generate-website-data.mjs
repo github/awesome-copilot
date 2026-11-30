@@ -153,21 +153,32 @@ function normalizeAuthor(value) {
 /**
  * Find the latest git-modified date for any file under a directory.
  */
-function getDirectoryLastUpdated(gitDates, relativeDirPath) {
-  const prefix = `${relativeDirPath}/`;
-  let latestDate = null;
-  let latestTime = 0;
+const directoryLastUpdatedCache = new WeakMap();
 
-  for (const [filePath, date] of gitDates.entries()) {
-    if (!filePath.startsWith(prefix)) continue;
-    const timestamp = Date.parse(date);
-    if (!Number.isNaN(timestamp) && timestamp > latestTime) {
-      latestTime = timestamp;
-      latestDate = date;
+function getDirectoryLastUpdated(gitDates, relativeDirPath) {
+  let directoryDates = directoryLastUpdatedCache.get(gitDates);
+  if (!directoryDates) {
+    directoryDates = new Map();
+
+    for (const [filePath, date] of gitDates.entries()) {
+      const timestamp = Date.parse(date);
+      if (Number.isNaN(timestamp)) continue;
+
+      const segments = normalizeRepoRelativePath(filePath).split("/");
+      segments.pop();
+      for (let length = 1; length <= segments.length; length++) {
+        const directory = segments.slice(0, length).join("/");
+        const previous = Date.parse(directoryDates.get(directory) ?? "");
+        if (Number.isNaN(previous) || timestamp > previous) {
+          directoryDates.set(directory, date);
+        }
+      }
     }
+
+    directoryLastUpdatedCache.set(gitDates, directoryDates);
   }
 
-  return latestDate;
+  return directoryDates.get(normalizeRepoRelativePath(relativeDirPath)) ?? null;
 }
 
 /**
