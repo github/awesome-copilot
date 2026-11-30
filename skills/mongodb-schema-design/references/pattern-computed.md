@@ -107,7 +107,7 @@ Include a `computedAt` timestamp alongside the stats. Application code compares 
 {
   _id: "movie1",
   stats: {
-    allTime: { viewers: 1840000, revenue: 25880000 },
+    lifetime: { viewers: 1840000, revenue: 25880000 },
     last30Days: { viewers: 45000, revenue: 630000 },
     last7Days: { viewers: 12000, revenue: 168000 }
   }
