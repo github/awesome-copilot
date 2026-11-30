@@ -20,6 +20,11 @@ h1{font-size:17px;margin:0 12px 0 0}.deck-label{flex:1;min-width:160px;max-width
 .file-button{display:inline-flex;font-size:14px;position:relative;overflow:hidden;margin:0}
 .file-button input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .file-button:focus-within{outline:2px solid var(--color-focus-outline,#0969da)}
+#pptx-review{width:min(36rem,92vw);max-height:90dvh;overflow:auto;background:var(--background-color-default,#fff);color:inherit;border:1px solid var(--border-color-default,#c8cdd3);border-radius:6px}
+#pptx-review::backdrop{background:#0007}
+#pptx-review h2{margin-top:0;font-size:16px}
+#pptx-warnings{max-height:40dvh;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#pptx-review form{display:flex;justify-content:flex-end;gap:8px}
 #error,#conflict{padding:10px 16px;background:var(--background-color-default,#fff);border-bottom:1px solid var(--border-color-default,#c8cdd3)}
 #error{color:var(--true-color-red,#b42318)}
 main{display:grid;grid-template-columns:170px minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);flex:1;min-height:0;overflow:hidden}

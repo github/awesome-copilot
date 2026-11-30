@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
+import PptxGenJS from "pptxgenjs";
 import { emptyDeck } from "./model.mjs";
 import { createDeckStore } from "./store.mjs";
 import { startServer } from "./server.mjs";
@@ -68,18 +69,38 @@ function browserTest(name, run) {
     });
 }
 
-browserTest("failed handoff flush preserves undo and a conflicting draft until explicit discard, with zero sends", async ({ open, state, change, callbacks }) => {
+browserTest("failed handoff flush preserves undo and a conflicting draft until explicit discard, with zero sends", async ({ open, context, state, change, callbacks }) => {
+    await context.addInitScript(() => {
+        window.EventSource = class extends EventSource {
+            constructor(...args) {
+                super(...args);
+                this.addEventListener("message", ({ data }) => { window.seenRevision = JSON.parse(data).version; });
+            }
+        };
+    });
     const page = await open(), title = page.locator("#slide-title"), send = page.getByRole("button", { name: "Send to Copilot" });
-    let requests = 0;
+    let requests = 0, holdFailure = false, release;
+    const gate = new Promise((resolve) => { release = resolve; });
     page.on("request", (req) => { if (new URL(req.url()).pathname === "/request") requests++; });
-    await page.route("**/save?*", (route) => route.fulfill({ status: 503, json: { error: "Synthetic save failure" } }));
+    await page.route("**/save?*", async (route) => {
+        if (holdFailure) await gate;
+        await route.fulfill({ status: 503, json: { error: "Synthetic save failure" } });
+    });
     await title.fill("Local edit");
     await send.click();
     await page.getByRole("alert").filter({ hasText: "Synthetic save failure" }).waitFor();
     await page.locator("#undo").click();
     assert.equal(await title.inputValue(), "Opening");
-    await page.locator("#redo").click();
-    await change((d) => { d.slides[1].title = "Remote revision"; });
+    // Deliver the revision while the next save is in flight. The server sends it only once.
+    holdFailure = true;
+    const saving = page.waitForRequest((req) => new URL(req.url()).pathname === "/save");
+    try {
+        await page.locator("#redo").click();
+        await send.click();
+        await saving;
+        await change((d) => { d.slides[1].title = "Remote revision"; });
+        await page.waitForFunction(() => window.seenRevision === 2);
+    } finally { release(); }
     await page.locator("#conflict").waitFor();
     await send.click();
     await page.getByRole("alert").filter({ hasText: "Resolve the conflict" }).waitFor();
@@ -199,6 +220,7 @@ browserTest("editing during PPTX generation does not change the slides or builds
             }
         };
     });
+
     // Hold the pre-export save as well as the PPTX writer: edits in either window must stay out.
     let release, reachedSave;
     const gate = new Promise((resolve) => { release = resolve; });
@@ -219,4 +241,208 @@ browserTest("editing during PPTX generation does not change the slides or builds
     assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 2);
     assert.match(await zip.file("ppt/slides/slide2.xml").async("string"), /Final reveal/);
     assert.match(await zip.file("ppt/slides/slide2.xml").async("string"), /<p:timing>/);
+});
+
+browserTest("deleting an element detaches its discussion, and undo restores its anchor", async ({ open, state, change }) => {
+    await change((d) => {
+        Object.assign(d.comments[0], { elementId: "text", status: "resolved", reply: "Kept reply" });
+        d.slides[2].elements[0].id = "text";
+        d.comments.push({ ...d.comments[0], id: "other", slideId: "end" });
+    });
+    const before = (await state()).comments, page = await open();
+    await page.locator("#element-picker").selectOption("text");
+    await page.locator("#delete-element").click();
+    await page.getByText("Slide request · Resolved", { exact: true }).waitFor();
+    await page.getByText("Copilot: Kept reply", { exact: true }).waitFor();
+    await page.locator("#save").click();
+    await page.getByText("Saved v3", { exact: true }).waitFor();
+    assert.deepEqual((await state()).comments, [{ ...before[0], elementId: null }, before[1]]);
+    await page.locator("#undo").click();
+    await page.locator("#save").click();
+    await page.getByText("Saved v4", { exact: true }).waitFor();
+    assert.deepEqual((await state()).comments, before);
+    await page.locator("#slide [data-element=text]").waitFor();
+});
+
+async function pptxFile(slides = 1) {
+    const pptx = new PptxGenJS();
+    pptx.layout = "LAYOUT_WIDE";
+    for (let i = 1; i <= slides; i++) {
+        const slide = pptx.addSlide();
+        slide.addText(`Heading ${i}`, { x: 1, y: 1, w: 4, h: 1, fontFace: "Arial" });
+        slide.addShape(pptx.ShapeType.chevron, { x: 1, y: 3, w: 2, h: 1, fill: { color: "117733" } });
+    }
+    return { name: "Synthetic.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        buffer: await pptx.write({ outputType: "nodebuffer" }) };
+}
+
+browserTest("a successful handoff invalidates unfinished image and PowerPoint reads before the send returns", async ({ open, state, callbacks }) => {
+    const page = await open();
+    await page.evaluate(() => {
+        const decode = Image.prototype.decode;
+        Image.prototype.decode = async function () {
+            await new Promise((resolve) => { window.finishImage = resolve; }); return decode.call(this);
+        };
+        // Hold the real module worker's reply, not the parser or a synthetic import result.
+        window.Worker = class extends Worker {
+            constructor(...args) {
+                super(...args);
+                this.addEventListener("message", (event) => {
+                    event.stopImmediatePropagation();
+                    window.finishFile = () => this.dispatchEvent(new MessageEvent("message", { data: event.data }));
+                }, { once: true });
+            }
+        };
+    });
+    await page.locator("#image").setInputFiles({ name: "icon.png", mimeType: "image/png", buffer: Buffer.from(src.split(",")[1], "base64") });
+    await page.locator("#import-pptx").setInputFiles(await pptxFile());
+    await page.waitForFunction(() => window.finishImage && window.finishFile);
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route("**/request?*", async (route) => { await gate; await route.continue(); });
+    const requested = page.waitForRequest((req) => new URL(req.url()).pathname === "/request");
+    await page.getByRole("button", { name: "Send to Copilot" }).click();
+    await requested;
+    try {
+        await page.evaluate(() => window.finishImage());
+        await page.waitForFunction(() => !document.getElementById("image").value);
+        assert.match(await page.locator("#error").textContent(), /deck changed/);
+        await page.evaluate(() => window.finishFile());
+        await page.waitForFunction(() => !document.getElementById("import-pptx").value);
+        assert.match(await page.locator("#error").textContent(), /PPTX.*deck changed/);
+        assert.equal(await page.locator("dialog[open]").count(), 0);
+        assert.equal(await page.locator("#undo").isDisabled(), true);
+        assert.equal(await page.locator("#slide [data-element]").count(), 5);
+    } finally { release(); }
+    await page.getByText("Slide request · Sent to Chat", { exact: true }).waitFor();
+    assert.equal(callbacks(), 1);
+    assert.equal((await state()).slides[1].elements.length, 5);
+});
+
+browserTest("notes reuse every thumbnail; visual edits update only their slide and reorder preserves keyboard focus", async ({ open, change }) => {
+    const page = await open();
+    await page.evaluate(() => {
+        const measure = CanvasRenderingContext2D.prototype.measureText;
+        window.measured = 0;
+        CanvasRenderingContext2D.prototype.measureText = function (text) { window.measured++; return measure.call(this, text); };
+        window.originals = new Map([...document.querySelectorAll(".thumbnail")].map((b) => [b.dataset.slide, b.querySelector("svg")]));
+        window.redrawn = () => [...document.querySelectorAll(".thumbnail")].filter((b) => b.querySelector("svg") !== window.originals.get(b.dataset.slide)).map((b) => b.dataset.slide);
+    });
+    await page.locator("#notes").pressSequentially("Notes only");
+    assert.deepEqual(await page.evaluate(() => [window.measured, window.redrawn()]), [0, []]);
+    await page.locator("#element-picker").selectOption("text");
+    await page.locator("#element-text").fill("Updated heading");
+    assert.deepEqual(await page.evaluate(() => window.redrawn()), ["opening"]);
+    await page.locator("#save").click();
+    await page.getByText(/^Saved v\d+$/).waitFor();
+    const active = page.locator(".thumbnail[data-slide=end]");
+    await active.focus();
+    await change((d) => { d.slides.reverse(); });
+    await page.waitForFunction(() => document.querySelector(".thumbnail").dataset.slide === "end");
+    assert.equal(await active.evaluate((button) => button === document.activeElement), true);
+    assert.match(await active.getAttribute("aria-label"), /^Slide 1:/);
+    assert.deepEqual(await page.evaluate(() => window.redrawn()), ["opening"]);
+    await change((d) => { d.theme.foreground = "#990000"; });
+    await page.waitForFunction(() => window.redrawn().length === 3);
+});
+
+browserTest("remote revisions refresh clean focused fields and table cells but preserve an uncommitted edit", async ({ open, change }) => {
+    const page = await open(), title = page.locator("#deck-title");
+    await title.focus();
+    await change((d) => { d.title = "Remote title"; });
+    await page.waitForFunction(() => document.activeElement.value === "Remote title");
+    await title.fill("Changed then reverted"); await title.fill("Remote title");
+    await change((d) => { d.title = "Another remote title"; });
+    await page.waitForFunction(() => document.activeElement.value === "Another remote title");
+    await page.locator("#element-picker").selectOption("table");
+    const cell = page.getByRole("textbox", { name: "Row 1, column 1", exact: true });
+    await cell.focus();
+    await change((d) => { d.slides[1].elements[2].rows[0][0] = "Remote cell"; });
+    await page.waitForFunction(() => document.activeElement.value === "Remote cell");
+    assert.equal(await page.locator("#conflict").isHidden(), true);
+    await cell.fill("Uncommitted cell");
+    await change((d) => { d.slides[1].elements[2].rows[0][0] = "Later revision"; });
+    await page.locator("#conflict").waitFor();
+    assert.equal(await cell.inputValue(), "Uncommitted cell");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#reload").click();
+    await page.waitForFunction(() => document.querySelector("#data-editor input").value === "Later revision");
+    // Comment composition is not committed on blur; losing focus does not make it safe to retarget.
+    await page.locator("#comment-text").fill("Unsubmitted comment");
+    await page.locator("#save").focus();
+    await change((d) => { d.slides.splice(1, 1); d.comments = []; });
+    await page.locator("#conflict").waitFor();
+    assert.equal(await page.locator("#comment-text").inputValue(), "Unsubmitted comment");
+    assert.equal(await page.locator(".thumbnail.active").getAttribute("data-slide"), "opening");
+});
+
+browserTest("PNG export rejects an excluded current slide while other slides can still be exported", async ({ open }) => {
+    const page = await open(), png = page.getByRole("button", { name: "Current slide as PNG" });
+    const downloads = [];
+    page.on("download", (download) => downloads.push(download.suggestedFilename()));
+    await page.locator(".thumbnail[data-slide=skip]").click();
+    await page.getByText("Export", { exact: true }).click();
+    await png.click();
+    await page.getByRole("alert").filter({ hasText: "not excluded" }).waitFor();
+    assert.deepEqual(downloads, []);
+    await page.locator(".thumbnail[data-slide=end]").click();
+    const downloaded = page.waitForEvent("download");
+    await png.click();
+    assert.match((await downloaded).suggestedFilename(), /-3\.png$/);
+});
+
+browserTest("PowerPoint import shows all warnings before replacement, discloses retention and supports cancellation", async ({ open, state, change }) => {
+    const page = await open(), file = await pptxFile(51), input = page.locator("#import-pptx"), dialog = page.getByRole("dialog");
+    const openReport = async () => { await input.setInputFiles(file); await dialog.waitFor(); };
+    await openReport();
+    assert.equal(await dialog.getByRole("button", { name: "Cancel" }).evaluate((b) => b === document.activeElement), true);
+    await dialog.getByText(/Only the first 99 warnings and a summary/).waitFor();
+    const list = dialog.getByRole("list", { name: "Compatibility warnings" });
+    const warnings = await list.getByRole("listitem").allTextContents();
+    assert.ok(warnings.length > 100);
+    assert.match(warnings.at(-1), /Slide 51:/);
+    assert.equal(await list.evaluate((e) => e.scrollHeight > e.clientHeight), true);
+    await list.focus(); await page.keyboard.press("Control+End");
+    await page.waitForFunction(() => { const e = document.querySelector("#pptx-warnings"); return Math.ceil(e.scrollTop + e.clientHeight) >= e.scrollHeight; });
+    assert.equal((await state()).version, 1);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await input.evaluate((e) => e === document.activeElement), true);
+    assert.equal(await page.locator("#slide-title").inputValue(), "Opening");
+    await openReport();
+    await change((d) => { d.title = "Changed while reviewing"; });
+    await page.getByText("Saved v2", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Replace deck" }).click();
+    await page.getByRole("alert").filter({ hasText: "deck changed" }).waitFor();
+    assert.equal((await state()).title, "Changed while reviewing");
+    await openReport();
+    await dialog.getByRole("button", { name: "Replace deck" }).click();
+    await page.getByText("Saved v3", { exact: true }).waitFor();
+    const saved = await state();
+    assert.equal(saved.slides.length, 51);
+    assert.equal(saved.openQuestions.length, 100);
+    assert.deepEqual(saved.openQuestions.slice(0, -1), warnings.slice(0, 99));
+    assert.ok(!warnings.includes(saved.openQuestions.at(-1)));
+});
+
+browserTest("unfinished delivery can be finalized after saving without sending anything to Chat", async ({ open, state, change, callbacks }) => {
+    await change((d) => { d.comments[0].status = "sending"; });
+    const page = await open(), recover = page.getByRole("button", { name: "Finalize delivery status without resending" });
+    const requests = [];
+    page.on("request", (req) => {
+        const path = new URL(req.url()).pathname;
+        if (["/request", "/recover-request"].includes(path)) requests.push([path, req.postDataJSON()]);
+    });
+    await page.route("**/save?*", (route) => route.fulfill({ status: 503, json: { error: "Synthetic outage" } }));
+    await page.locator("#slide-title").fill("Saved before recovery");
+    await recover.click();
+    await page.getByRole("alert").filter({ hasText: "Synthetic outage" }).waitFor();
+    assert.deepEqual(requests, []);
+    await page.unroute("**/save?*");
+    await recover.click();
+    await page.getByText("Slide request · Send result unknown. Check Chat.", { exact: true }).waitFor();
+    assert.equal((await state()).slides[1].title, "Saved before recovery");
+    assert.deepEqual(requests, [["/recover-request", { expectedVersion: 3, commentId: "draft" }]]);
+    assert.equal(await page.locator("#comments button").count(), 0);
+    assert.equal(callbacks(), 0);
 });

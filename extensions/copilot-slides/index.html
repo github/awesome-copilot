@@ -25,6 +25,12 @@
         <label class="file-button">Import JSON<input id="import" type="file" accept=".json,application/json"></label>
         <label class="file-button">Import PPTX<input id="import-pptx" type="file" accept=".pptx"></label>
     </header>
+    <dialog id="pptx-review" aria-labelledby="pptx-review-title">
+        <h2 id="pptx-review-title">Review the PowerPoint import before replacing this deck</h2>
+        <p id="pptx-summary"></p><p id="pptx-retention"></p>
+        <ol id="pptx-warnings" aria-label="Compatibility warnings" tabindex="0"></ol>
+        <form method="dialog"><button value="cancel" autofocus>Cancel</button><button value="replace">Replace deck</button></form>
+    </dialog>
     <div id="error" role="alert" hidden></div>
     <div id="conflict" hidden>Another update is available. Your draft is preserved.
         <button id="draft-download">Save draft</button><button id="reload">Discard draft and load latest</button>

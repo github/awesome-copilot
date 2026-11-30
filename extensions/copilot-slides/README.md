@@ -42,7 +42,7 @@ The canvas provides these actions:
 
 Write actions now return a summary instead of the deck: `id`, `version` and `slideCount`. `update_slides` also returns the updated `slideIds`, `reorder_slides` returns `slideIds` in saved order, and `reply_comment` returns `commentId`. Use `version` for the next write or call `get_deck` to read back the content.
 
-If `update_slides` removes an element, its comments and replies stay on the slide with `elementId: null`. Comments on surviving elements keep their targets.
+If the editor or `update_slides` removes an element, its comments and replies stay on the slide with `elementId: null`. Comments on surviving elements keep their targets.
 
 Opening the canvas accepts two inputs: `deckId`, and `locale` (`auto`, `en` or `ja`) to force the interface language.
 
@@ -68,7 +68,7 @@ Saved themes and slide content are never migrated. Explicit styling wins, and om
 - Edit table cells and chart labels and values directly in the properties panel, including adding and removing rows and columns. **Edit as JSON (advanced)** is still available. Charts take one series of up to 12 non-negative values.
 - Images are embedded (PNG or JPEG, up to 4 MB). No external image address is ever fetched.
 - Undo history stays in the tab and is cleared when another update arrives or when a comment is sent to Chat. It is not a version history.
-- Only **Send to Copilot** sends a comment. If delivery cannot be confirmed, the editor says so and does not retry on its own.
+- Only **Send to Copilot** sends a comment. If the editor could not save the delivery status, use the recovery control on the unfinished comment. Recovery updates the status without resending; if the outcome is unknown, check Chat.
 
 ## Present and export
 
@@ -84,22 +84,24 @@ Each element can appear on click or fade in over 300 ms. Give it a reveal order 
 
 **Import PPTX** converts text, rectangles and ellipses, embedded PNG and JPEG images, rectangular tables, single-series bar, line and pie charts, speaker notes, fade transitions and basic builds. Placeholders resolve through the layout and master, unrotated groups are expanded into editable elements, and supported master and layout decorations are copied onto each slide.
 
-You review the conversion warnings before anything is replaced, and cancelling keeps the current deck. Warnings stay in `openQuestions`. The PowerPoint file is never modified.
+You can review all conversion warnings before replacing the deck. Cancelling leaves the current deck unchanged. Up to 100 warnings fit in `openQuestions`; when there are more, the deck keeps the first 99 and a summary. The PowerPoint file is never modified.
 
-This is not a lossless round trip. Arbitrary shapes, mixed text styling, embedded objects, audio, video, hyperlinks, cropped or rotated elements and complex animations are dropped or simplified, and every dropped object is reported. Files are limited to 22 MB compressed, 60 MB expanded and 2,000 ZIP entries. Encrypted files and XML with a DTD are rejected, and external relationships are never fetched.
+This is not a lossless round trip. Arbitrary shapes, mixed text styling, embedded objects, audio, video, hyperlinks, cropped or rotated elements and complex animations are dropped or simplified. Merged tables, combination charts and charts with incomplete cached data are skipped with a warning.
+
+Conversion runs in a local browser worker, not on the editor thread. Files are limited to 22 MB compressed, 60 MB expanded and 2,000 ZIP entries. Each XML part is limited to 2 MB; structural limits are checked before parsing, and repeated accesses count toward the cumulative work limit. Reused images are encoded once but counted at each placement against the deck's 20 MB limit. Encrypted files and XML with a DTD are rejected, and external relationships are never fetched.
 
 **Extract colors and fonts from PPTX** reads the first slide's theme, and **Extract colors from logo** samples a PNG or JPEG. Both ask before changing the background, text, accent and font, and neither touches your content or positions. A logo color is darkened when needed to reach a 4.5:1 contrast ratio against white. **Save theme** and **Import theme** store a reusable theme as a local JSON file.
 
 ## Where your data goes
 
 - Decks are JSON files in `$COPILOT_HOME/extensions/copilot-slides/artifacts/decks/` (`~/.copilot` when `COPILOT_HOME` is not set). The panel ID is never a storage key, and the location does not change when the extension is updated.
-- Saves use a per-deck lock and an atomic rename. If the process crashes, a leftover `.json.lock` folder needs a manual look before you delete it, and never while another writer is active.
+- Saves use a per-deck lock and an atomic rename. On POSIX, the temporary and renamed deck files are owner-only (`0600`); on Windows, access follows the directory's ACL. If a lock persists after a crash, check that no writer is active before removing the named `.json.lock` folder.
 - Nothing is sent to Copilot unless you press **Send to Copilot** or Copilot calls an action itself. Images, themes and decks are never uploaded.
 - The model holds up to 60 slides, 80 elements per slide, 200 comments and 100 open questions per deck. The normalized deck's compact JSON must fit in 20 MB (20,000,000 UTF-8 bytes), including embedded images.
 
 ## Security
 
-The canvas is served by a local server on `127.0.0.1` and a random port. Every request except the static assets needs a random per-instance token and a matching `Host` header. Writes must be same-origin JSON and are capped at 22 MB. Responses carry a content security policy that only allows scripts and connections from the server itself, plus `nosniff` and `no-referrer`. The extension makes no requests to the internet and starts no other processes. It uses Node built-ins and two bundled browser libraries, listed below.
+The canvas is served by a local server on `127.0.0.1` and a random port. Every request except the static assets needs a random per-instance token and a matching `Host` header. Writes must be same-origin JSON and are capped at 22 MB. Responses carry a content security policy that only allows scripts and connections from the server itself, plus `nosniff` and `no-referrer`. The extension makes no requests to the internet and starts no other processes. It uses Node built-ins and the bundled browser libraries listed below.
 
 ## Try it without the Copilot app
 
@@ -118,14 +120,14 @@ npm ci --ignore-scripts
 npm test
 ```
 
-`vendor.test.mjs` confirms that the two bundled libraries are byte-identical to the npm packages in `node_modules`.
+`vendor.test.mjs` compares the bundled libraries with the npm packages in `node_modules`.
 `integration.test.mjs` also loads the browser scripts in page order and verifies that PowerPoint slides and editable chart workbooks use the same JSZip.
 
-To include the four optional editor browser tests, make an installed `playwright` package available to Node and set `COPILOT_SLIDES_BROWSER` to `chrome` or `chromium` before running `npm test`. These tests use synthetic decks and a local test server, not your saved decks or Chat.
+To include the optional browser tests, make an installed `playwright` package available to Node and set `COPILOT_SLIDES_BROWSER` to `chrome` or `chromium` before running `npm test`. These tests use synthetic decks and a local test server, not your saved decks or Chat.
 
 The extension has no runtime dependencies. For the dev dependencies, `package.json` uses `overrides` to install `image-size` 2.0.3, because the range that PptxGenJS 4.0.1 declares has known advisories. None of the PptxGenJS builds load `image-size`.
 
 ## Third-party notices
 
-PptxGenJS 4.0.1 (MIT) and JSZip 3.10.2 (MIT or GPL-3.0-or-later, used under MIT) are redistributed as browser bundles in `vendor/`, together with the licenses of the packages inside them. See [`vendor/README.md`](vendor/README.md) for sources and checksums.
+PptxGenJS 4.0.1 (MIT), JSZip 3.10.2 (MIT or GPL-3.0-or-later, used under MIT), and slimdom 4.3.5 (MIT) are redistributed in `vendor/` with their license notices. See [`vendor/README.md`](vendor/README.md) for sources and checksums.
 The page loads JSZip once, before the PptxGenJS build that excludes dependencies. PowerPoint export and its embedded chart workbooks share that copy. PowerPoint import reads bounded native streams instead.

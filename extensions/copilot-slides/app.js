@@ -20,7 +20,8 @@ let fullscreenExitedAt = -Infinity;
 let deck, slideId, elementId, capabilities = { chat: false };
 let dirty = false, saving = false, conflict = false, connected = true, sequence = 0, pending, timer, presenting = false;
 let undo = [], redo = [];
-let stageKey = "";
+let stageKey;
+const thumbnails = new Map(), fieldValues = new WeakMap();
 let build = 0;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const uid = (prefix) => `${prefix}-${crypto.randomUUID()}`;
@@ -34,7 +35,22 @@ function clone(value) {
     return value;
 }
 const error = (message) => { $("error").textContent = message; $("error").hidden = !message; };
-const field = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value ?? ""; };
+function fieldText(input, value) {
+    const text = String(value ?? "");
+    if (input.type === "text") return text.replace(/[\r\n]/g, "");
+    if (input.type === "textarea") return text.replace(/\r\n?/g, "\n");
+    return input.type === "color" ? text.toLowerCase() : text;
+}
+function hasFieldDraft() {
+    if ($("comment-text").value !== "") return true;
+    return [...document.querySelectorAll("input:enabled,textarea:enabled")].some((input) => {
+        if (input.hidden || !fieldValues.has(input)) return false;
+        const saved = fieldValues.get(input);
+        if (input.validity.badInput) return true;
+        if (input.type === "number" && saved !== "" && input.valueAsNumber === Number(saved)) return false;
+        return input.value !== saved;
+    });
+}
 const api = (path) => `${path}?token=${encodeURIComponent(token)}`;
 const themes = {
     digital: DEFAULT_THEME,
@@ -109,7 +125,7 @@ function accept(value, resetHistory = false) {
     ({ slideId, build } = selection);
     if (!current()?.elements.some((e) => e.id === elementId)) elementId = null;
     if (resetHistory) { undo = []; redo = []; }
-    render();
+    render(resetHistory);
 }
 async function flush() {
     clearTimeout(timer);
@@ -129,17 +145,18 @@ async function flush() {
         deck.version = saved.version; deck.updatedAt = saved.updatedAt;
         if (sequence === sentSequence) dirty = false;
         if (pending && pending.version > saved.version) {
-            if (dirty) conflict = true;
+            if (dirty || hasFieldDraft()) conflict = true;
             else accept(pending, true);
         }
         if (!conflict) pending = null;
         error("");
     } catch (e) {
-        if (e.code === "conflict") conflict = true;
+        // A newer revision queued during the failed save won't be announced a second time.
+        if (e.code === "conflict" || (pending && pending.version > deck.version)) conflict = true;
         error(t("Couldn't save. {message} Your draft is preserved on this screen.", { message: e.message }));
         throw e;
     } finally { saving = false; status(); }
-    if (dirty) return flush();
+    if (dirty || conflict) return flush();
 }
 function schedule() {
     clearTimeout(timer);
@@ -159,6 +176,7 @@ function mutate(change) {
         error("");
         render();
         if (!conflict) schedule();
+        return true;
     } catch (e) { deck = before; error(e.message); render(); }
 }
 function history(from, to) {
@@ -174,19 +192,28 @@ function history(from, to) {
 }
 function node(tag, text) { const element = document.createElement(tag); element.textContent = text; return element; }
 
+// Validation creates new containers even for unchanged slides. Compare drawing inputs without
+// serializing embedded images, and keep a snapshot because drag and edit handlers mutate in place.
+function sameDrawing(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && sameDrawing(a[k], b[k]));
+}
+const drawingInputs = (slide) => [slide?.id, slide?.title, slide?.background, slide?.elements, deck.theme];
 function renderStage() {
     const slide = current();
     $("empty").hidden = Boolean(slide) || presenting;
     $("slide").hidden = !slide;
-    const key = JSON.stringify([slide, deck.theme, presenting]);
-    const changed = key !== stageKey;
+    const key = [...drawingInputs(slide), presenting];
+    const changed = !sameDrawing(key, stageKey);
     if (changed) {
         $("slide").innerHTML = slide ? slideSvg(deck, slide, { interactive: !presenting }) : "";
         $("slide").getAnimations().forEach((animation) => animation.cancel());
         if (presenting && slide?.transition === "fade" && !reducedMotion.matches) {
             $("slide").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" });
         }
-        stageKey = key;
+        stageKey = clone(key);
     }
     if (presenting) showBuild($("slide"), build, !changed, reducedMotion.matches);
     const svg = $("slide").querySelector("svg");
@@ -207,30 +234,57 @@ function renderStage() {
     $("page-count").textContent = slide ? `${slides.indexOf(slide) + 1} / ${slides.length}${presenting && buildSteps(slide).length ? ` · ${t("Step {current}/{total}", { current: build, total: buildSteps(slide).length })}` : ""}` : "0 / 0";
     $("previous").disabled = $("next").disabled = !slide;
 }
-function render() {
-    if (!deck) return;
-    if (presenterMode) return renderPresenter();
-    if (presentWindow) document.title = t("Presentation · {title}", { title: deck.title });
-    field("deck-title", deck.title);
-    renderStage();
-    const focusedThumb = document.activeElement?.dataset.slide;
-    const thumbnails = deck.slides.map((slide, index) => {
-        const button = node("button", "");
+function renderThumbnails() {
+    const list = $("thumbnails"), focused = document.activeElement?.closest(".thumbnail");
+    const liveIds = new Set(deck.slides.map((s) => s.id));
+    for (const [id, entry] of thumbnails) {
+        if (!liveIds.has(id)) { entry.button.remove(); thumbnails.delete(id); }
+    }
+    deck.slides.forEach((slide, index) => {
+        let entry = thumbnails.get(slide.id);
+        if (!entry) {
+            const button = node("button", ""), preview = document.createElement("div"), caption = node("span", "");
+            button.dataset.slide = slide.id;
+            button.onclick = () => choose(button.dataset.slide);
+            preview.setAttribute("aria-hidden", "true");
+            button.append(preview, caption);
+            entry = { button, preview, caption };
+            thumbnails.set(slide.id, entry);
+        }
+        const { button, preview, caption } = entry, key = drawingInputs(slide);
+        if (!sameDrawing(key, entry.key)) {
+            preview.innerHTML = slideSvg(deck, slide);
+            entry.key = clone(key);
+        }
         button.className = `thumbnail${slide.id === slideId ? " active" : ""}${slide.skipped ? " skipped" : ""}`;
-        button.dataset.slide = slide.id;
         const title = slide.title || t("Untitled");
         button.setAttribute("aria-label", t("Slide {n}: {title}", { n: index + 1, title }));
         button.setAttribute("aria-current", slide.id === slideId ? "true" : "false");
-        const preview = document.createElement("div");
-        preview.setAttribute("aria-hidden", "true");
-        preview.innerHTML = slideSvg(deck, slide);
-        button.append(preview, node("span", `${index + 1}. ${slide.skipped ? t("{title} (excluded)", { title }) : title}`));
-        button.onclick = () => choose(slide.id);
-        return button;
+        const label = `${index + 1}. ${slide.skipped ? t("{title} (excluded)", { title }) : title}`;
+        if (caption.textContent !== label) caption.textContent = label;
+        if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
     });
-    $("thumbnails").replaceChildren(...thumbnails);
-    thumbnails.find((button) => button.dataset.slide === focusedThumb)?.focus({ preventScroll: true });
+    if (focused && document.activeElement !== focused) {
+        (focused.isConnected ? focused : thumbnails.get(slideId)?.button)?.focus({ preventScroll: true });
+    }
+}
+function render(refreshFields = false) {
+    if (!deck) return;
+    if (presenterMode) return renderPresenter();
+    if (presentWindow) document.title = t("Presentation · {title}", { title: deck.title });
+    const field = (id, value) => {
+        const input = $(id), text = fieldText(input, value);
+        if ((refreshFields || document.activeElement !== input) && input.value !== text) input.value = text;
+        fieldValues.set(input, text);
+    };
+    field("deck-title", deck.title);
+    renderStage();
+    renderThumbnails();
     const slide = current(), element = selected();
+    if (!$("inline-text").hidden) {
+        if (["text", "shape"].includes(element?.type)) field("inline-text", element.text);
+        else $("inline-text").hidden = true;
+    }
     for (const id of ["duplicate-slide", "delete-slide", "up", "down", "slide-title", "notes", "skipped", "slide-background", "add-comment"]) $(id).disabled = !slide;
     document.querySelectorAll("[data-add]").forEach((button) => { button.disabled = !slide; });
     $("image").disabled = !slide;
@@ -263,7 +317,17 @@ function render() {
     $("data-label").hidden = !["table", "chart"].includes(element?.type);
     $("chart-type-label").hidden = element?.type !== "chart";
     field("chart-type", element?.chartType || "bar");
-    renderDataEditor($("data-editor"), element, (change) => mutate(() => change(selected())));
+    const grid = $("data-editor");
+    const focusedCell = grid.contains(document.activeElement) && document.activeElement.matches("input") ? document.activeElement : null;
+    if (refreshFields && focusedCell) delete grid.dataset.element; // Refresh even a focused, clean cell.
+    renderDataEditor(grid, element, (change) => mutate(() => change(selected())));
+    const cells = [...grid.querySelectorAll("input")];
+    const values = element?.type === "table" ? element.rows.flat() :
+        element?.type === "chart" ? element.labels.flatMap((label, i) => [label, element.values[i]]) : [];
+    cells.forEach((cell, i) => fieldValues.set(cell, fieldText(cell, values[i])));
+    if (focusedCell && !focusedCell.isConnected) {
+        (cells.find((cell) => cell.ariaLabel === focusedCell.ariaLabel) || picker).focus({ preventScroll: true });
+    }
     if (element?.type === "table") field("data", JSON.stringify(element.rows, null, 2));
     if (element?.type === "chart") field("data", JSON.stringify({ labels: element.labels, values: element.values }, null, 2));
     field("font-family", deck.theme.fontFamily);
@@ -284,7 +348,11 @@ function render() {
         if (comment.status === "draft") {
             const button = node("button", t("Send to Copilot"));
             button.disabled = !capabilities.chat;
-            button.onclick = () => sendComment(comment.id);
+            button.onclick = () => updateCommentDelivery(comment.id);
+            card.append(button);
+        } else if (comment.status === "sending") {
+            const button = node("button", t("Finalize delivery status without resending"));
+            button.onclick = () => updateCommentDelivery(comment.id, { recover: true });
             card.append(button);
         }
         $("comments").append(card);
@@ -386,7 +454,9 @@ for (const id of ["x", "y", "w", "h", "font-size", "color", "align", "alt", "bol
 $("data").onchange = () => {
     try {
         const data = JSON.parse($("data").value);
-        mutate(() => { if (selected().type === "table") selected().rows = data; else { selected().labels = data.labels; selected().values = data.values; } });
+        if (mutate(() => { if (selected().type === "table") selected().rows = data; else { selected().labels = data.labels; selected().values = data.values; } })) {
+            $("data").value = fieldValues.get($("data")); // Accepted JSON formatting is not an unsaved edit.
+        }
     } catch (e) { error(t("Couldn't update the data. Check the JSON. {message}", { message: e.message })); }
 };
 $("chart-type").onchange = () => mutate(() => { selected().chartType = $("chart-type").value; });
@@ -407,7 +477,10 @@ $("duplicate-element").onclick = () => mutate(() => {
 });
 $("delete-element").onclick = () => mutate((d) => {
     current().elements = current().elements.filter((e) => e.id !== elementId);
-    d.comments = d.comments.filter((c) => c.slideId !== slideId || c.elementId !== elementId); elementId = null;
+    for (const comment of d.comments) {
+        if (comment.slideId === slideId && comment.elementId === elementId) comment.elementId = null;
+    }
+    elementId = null;
 });
 for (const [id, front] of [["element-front", true], ["element-back", false]]) $(id).onclick = () => mutate(() => {
     const elements = current().elements, index = elements.findIndex((e) => e.id === elementId);
@@ -442,7 +515,7 @@ function endDrag(cancel = false) {
     if (changed && !cancel) mutate(() => Object.assign(selected(), value));
     else { render(); if (dirty) schedule(); }
     if (pending && pending.version > deck.version) {
-        if (dirty) { conflict = true; clearTimeout(timer); status(); }
+        if (dirty || hasFieldDraft()) { conflict = true; clearTimeout(timer); status(); }
         else { accept(pending, true); pending = null; }
     }
 }
@@ -453,6 +526,7 @@ function editInline() {
     if (!e || presenting || !["text", "shape"].includes(e.type)) return;
     const editor = $("inline-text"), scale = $("slide").getBoundingClientRect().width / 1280;
     editor.value = e.text; editor.hidden = false;
+    fieldValues.set(editor, editor.value);
     Object.assign(editor.style, { left: `${e.x / 12.8}%`, top: `${e.y / 7.2}%`, width: `${e.w / 12.8}%`, height: `${e.h / 7.2}%`,
         fontFamily: deck.theme.fontFamily, fontSize: `${e.fontSize * scale}px`, fontWeight: e.bold ? "700" : "400",
         lineHeight: String(e.lineHeight ?? 1.2),
@@ -535,18 +609,22 @@ $("add-comment").onclick = () => {
     mutate((d) => d.comments.push({ id: uid("comment"), slideId, elementId: elementId || null, text, reply: "", status: "draft" }));
     $("comment-text").value = "";
 };
-async function sendComment(commentId) {
+async function updateCommentDelivery(commentId, { recover = false } = {}) {
     try { await flush(); }
     catch (e) { error(e.message); return; }
+    if (saving || deck.comments.find((c) => c.id === commentId)?.status !== (recover ? "sending" : "draft")) return;
+    if (hasFieldDraft()) { error(t("Finish or discard the uncommitted field edit first.")); return; }
     try {
-        $("save-status").textContent = t("Sending to Chat…");
+        sequence++; // Inert controls don't cancel file reads/decodes already in flight.
+        $("save-status").textContent = recover ? t("Finalizing delivery status…") : t("Sending to Chat…");
         document.querySelector("main").inert = true;
         document.querySelector("header").inert = true;
         saving = true;
-        const result = await request("/request", { expectedVersion: deck.version, commentId });
+        const result = await request(recover ? "/recover-request" : "/request", { expectedVersion: deck.version, commentId });
         accept(result, true);
         if (result.comments.find((c) => c.id === commentId)?.status === "unknown") error(t("Couldn't confirm delivery. Check Chat instead of resending."));
-    } catch (e) { error(t("Couldn't confirm the result of sending to Chat. Check Chat before resending. {message}", { message: e.message })); }
+    } catch (e) { error(recover ? t("Couldn't finalize delivery status. Nothing was resent. {message}", { message: e.message })
+        : t("Couldn't confirm the result of sending to Chat. Check Chat before resending. {message}", { message: e.message })); }
     finally {
         saving = false; document.querySelector("main").inert = false; document.querySelector("header").inert = false;
         if (pending && pending.version > deck.version) accept(pending, true);
@@ -561,7 +639,7 @@ const jsonDownload = () => download(new Blob([JSON.stringify(deck, null, 2)], { 
 $("draft-download").onclick = jsonDownload;
 $("reload").onclick = async () => {
     if (!confirm(t("Discard the unsaved draft on this screen? Save the draft first if you need it."))) return;
-    try { const latest = await request("/state"); clearTimeout(timer); dirty = false; conflict = false; pending = null; error(""); accept(latest, true); }
+    try { const latest = await request("/state"); clearTimeout(timer); dirty = false; conflict = false; pending = null; $("comment-text").value = ""; error(""); accept(latest, true); }
     catch (e) { error(e.message); }
 };
 $("import").onchange = async () => {
@@ -578,20 +656,41 @@ $("import").onchange = async () => {
     } catch (e) { error(t("Couldn't import the JSON file. {message}", { message: e.message })); }
     finally { $("import").value = ""; }
 };
+function reviewImport({ deck: imported, warnings }) {
+    const dialog = $("pptx-review"), list = $("pptx-warnings");
+    if (dialog.open) return false;
+    $("pptx-summary").textContent = t("Slides: {slides}. Compatibility warnings: {warnings}. The original PPTX is not modified.",
+        { slides: imported.slides.length, warnings: warnings.length });
+    $("pptx-retention").textContent = warnings.length > 100
+        ? t("Only the first 99 warnings and a summary will be saved in Open questions. Review the full list below before replacing the deck.")
+        : warnings.length ? t("All warnings will be saved in Open questions.") : "";
+    list.replaceChildren(...warnings.map((warning) => node("li", warning)));
+    list.hidden = !warnings.length;
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    return new Promise((resolve) => dialog.addEventListener("close", () => {
+        list.replaceChildren();
+        $("import-pptx").focus({ preventScroll: true });
+        resolve(dialog.returnValue === "replace");
+    }, { once: true }));
+}
 for (const id of ["import-pptx", "import-brand"]) $(id).onchange = async () => {
     const file = $(id).files[0]; if (!file) return;
     try {
         if (file.size > 22000000) throw new Error(t("The file must be 22 MB or smaller."));
         const revision = sequence, version = deck.version;
         const result = await readPowerPoint(await file.arrayBuffer());
-        if (sequence !== revision || deck.version !== version) throw new Error(t("The deck changed while the file was loading. Choose the file again."));
+        const checkTarget = () => {
+            if (sequence !== revision || deck.version !== version || conflict || pending) throw new Error(t("The deck changed while the file was loading. Choose the file again."));
+        };
+        checkTarget();
         if (id === "import-brand") {
             if (!result.brandAvailable) throw new Error(t("The PPTX has no theme to extract."));
             if (!confirmTheme(result.brand, t("Apply the theme extracted from the PPTX?"))) return;
             applyTheme(result.brand);
         } else {
-            const issues = result.warnings.length ? `\n\n${t("Things that couldn't be reproduced (total: {count}):\n{list}\nAll items are saved to the open questions.", { count: result.warnings.length, list: result.warnings.slice(0, 8).join("\n") })}` : "";
-            if (!confirm(t("Replace the current deck with the imported presentation?\nSlides: {count}\nCompatibility is not complete. The original PPTX is not modified.{issues}", { count: result.deck.slides.length, issues }))) return;
+            if (!await reviewImport(result)) return;
+            checkTarget(); // The server can publish a newer revision while the report is open.
             mutate((d) => Object.assign(d, result.deck, { id: d.id, version: d.version, title: file.name.replace(/\.pptx$/i, "").slice(0, 120) || t("Imported deck") }));
             choose(deck.slides[0]?.id);
         }
@@ -620,14 +719,17 @@ document.querySelectorAll("[data-export]").forEach((button) => {
                 opened.opener = null; setTimeout(() => URL.revokeObjectURL(url), 60000); return;
             }
             if (type === "png") {
-                const url = URL.createObjectURL(new Blob([slideSvg(deck, current())], { type: "image/svg+xml" }));
+                const slide = current();
+                if (!slide || slide.skipped) throw new Error(t("Choose a slide that is not excluded to export a PNG."));
+                const name = `${deck.id}-${deck.slides.indexOf(slide) + 1}.png`;
+                const url = URL.createObjectURL(new Blob([slideSvg(deck, slide)], { type: "image/svg+xml" }));
                 try {
                     const image = new Image(); image.src = url; await image.decode();
                     const canvas = document.createElement("canvas"); canvas.width = 1280; canvas.height = 720;
                     canvas.getContext("2d").drawImage(image, 0, 0);
                     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
                     if (!blob) throw new Error(t("Couldn't generate the PNG."));
-                    download(blob, `${deck.id}-${deck.slides.indexOf(current()) + 1}.png`);
+                    download(blob, name);
                 } finally { URL.revokeObjectURL(url); }
                 return;
             }
@@ -729,6 +831,7 @@ document.querySelector(".slide-list").addEventListener("keydown", (event) => {
     active?.scrollIntoView({ block: "nearest", inline: "nearest" });
 });
 document.addEventListener("keydown", (event) => {
+    if (event.target.closest("dialog")) return;
     const control = event.target.closest("input,textarea,select,button,[contenteditable=true],[role=separator]");
     const presentationArrow = (presenting || presenterMode) && ["ArrowRight", "ArrowLeft"].includes(event.key) &&
         !event.target.closest("input,textarea,select,[contenteditable=true]");
@@ -794,8 +897,8 @@ events.onmessage = (event) => {
         const latest = JSON.parse(event.data);
         if (!deck || latest.version > deck.version) {
             if (saving || drag) pending = latest;
-            else if (dirty || document.activeElement?.matches("textarea,input:not([type=file]):not(:disabled)")) { pending = latest; conflict = true; }
-            else accept(latest, true);
+            else if (dirty || hasFieldDraft()) { pending = latest; conflict = true; }
+            else { pending = null; conflict = false; accept(latest, true); }
         }
         status();
     } catch (e) { error(t("Couldn't read the update. {message}", { message: e.message })); }
