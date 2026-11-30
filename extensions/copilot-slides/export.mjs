@@ -2,13 +2,44 @@ import { chartPalette, escapeXml } from "./render.mjs";
 import { buildSteps } from "./presentation.mjs";
 import { DEFAULT_THEME } from "./model.mjs";
 import { shapeLabelColor } from "./brand.mjs";
+import { t } from "./i18n.mjs";
 
 // PptxGenJS exposes only a Latin theme face. Retain the alternate script face
 // for the existing OOXML post-processing pass without changing the library.
 const scriptFonts = new WeakMap();
 
+// Read just the PNG header or JPEG segment headers, not another decoded copy of the picture.
+function imageSize(src) {
+    const start = src.indexOf(",") + 1, end = Math.floor((src.length - start) * .75);
+    const slice = (offset, n) => {
+        const group = Math.floor(offset / 3), skip = offset % 3;
+        return atob(src.slice(start + group * 4, start + Math.ceil((offset + n) / 3) * 4)).slice(skip, skip + n);
+    };
+    const number = (s) => Array.from(s).reduce((v, c) => v * 256 + c.charCodeAt(0), 0);
+    const header = slice(0, 24);
+    if (header.startsWith("\x89PNG\r\n\x1a\n") && header.slice(12, 16) === "IHDR") {
+        const w = number(header.slice(16, 20)), h = number(header.slice(20, 24));
+        if (header.length === 24 && w && h) return { w, h };
+    } else if (header.startsWith("\xff\xd8")) {
+        for (let at = 2; at + 4 <= end;) {
+            const segment = slice(at, 9), marker = segment.charCodeAt(1), length = number(segment.slice(2, 4));
+            if (segment.charCodeAt(0) !== 255 || marker === 0xda || marker === 0xd9) break;
+            if (marker === 255) { at++; continue; }
+            if (length < 2 || at + 2 + length > end) break;
+            if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+                const h = number(segment.slice(5, 7)), w = number(segment.slice(7, 9));
+                if (length >= 7 && h && w) return { w, h };
+                break;
+            }
+            at += 2 + length;
+        }
+    }
+    throw new Error(t("Couldn't read the embedded image dimensions."));
+}
+
 export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
     const pptx = new PptxGenJS();
+    const dimensions = new Map();
     pptx.layout = "LAYOUT_WIDE";
     pptx.title = deck.title;
     pptx.subject = "Created with Copilot Slides";
@@ -38,9 +69,15 @@ export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
                 });
                 if (e.text) slide.addText(e.text, { ...text, color: hex(shapeLabelColor(e.color, deck.theme.foreground)) });
             }
-            if (e.type === "image") slide.addImage({ data: e.src, altText: e.alt, ...box,
-                sizing: { type: "contain", w: box.w, h: box.h } });
-            if (e.type === "table") slide.addTable(e.rows, {
+            if (e.type === "image") {
+                if (!dimensions.has(e.src)) dimensions.set(e.src, imageSize(e.src));
+                const natural = dimensions.get(e.src), scale = Math.min(box.w / natural.w, box.h / natural.h);
+                const w = natural.w * scale, h = natural.h * scale;
+                slide.addImage({ ...box, x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h, data: e.src, altText: e.alt });
+            }
+            if (e.type === "table") slide.addTable(e.rows.map((row, i) => row.map((text) => ({
+                text, options: { bold: i === 0 || e.bold, align: e.align },
+            }))), {
                 ...box, rowH: box.h / e.rows.length, colW: box.w / e.rows[0].length,
                 fontFace, fontSize: e.fontSize * .75, color: hex(e.color), margin: 4.5,
                 border: { type: "solid", pt: .75, color: hex(deck.theme.foreground) },

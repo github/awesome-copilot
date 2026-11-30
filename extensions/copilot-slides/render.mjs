@@ -52,7 +52,7 @@ function elementSvg(e, theme) {
     return `<svg width="${e.w}" height="${e.h}" overflow="hidden">${chartSvg(e, theme)}</svg>`;
 }
 function chartSvg(e, theme) {
-    const max = Math.max(1, ...e.values), gap = e.w / e.values.length, chartHeight = Math.max(1, e.h - 70);
+    const max = Math.max(...e.values) || 1, gap = e.w / e.values.length, chartHeight = Math.max(1, e.h - 70);
     const label = (x, y, text, anchor = "middle") => `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${theme.foreground}" font-family="${escapeXml(theme.fontFamily)}" font-size="18">${escapeXml(text)}</text>`;
     if (e.chartType === "pie") {
         const total = e.values.reduce((sum, value) => sum + value, 0);
