@@ -153,7 +153,9 @@ async function* events(server, signal) {
         while ((boundary = buffer.indexOf("\n\n")) !== -1) {
             const event = buffer.slice(0, boundary);
             buffer = buffer.slice(boundary + 2);
-            yield JSON.parse(event.match(/^data: (.+)$/m)[1]);
+            const data = JSON.parse(event.match(/^data: (.+)$/m)[1]);
+            if (data.error) assert.match(event, /^event: storage-error\n/);
+            yield data;
         }
     }
 }
@@ -303,6 +305,18 @@ test("writes check the version before resolving references against the current d
     assert.deepEqual((await store.get("test")).slides[0].elements.map((e) => e.id), ["text"]);
 });
 
+test("reusing a short reference cannot bypass the expanded deck byte limit", async (t) => {
+    const { store } = await setup(t);
+    const invoke = actions(store), deck = sample();
+    deck.slides[0].elements = [{ id: "image", type: "image", x: 0, y: 0, w: 1, h: 1,
+        src: `data:image/png;base64,${"A".repeat(1_000_000)}` }];
+    await invoke("replace_deck", { expectedVersion: 0, deck });
+    const [slide] = (await invoke("get_deck")).slides;
+    slide.elements = Array.from({ length: 20 }, (_, i) => ({ ...slide.elements[0], id: `copy-${i}` }));
+    await assert.rejects(invoke("update_slides", { expectedVersion: 1, slides: [slide] }), { code: "invalid_deck", message: /20 MB/ });
+    assert.equal((await store.get("test")).version, 1);
+});
+
 test("comments require an explicit request; duplicate delivery is rejected", async (t) => {
     const sent = [];
     const { store, send } = await setup(t, { sendPrompt: async (prompt) => sent.push(prompt) });
@@ -355,6 +369,7 @@ test("concurrent writers cannot both commit the same expected revision", async (
     const other = createDeckStore(directory);
     const results = await Promise.allSettled([store.replace("test", 0, sample()), other.replace("test", 0, sample())]);
     assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+    assert.ok(["busy", "conflict"].includes(results.find((r) => r.status === "rejected").reason.code));
     assert.equal((await store.get("test")).version, 1);
 });
 

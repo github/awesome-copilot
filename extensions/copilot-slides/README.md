@@ -121,6 +121,8 @@ npm test
 `vendor.test.mjs` confirms that the two bundled libraries are byte-identical to the npm packages in `node_modules`.
 `integration.test.mjs` also loads the browser scripts in page order and verifies that PowerPoint slides and editable chart workbooks use the same JSZip.
 
+To include the four optional editor browser tests, make an installed `playwright` package available to Node and set `COPILOT_SLIDES_BROWSER` to `chrome` or `chromium` before running `npm test`. These tests use synthetic decks and a local test server, not your saved decks or Chat.
+
 The extension has no runtime dependencies. For the dev dependencies, `package.json` uses `overrides` to install `image-size` 2.0.3, because the range that PptxGenJS 4.0.1 declares has known advisories. None of the PptxGenJS builds load `image-size`.
 
 ## Third-party notices
