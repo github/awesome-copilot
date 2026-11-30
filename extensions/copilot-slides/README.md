@@ -120,4 +120,4 @@ The extension has no runtime dependencies. For the dev dependencies, `package.js
 ## Third-party notices
 
 PptxGenJS 4.0.1 (MIT) and JSZip 3.10.2 (MIT or GPL-3.0-or-later, used under MIT) are redistributed as browser bundles in `vendor/`, together with the licenses of the packages inside them. See [`vendor/README.md`](vendor/README.md) for sources and checksums.
-The page loads JSZip once, before the PptxGenJS build that excludes dependencies. PowerPoint import and export share that copy.
+The page loads JSZip once, before the PptxGenJS build that excludes dependencies. PowerPoint export and its embedded chart workbooks share that copy. PowerPoint import reads bounded native streams instead.

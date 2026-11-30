@@ -1,5 +1,6 @@
 import { DEFAULT_THEME, validateDeck } from "./model.mjs";
 import { t } from "./i18n.mjs";
+import { openPptxArchive } from "./pptx-archive.mjs";
 
 const all = (node, name) => Array.from(node?.getElementsByTagNameNS("*", name) || []);
 const first = (node, name) => all(node, name)[0];
@@ -10,34 +11,20 @@ const text = (node) => all(node, "p").map((p) => children(p).map((part) =>
     part.localName === "br" ? "\n" : all(part, "t").map((t) => t.textContent).join("")).join("")).join("\n");
 const relId = (node, local) => node?.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", local);
 
-function checkZip(bytes) {
-    if (bytes.byteLength > 22000000) throw new Error(t("The PPTX must be 22 MB or smaller."));
-    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let end = bytes.length - 22;
-    for (; end >= Math.max(0, bytes.length - 65557); end--) if (data.getUint32(end, true) === 0x06054b50) break;
-    if (end < 0 || data.getUint32(end, true) !== 0x06054b50) throw new Error(t("Couldn't read the PPTX ZIP structure."));
-    const count = data.getUint16(end + 10, true);
-    let offset = data.getUint32(end + 16, true), total = 0;
-    if (count > 2000 || data.getUint16(end + 4, true) || data.getUint16(end + 6, true)) throw new Error(t("Split ZIP archives and archives with many files are not supported."));
-    for (let i = 0; i < count; i++) {
-        if (offset + 46 > bytes.length || data.getUint32(offset, true) !== 0x02014b50) throw new Error(t("The ZIP index is invalid."));
-        if (data.getUint16(offset + 8, true) & 1) throw new Error(t("Encrypted PPTX files are not supported."));
-        total += data.getUint32(offset + 24, true);
-        if (total > 60000000) throw new Error(t("PPTX files larger than 60 MB when extracted are not supported."));
-        offset += 46 + data.getUint16(offset + 28, true) + data.getUint16(offset + 30, true) + data.getUint16(offset + 32, true);
-    }
+function asBase64(bytes) {
+    const pieces = [];
+    // Non-final chunks must end on a 3-byte boundary for base64 concatenation.
+    for (let i = 0; i < bytes.length; i += 24576) pieces.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+    return pieces.join("");
 }
 
-export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParser) {
-    const bytes = new Uint8Array(buffer);
-    checkZip(bytes);
-    const zip = await JSZip.loadAsync(bytes);
+export async function readPowerPoint(buffer, Parser = globalThis.DOMParser) {
+    const zip = openPptxArchive(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));
     const warnings = new Set();
     const warn = (message) => warnings.add(message);
     async function xml(path, optional = false) {
-        const file = zip.file(path);
-        if (!file) { if (optional) return null; throw new Error(t("A required PPTX file is missing: {path}", { path })); }
-        const source = await file.async("string");
+        if (!zip.entry(path)) { if (optional) return null; throw new Error(t("A required PPTX file is missing: {path}", { path })); }
+        const source = new TextDecoder().decode(await zip.read(path));
         if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error(t("XML containing a DTD can't be imported."));
         const doc = new Parser().parseFromString(source, "application/xml");
         if (first(doc, "parsererror")) throw new Error(t("Invalid XML: {path}", { path }));
@@ -80,7 +67,7 @@ export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParse
     }
     themeDoc ||= await xml("ppt/theme/theme1.xml", true);
     if (!themeDoc) warn(t("The default colors and fonts were used because there is no theme."));
-    if (Object.keys(zip.files).filter((path) => /^ppt\/theme\/theme\d+\.xml$/.test(path)).length > 1) warn(t("Multiple master themes were unified to the first slide's theme."));
+    if ([...zip.names].filter((path) => /^ppt\/theme\/theme\d+\.xml$/.test(path)).length > 1) warn(t("Multiple master themes were unified to the first slide's theme."));
     const colors = {};
     for (const node of children(first(themeDoc, "clrScheme"))) {
         const color = first(node, "srgbClr") || first(node, "sysClr");
@@ -89,7 +76,11 @@ export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParse
     }
     const fontNode = first(themeDoc, "minorFont");
     const japanese = all(fontNode, "font").find((f) => attr(f, "script") === "Jpan");
-    const font = attr(japanese, "typeface") || attr(first(fontNode, "ea"), "typeface") || attr(first(fontNode, "latin"), "typeface");
+    const latin = attr(first(fontNode, "latin"), "typeface");
+    const eastAsian = attr(first(fontNode, "ea"), "typeface") || attr(japanese, "typeface");
+    const faces = [...new Set([latin, eastAsian].map((face) => face?.trim()).filter(Boolean))];
+    const font = faces.join(", ").length <= 100 ? faces.join(", ") : faces.find((face) => face.length <= 100);
+    if (font !== faces.join(", ")) warn(t("The theme font list was shortened to fit the deck."));
     const theme = { ...DEFAULT_THEME, background: colors.lt1 || DEFAULT_THEME.background,
         foreground: colors.dk1 || DEFAULT_THEME.foreground, accent: colors.accent1 || DEFAULT_THEME.accent,
         fontFamily: font || DEFAULT_THEME.fontFamily };
@@ -186,12 +177,14 @@ export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParse
                 }
             } else if (node.localName === "pic") {
                 const relation = sourceRelations.get(relId(first(node, "blip"), "embed"));
-                const file = relation && zip.file(relation.path);
+                const file = relation && zip.entry(relation.path);
                 if (!file || !/\.(png|jpe?g)$/i.test(relation.path)) { note(t("Images other than embedded PNG/JPEG were skipped.")); return; }
-                const image = await file.async("base64");
-                if (image.length > 5500000) { note(t("Images larger than 4 MB were skipped.")); return; }
+                if (file.size > 4_000_000) { note(t("Images larger than 4 MB were skipped.")); return; }
+                const image = asBase64(await zip.read(relation.path));
                 if (first(node, "srcRect")) note(t("Image cropping was not reproduced."));
-                add({ ...box, type: "image", src: `data:image/${/\.png$/i.test(relation.path) ? "png" : "jpeg"};base64,${image}`, alt: attr(first(node, "cNvPr"), "descr") || "" });
+                const alt = attr(first(node, "cNvPr"), "descr") || "";
+                if (alt.length > 500) note(t("Image descriptions longer than 500 characters were shortened."));
+                add({ ...box, type: "image", src: `data:image/${/\.png$/i.test(relation.path) ? "png" : "jpeg"};base64,${image}`, alt: alt.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "") });
             } else if (first(node, "tbl")) {
                 const rows = all(first(node, "tbl"), "tr").map((row) => children(row).filter((c) => c.localName === "tc").map((cell) => text(cell)));
                 if (!rows.length || rows.length > 20 || !rows[0].length || rows[0].length > 10 || rows.some((r) => r.length !== rows[0].length || r.some((c) => c.length > 1000))) {
@@ -207,7 +200,7 @@ export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParse
                 if (!kind || series.length !== 1) { note(t("Charts with multiple series or unsupported types were skipped.")); return; }
                 const labels = all(first(series[0], "cat"), "pt").map((pt) => first(pt, "v")?.textContent || "");
                 const values = all(first(series[0], "val"), "pt").map((pt) => Number(first(pt, "v")?.textContent));
-                if (!labels.length || labels.length > 12 || labels.length !== values.length || values.some((v) => !Number.isFinite(v) || v < 0 || v > 1e12)) {
+                if (!labels.length || labels.length > 12 || labels.some((label) => label.length > 60) || labels.length !== values.length || values.some((v) => !Number.isFinite(v) || v < 0 || v > 1e12)) {
                     note(t("Charts without cached data or with out-of-range values were skipped.")); return;
                 }
                 add({ ...box, type: "chart", chartType: kind.localName.replace("Chart", ""), labels, values, color: colorOf(first(series[0], "spPr"), theme.accent) });
@@ -255,7 +248,7 @@ export async function readPowerPoint(buffer, JSZip, Parser = globalThis.DOMParse
         const notesDoc = noteRel && await xml(noteRel.path);
         const notes = all(notesDoc, "sp").filter((sp) => attr(first(sp, "ph"), "type") === "body").map((sp) => text(first(sp, "txBody"))).join("\n");
         const title = elements.slice(ownStart).find((e) => e.type === "text")?.text.split("\n")[0]?.slice(0, 160) || t("Slide {n}", { n: index + 1 });
-        slides.push({ id: `slide-${index + 1}`, title, notes, elements, skipped: attr(doc.documentElement, "show") === "0",
+        slides.push({ id: `slide-${index + 1}`, title, notes, elements, skipped: ["0", "false"].includes(attr(doc.documentElement, "show")),
             transition: transition && first(transition, "fade") ? "fade" : "none",
             background: colorOf(first(doc, "bg") || first(layout, "bg") || first(master, "bg"), theme.background) });
     }

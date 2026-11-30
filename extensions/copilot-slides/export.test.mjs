@@ -66,3 +66,15 @@ test("default typography survives SVG, HTML and editable PowerPoint export", asy
     delete deck.slides[0].elements[0].lineHeight;
     assert.match(slideSvg(deck, deck.slides[0]), /y="76.4">Second/);
 });
+
+test("editable PowerPoint shape labels stay legible on dark and light fills", async () => {
+    const deck = validateDeck({ ...emptyDeck("label-test"), slides: [{
+        id: "labels", title: "Labels", elements: ["#222222", "#eeeeee"].map((color, i) => ({
+            id: `label-${i}`, type: "shape", shape: "rect", x: 100 + 300 * i, y: 120, w: 240, h: 60, text: `Label ${i}`, color,
+        })),
+    }] }, "label-test");
+    const zip = await JSZip.loadAsync(await createPowerPoint(deck, PptxGenJS).write({ outputType: "arraybuffer" }));
+    const runs = [...(await zip.file("ppt/slides/slide1.xml").async("string")).matchAll(/<a:r>(.*?)<\/a:r>/gs)].map((match) => match[1]);
+    assert.match(runs.find((r) => r.includes("Label 0")), /srgbClr val="ffffff"/i);
+    assert.match(runs.find((r) => r.includes("Label 1")), /srgbClr val="1a1a1c"/i);
+});

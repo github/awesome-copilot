@@ -1,5 +1,11 @@
 import { chartPalette, escapeXml } from "./render.mjs";
 import { buildSteps } from "./presentation.mjs";
+import { DEFAULT_THEME } from "./model.mjs";
+import { shapeLabelColor } from "./brand.mjs";
+
+// PptxGenJS exposes only a Latin theme face. Retain the alternate script face
+// for the existing OOXML post-processing pass without changing the library.
+const scriptFonts = new WeakMap();
 
 export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
     const pptx = new PptxGenJS();
@@ -8,7 +14,12 @@ export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
     pptx.subject = "Created with Copilot Slides";
     pptx.author = "Copilot Slides";
     pptx.lang = "ja-JP";
-    const fontFace = basicFonts ? "Arial" : deck.theme.fontFamily.split(",")[0].replace(/['"]/g, "").trim();
+    const faces = deck.theme.fontFamily.split(",").map((face) => face.trim().replace(/^(["'])(.*)\1$/, "$2"))
+        .filter((face) => face && !/^(?:sans-serif|serif|monospace|system-ui|cursive|fantasy|math|emoji|fangsong|ui-(?:sans-serif|serif|monospace|rounded))$/i.test(face));
+    const fontFace = basicFonts ? "Arial" : faces[0] || "Arial";
+    const eastAsian = !basicFonts && deck.theme.fontFamily !== DEFAULT_THEME.fontFamily &&
+        faces[1];
+    scriptFonts.set(pptx, eastAsian || fontFace);
     pptx.theme = { headFontFace: fontFace, bodyFontFace: fontFace, lang: "ja-JP" };
     const hex = (color) => color.slice(1);
     for (const source of deck.slides.filter((s) => !s.skipped)) {
@@ -25,7 +36,7 @@ export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
                 slide.addShape(e.shape === "ellipse" ? pptx.ShapeType.ellipse : pptx.ShapeType.rect, {
                     ...box, fill: { color: hex(e.color) }, line: { color: hex(e.color), transparency: 100 },
                 });
-                if (e.text) slide.addText(e.text, { ...text, color: hex(deck.theme.foreground) });
+                if (e.text) slide.addText(e.text, { ...text, color: hex(shapeLabelColor(e.color, deck.theme.foreground)) });
             }
             if (e.type === "image") slide.addImage({ data: e.src, altText: e.alt, ...box,
                 sizing: { type: "contain", w: box.w, h: box.h } });
@@ -119,17 +130,19 @@ export async function writePowerPoint(deck, pptx, JSZip) {
             return chart.replace(/<c:axId\b[^>]*\/>/g, (axis) => ++axes <= 2 ? axis : "");
         }));
     }
+    const eastAsianFace = escapeXml(scriptFonts.get(pptx) || pptx.theme.bodyFontFace);
     for (const name of Object.keys(zip.files).filter((path) => /^ppt\/theme\/theme\d+\.xml$/.test(path))) {
         let xml = await zip.file(name).async("string");
         for (const [slot, value] of Object.entries({ dk1: deck.theme.foreground, lt1: deck.theme.background, accent1: deck.theme.accent })) {
             xml = xml.replace(new RegExp(`<a:${slot}>[\\s\\S]*?</a:${slot}>`), `<a:${slot}><a:srgbClr val="${value.slice(1)}"/></a:${slot}>`);
         }
-        xml = xml.replace(/<a:font script="Jpan" typeface="[^"]*"\s*\/>/g, `<a:font script="Jpan" typeface="${escapeXml(pptx.theme.bodyFontFace)}"/>`);
+        xml = xml.replace(/(<a:(?:ea|font script="Jpan") typeface=")[^"]*/g, (_, prefix) => prefix + eastAsianFace);
         zip.file(name, xml);
     }
     for (const [index, slide] of slides.entries()) {
         const name = `ppt/slides/slide${index + 1}.xml`;
         let xml = await zip.file(name).async("string");
+        xml = xml.replace(/(<a:ea typeface=")[^"]*/g, (_, prefix) => prefix + eastAsianFace);
         const timing = slideTiming(slide, xml);
         if (timing) {
             xml = xml.replace(/<p:timing\b[^>]*>[\s\S]*?<\/p:timing>|<p:timing\s*\/>/g, "");

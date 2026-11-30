@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_THEME } from "./model.mjs";
-import { contrastRatio, exportTheme, importTheme, themeFromPixels } from "./brand.mjs";
+import { contrastRatio, exportTheme, importTheme, shapeLabelColor, themeFromPixels } from "./brand.mjs";
 
 test("local theme files preserve a complete explicit style and reject incorrect or invalid files", () => {
     const theme = { background: "#111111", foreground: "#fafafa", accent: "#aaeeff", fontFamily: "Yu Gothic" };
@@ -12,6 +12,15 @@ test("local theme files preserve a complete explicit style and reject incorrect 
         assert.throws(() => importTheme(JSON.stringify(input)));
     }
     assert.deepEqual(importTheme(exportTheme(DEFAULT_THEME)), DEFAULT_THEME);
+});
+
+test("shape labels keep a readable theme foreground, otherwise choose a contrasting neutral", () => {
+    assert.equal(shapeLabelColor("#ffffff", "#123456"), "#123456");
+    assert.equal(shapeLabelColor(DEFAULT_THEME.accent, DEFAULT_THEME.foreground), "#ffffff");
+    assert.equal(shapeLabelColor("#efefef", "#ffffff"), "#000000");
+    for (const fill of ["#737373", "#777777", "#0017c1", "#ffffff", "#123456"]) {
+        assert.ok(contrastRatio(fill, shapeLabelColor(fill, fill)) >= 4.5);
+    }
 });
 
 test("logo sampling ignores transparent pixels and adjusts the dominant color to readable contrast", () => {

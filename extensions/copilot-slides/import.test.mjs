@@ -4,6 +4,7 @@ import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { readPowerPoint } from "./import.mjs";
+import { collectEntry, openPptxArchive } from "./pptx-archive.mjs";
 import { setLocale } from "./i18n.mjs";
 import { createPowerPoint, writePowerPoint } from "./export.mjs";
 import { emptyDeck, validateDeck } from "./model.mjs";
@@ -21,7 +22,7 @@ const source = () => validateDeck({ ...emptyDeck("import-test"), slides: [{
 const output = async (deck) => writePowerPoint(deck, createPowerPoint(deck, PptxGenJS), JSZip);
 
 test("PPTX imports editable text, pictures, table, chart, notes and fade; reports simplifications", async () => {
-    const result = await readPowerPoint(await output(source()), JSZip, DOMParser);
+    const result = await readPowerPoint(await output(source()), DOMParser);
     assert.equal(result.deck.slides.length, 1);
     const slide = result.deck.slides[0];
     assert.equal(slide.notes, "ノートを保持");
@@ -63,7 +64,7 @@ test("all chart types produce native editable PPTX and reload their data", async
         }
         const presentation = await zip.file("ppt/presentation.xml").async("string");
         assert.ok(presentation.indexOf("<p:notesMasterIdLst>") < presentation.indexOf("<p:sldIdLst>"));
-        assert.equal((await readPowerPoint(bytes, JSZip, DOMParser)).deck.slides[0].elements.find((e) => e.type === "chart").chartType, chartType);
+        assert.equal((await readPowerPoint(bytes, DOMParser)).deck.slides[0].elements.find((e) => e.type === "chart").chartType, chartType);
         const svg = slideSvg(deck, deck.slides[0]);
         if (chartType === "pie") assert.match(svg, /33.3%/);
         if (chartType === "line") assert.match(svg, /<polyline/);
@@ -91,12 +92,12 @@ test("PPTX and HTML retain opt-in transitions with reduced-motion and print supp
 });
 
 test("invalid ZIP and excessive expanded size are rejected before parsing", async () => {
-    await assert.rejects(readPowerPoint(new Uint8Array([0, 1, 2]), JSZip, DOMParser));
+    await assert.rejects(readPowerPoint(new Uint8Array([0, 1, 2]), DOMParser));
     const bytes = new Uint8Array(await output(source())), view = new DataView(bytes.buffer);
     let offset = 0;
     for (; offset < bytes.length - 46; offset++) if (view.getUint32(offset, true) === 0x02014b50) break;
     view.setUint32(offset + 24, 60000001, true);
-    await assert.rejects(readPowerPoint(bytes, JSZip, DOMParser), /60 MB/);
+    await assert.rejects(readPowerPoint(bytes, DOMParser), /60 MB/);
 });
 
 test("external links are not fetched and XML with a DTD is rejected", async () => {
@@ -104,9 +105,9 @@ test("external links are not fetched and XML with a DTD is rejected", async () =
     let rels = await zip.file("ppt/slides/_rels/slide1.xml.rels").async("string");
     rels = rels.replace("</Relationships>", '<Relationship Id="external-test" Type="hyperlink" Target="https://invalid.example/" TargetMode="External"/></Relationships>');
     zip.file("ppt/slides/_rels/slide1.xml.rels", rels);
-    assert.ok((await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser)).warnings.some((w) => w.includes("External")));
+    assert.ok((await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser)).warnings.some((w) => w.includes("External")));
     zip.file("ppt/presentation.xml", '<!DOCTYPE test [<!ENTITY test "x">]><test/>');
-    await assert.rejects(readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser), /DTD/);
+    await assert.rejects(readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser), /DTD/);
 });
 
 test("PPTX resolves placeholder geometry, expands nested groups and imports master/layout decorations", async () => {
@@ -131,7 +132,7 @@ test("PPTX resolves placeholder geometry, expands nested groups and imports mast
         <p:spPr>${transform(64, 64, 800, 120)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="3600"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:t>Layout prompt must not be copied</a:t></a:r></a:p></p:txBody></p:sp>
         ${shape(7, 1000, 64, 120, 40, "", "0017c1")}</p:spTree></p:cSld></p:sldLayout>`);
     zip.file("ppt/slideMasters/slideMaster1.xml", `<p:sldMaster ${namespaces}><p:cSld><p:spTree>${shape(8, 20, 620, 96, 48, "", "123456")}</p:spTree></p:cSld></p:sldMaster>`);
-    const result = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser);
+    const result = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
     const slide = result.deck.slides[0], title = slide.elements.find((e) => e.text === "Inherited title");
     assert.equal(slide.title, "Inherited title");
     assert.deepEqual([title.x, title.y, title.w, title.h, title.fontSize], [64, 64, 800, 120, 48]);
@@ -144,7 +145,7 @@ test("PPTX resolves placeholder geometry, expands nested groups and imports mast
     assert.ok(result.warnings.some((w) => w.includes("Groups were expanded")));
     assert.ok(result.warnings.some((w) => w.includes("Master and layout decoration")));
     zip.file("ppt/slides/slide1.xml", slideXml.replace("<p:sld ", '<p:sld showMasterSp="0" '));
-    const noMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser);
+    const noMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
     assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.color === "#123456"));
     assert.ok(noMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
 });
@@ -156,11 +157,74 @@ test("import warnings and errors follow the active locale", async () => {
     zip.file("ppt/slides/_rels/slide1.xml.rels", rels);
     try {
         setLocale("ja");
-        const warnings = (await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser)).warnings;
+        const warnings = (await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser)).warnings;
         assert.ok(warnings.includes("外部リンク・外部画像は取得していません。"));
         assert.ok(!warnings.some((w) => w.includes("External links")));
         zip.file("ppt/presentation.xml", '<!DOCTYPE test [<!ENTITY test "x">]><test/>');
-        await assert.rejects(readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser), /DTDを含むXML/);
+        await assert.rejects(readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser), /DTDを含むXML/);
     } finally { setLocale("en"); }
-    assert.ok((await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), JSZip, DOMParser).catch((e) => e)).message.includes("XML containing a DTD"));
+    assert.ok((await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser).catch((e) => e)).message.includes("XML containing a DTD"));
+});
+
+test("ZIP directory, local ranges and both entry counters must agree", async () => {
+    const zip = new JSZip();
+    zip.file("first", "one"); zip.file("second", "two");
+    const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE", streamFiles: true, comment: "sample" });
+    const archive = openPptxArchive(bytes);
+    assert.deepEqual([...archive.names], ["first", "second"]);
+    assert.equal(new TextDecoder().decode(await archive.read("second")), "two");
+    const end = bytes.length - 22 - "sample".length;
+    for (const delta of [8, 10, 12, 16]) {
+        const inconsistent = bytes.slice();
+        inconsistent[end + delta]++;
+        assert.throws(() => openPptxArchive(inconsistent), /index/);
+    }
+    assert.throws(() => openPptxArchive(bytes.subarray(0, bytes.length - 1)), /structure/);
+});
+
+test("streamed reads charge one shared budget before buffering and cancel the producer", async () => {
+    let cancellations = 0;
+    const stream = (sizes) => new ReadableStream({
+        pull(c) { if (sizes.length) c.enqueue(new Uint8Array(sizes.shift())); else c.close(); },
+        cancel() { cancellations++; },
+    }, { highWaterMark: 0 });
+    const budget = { remaining: 5 };
+    assert.equal((await collectEntry(stream([1, 2]), 3, budget)).length, 3);
+    await assert.rejects(collectEntry(stream([3, 1]), 2, budget), /60 MB/);
+    assert.equal(budget.remaining, 2);
+    await assert.rejects(collectEntry(stream([2, 1]), 1, budget), /index/);
+    assert.equal(cancellations, 2);
+    assert.equal((await collectEntry(stream([2]), 2, budget)).length, 2);
+    assert.equal(budget.remaining, 0);
+});
+
+test("Office import preserves distinct font scripts and limits only unsupported elements", async () => {
+    const zip = await JSZip.loadAsync(await output(source()));
+    const slidePath = "ppt/slides/slide1.xml", themePath = "ppt/theme/theme1.xml";
+    const slide = await zip.file(slidePath).async("string"), theme = await zip.file(themePath).async("string");
+    const chart = Object.keys(zip.files).find((name) => /^ppt\/charts\/chart\d+\.xml$/.test(name));
+    const chartXml = await zip.file(chart).async("string");
+    zip.file(chart, chartXml.replace("<c:v>A</c:v>", `<c:v>${"A".repeat(61)}</c:v>`));
+    zip.file(themePath, theme.replace(/<a:latin typeface="[^"]*"/g, '<a:latin typeface="Aptos"')
+        .replace(/<a:ea typeface="[^"]*"/g, '<a:ea typeface=""').replace(/(<a:font script="Jpan" typeface=")[^"]*/g, "$1Yu Gothic"));
+    for (const hidden of ["0", "false"]) {
+        zip.file(slidePath, slide.replace("<p:sld ", `<p:sld show="${hidden}" `).replace(/descr="[^"]*"/, `descr="${"x".repeat(501)}"`));
+        const result = await readPowerPoint(await zip.generateAsync({ type: "uint8array" }), DOMParser);
+        assert.equal(result.brand.fontFamily, "Aptos, Yu Gothic");
+        const s = result.deck.slides[0];
+        assert.equal(s.skipped, true);
+        assert.equal(s.elements.find((e) => e.type === "image").alt.length, 500);
+        assert.ok(!s.elements.some((e) => e.type === "chart"));
+        assert.ok(s.elements.some((e) => e.type === "table"));
+        assert.ok(result.warnings.some((w) => w.includes("descriptions")));
+        assert.ok(result.warnings.some((w) => w.includes("Charts")));
+        assert.ok(!exportHtml(result.deck).includes("<section "));
+        s.skipped = false;
+        for (const basic of [false, true]) {
+            const out = await JSZip.loadAsync(await writePowerPoint(result.deck, createPowerPoint(result.deck, PptxGenJS, basic), JSZip));
+            const xml = await out.file(slidePath).async("string");
+            assert.ok(xml.includes(`<a:latin typeface="${basic ? "Arial" : "Aptos"}"`));
+            assert.ok(xml.includes(`<a:ea typeface="${basic ? "Arial" : "Yu Gothic"}"`));
+        }
+    }
 });

@@ -76,7 +76,7 @@ test("native PowerPoint builds target editable objects and round-trip their grou
     const shapeIds = new Set(nodes("cNvPr").map((n) => n.getAttribute("id")));
     assert.ok(nodes("spTgt").every((n) => shapeIds.has(n.getAttribute("spid"))));
     assert.equal(nodes("cTn").filter((n) => n.getAttribute("nodeType") === "clickEffect").length, 2);
-    const imported = await readPowerPoint(bytes, JSZip, DOMParser);
+    const imported = await readPowerPoint(bytes, DOMParser);
     const elements = imported.deck.slides[0].elements;
     assert.equal(elements.find((e) => e.text === "Always visible").animation, undefined);
     assert.deepEqual(elements.find((e) => e.text === "First build").animation, { effect: "fade", step: 1 });

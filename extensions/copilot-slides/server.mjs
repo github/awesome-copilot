@@ -15,7 +15,8 @@ export async function startServer({ store, deckId, sendPrompt, log = (message) =
         ["/data-editor.mjs", ["data-editor.mjs", "text/javascript"]],
         ["/presentation.mjs", ["presentation.mjs", "text/javascript"]],
         ["/brand.mjs", ["brand.mjs", "text/javascript"]],
-        ["/import.mjs", ["import.mjs", "text/javascript"]], ["/jszip.min.js", ["vendor/jszip.min.js", "text/javascript"]],
+        ["/import.mjs", ["import.mjs", "text/javascript"]], ["/pptx-archive.mjs", ["pptx-archive.mjs", "text/javascript"]],
+        ["/jszip.min.js", ["vendor/jszip.min.js", "text/javascript"]],
         ["/i18n.mjs", ["i18n.mjs", "text/javascript"]], ["/locale-ja.mjs", ["locale-ja.mjs", "text/javascript"]],
         ["/pptxgen.min.js", ["vendor/pptxgen.min.js", "text/javascript"]],
     ]);

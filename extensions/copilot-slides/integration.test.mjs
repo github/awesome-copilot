@@ -179,7 +179,7 @@ test("Canvas input can force the UI language and the language modules are served
     const url = new URL(japanese.url);
     assert.match(url.hash, /^#[0-9a-f]{48}$/);
     assert.equal(new URL((await open("auto", "ja")).url).origin, new URL(auto.url).origin);
-    for (const path of ["/i18n.mjs", "/locale-ja.mjs"]) {
+    for (const path of ["/i18n.mjs", "/locale-ja.mjs", "/pptx-archive.mjs"]) {
         const response = await fetch(`${url.origin}${path}`);
         assert.equal(response.status, 200);
         assert.match(response.headers.get("content-type"), /javascript/);

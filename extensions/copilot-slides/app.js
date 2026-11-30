@@ -563,10 +563,9 @@ $("import").onchange = async () => {
 for (const id of ["import-pptx", "import-brand"]) $(id).onchange = async () => {
     const file = $(id).files[0]; if (!file) return;
     try {
-        if (!window.JSZip) throw new Error(t("Couldn't load the ZIP library. Reload the canvas."));
         if (file.size > 22000000) throw new Error(t("The file must be 22 MB or smaller."));
         const revision = sequence, version = deck.version;
-        const result = await readPowerPoint(await file.arrayBuffer(), window.JSZip);
+        const result = await readPowerPoint(await file.arrayBuffer());
         if (sequence !== revision || deck.version !== version) throw new Error(t("The deck changed while the file was loading. Choose the file again."));
         if (id === "import-brand") {
             if (!result.brandAvailable) throw new Error(t("The PPTX has no theme to extract."));

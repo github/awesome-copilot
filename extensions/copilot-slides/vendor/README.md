@@ -14,7 +14,7 @@ Both files are byte-identical to the files in the npm packages of the same versi
 - `pptxgen.min.js` is `dist/pptxgen.min.js` from `pptxgenjs@4.0.1`.
 - `jszip.min.js` is `dist/jszip.min.js` from `jszip@3.10.2`.
 
-The page loads JSZip first, then the PptxGenJS build without dependencies. PowerPoint import, export and embedded chart workbooks share JSZip 3.10.2. This avoids the additional JSZip 3.10.1 copy in PptxGenJS's full bundle and saves 189,879 bytes without modifying either published file.
+The page loads JSZip first, then the PptxGenJS build without dependencies. PowerPoint export and embedded chart workbooks share JSZip 3.10.2. This avoids the additional JSZip 3.10.1 copy in PptxGenJS's full bundle and saves 189,879 bytes without modifying either published file. Import uses a checked ZIP directory and bounded native streams instead.
 
 The exact versions are pinned in `package.json` and `package-lock.json`. After `npm ci --ignore-scripts`, `vendor.test.mjs` compares the files byte for byte with `node_modules`.
 

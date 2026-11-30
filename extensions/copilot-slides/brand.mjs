@@ -11,6 +11,11 @@ export function contrastRatio(a, b) {
     return (Math.max(first, second) + .05) / (Math.min(first, second) + .05);
 }
 
+export function shapeLabelColor(fill, preferred) {
+    if (contrastRatio(fill, preferred) >= 4.5) return preferred;
+    return contrastRatio(fill, "#ffffff") > contrastRatio(fill, "#000000") ? "#ffffff" : "#000000";
+}
+
 export function themeFromPixels(pixels, fontFamily = DEFAULT_THEME.fontFamily) {
     const buckets = new Map();
     for (let i = 0; i + 3 < pixels.length; i += 4) {
