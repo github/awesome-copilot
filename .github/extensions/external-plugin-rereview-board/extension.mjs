@@ -13,7 +13,7 @@ const panels = new Map();
 const github = createGitHub();
 const extensionDir = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(extensionDir, "public");
-const icon = path.join(extensionDir, "assets", "icon.png");
+const icon = "assets/icon.png";
 let store;
 let publisher;
 let session;

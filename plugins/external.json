@@ -433,7 +433,7 @@
   {
     "name": "azure-functions-hosted-skills",
     "description": "Build, run, and debug Azure Functions Hosted Skills locally or invoke supported functions in an existing Function App from a Copilot canvas.",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "author": {
       "name": "paulyuk",
       "url": "https://learn.microsoft.com/en-us/azure/azure-functions/functions-hosted-skills"
@@ -454,7 +454,7 @@
       "source": "github",
       "repo": "microsoft/azure-dev-tools",
       "path": "canvases/azure-functions-hosted-skills",
-      "sha": "3060c6e53a5480843c34ae2270524cd9c74f4bdc"
+      "sha": "6298bf0b632616a4dd62a0ae5a64f2f449a6ae1b"
     }
   },
   {
@@ -1667,7 +1667,7 @@
   {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
-    "version": "1.20261009.666",
+    "version": "1.20261126.418",
     "author": {
       "name": "incident.io",
       "url": "https://incident.io"
@@ -1687,7 +1687,7 @@
       "source": "github",
       "repo": "incident-io/skills",
       "path": "plugins/incident-io",
-      "sha": "52f1c60db6d59b2e4e6abd327d5107d3bff0f53d"
+      "sha": "90b688b5b8cea42e41a13734c2f2173c2afa0133"
     }
   },
   {
@@ -2371,7 +2371,7 @@
   {
     "name": "radius",
     "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "author": {
       "name": "Radius",
       "url": "https://radapp.io"
@@ -2392,8 +2392,8 @@
       "source": "github",
       "repo": "radius-project/ai-extensions",
       "path": "plugins/radius",
-      "ref": "radius@0.6.0",
-      "sha": "caaa419fceb6ab06f8791ce8e7c309c2891d30b6"
+      "ref": "radius@0.6.1",
+      "sha": "dc137fd5f16cc8996f691fed329d49731df44ddf"
     }
   },
   {
@@ -2828,7 +2828,7 @@
   {
     "name": "ui-theme-designer",
     "description": "Equips AI coding agents with knowledge and tooling for working with UI theme designer, the SAP Design System, and SAP Fiori design tokens.",
-    "version": "2.0.0",
+    "version": "2.0.2",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -2850,7 +2850,7 @@
       "source": "github",
       "repo": "SAP/ui-theme-designer-plugins-for-coding-agents",
       "path": "plugins/ui-theme-designer",
-      "ref": "v2.0.0"
+      "ref": "v2.0.2"
     }
   },
   {
