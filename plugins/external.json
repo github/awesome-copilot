@@ -460,7 +460,7 @@
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.41",
+    "version": "1.0.42",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -480,7 +480,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "0e26cd9c153ca37a04ad7b01f0dc8766a9e14038"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
@@ -513,7 +513,7 @@
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -532,7 +532,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "e86a60a721a39e6d8fa1621fcaa6750ad5e0e17d"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
@@ -1526,7 +1526,7 @@
   {
     "name": "foundry-iq-skills",
     "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-    "version": "0.3.2",
+    "version": "0.3.3",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1550,7 +1550,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/foundry-iq-skills",
-      "sha": "0e26cd9c153ca37a04ad7b01f0dc8766a9e14038"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
