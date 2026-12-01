@@ -2871,6 +2871,33 @@
       "version": "1.0.0"
     },
     {
+      "name": "preview-lab",
+      "description": "The agent screenshots the screens it changed and opens them in a local review page. You approve each screen or mark areas to change, and the feedback goes back to the session as short markdown.",
+      "version": "0.4.1",
+      "author": {
+        "name": "dbalas",
+        "url": "https://github.com/dbalas"
+      },
+      "repository": "https://github.com/dbalas/preview-lab",
+      "license": "MIT",
+      "keywords": [
+        "ui",
+        "ux",
+        "design-review",
+        "accessibility",
+        "screenshots",
+        "visual-qa",
+        "feedback",
+        "agent-skills"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "dbalas/preview-lab",
+        "ref": "v0.4.1",
+        "sha": "dcceaf66fb562ff48ecea33ceaa96c8742874623"
+      }
+    },
+    {
       "name": "project-documenter",
       "source": "plugins/project-documenter",
       "description": "Generate professional project documentation with draw.io architecture diagrams and Word (.docx) output with embedded images. Automatically discovers any project's technology stack and produces Markdown, diagrams, PNG exports, and a formatted Word document.",
