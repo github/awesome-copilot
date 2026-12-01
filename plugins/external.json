@@ -1791,6 +1791,34 @@
     }
   },
   {
+    "name": "lemlist",
+    "description": "Prospect and run outreach in lemlist from GitHub Copilot: four workflow skills (find B2B leads, build and launch a campaign, report on campaign stats, audit email deliverability) on top of the official hosted lemlist MCP server.",
+    "version": "1.1.0",
+    "author": {
+      "name": "lemlist",
+      "url": "https://www.lemlist.com"
+    },
+    "repository": "https://github.com/l3mpire/lemlist-plugin",
+    "homepage": "https://help.lemlist.com/en/articles/13728466-set-up-the-lemlist-mcp-server-in-your-llm-client-oauth-or-api-key",
+    "license": "MIT",
+    "keywords": [
+      "lemlist",
+      "sales",
+      "outreach",
+      "cold-email",
+      "prospecting",
+      "linkedin",
+      "lead-generation",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "l3mpire/lemlist-plugin",
+      "ref": "v1.1.0",
+      "sha": "8215d09d552c34257fb1dd7a2a3262390d7b328b"
+    }
+  },
+  {
     "name": "markdstage",
     "description": "Create, edit, present, and export Markdown slides in a GitHub Copilot Canvas.",
     "version": "4.6.3",
