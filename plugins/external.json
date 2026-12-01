@@ -2494,6 +2494,33 @@
     }
   },
   {
+    "name": "ship24",
+    "description": "Ship24 shipment tracking for Copilot: skills to integrate the Ship24 Tracking API, build webhook receivers and troubleshoot errors, plus the hosted Ship24 MCP server to track parcels live across 2,500+ couriers and marketplaces.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Ship24",
+      "url": "https://www.ship24.com"
+    },
+    "repository": "https://github.com/ship24/ship24-ai-plugin",
+    "homepage": "https://docs.ship24.com/integrate-with-ai",
+    "license": "MIT",
+    "keywords": [
+      "ship24",
+      "tracking",
+      "shipment-tracking",
+      "parcel-tracking",
+      "courier",
+      "logistics",
+      "mcp",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ship24/ship24-ai-plugin",
+      "sha": "cba7daacbd8c9fafcbcfb42ed6c49f5b4d2b44fb"
+    }
+  },
+  {
     "name": "skills-for-copilot-studio",
     "description": "Microsoft Copilot Studio YAML authoring toolkit. Create, edit, validate, and test Copilot Studio agents using YAML files.",
     "version": "1.0.11",
