@@ -2494,6 +2494,31 @@
     }
   },
   {
+    "name": "searchplus",
+    "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
+    "version": "1.1.0",
+    "author": {
+      "name": "Explor3Universe",
+      "url": "https://github.com/Explor3Universe"
+    },
+    "repository": "https://github.com/Explor3Universe/SearchPlus",
+    "license": "Apache-2.0",
+    "keywords": [
+      "research",
+      "deep-research",
+      "web-search",
+      "fact-checking",
+      "verification",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Explor3Universe/SearchPlus",
+      "ref": "v1.1.0",
+      "sha": "4d4416e65963246dc7c014bde7606a135ba1c7a7"
+    }
+  },
+  {
     "name": "skills-for-copilot-studio",
     "description": "Microsoft Copilot Studio YAML authoring toolkit. Create, edit, validate, and test Copilot Studio agents using YAML files.",
     "version": "1.0.11",
