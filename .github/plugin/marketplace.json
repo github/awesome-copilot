@@ -389,7 +389,7 @@
     {
       "name": "azure-advisor",
       "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-      "version": "1.0.16",
+      "version": "1.0.18",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -408,7 +408,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-advisor",
-        "sha": "0e26cd9c153ca37a04ad7b01f0dc8766a9e14038"
+        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
       }
     },
     {
