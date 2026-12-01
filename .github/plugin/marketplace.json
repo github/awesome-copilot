@@ -179,6 +179,32 @@
       }
     },
     {
+      "name": "ai-team-orchestration",
+      "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
+      "version": "2.1.2",
+      "author": {
+        "name": "Denis Evdokimov",
+        "url": "https://github.com/denis-a-evdokimov"
+      },
+      "repository": "https://github.com/denis-a-evdokimov/ai-team-orchestration",
+      "license": "MIT",
+      "keywords": [
+        "ai-team",
+        "multi-agent",
+        "sprint-planning",
+        "brainstorm",
+        "project-management",
+        "orchestration",
+        "developer-workflow"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "denis-a-evdokimov/ai-team-orchestration",
+        "path": "plugins/ai-team-orchestration",
+        "sha": "826f33bad1453599565376c1347c8c8aed254df6"
+      }
+    },
+    {
       "name": "aks-skills",
       "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
       "version": "1.0.20",
