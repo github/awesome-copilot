@@ -75,3 +75,11 @@ export function toggleValue(current: string[], option: string): string[] {
     ? current.filter((value) => value !== option)
     : [...current, option];
 }
+
+export function matchesCatalogSearch(
+  query: string,
+  fields: (string | null | undefined)[],
+): boolean {
+  const term = query.trim().toLowerCase();
+  return !term || fields.some((field) => field?.toLowerCase().includes(term));
+}

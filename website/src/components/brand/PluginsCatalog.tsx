@@ -21,6 +21,7 @@ import { externalRepoUrl, type ExternalSource } from "../../lib/external-source"
 import { buildVSCodePluginInstallUrl } from "../../lib/plugin-install";
 import { PageShell } from "./PageShell";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
+import { CatalogSearch } from "./CatalogSearch";
 import {
   CatalogResourceSizeControl,
   CATALOG_RESOURCE_SIZE_OPTIONS,
@@ -28,7 +29,7 @@ import {
   type CatalogResourceSize,
 } from "./CatalogResourceSizeControl";
 import { PluginsIcon } from "./PluginsIcon";
-import { daysSince, toggleValue } from "./catalogFilters";
+import { daysSince, matchesCatalogSearch, toggleValue } from "./catalogFilters";
 import { pageHref } from "./pageHref";
 import type { SearchItem } from "./searchIndex";
 import styles from "./styles/plugins.module.css";
@@ -132,6 +133,7 @@ export function PluginsCatalog({
 }) {
   const { colorMode } = useTheme();
   const [sortMode, setSortMode] = useState<SortMode>("az");
+  const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<CatalogResourceSize>(
     DEFAULT_CATALOG_RESOURCE_SIZE,
   );
@@ -172,7 +174,9 @@ export function PluginsCatalog({
       const sizeOk =
         filters.size.length === 0 ||
         (size !== null && filters.size.includes(size));
-      return sourceOk && categoryOk && sizeOk;
+      return sourceOk && categoryOk && sizeOk && matchesCatalogSearch(query, [
+        plugin.name, plugin.id, plugin.description, ...(plugin.tags ?? []), plugin.author?.name,
+      ]);
     });
     if (sortMode === "newest") {
       copy.sort(
@@ -182,7 +186,7 @@ export function PluginsCatalog({
       copy.sort((a, b) => a.name.localeCompare(b.name));
     }
     return copy;
-  }, [plugins, sortMode, filters]);
+  }, [plugins, sortMode, filters, query]);
 
   const toggleFilter = (groupId: FilterGroupId, option: string) => {
     setFilters((prev) => ({
@@ -319,6 +323,15 @@ export function PluginsCatalog({
 
           <Box className={styles.catalogMain}>
             <Box className={styles.toolbar}>
+              <CatalogSearch
+                category="plugins"
+                value={query}
+                count={sortedPlugins.length}
+                onChange={(value) => {
+                  setQuery(value);
+                  setCurrentPage(1);
+                }}
+              />
               <CatalogSortControl
                 ariaLabel="Sort plugins"
                 value={sortMode}
@@ -413,7 +426,7 @@ export function PluginsCatalog({
             {sortedPlugins.length === 0 ? (
               <Box className={styles.emptyState}>
                 <Text as="p" variant="muted">
-                  No plugins match the selected filters.
+                  No plugins match your search and filters.
                 </Text>
               </Box>
             ) : null}
