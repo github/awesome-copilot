@@ -2403,8 +2403,11 @@
         "adb",
         "ios",
         "webdriveragent",
+        "multi-device",
         "physical-devices",
-        "mobile-use"
+        "mobile-use",
+        "screen-recording",
+        "apk-management"
       ],
       "source": {
         "source": "github",
