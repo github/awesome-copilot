@@ -527,7 +527,7 @@ class ParserTests(unittest.TestCase):
     def test_mini_yaml(self):
         text = """Root:
   '@attr': 'it''s'
-  Plain: value: with colon
+  Plain: 'value: with colon'
   Empty:
   Items:
   - '@type': 1
@@ -552,6 +552,14 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(root["Block"], "a\nb")
         self.assertEqual(root["Json"], "{}")
         self.assertEqual(root["Url"], "https://example.com/x")
+        for bad in ("Root:\n  Plain: value: with colon\n", "Root:\n  Plain: first line\n    second: line\n", "Root:\n  Plain: ends:\n"):
+            with self.assertRaises(alm_scan.UnsupportedYaml, msg=bad):
+                alm_scan.MiniYaml(bad).parse()
+        self.assertEqual(alm_scan.MiniYaml("A:\n  Time: 10:30\n  Url: http://x/y?a=b\n").parse(),
+                         {"A": {"Time": "10:30", "Url": "http://x/y?a=b"}})
+        # Dataverse Git integration writes attributes under a scalar value (real publisher.yml output).
+        quirk = "Publisher:\n  EMailAddress: alm@contoso-corp.com\n    '@xsi:nil': true\n    '@xmlns:xsi': http://www.w3.org/x\n  Prefix: cts\n"
+        self.assertEqual(alm_scan.MiniYaml(quirk).parse(), {"Publisher": {"EMailAddress": "alm@contoso-corp.com", "Prefix": "cts"}})
 
     def test_xml_to_dict_matches_yaml_shape(self):
         _, data = alm_scan.parse_xml_text('<A x="1"><B>t</B><B>u</B><C y="2">z</C></A>')
@@ -1639,6 +1647,8 @@ class ReviewRoundSixTests(unittest.TestCase):
         text = json.dumps(alm_scan.scan(repo))
         for token in ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", "Zq8vN3kLp2Xr7TbWq9", "Yt5aLp0Qw"):
             self.assertNotIn(token, text)
+        once = alm_scan.scrub("posted to " + hook + " and https://api.contoso-corp.com/v1/keys/Zq8vN3kLp2Xr7TbWq9?code=Yt5aLp0Qw")
+        self.assertEqual(alm_scan.scrub(once), once)  # final output is scrubbed again; masking must be stable
 
     def test_anchor_windows_use_bounded_memory(self):
         import tracemalloc
@@ -1721,6 +1731,119 @@ class ReviewRoundSixTests(unittest.TestCase):
               '<type>100000005</type></environmentvariabledefinition>')
         result = alm_scan.scan(self.root)
         self.assertFalse(self.rules(result, "ENV-005"))
+
+
+class ReviewRoundSevenTests(unittest.TestCase):
+    """Regression tests for the sixth automated review round (14 threads on 17ed2ad5)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r7-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def rules(self, result, rule_id):
+        return [f for f in result["findings"] if f["rule_id"] == rule_id]
+
+    def gaps(self, result):
+        return " ".join("{} {}".format(f["file"], f["evidence"]) for f in self.rules(result, "SCN-001"))
+
+    def add_component(self, path):
+        manifest = os.path.join(self.root, "solutions", "ContosoCore", "solutioncomponents.yml")
+        with open(manifest, encoding="utf-8") as handle:
+            write(self.root, "solutions/ContosoCore/solutioncomponents.yml", handle.read() + "  - '@path': /{}\n".format(path))
+
+    def test_dollar_values_are_literal_in_solution_content(self):
+        url = "https://svc:$Pr0dSecret9@api.contoso-corp.com/orders"
+        self.assertIn("SEC-001", [h[0] for h in alm_scan.classify_string(url, "flow")])
+        self.assertNotIn("$Pr0dSecret9", alm_scan.scrub(url))
+        self.assertTrue(alm_scan.secret_hits('{"password": "$Abc123Literal"}', expand=False))
+        self.assertFalse(alm_scan.secret_hits(url))  # pipelines and scripts: $name is a variable
+
+    def test_guid_shaped_credentials_are_reported(self):
+        self.assertTrue(alm_scan.secret_hits('{"apiKey": "' + GUID_A + '"}'))
+
+    def test_credential_values_are_not_reported_as_other_evidence(self):
+        repo = os.path.join(self.tmp, "mail")
+        xml_solution(repo, "", "App")
+        write(repo, "Workflows/F-" + GUID_A.upper() + ".json", flow({}, {"A": {"type": "Http", "inputs": {
+            "uri": "https://a.contoso-corp.com", "authentication": {"username": "svc", "password": "ops.admin@contoso-corp.com"}}}}))
+        result = alm_scan.scan(repo)
+        self.assertTrue(self.rules(result, "SEC-001"))
+        self.assertNotIn("ops.admin@contoso-corp.com", json.dumps(result))
+        hits = alm_scan.classify_string('var c = {"password": "ops.admin@contoso-corp.com"};', "canvas")
+        self.assertEqual([h[0] for h in hits], ["SEC-001"])
+
+    def test_missing_component_list_is_a_coverage_gap(self):
+        write(self.root, "solutions/Other/solution.yml", "ImportExportXml:\n  SolutionManifest:\n    UniqueName: Other\n    Version: 1.0.0.1\n"
+                                                         "    Managed: 0\n    Publisher:\n      UniqueName: contoso\n")
+        os.remove(os.path.join(self.root, "solutions", "ContosoCore", "solutioncomponents.yml"))
+        result = alm_scan.scan(self.root)
+        self.assertFalse(result["complete"])
+        self.assertIn("solutioncomponents.yml is missing", self.gaps(result))
+        core = next(s for s in result["solutions"] if s["name"] == "ContosoCore")
+        self.assertEqual(core["cloud_flows"], [])  # other solutions' components are not attributed to it
+
+    def test_canvas_metadata_is_checked_for_credentials(self):
+        self.add_component("canvasapps/cts_orders")
+        write(self.root, "canvasapps/cts_orders/canvasapp.yml",
+              "CanvasApp:\n  Name: cts_orders\n  DisplayName: Orders\n  ConnectionReferences: '{\"c\": {\"id\": "
+              "\"/providers/microsoft.powerapps/apis/shared_sql\", \"password\": \"Hunter2Secret99\"}}'\n")
+        result = alm_scan.scan(self.root)
+        self.assertTrue([f for f in self.rules(result, "SEC-001") if f["file"].endswith("canvasapp.yml")])
+
+    def test_connection_reference_lines_are_resolved_once(self):
+        repo = os.path.join(self.tmp, "refs")
+        xml_solution(repo, "", "App")
+        refs = "".join('<connectionreference connectionreferencelogicalname="shared_r{0}_x">\n<connectorid>'
+                       '/providers/Microsoft.PowerApps/apis/shared_sql</connectorid></connectionreference>\n'.format(i) for i in range(3000))
+        write(repo, "Other/Customizations.xml", "<ImportExportXml><connectionreferences>\n" + refs + "</connectionreferences></ImportExportXml>")
+        start = time.time()
+        result = alm_scan.scan(repo)
+        self.assertLess(time.time() - start, 30)
+        lines = {f["evidence"].split(" ")[0]: f["line"] for f in self.rules(result, "CR-003") if f["evidence"]}
+        self.assertEqual(lines.get("shared_r0_x"), 2)
+
+    def test_untrusted_metadata_is_scrubbed_in_output(self):
+        repo = os.path.join(self.tmp, "meta")
+        xml_solution(repo, "", "App")
+        path = os.path.join(repo, "Other", "Solution.xml")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read().replace("<Version>", '<LocalizedNames><LocalizedName description="Orders password=Hunter2Secret99" '
+                                                       'languagecode="1033" /></LocalizedNames><Version>')
+        write(repo, "Other/Solution.xml", text.replace("<UniqueName>contoso</UniqueName>", "<UniqueName>pwd=Zx9Qw8Er7Ty6</UniqueName>"))
+        output = json.dumps(alm_scan.scan(repo))
+        self.assertNotIn("Hunter2Secret99", output)
+        self.assertNotIn("Zx9Qw8Er7Ty6", output)
+
+    def test_oversized_central_directory_is_rejected_before_loading(self):
+        folder = os.path.join(self.tmp, "exports")
+        solution_zip(os.path.join(folder, "App_1_0_managed.zip"), "App")
+        bomb = solution_zip(os.path.join(folder, "Big_1_0_managed.zip"), "Big")
+        with open(bomb, "rb") as handle:
+            data = bytearray(handle.read())
+        eocd = data.rfind(b"PK\x05\x06")
+        data[eocd + 12:eocd + 16] = (0x7FFFFFFF).to_bytes(4, "little")  # declared member-list size
+        with open(bomb, "wb") as handle:
+            handle.write(bytes(data))
+        with self.assertRaises(zipfile.LargeZipFile):
+            alm_scan.open_zip(bomb)
+        result = alm_scan.scan(folder)
+        self.assertIn("Big_1_0_managed.zip", self.gaps(result))
+
+    def test_settings_requirement_follows_the_imported_solution(self):
+        repo = os.path.join(self.tmp, "mixed")
+        os.makedirs(os.path.join(repo, ".git"))
+        xml_solution(repo, "src/App", "App")
+        write(repo, "src/App/environmentvariabledefinitions/cts_Url/environmentvariabledefinition.xml",
+              '<environmentvariabledefinition schemaname="cts_Url"><type>100000000</type></environmentvariabledefinition>')
+        xml_solution(repo, "src/Lib", "Lib")
+        write(repo, "azure-pipelines.yml", "steps:\n- task: PowerPlatformImportSolution@2\n  inputs:\n    SolutionInputFile: out/Lib_managed.zip\n"
+                                          "- task: PowerPlatformImportSolution@2\n  inputs:\n    SolutionInputFile: out/App_managed.zip\n")
+        result = alm_scan.scan(repo)
+        self.assertEqual([f["line"] for f in self.rules(result, "DPL-002")], [5])
 
 
 class CatalogTests(unittest.TestCase):

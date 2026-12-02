@@ -58,17 +58,20 @@ Run from any directory; `<skill-dir>` is the folder containing this file. Write 
 folder for each review**, outside the reviewed repository, so it is never committed, a second run does not scan the first run's
 output, and parallel reviews cannot overwrite each other. Create it with Python so it works on every OS and under a
 `shell(python:*)` tool allow-list: `python -c "import tempfile; print(tempfile.mkdtemp(prefix='alm-review-'))"` (or
-`mktemp -d` in bash), and use the printed folder as `<temp>`.
+`mktemp -d` in bash), and use the printed folder as `<temp>`. Quote every path: skill folders, solution folders and temporary
+folders often contain spaces.
 
 ```bash
-python <skill-dir>/scripts/alm_scan.py <path-to-solution-or-repo> --format json --output <temp>/alm-scan.json
-python <skill-dir>/scripts/alm_scan.py <path> --format markdown --output <temp>/alm-scan.md   # optional human-readable baseline
-python <skill-dir>/scripts/alm_scan.py MySolution_managed.zip --format json                    # exported package
-python <skill-dir>/scripts/alm_scan.py ./exports --format json                                 # folder of exported packages
+python "<skill-dir>/scripts/alm_scan.py" "<path-to-solution-or-repo>" --format json --output "<temp>/alm-scan.json"
+python "<skill-dir>/scripts/alm_scan.py" "<path>" --format markdown --output "<temp>/alm-scan.md"   # optional human-readable baseline
+python "<skill-dir>/scripts/alm_scan.py" "MySolution_managed.zip" --format json                    # exported package
+python "<skill-dir>/scripts/alm_scan.py" "./exports" --format json                                 # folder of exported packages
 ```
 
-- Read the output file only when the scanner exited with code 0 (or 2 with `--fail-on`, when the gate tripped). For any other
-  exit code, report the error message instead of reading a file.
+- Exit codes: **0** the report was written; read it. **1** no solution was found, but the report is still written and may
+  list SCN-001 coverage gaps (for example a corrupt package in the folder): read it and report those gaps. **2** with
+  `--fail-on` and a report: the quality gate tripped; read it. **2** with a `usage:` error and no report: the input was
+  invalid (for example a corrupt `.zip`); report the error message. Never read an output file that this run did not write.
 - `--repo-root <dir>` sets where pipelines and settings files are searched. The default is the nearest folder containing
   `.git`. Outside a Git repository the scanner falls back to the current directory when it contains the input (otherwise the
   input's folder), which can pull unrelated settings files and pipelines into the review. **For inputs outside a Git
@@ -77,8 +80,7 @@ python <skill-dir>/scripts/alm_scan.py ./exports --format json                  
   the unpacked source is listed under `duplicate_packages`. It is reviewed too, because it may be stale, but only findings
   that differ from the source are kept for it.
 - `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. An incomplete scan
-  (`complete: false`, SCN-001) always fails the gate. Exit code 1 means no solution was found; exit code 2 without a report
-  means the input was invalid (for example a corrupt `.zip`).
+  (`complete: false`, SCN-001) always fails the gate.
 - Use `python3` or `py -3` if `python` is not on the path. If no Python is available, follow
   [Manual review without Python](#manual-review-without-python).
 
@@ -93,9 +95,11 @@ already makes it *Not deployable as-is*).
 For each finding:
 
 1. Open the cited file at the cited line and confirm the evidence. For archive members (`app.msapp!Controls/1.json`,
-   `Package.zip!Workflows/flow.json`, or a member of an `.msapp` inside a solution `.zip`), inspect **that exact member** of
-   the archive (extract the archive, and any nested archive, to a temporary folder, or read it with Python `zipfile`). Do not
-   substitute the unpacked `Src` file: stored `Controls`/`Components` are checked separately and the evidence may exist only there.
+   `Package.zip!Workflows/flow.json`, or a member of an `.msapp` inside a solution `.zip`), inspect **that exact member** in
+   memory with Python `zipfile`: iterate `infolist()` and read every `ZipInfo` whose name matches (an archive can hold several
+   entries with the same name, and extracting or opening by name shows only one of them), opening nested archives from the
+   bytes with `io.BytesIO`. Do not extract credentials to temporary files, and do not substitute the unpacked `Src` file:
+   stored `Controls`/`Components` are checked separately and the evidence may exist only there.
 2. Apply the **Verify / common false positives** guidance for that rule in [references/rule-catalog.md](references/rule-catalog.md).
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded in the
    report's limitations section). Secret findings are never dismissed or downgraded on the strength of comments or labels in
@@ -161,6 +165,9 @@ If the scanner cannot run, apply the same rules by reading the files:
    `(client_?secret|password|api_?key)\s*[:=]`.
 5. Compare each deployment settings file against the solution's connection references and environment variables, then review
    pipeline YAML for managed packaging, settings-file usage, solution checker, secrets and deprecated task versions.
+
+Without the scanner the coverage is not complete: use the verdict *Incomplete review* unless a verified blocker or Critical
+security finding makes it *Not deployable as-is*, and state under limitations that the automated checks were not run.
 
 ## Guardrails
 

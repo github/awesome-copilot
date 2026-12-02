@@ -49,6 +49,7 @@ MAX_ZIP_UNCOMPRESSED_BYTES = 2 * 1024 ** 3  # scan-wide budget for extracted sol
 MAX_ZIP_ENTRIES = 200000  # scan-wide budget for archive members
 MAX_NESTED_BYTES = 512 * 1024 * 1024  # scan-wide budget for members read from nested .msapp archives
 MAX_FINDINGS_PER_RULE_PER_FILE = 10
+MAX_CENTRAL_DIRECTORY_BYTES = 64 * 1024 * 1024
 # Everything zipfile can raise on a damaged or hostile archive (ValueError covers undecodable member names).
 ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError, NotImplementedError, RuntimeError, zlib.error)
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", ".vs", ".vscode", "__pycache__", ".idea", "packages", ".venv", "venv"}
@@ -772,12 +773,19 @@ class MiniYaml:
         if first[:1] in ("{", "[", "&", "*", "!"):
             raise UnsupportedYaml("flow collections, anchors, aliases and tags are not supported (line {})".format(self.i))
         parts = [re.sub(r"\s+#.*$", "", first)]
+        if re.search(r":(?:\s|$)", parts[0]):
+            # "key: a: b" is invalid YAML (a mapping value inside a plain scalar); machine-generated files quote such text.
+            raise UnsupportedYaml("unquoted ': ' inside a plain value (line {})".format(self.i))
         while self.i < len(self.lines):
             nxt = self.lines[self.i]
             if nxt.strip() == "" or self.indent(nxt) <= parent_ind:
                 break
-            parts.append(nxt.strip())
             self.i += 1
+            if RE_YAML_ATTR_LINE.match(nxt):
+                continue  # Dataverse writes attributes ('@xsi:nil': true) under a scalar value; they are not part of it
+            if re.search(r":(?:\s|$)", nxt):
+                raise UnsupportedYaml("unquoted ': ' inside a plain value (line {})".format(self.i))
+            parts.append(nxt.strip())
         value = " ".join(parts).strip()
         return None if value in ("", "~", "null") else value
 
@@ -842,6 +850,9 @@ class MiniYaml:
 
 class UnsupportedYaml(ValueError):
     pass
+
+
+RE_YAML_ATTR_LINE = re.compile(r"^\s*'@[A-Za-z_][\w.:-]*'\s*:\s*\S")
 
 
 def load_yaml_text(text, path=None):
@@ -911,7 +922,12 @@ def _scrub_match(match):
     value = match.group(2)
     quote = value[0] if value[:1] in ("'", '"') and len(value) >= 2 and value[-1] == value[0] else ""
     inner = value[1:-1] if quote else value
-    if not inner or SCRUB_KEEP.search(inner):
+    if match.group(1).startswith("://"):
+        # A password in a URL is literal wherever the URL is stored; only masks and placeholders stay readable.
+        keep = re.match(r"^(?:\*+|<[^<>]*>|\{[^{}]*\}|.*\[redacted\])$", inner)
+    else:
+        keep = SCRUB_KEEP.search(inner)
+    if not inner or keep:
         return match.group(0)
     return match.group(1) + quote + redact(inner) + quote
 
@@ -1027,7 +1043,7 @@ def mask_url(url):
     host, opaque path segments (16+ characters mixing letters and digits, other than GUIDs) and all query values are hidden.
     """
     match = RE_URL_PARTS.match(url)
-    if not match:
+    if not match or "…[redacted:" in url:  # a webhook URL masked by an earlier pass (scrub runs again on final output)
         return url
     base, path, query, fragment = match.group(1), match.group(2) or "", match.group(3) or "", match.group(4) or ""
     if any(hint in url.lower() for hint in WEBHOOK_HINTS):
@@ -1084,11 +1100,13 @@ SECRET_PATTERNS = [
 ]
 # Only expression, variable, mask and wrapped-placeholder syntax is excluded. Values that merely look like samples
 # ("changeme", "sample...", "test") are still reported: the label is not evidence that the value was never valid.
-SECRET_VALUE_EXCLUDE = re.compile(
-    r"^(?:@\{|@[A-Za-z_][\w.]*\(|\$\{\{|\$\(|\$\{|\$env:|\$[A-Za-z_]\w*$|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|"
-    r"(?:parameters|variables|body|outputs|triggerBody|triggerOutputs|item|items|environment|secrets|vars)\s*[(.\[]|"
-    r"(?:true|false|null|none|string|password|securestring|secureobject)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$|"
-    r"\{[^{}]+\}$)", re.I)
+_SECRET_EXCLUDE_COMMON = (r"@\{|@[A-Za-z_][\w.]*\(|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|"
+                          r"(?:parameters|variables|body|outputs|triggerBody|triggerOutputs|item|items|environment|secrets|vars)\s*[(.\[]|"
+                          r"(?:true|false|null|none|string|password|securestring|secureobject)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|"
+                          r"%[^%]+%$|\{[^{}]+\}$")
+SECRET_VALUE_EXCLUDE = re.compile(r"^(?:" + _SECRET_EXCLUDE_COMMON + r"|\$\{|\$env:|\$[A-Za-z_]\w*$)", re.I)
+# Solution content (flows, apps, web resources...) is never shell-expanded: $name and ${name} there are literal text.
+SECRET_VALUE_EXCLUDE_STATIC = re.compile(r"^(?:" + _SECRET_EXCLUDE_COMMON + r")", re.I)
 # UI text assigned to a credential-named key ("lbl_password": "Enter your password", "Password:"), not a credential:
 # a short phrase of letters that names the credential and contains a typical form-label word.
 CREDENTIAL_NOUN = re.compile(r"(?i)\b(?:password|passwords|passwd|passcode|pin|secret|key)\b")
@@ -1098,6 +1116,9 @@ CREDENTIAL_LABEL_WORDS = re.compile(r"(?i)\b(?:enter|entered|your|please|confirm
                                     r"symbols?|uppercase|lowercase|special)\b")
 CREDENTIAL_KEY_WORDS = {"password", "passwd", "pwd", "secret", "clientsecret", "apikey", "accesskey", "secretkey",
                         "subscriptionkey", "clientkey"}
+# A property whose name ends with a credential word ("password", "db_password", "clientSecret", "x-api-key").
+CREDENTIAL_KEY_NAME = re.compile(r"(?i)(?:^|[_\-.]|(?<=[a-z]))(?:client[_-]?secret|password|passwd|pwd|api[_-]?key|access[_-]?key|"
+                                 r"secret[_-]?key|subscription[_-]?key|functions-key|client[_-]?key|secret)$")
 UI_WORD = re.compile(r"^(?:[A-Za-z]+(?:['-][A-Za-z]+)*|\d{1,3})$")
 
 
@@ -1168,7 +1189,12 @@ def anchored(pattern, value, low, anchors, before=130, after=700):
 STAGE_QUOTED = tuple(q + t + q for t in ENV_TOKENS for q in ("'", '"'))
 
 
-def secret_hits(text):
+def secret_hits(text, expand=True):
+    """
+    (start, kind, value) of credentials in text. 'expand' is True for pipelines and scripts, where $name and ${name}
+    are variables; solution content is never shell-expanded, so there they are literal values.
+    """
+    exclude = SECRET_VALUE_EXCLUDE if expand else SECRET_VALUE_EXCLUDE_STATIC
     hits = []
     low = text.lower()
     for label, pattern, hints in SECRET_PATTERNS:
@@ -1176,13 +1202,13 @@ def secret_hits(text):
             value = match.group(match.lastindex or 0)
             if label == "credential assignment":
                 value = match.group(2) if match.group(2) is not None else match.group(3)
-                # Quoted values may contain spaces (passphrases); only short form-label phrases are UI text.
-                if SECRET_VALUE_EXCLUDE.search(value) or RE_KEYVAULT_REF.match(value) or GUID_ONLY.match(value) or \
-                        is_ui_label(value):
+                # Quoted values may contain spaces (passphrases); only short form-label phrases are UI text. A GUID-shaped
+                # value assigned to a credential name is a credential (many API keys are GUIDs).
+                if exclude.search(value) or RE_KEYVAULT_REF.match(value) or is_ui_label(value):
                     continue
-            if label == "password in connection string" and SECRET_VALUE_EXCLUDE.search(value):
+            if label == "password in connection string" and exclude.search(value):
                 continue
-            if label == "password in URL" and SECRET_VALUE_EXCLUDE.search(value):
+            if label == "password in URL" and exclude.search(value):
                 continue  # a placeholder such as {password}; digits before '@' are a password, never a port
             hits.append((match.start(), label, value))
     return hits
@@ -1269,6 +1295,15 @@ def classify_string(value, context="generic"):
             callbacks.add(match.start(), match.end())
     for match in find(RE_URL_USERINFO, "://"):
         claim(match)  # user:password@host is reported as SEC-001 below, never as an email address
+    claimed.commit()
+    for start, label, secret in secret_hits(value, expand=False):
+        if label == "SAS signature" and (callbacks.contains(start) or generated.contains(start)):
+            continue
+        hits.append(("SEC-001", "{}: {}".format(label, redact(secret)), start))
+        if label in ("credential assignment", "password in connection string"):
+            # The credential's text is never also reported (and printed) as an email address, URL or identifier.
+            end = value.find(secret, start)
+            claimed.add(start, end + len(secret) if end >= 0 else start + 1)
     for match in find(RE_DEFAULT_ENV, "default-"):
         hits.append(("STG-004", match.group(0), match.start()))
         claim(match)
@@ -1323,10 +1358,6 @@ def classify_string(value, context="generic"):
     if context == "xaml":
         for match in find(RE_XAML_ENTITYREF, "entityreference"):
             hits.append(("URL-006", match.group(0), match.start()))
-    for start, label, secret in secret_hits(value):
-        if label == "SAS signature" and (callbacks.contains(start) or generated.contains(start)):
-            continue
-        hits.append(("SEC-001", "{}: {}".format(label, redact(secret)), start))
     return hits
 
 # =============================================================================
@@ -1424,6 +1455,34 @@ SAFE_NAME = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.\-]+$")
 ROOT_ARTIFACT_EXTENSIONS = (".yml", ".yaml", ".json", ".ps1", ".psm1", ".sh", ".cmd", ".bat", ".md")
 
 
+def open_zip(path):
+    """
+    zipfile.ZipFile after a preflight of the end-of-central-directory record: ZipFile() loads the whole member list
+    into memory, so archives that declare more members than the scan budget, or a huge central directory, are
+    rejected before it runs.
+    """
+    with open(path, "rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        handle.seek(max(0, size - 65557))
+        tail = handle.read()
+        pos = tail.rfind(b"PK\x05\x06")
+        if pos < 0 or len(tail) - pos < 22:
+            raise zipfile.BadZipFile("no end-of-central-directory record")
+        entries = int.from_bytes(tail[pos + 10:pos + 12], "little")
+        cd_size = int.from_bytes(tail[pos + 12:pos + 16], "little")
+        locator = tail.rfind(b"PK\x06\x07", 0, pos)
+        if (entries == 0xFFFF or cd_size == 0xFFFFFFFF) and locator >= 0:
+            handle.seek(int.from_bytes(tail[locator + 8:locator + 16], "little"))
+            record = handle.read(56)
+            if record[:4] == b"PK\x06\x06" and len(record) >= 48:
+                entries = int.from_bytes(record[32:40], "little")
+                cd_size = int.from_bytes(record[40:48], "little")
+    if entries > MAX_ZIP_ENTRIES or cd_size > MAX_CENTRAL_DIRECTORY_BYTES:
+        raise zipfile.LargeZipFile("archive declares {} members / {} MB of member list, over the scan budget".format(
+            entries, cd_size // (1024 * 1024)))
+    return zipfile.ZipFile(path)
+
 def walk_error(error):
     note_skip(getattr(error, "filename", None), "folder could not be listed ({}); its contents were not scanned".format(
         error.__class__.__name__))
@@ -1476,6 +1535,21 @@ def load_manifest(sol):
         missing = as_list(dig(md, "MissingDependencies", "MissingDependency"))
         sc_path = os.path.join(sol_dir, "solutioncomponents.yml")
         sc = load_structured(sc_path) if safe_file(sc_path, sol.root) else None
+        if sc is None:
+            # Without the membership list every component folder in the repository would be attributed to this
+            # solution. With other solutions in the same repository that would misattribute their components, so only
+            # the solution folder itself is reviewed then.
+            try:
+                siblings = [d for d in os.listdir(os.path.dirname(sol_dir)) if d != os.path.basename(sol_dir) and
+                            os.path.isfile(os.path.join(os.path.dirname(sol_dir), d, "solution.yml"))]
+            except OSError:
+                siblings = []
+            if not os.path.lexists(sc_path):  # an unreadable or invalid file is already reported by the loader
+                note_skip(sc_path, "solutioncomponents.yml is missing; component membership unknown, {}".format(
+                    "only the solution folder was reviewed" if siblings else "every component folder in the repository was "
+                    "attributed to this solution"))
+            if siblings:
+                sol.component_paths = []
         if sc is not None:
             sol.component_paths = []
             entries = as_list(dig(sc, "SolutionComponents", "Component")) if isinstance(sc, dict) else as_list(sc)
@@ -1572,6 +1646,30 @@ def text_of(sol, path):
     if path not in sol.text_cache:
         sol.text_cache[path] = read_text(path)
     return sol.text_cache[path]
+
+
+def line_index(sol, path):
+    """One LineIndex per file, built once (Customizations.xml is shared by many components)."""
+    cache = sol.__dict__.setdefault("index_cache", {})
+    if path not in cache:
+        cache[path] = LineIndex(text_of(sol, path) or "")
+    return cache[path]
+
+
+RE_CR_DECLARATION = re.compile(r"(?i)connectionreferencelogicalname['\"]?\s*[=:]\s*['\"]?([^\s'\"<>]+)")
+
+
+def cr_line(sol, path, logical):
+    """Line of a connection reference declaration; all declarations in a file are located in one pass."""
+    positions = sol.__dict__.setdefault("cr_positions", {})
+    if path not in positions:
+        found = {}
+        for match in RE_CR_DECLARATION.finditer(text_of(sol, path) or ""):
+            found.setdefault(match.group(1).lower(), match.start(1))
+        positions[path] = found
+    pos = positions[path].get(logical.lower())
+    index = line_index(sol, path)
+    return index.line_of(pos) if pos is not None else index.find(logical)
 
 
 # ----------------------------------------------------------------------------- components
@@ -1979,13 +2077,13 @@ def analyze_flow(ctx, sol, flow):
     # JSON (an HTTP body stored as a string) has escaped quotes there and is found by the value walk instead; the walk
     # skips as many occurrences of each credential as the raw pass already reported.
     raw_kinds = ("credential assignment", "password in connection string")
-    raw_hits = [(start, kind, secret) for start, kind, secret in secret_hits(text) if kind in raw_kinds]
+    raw_hits = [(start, kind, secret) for start, kind, secret in secret_hits(text, expand=False) if kind in raw_kinds]
     raw_left = collections.Counter((kind, secret) for _, kind, secret in raw_hits)  # compared unredacted, in memory only
 
     def value_hits(value, keep=None):
         hits = [h for h in classify_string(value, "flow")
                 if not (h[0] == "SEC-001" and h[1].startswith(tuple(k + ": " for k in raw_kinds))) and (keep is None or h[0] in keep)]
-        for start, kind, secret in secret_hits(value):
+        for start, kind, secret in secret_hits(value, expand=False):
             if kind not in raw_kinds:
                 continue
             if raw_left[(kind, secret)] > 0:
@@ -1997,13 +2095,14 @@ def analyze_flow(ctx, sol, flow):
     env_params = frozenset(name for name, param in (dig(props, "definition", "parameters") or {}).items()
                            if isinstance(param, dict) and s(dig(param, "metadata", "schemaName")))
     for spath, value in iter_strings(data):
-        if flow_path_skipped(spath, env_params):
+        last = spath[-1] if spath else ""
+        if flow_path_skipped(spath, env_params) or (isinstance(last, str) and CREDENTIAL_KEY_NAME.search(last)):
             # Metadata and environment-variable snapshots are not flow logic, but credentials there are still exposed.
+            # A value under a credential-named key is the credential: it is never reported as an email, URL or ID.
             hits = value_hits(value, keep=("SEC-001", "URL-004"))
             emit_hits(ctx, sol, hits, rel, index, value, component=label)
             continue
         hits = value_hits(value)
-        last = spath[-1] if spath else ""
         if "expression" in spath and value.strip().lower() in ENV_TOKEN_SET:
             hits.append(("STG-001", "condition compares with '{}'".format(value.strip()), 0))
         if isinstance(last, str) and "parameters" in spath:
@@ -2039,6 +2138,11 @@ def analyze_canvas_meta(ctx, sol, app):
     text = text_of(sol, app["meta_file"]) or ""
     index = LineIndex(text)
     label = "canvas app '{}'".format(app.get("display_name") or app["name"])
+    if os.path.basename(app["meta_file"]).lower() != "customizations.xml":
+        # The metadata file is handled here, not by the generic text pass, so check it for credentials and signed
+        # callbacks (data-source URLs are reported from the parsed connection references below).
+        for rule_id, evidence, start in stored_canvas_credentials(text):
+            ctx.findings.add(rule_id, rel, index.line_of(start), evidence, solution=sol.name, component=label)
     app["custom_connectors"] = []
     conns = app["connection_refs"] if isinstance(app["connection_refs"], dict) else {}
     for conn in conns.values():
@@ -2080,7 +2184,7 @@ def stored_canvas_credentials(text):
     Credential findings (SEC-001, URL-004) in stored canvas controls/components that Src already covers for other rules.
     The fast secret check runs first; the full classifier (which pairs signatures with their callback URLs) only on hits.
     """
-    if not secret_hits(text) and "sig=" not in text.lower():
+    if not secret_hits(text, expand=False) and "sig=" not in text.lower():
         return []
     return [hit for hit in classify_string(text, "canvas") if hit[0] in ("SEC-001", "URL-004")]
 
@@ -2103,7 +2207,7 @@ def canvas_entry_wanted(entry_parts, has_src):
 def analyze_msapp(ctx, sol, path):
     rel = ctx.rel(path)
     try:
-        archive = zipfile.ZipFile(path)
+        archive = open_zip(path)
     except ZIP_ERRORS as exc:
         note_skip(path, "canvas app package cannot be opened ({}); not scanned".format(exc.__class__.__name__))
         return
@@ -2396,7 +2500,7 @@ def displayable(value, entry, schema=""):
     a passphrase or credential the patterns do not recognize; JSON objects show only their keys.
     """
     stripped = value.strip()
-    if entry.get("type") == "Secret" or secret_hits(stripped) or SECRET_NAME.search(schema or ""):
+    if entry.get("type") == "Secret" or secret_hits(stripped, expand=False) or SECRET_NAME.search(schema or ""):
         return redact(stripped)
     if SAFE_TO_SHOW.match(stripped):
         return scrub(shorten(mask_urls(stripped), 120))
@@ -2427,14 +2531,14 @@ def check_solution(ctx, sol, solutions):
             detail = "Committed value: {}".format(shown)
             if reasons:
                 detail += " (environment-specific: {})".format(", ".join(sorted({r for r, _ in reasons})))
-            f.add("ENV-001", val_rel, LineIndex(text_of(sol, entry["value_file"]) or "").find(value[:60]) or 1,
+            f.add("ENV-001", val_rel, line_index(sol, entry["value_file"]).find(value[:60]) or 1,
                   shown, detail=detail, solution=sol.name, component=label)
         for source, raw, rel in (("default value", default, def_rel), ("current value", value, val_rel)):
             if raw in (None, ""):
                 continue
             if entry.get("type") == "Secret" and not RE_KEYVAULT_REF.match(raw.strip()) and not is_placeholder(raw):
                 f.add("ENV-005", rel, None, "{}: {}".format(source, redact(raw)), solution=sol.name, component=label)
-            for start, kind, secret in secret_hits(raw):
+            for start, kind, secret in secret_hits(raw, expand=False):
                 f.add("SEC-001", rel, None, "{} in {}: {}".format(kind, source, redact(secret)), solution=sol.name, component=label)
             problems = validate_env_value(entry, raw)
             if problems:
@@ -2443,7 +2547,7 @@ def check_solution(ctx, sol, solutions):
             reasons = env_specific_reasons(default)
             if reasons:
                 only_email = all(r == "URL-007" for r, _ in reasons)
-                f.add("ENV-002", def_rel, LineIndex(text_of(sol, entry["def_file"]) or "").find(default[:60]),
+                f.add("ENV-002", def_rel, line_index(sol, entry["def_file"]).find(default[:60]),
                       displayable(default, entry, schema),
                       detail="Looks like: " + ", ".join(sorted({mask_urls(scrub(e)) for _, e in reasons}))[:200],
                       solution=sol.name, component=label, severity="Info" if only_email else None)
@@ -2477,7 +2581,7 @@ def check_solution(ctx, sol, solutions):
             f.add("CR-002", manifest_rel, None, logical, detail=detail, solution=sol.name)
     for logical, cref in sorted(sol.connection_refs.items()):
         rel = ctx.rel(cref["file"])
-        line = LineIndex(text_of(sol, cref["file"]) or "").find(logical)
+        line = cr_line(sol, cref["file"], logical)
         label = "connection reference {}".format(logical)
         if logical not in sol.cr_usage and logical.lower() not in tokens:
             f.add("CR-003", rel, line, "{} ({})".format(logical, (cref.get("connector_id") or "").split("/")[-1]), solution=sol.name, component=label)
@@ -2491,7 +2595,7 @@ def check_solution(ctx, sol, solutions):
 
     # ---- dependencies
     deps_file = getattr(sol, "missing_deps_file", None) or sol.manifest_path
-    deps_rel, deps_index = ctx.rel(deps_file), LineIndex(text_of(sol, deps_file) or "")
+    deps_rel, deps_index = ctx.rel(deps_file), line_index(sol, deps_file)
     by_solution = {}
     for dep in sol.missing_deps:
         by_solution.setdefault(dep.get("required_solution") or "(unknown)", []).append(dep)
@@ -2522,7 +2626,7 @@ def check_solution(ctx, sol, solutions):
             owner = next((o for o in solutions if is_other_solution(o, sol) and child in o.flows), None)
             # Microsoft requires the parent and child flow in the same solution, so a child in another solution is
             # still a blocker; the detail names where it is.
-            f.add("DEP-004", ctx.rel(flow["file"]), LineIndex(text_of(sol, flow["file"]) or "").find(child),
+            f.add("DEP-004", ctx.rel(flow["file"]), line_index(sol, flow["file"]).find(child),
                   "workflowReferenceName {}".format(child), solution=sol.name, component="flow '{}'".format(flow["name"]),
                   detail="The child flow is in solution '{}'; move it into this solution.".format(owner.name) if owner else None)
     for comp_path in sol.component_paths or []:
@@ -2531,7 +2635,7 @@ def check_solution(ctx, sol, solutions):
                   comp_path, solution=sol.name)
 
     # ---- layering
-    manifest_text = LineIndex(text_of(sol, sol.manifest_path) or "")
+    manifest_text = line_index(sol, sol.manifest_path)
     if is_default_publisher(sol):
         f.add("LAY-002", manifest_rel, manifest_text.find(sol.publisher.get("unique_name") or ""),
               "publisher '{}' prefix '{}'".format(sol.publisher.get("unique_name"), sol.prefix), solution=sol.name)
@@ -2669,7 +2773,7 @@ def discover_repo_artifacts(ctx, solutions):
             ctx.has_cmt = True
         if lower.endswith(".zip"):
             try:
-                with zipfile.ZipFile(path) as archive:
+                with open_zip(path) as archive:
                     entries = {n.lower() for n in archive.namelist()}
             except ZIP_ERRORS:
                 continue
@@ -3196,7 +3300,11 @@ def check_pipelines(ctx, solutions, pipelines):
             elif kind is None:
                 f.add("DPL-001", rel, number, evidence, severity="Info",
                       detail="No evidence of a managed package for this import; confirm the imported artifact is managed.")
-            if needs_settings and not P_SETTINGS_USE.search(options):
+            # Whether a settings file is needed depends on the solution this import deploys, when its package is known.
+            imported = {package_base(os.path.basename(m.group(1))) for m in P_ARTIFACT.finditer(block)}
+            matched = [sol for sol in solutions if sol.name and sol.name.lower() in imported]
+            need = any(sol.env_vars or sol.connection_refs for sol in matched) if matched else needs_settings
+            if need and not P_SETTINGS_USE.search(options):
                 f.add("DPL-002", rel, number, evidence)
             if not P_UPGRADE.search(text):
                 f.add("DPL-011", rel, number, evidence)
@@ -3368,7 +3476,7 @@ def drop_findings_shared_with_source(findings, duplicates):
 def _extract(ctx, zip_path, target):
     name = os.path.basename(zip_path)
     try:
-        archive = zipfile.ZipFile(zip_path)
+        archive = open_zip(zip_path)
     except ZIP_ERRORS as exc:
         raise ScanError("cannot open {} as a zip file: {}".format(name, exc))
     with archive:
@@ -3475,7 +3583,9 @@ def _scan(scan_path, repo_root, tmp):
         findings.add("SCN-001", ctx.rel(path), None, reason)
     drop_findings_shared_with_source(findings, ctx.duplicate_packages)
     items = findings.finalize()
-    return {
+    # Every value taken from the reviewed files (names, paths, labels) is scrubbed for output; the originals stay in
+    # memory for file access and matching. Rule text written by this scanner is left as is.
+    return scrub_tree({
         "scanner": {"name": SCANNER_NAME, "version": SCANNER_VERSION},
         "generated_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
         "scanned_path": display_path(scan_path), "repo_root": display_path(repo_root),
@@ -3487,7 +3597,21 @@ def _scan(scan_path, repo_root, tmp):
         "pipelines": [{"file": ctx.rel(p["file"]), "imports_solution": bool(P_IMPORT.search(p["text"]))} for p in pipelines],
         "findings": items,
         "rules": {k: {"severity": v["severity"], "category": v["category"], "title": v["title"]} for k, v in RULES.items()},
-    }
+    })
+
+
+SCRUB_SKIP_KEYS = {"scanner", "generated_at", "summary", "rules", "rule_id", "severity", "category", "title", "why",
+                   "remediation", "reference", "tags", "format", "package_type"}
+
+
+def scrub_tree(node, key=None):
+    if key in SCRUB_SKIP_KEYS:
+        return node
+    if isinstance(node, dict):
+        return {k: scrub_tree(v, k) for k, v in node.items()}
+    if isinstance(node, list):
+        return [scrub_tree(v) for v in node]
+    return scrub(node) if isinstance(node, str) else node
 
 
 def scan_zip(zip_path, repo_root=None):
@@ -3500,7 +3624,7 @@ def find_solution_zips(folder):
         if not path.lower().endswith(".zip"):
             continue
         try:
-            with zipfile.ZipFile(path) as archive:
+            with open_zip(path) as archive:
                 names = {n.lower() for n in archive.namelist()}
         except ZIP_ERRORS as exc:
             note_skip(path, "cannot open as a zip file ({}); not reviewed".format(exc.__class__.__name__))

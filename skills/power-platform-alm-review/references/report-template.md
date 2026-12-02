@@ -81,6 +81,6 @@ Apply the first row that matches, top to bottom:
 | Verdict | Use when |
 |---|---|
 | Not deployable as-is | Any verified, unmet deployment blocker of Critical or Warning severity (Info findings never decide the verdict; a DEP-003 deployment-order requirement counts only when nothing shows the required solution is installed or deployed first), or any Critical security finding |
-| Incomplete review | No verified blocker or Critical security finding, but the scan was incomplete (`complete: false`, SCN-001): the unscanned files may hide blockers, so readiness cannot be stated. List them and what is needed to review them |
+| Incomplete review | No verified blocker or Critical security finding, but the scan was incomplete (`complete: false`, SCN-001) or the scanner could not be run at all (manual review without Python): files or checks were not covered, so readiness cannot be stated. List them and what is needed to review them |
 | Deployable with fixes | No blockers and the scan was complete, but at least one verified Warning remains: environment-specific misbehavior (hard-coded values, committed env var values, missing settings for some stages) or an ALM-practice Warning (for example LAY-002) that should be fixed before or soon after promotion |
 | Ready to promote | Only Info findings remain and the scan was complete (no SCN-001) |
