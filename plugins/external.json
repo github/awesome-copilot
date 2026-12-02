@@ -1362,6 +1362,31 @@
     }
   },
   {
+    "name": "dutchmate",
+    "description": "Use DUTchMate MCP for UART evidence and configured device control. Requires DUTchMate on PATH.",
+    "version": "0.1.2",
+    "author": {
+      "name": "Nahit Pawar",
+      "url": "https://github.com/leonahi"
+    },
+    "repository": "https://github.com/leonahi/DUTchMate",
+    "homepage": "https://github.com/leonahi/DUTchMate/blob/main/docs/agent_plugin.md",
+    "license": "MIT",
+    "keywords": [
+      "dutchmate",
+      "mcp",
+      "embedded",
+      "uart"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "leonahi/DUTchMate",
+      "path": "plugins/dutchmate",
+      "ref": "refs/tags/dutchmate-plugin-v0.1.2",
+      "sha": "b512740f682934ddbc5f4fb8213990fb015b2fa1"
+    }
+  },
+  {
     "name": "e2e",
     "description": "Write, run, and debug end-to-end tests for web and mobile apps with e2e, the open source agentic test runner.",
     "version": "0.23.1",
@@ -2888,31 +2913,6 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
-    "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
-    },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
-    "license": "MIT",
-    "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
-      "mcp"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
-    }
-  },
-  {
     "name": "telegram-bot-ui",
     "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
     "version": "2.0.0",
@@ -2937,6 +2937,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {
