@@ -29,7 +29,7 @@ def env_truthy(name: str) -> bool:
 def watch_dirs() -> list[str]:
     raw = os.environ.get("ACTIVITY_LOG_WATCH_DIRS", "")
     dirs = []
-    for entry in raw.split(":"):
+    for entry in raw.split(os.pathsep):
         entry = entry.strip()
         if entry:
             dirs.append(os.path.normpath(os.path.abspath(os.path.expanduser(entry))))

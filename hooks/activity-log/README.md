@@ -18,7 +18,7 @@ This hook pairs with the [`activity-log`](../../skills/activity-log/SKILL.md) sk
 
 ## Installation
 
-1. Copy this hook folder to your repository's `.github/hooks/` directory (or your user-level hooks directory):
+1. Copy this hook folder to your repository's `.github/hooks/` directory:
    ```bash
    cp -r hooks/activity-log .github/hooks/
    ```
@@ -37,8 +37,13 @@ All configuration is controlled through environment variables (can be set in you
 | Variable | Default | Description |
 |---|---|---|
 | `ACTIVITY_LOG_PATH` | `~/.copilot/activity-log.jsonl` | Path to the JSONL log file used for mtime checks. |
-| `ACTIVITY_LOG_WATCH_DIRS` | *(unset)* | Colon-separated list of directories whose `.md` edits/creations trigger a logging nudge (e.g. `~/docs/adr:~/.copilot/notes`). |
+| `ACTIVITY_LOG_WATCH_DIRS` | *(unset)* | Path-separated list (`:` on macOS/Linux, `;` on Windows) of directories whose `.md` edits/creations trigger a logging nudge (e.g. `~/docs/adr:~/.copilot/notes`). |
 | `ACTIVITY_LOG_ON_STOP` | *(unset)* | Set to `1` to enable optional end-of-turn checks on `agentStop`. Uses `stop_hook_active` and log-file mtime guards so it never double-fires or loops. |
+
+## Requirements
+
+- `python3` (standard library only) for the hook script.
+- `jq` for the paired `activity-log` skill's append and filter commands.
 
 ## Files
 

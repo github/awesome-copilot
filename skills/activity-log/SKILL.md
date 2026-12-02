@@ -70,6 +70,7 @@ Always append with `jq -nc` so quotes and special characters in `summary` are sa
 
 ```bash
 LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
+LOG="${LOG/#\~/$HOME}"
 mkdir -p "$(dirname "$LOG")"
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
@@ -89,6 +90,7 @@ Example work event with `topic` and `tags`:
 
 ```bash
 LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
+LOG="${LOG/#\~/$HOME}"
 mkdir -p "$(dirname "$LOG")"
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
@@ -106,6 +108,7 @@ jq -nc \
 
 ```bash
 LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
+LOG="${LOG/#\~/$HOME}"
 
 # Latest 20 entries
 tail -n 20 "$LOG"
