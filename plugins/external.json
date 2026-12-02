@@ -2129,6 +2129,35 @@
     }
   },
   {
+    "name": "motherduck",
+    "description": "MotherDuck skills and the MotherDuck MCP server for agents and developers: use the CLI and Guides, explore schemas, write DuckDB SQL, build Dives and Flights, and ship analytics apps and pipelines.",
+    "version": "3.2.0",
+    "author": {
+      "name": "MotherDuck",
+      "url": "https://motherduck.com"
+    },
+    "repository": "https://github.com/motherduckdb/agent-skills",
+    "homepage": "https://motherduck.com",
+    "license": "MIT",
+    "keywords": [
+      "motherduck",
+      "duckdb",
+      "data-warehouse",
+      "analytics",
+      "sql",
+      "mcp",
+      "dives",
+      "flights"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "motherduckdb/agent-skills",
+      "path": "plugins/motherduck-skills-copilot",
+      "ref": "v3.2.0",
+      "sha": "20ce5f04cee808386bbc1a2d0b5e5e12c43ba460"
+    }
+  },
+  {
     "name": "msgraph-developer-skills",
     "description": "Builds and modernizes Microsoft Graph applications with minimal, purpose-built API clients. The plugin identifies the required Microsoft Graph endpoints and their least-privileged permissions, generates a focused client with [Kiota](https://aka.ms/kiota) or an AI-assisted workflow, and applies recommended authentication and SDK patterns.",
     "version": "1.0.0",
@@ -2394,6 +2423,33 @@
       "repo": "postmanlabs/postman-plugin",
       "path": "agent-plugin",
       "sha": "6936c4e3b882c4edad444f99aab14fb3573df5ac"
+    }
+  },
+  {
+    "name": "preview-lab",
+    "description": "The agent screenshots the screens it changed and opens them in a local review page. You approve each screen or mark areas to change, and the feedback goes back to the session as short markdown.",
+    "version": "0.4.1",
+    "author": {
+      "name": "dbalas",
+      "url": "https://github.com/dbalas"
+    },
+    "repository": "https://github.com/dbalas/preview-lab",
+    "license": "MIT",
+    "keywords": [
+      "ui",
+      "ux",
+      "design-review",
+      "accessibility",
+      "screenshots",
+      "visual-qa",
+      "feedback",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "dbalas/preview-lab",
+      "ref": "v0.4.1",
+      "sha": "dcceaf66fb562ff48ecea33ceaa96c8742874623"
     }
   },
   {
