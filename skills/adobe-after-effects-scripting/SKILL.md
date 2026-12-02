@@ -197,8 +197,7 @@ function centerAnchor(layer, time) {
     return rect;
 }
 
-/* Centers the layer as it looks at the playhead (comp.time). Returns false,
-   changing nothing, when the transform cannot be set. */
+/* Centers at comp.time. Returns false, changing nothing, if canSetTransform fails. */
 function centerLayer(comp, layer) {
     if (!canSetTransform(layer)) { return false; }
     centerAnchor(layer, comp.time);
@@ -226,9 +225,7 @@ function alignTopRight(comp, layer, margin) {
 ```
 
 A two-value `setValue` on a 3D layer's Anchor Point or Position sets z to 0
-(checked in 26.0), so `setXY` changes only x and y. Both helpers measure the
-bounds at `comp.time`, so a text or shape layer whose size changes over time
-is placed as it looks at the playhead. To move a keyframed layer,
+(checked in 26.0), so `setXY` changes only x and y. To move a keyframed layer,
 write a keyframe at the current time with `setValueAtTime(comp.time, value)`;
 these helpers skip it instead of changing an animation.
 
