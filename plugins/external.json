@@ -133,9 +133,35 @@
     }
   },
   {
+    "name": "ai-team-orchestration",
+    "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
+    "version": "2.1.2",
+    "author": {
+      "name": "Denis Evdokimov",
+      "url": "https://github.com/denis-a-evdokimov"
+    },
+    "repository": "https://github.com/denis-a-evdokimov/ai-team-orchestration",
+    "license": "MIT",
+    "keywords": [
+      "ai-team",
+      "multi-agent",
+      "sprint-planning",
+      "brainstorm",
+      "project-management",
+      "orchestration",
+      "developer-workflow"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "denis-a-evdokimov/ai-team-orchestration",
+      "path": "plugins/ai-team-orchestration",
+      "sha": "826f33bad1453599565376c1347c8c8aed254df6"
+    }
+  },
+  {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.16",
+    "version": "1.0.20",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -157,7 +183,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "233c51fc11c73d459be46e099e417ebaf3d20a26"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
@@ -273,7 +299,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.125",
+    "version": "1.2.139",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -295,13 +321,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "81dd499c31fb26dc002c0829796ddaba5a7e5dbc"
+      "sha": "38835a02bce7ef1461a27a93e06e7f534dea3aca"
     }
   },
   {
     "name": "azure-advisor",
     "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-    "version": "1.0.13",
+    "version": "1.0.18",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -320,19 +346,19 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-advisor",
-      "sha": "233c51fc11c73d459be46e099e417ebaf3d20a26"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
     "name": "azure-app-platform",
     "description": "Create or assemble an Azure App Platform app centered on ACA Sandboxes in a Copilot canvas, then trace and operate it through an evidence-backed App Map. Includes trusted app templates and companion skills.",
-    "version": "0.5.6",
+    "version": "0.5.8",
     "author": {
       "name": "Microsoft",
       "url": "https://github.com/microsoft"
     },
     "repository": "https://github.com/microsoft/azure-dev-tools",
-    "homepage": "https://github.com/microsoft/azure-dev-tools/tree/azure-app-platform-v0-5-6-72bb921/canvases/azure-app-platform",
+    "homepage": "https://github.com/microsoft/azure-dev-tools/tree/azure-app-platform-v0-5-8-2359dae/canvases/azure-app-platform",
     "license": "MIT",
     "keywords": [
       "canvas",
@@ -346,14 +372,14 @@
       "source": "github",
       "repo": "microsoft/azure-dev-tools",
       "path": "canvases/azure-app-platform",
-      "ref": "azure-app-platform-v0-5-6-72bb921",
-      "sha": "92eba116f70def0e3d18abb0d704fc5e4436044c"
+      "ref": "azure-app-platform-v0-5-8-2359dae",
+      "sha": "7b270702591aec1297245f9cc39ab6089dba2aba"
     }
   },
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.22",
+    "version": "1.0.26",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -375,7 +401,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "233c51fc11c73d459be46e099e417ebaf3d20a26"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
@@ -433,7 +459,7 @@
   {
     "name": "azure-functions-hosted-skills",
     "description": "Build, run, and debug Azure Functions Hosted Skills locally or invoke supported functions in an existing Function App from a Copilot canvas.",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "author": {
       "name": "paulyuk",
       "url": "https://learn.microsoft.com/en-us/azure/azure-functions/functions-hosted-skills"
@@ -454,13 +480,13 @@
       "source": "github",
       "repo": "microsoft/azure-dev-tools",
       "path": "canvases/azure-functions-hosted-skills",
-      "sha": "3060c6e53a5480843c34ae2270524cd9c74f4bdc"
+      "sha": "6298bf0b632616a4dd62a0ae5a64f2f449a6ae1b"
     }
   },
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.38",
+    "version": "1.0.42",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -480,7 +506,59 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "233c51fc11c73d459be46e099e417ebaf3d20a26"
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+    }
+  },
+  {
+    "name": "azure-local-skills",
+    "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
+    "version": "1.0.31",
+    "author": {
+      "name": "Microsoft",
+      "url": "https://www.microsoft.com"
+    },
+    "repository": "https://github.com/microsoft/azure-skills",
+    "homepage": "https://github.com/microsoft/github-copilot-for-azure",
+    "license": "MIT",
+    "keywords": [
+      "azure",
+      "azure-local",
+      "azure-stack-hci",
+      "hybrid",
+      "arc",
+      "multi-rack",
+      "network-fabric"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "microsoft/azure-skills",
+      "path": ".github/plugins/azure-local-skills",
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+    }
+  },
+  {
+    "name": "azure-observability",
+    "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
+    "version": "1.0.3",
+    "author": {
+      "name": "Microsoft",
+      "url": "https://www.microsoft.com"
+    },
+    "repository": "https://github.com/microsoft/azure-skills",
+    "homepage": "https://github.com/microsoft/github-copilot-for-azure",
+    "license": "MIT",
+    "keywords": [
+      "azure",
+      "observability",
+      "troubleshooting",
+      "monitor",
+      "foundry"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "microsoft/azure-skills",
+      "path": ".github/plugins/azure-observability",
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
     }
   },
   {
@@ -760,7 +838,7 @@
   {
     "name": "canvas-authoring",
     "description": "Toolkit setup and Azure or counter starters for the host’s native `create-canvas` skill; skill-only, not a canvas extension.  Includes prebuilt packages and guidance for styles, sign in, subscriptions, telemetry, and more.",
-    "version": "0.1.3",
+    "version": "0.1.5",
     "author": {
       "name": "Alex Weininger"
     },
@@ -779,7 +857,7 @@
       "source": "github",
       "repo": "microsoft/azure-dev-tools",
       "path": "plugins/canvas-authoring",
-      "sha": "0cebd139704378c24dc5c1ec0b952639c946c5ba"
+      "sha": "2c9177926574c3b372533d55dc5d426b406322ed"
     }
   },
   {
@@ -970,6 +1048,33 @@
     }
   },
   {
+    "name": "copilot-kubuntu-desktop-kit",
+    "description": "Unofficial Copilot CLI integration for Kubuntu/KDE Wayland, with six focused\nskills, four agents, and opt-in portal-based desktop control using the existing\ncomputer-use-linux backend.",
+    "version": "0.1.0",
+    "author": {
+      "name": "Kubuntu Desktop Kit contributors",
+      "url": "https://github.com/arjith/copilot-kubuntu-desktop-kit/graphs/contributors"
+    },
+    "repository": "https://github.com/arjith/copilot-kubuntu-desktop-kit",
+    "homepage": "https://arjith.github.io/copilot-kubuntu-desktop-kit/",
+    "license": "MIT",
+    "keywords": [
+      "copilot",
+      "kubuntu",
+      "kde",
+      "wayland",
+      "desktop",
+      "python",
+      "cuda"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "arjith/copilot-kubuntu-desktop-kit",
+      "ref": "v0.1.0",
+      "sha": "02d3a7f653c6038e92729b709c64cdb3a4135d49"
+    }
+  },
+  {
     "name": "copilot-session-dj",
     "description": "A playful, local Strudel soundtrack for the current GitHub Copilot session and its subagents. Includes an English/Japanese DJ Canvas, three synth-only presets, and silent-until-clicked playback with explicit stop controls.",
     "version": "0.1.0",
@@ -1140,6 +1245,35 @@
     }
   },
   {
+    "name": "docspring",
+    "description": "Fill PDF and Word templates, generate PDFs from HTML templates and collect e-signatures with DocSpring. Eight skills (PDF, HTML and Word templates, page designs, API integration, signature requests, embedded forms) plus DocSpring's remote MCP server.",
+    "version": "1.10.2",
+    "author": {
+      "name": "DocSpring",
+      "url": "https://docspring.com"
+    },
+    "repository": "https://github.com/DocSpring/skills",
+    "homepage": "https://docspring.com/connect-your-ai",
+    "license": "MIT",
+    "keywords": [
+      "docspring",
+      "pdf",
+      "pdf-generation",
+      "pdf-forms",
+      "html-to-pdf",
+      "docx",
+      "e-signature",
+      "templates",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "DocSpring/skills",
+      "ref": "v1.10.2",
+      "sha": "b9e29fd65509ff78059ae99e45cef7a8b74a8656"
+    }
+  },
+  {
     "name": "dotnet",
     "description": "C# language server (LSP) integration for coding agents and high-level .NET development skills.",
     "version": "0.2.5",
@@ -1225,6 +1359,36 @@
       "repo": "dotnet/skills",
       "path": "plugins/dotnet-test",
       "sha": "fbada88709c854e3ea74fb1b34dd237dea13d413"
+    }
+  },
+  {
+    "name": "e2e",
+    "description": "Write, run, and debug end-to-end tests for web and mobile apps with e2e, the open source agentic test runner.",
+    "version": "0.23.1",
+    "author": {
+      "name": "e2e",
+      "url": "https://e2e.com"
+    },
+    "repository": "https://github.com/e2e-inc/e2e",
+    "homepage": "https://e2e.com",
+    "license": "Apache-2.0",
+    "keywords": [
+      "e2e",
+      "end-to-end",
+      "testing",
+      "qa",
+      "playwright",
+      "browser",
+      "ios",
+      "android",
+      "agentic-testing",
+      "bug-bash"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "e2e-inc/e2e",
+      "path": "plugins/e2e",
+      "sha": "710286e31826a0e9ce9b64e943445992c2395fe4"
     }
   },
   {
@@ -1416,6 +1580,36 @@
     }
   },
   {
+    "name": "foundry-iq-skills",
+    "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
+    "version": "0.3.3",
+    "author": {
+      "name": "Microsoft",
+      "url": "https://www.microsoft.com"
+    },
+    "repository": "https://github.com/microsoft/azure-skills",
+    "homepage": "https://github.com/microsoft/github-copilot-for-azure",
+    "license": "MIT",
+    "keywords": [
+      "azure",
+      "azure-ai-search",
+      "rag",
+      "grounding",
+      "foundry-iq",
+      "knowledge-base",
+      "retrieval",
+      "citations",
+      "prompt-agent",
+      "hosted-agent"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "microsoft/azure-skills",
+      "path": ".github/plugins/foundry-iq-skills",
+      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+    }
+  },
+  {
     "name": "frugal",
     "description": "Before your agent signs up for a paid API, LLM model, cloud service, SaaS plan, domain or anything else that costs money, it checks free tiers, right-sized plans and billing periods, startup, student, open-source and nonprofit programs, verified promo codes and cheaper alternatives, sized to the amount at stake. It never pays by itself.",
     "version": "1.0.2",
@@ -1529,7 +1723,7 @@
   {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
-    "version": "1.20261009.666",
+    "version": "1.20261126.418",
     "author": {
       "name": "incident.io",
       "url": "https://incident.io"
@@ -1549,7 +1743,7 @@
       "source": "github",
       "repo": "incident-io/skills",
       "path": "plugins/incident-io",
-      "sha": "52f1c60db6d59b2e4e6abd327d5107d3bff0f53d"
+      "sha": "90b688b5b8cea42e41a13734c2f2173c2afa0133"
     }
   },
   {
@@ -1650,6 +1844,34 @@
       "source": "github",
       "repo": "EminBudak/launch-film",
       "sha": "940979bf3d82be136c4529a0b08aee7198ef178f"
+    }
+  },
+  {
+    "name": "lemlist",
+    "description": "Prospect and run outreach in lemlist from GitHub Copilot: four workflow skills (find B2B leads, build and launch a campaign, report on campaign stats, audit email deliverability) on top of the official hosted lemlist MCP server.",
+    "version": "1.1.0",
+    "author": {
+      "name": "lemlist",
+      "url": "https://www.lemlist.com"
+    },
+    "repository": "https://github.com/l3mpire/lemlist-plugin",
+    "homepage": "https://help.lemlist.com/en/articles/13728466-set-up-the-lemlist-mcp-server-in-your-llm-client-oauth-or-api-key",
+    "license": "MIT",
+    "keywords": [
+      "lemlist",
+      "sales",
+      "outreach",
+      "cold-email",
+      "prospecting",
+      "linkedin",
+      "lead-generation",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "l3mpire/lemlist-plugin",
+      "ref": "v1.1.0",
+      "sha": "8215d09d552c34257fb1dd7a2a3262390d7b328b"
     }
   },
   {
@@ -1963,6 +2185,35 @@
     }
   },
   {
+    "name": "motherduck",
+    "description": "MotherDuck skills and the MotherDuck MCP server for agents and developers: use the CLI and Guides, explore schemas, write DuckDB SQL, build Dives and Flights, and ship analytics apps and pipelines.",
+    "version": "3.2.0",
+    "author": {
+      "name": "MotherDuck",
+      "url": "https://motherduck.com"
+    },
+    "repository": "https://github.com/motherduckdb/agent-skills",
+    "homepage": "https://motherduck.com",
+    "license": "MIT",
+    "keywords": [
+      "motherduck",
+      "duckdb",
+      "data-warehouse",
+      "analytics",
+      "sql",
+      "mcp",
+      "dives",
+      "flights"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "motherduckdb/agent-skills",
+      "path": "plugins/motherduck-skills-copilot",
+      "ref": "v3.2.0",
+      "sha": "20ce5f04cee808386bbc1a2d0b5e5e12c43ba460"
+    }
+  },
+  {
     "name": "msgraph-developer-skills",
     "description": "Builds and modernizes Microsoft Graph applications with minimal, purpose-built API clients. The plugin identifies the required Microsoft Graph endpoints and their least-privileged permissions, generates a focused client with [Kiota](https://aka.ms/kiota) or an AI-assisted workflow, and applies recommended authentication and SDK patterns.",
     "version": "1.0.0",
@@ -2017,8 +2268,8 @@
   },
   {
     "name": "new-relic",
-    "description": "The New Relic plugin connects GitHub Copilot to your New Relic data in VS Code, Copilot CLI, and the Copilot app. Ask in plain language about errors, latency, logs, traces, alerts, deployments, and dashboards, or run NRQL directly. Includes the hosted New Relic MCP server with OAuth sign-in (no API key), three skills (/nrsetup, /nrql, /nrinvestigate), and four agents: APM, Incident Response, Kubernetes, and FinOps.",
-    "version": "0.2.0",
+    "description": "The New Relic plugin connects GitHub Copilot to your New Relic data in VS Code, Copilot CLI, and the Copilot app. Ask in plain language about errors, latency, logs, traces, alerts, deployments, and dashboards, or run NRQL directly. Includes the hosted New Relic MCP server with OAuth sign-in (no API key), four skills (/nrsetup, /nrql, /nrinvestigate, /kafka for consumer lag, partition, broker, and throughput analysis), and four agents: APM, Incident Response, Kubernetes, and FinOps.",
+    "version": "0.3.0",
     "author": {
       "name": "New Relic",
       "url": "https://newrelic.com"
@@ -2035,8 +2286,8 @@
     "source": {
       "source": "github",
       "repo": "newrelic-partners/Github-Copilot-plugin",
-      "ref": "v0.2.0",
-      "sha": "146d466fd571237e12cec46345fccc39aceb86bd"
+      "ref": "v0.3.0",
+      "sha": "20232c0f125f0fd9939677c4c249e46c612ac583"
     }
   },
   {
@@ -2096,6 +2347,34 @@
     }
   },
   {
+    "name": "outlook-assistant",
+    "description": "Microsoft Outlook email, calendar and contacts for Copilot. 22 MCP tools via Microsoft Graph, with a safety skill, a hook that asks before anything reaches other people, dry-run previews, read-only mode, per-session send limits and recipient allowlists. Works with Outlook.com and Microsoft 365.",
+    "version": "3.14.2",
+    "author": {
+      "name": "Little Bear Apps",
+      "url": "https://littlebearapps.com"
+    },
+    "repository": "https://github.com/littlebearapps/outlook-assistant",
+    "homepage": "https://littlebearapps.com/builds/outlook-assistant/",
+    "license": "MIT",
+    "keywords": [
+      "outlook",
+      "email",
+      "calendar",
+      "contacts",
+      "microsoft-365",
+      "microsoft-graph",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "littlebearapps/outlook-assistant",
+      "path": "plugins/outlook-assistant",
+      "ref": "v3.14.2",
+      "sha": "18d266958b6628d3fdc7e4f337658f048607e689"
+    }
+  },
+  {
     "name": "pm-skills",
     "description": "MCP server and 12 skills for product analysis, specification writing, strategy, narrative, and stakeholder alignment. Run competitive analyses, write zero-question specs, design metrics, and produce executive-ready documents directly from Copilot.",
     "version": "2.1.0",
@@ -2126,7 +2405,7 @@
   {
     "name": "pmx-canvas",
     "description": "PMX Canvas is a collaborative canvas where you and your AI agent collect evidence, analyze findings, and develop ideas together. Pin material as context for your agent, then ask it to add findings, comparisons, or diagrams to the board for you to review, present, and build on.",
-    "version": "0.12.0",
+    "version": "0.14.1",
     "author": {
       "name": "pskoett",
       "url": "https://github.com/pskoett"
@@ -2144,8 +2423,8 @@
       "source": "github",
       "repo": "pskoett/pmx-canvas",
       "path": "plugins/pmx-canvas",
-      "ref": "v0.12.0",
-      "sha": "facd794de99b239ae89bf08efafeef2a45714762"
+      "ref": "v0.14.1",
+      "sha": "8692d416b653f67c886d35ad7f519865385dfea2"
     }
   },
   {
@@ -2176,9 +2455,63 @@
     }
   },
   {
+    "name": "postman",
+    "description": "Work with Postman from your agent: bootstrap a repo's Postman setup, mock an API before it's implemented, run collection and governance checks in CI, monitor a live endpoint, deploy and debug Postman Flows, and publish generated API documentation.",
+    "version": "0.3.0",
+    "author": {
+      "name": "postman",
+      "url": "https://www.postman.com"
+    },
+    "repository": "https://github.com/postmanlabs/postman-plugin",
+    "homepage": "https://www.postman.com",
+    "license": "Apache-2.0",
+    "keywords": [
+      "postman",
+      "api",
+      "mocking",
+      "monitoring",
+      "ci",
+      "documentation",
+      "flows"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "postmanlabs/postman-plugin",
+      "path": "agent-plugin",
+      "sha": "6936c4e3b882c4edad444f99aab14fb3573df5ac"
+    }
+  },
+  {
+    "name": "preview-lab",
+    "description": "The agent screenshots the screens it changed and opens them in a local review page. You approve each screen or mark areas to change, and the feedback goes back to the session as short markdown.",
+    "version": "0.4.1",
+    "author": {
+      "name": "dbalas",
+      "url": "https://github.com/dbalas"
+    },
+    "repository": "https://github.com/dbalas/preview-lab",
+    "license": "MIT",
+    "keywords": [
+      "ui",
+      "ux",
+      "design-review",
+      "accessibility",
+      "screenshots",
+      "visual-qa",
+      "feedback",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "dbalas/preview-lab",
+      "ref": "v0.4.1",
+      "sha": "dcceaf66fb562ff48ecea33ceaa96c8742874623"
+    }
+  },
+  {
     "name": "radius",
     "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
-    "version": "0.5.0",
+    "version": "0.6.1",
     "author": {
       "name": "Radius",
       "url": "https://radapp.io"
@@ -2199,8 +2532,8 @@
       "source": "github",
       "repo": "radius-project/ai-extensions",
       "path": "plugins/radius",
-      "ref": "radius@0.5.0",
-      "sha": "a57a7f6465dcd3f46037477124ddf096bbf96ae9"
+      "ref": "radius@0.6.1",
+      "sha": "dc137fd5f16cc8996f691fed329d49731df44ddf"
     }
   },
   {
@@ -2301,6 +2634,58 @@
     }
   },
   {
+    "name": "searchplus",
+    "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
+    "version": "1.1.0",
+    "author": {
+      "name": "Explor3Universe",
+      "url": "https://github.com/Explor3Universe"
+    },
+    "repository": "https://github.com/Explor3Universe/SearchPlus",
+    "license": "Apache-2.0",
+    "keywords": [
+      "research",
+      "deep-research",
+      "web-search",
+      "fact-checking",
+      "verification",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Explor3Universe/SearchPlus",
+      "ref": "v1.1.0",
+      "sha": "4d4416e65963246dc7c014bde7606a135ba1c7a7"
+    }
+  },
+  {
+    "name": "ship24",
+    "description": "Ship24 shipment tracking for Copilot: skills to integrate the Ship24 Tracking API, build webhook receivers and troubleshoot errors, plus the hosted Ship24 MCP server to track parcels live across 2,500+ couriers and marketplaces.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Ship24",
+      "url": "https://www.ship24.com"
+    },
+    "repository": "https://github.com/ship24/ship24-ai-plugin",
+    "homepage": "https://docs.ship24.com/integrate-with-ai",
+    "license": "MIT",
+    "keywords": [
+      "ship24",
+      "tracking",
+      "shipment-tracking",
+      "parcel-tracking",
+      "courier",
+      "logistics",
+      "mcp",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ship24/ship24-ai-plugin",
+      "sha": "cba7daacbd8c9fafcbcfb42ed6c49f5b4d2b44fb"
+    }
+  },
+  {
     "name": "skills-for-copilot-studio",
     "description": "Microsoft Copilot Studio YAML authoring toolkit. Create, edit, validate, and test Copilot Studio agents using YAML files.",
     "version": "1.0.11",
@@ -2375,7 +2760,7 @@
   {
     "name": "speckit-companion",
     "description": "A live board of every spec in your repo, next to the chat: each spec's specify → plan → tasks → implement pipeline, its documents, task progress and run history, and a button that runs the next step. Works with stock Spec Kit and with SpecKit Companion.",
-    "version": "0.2.2",
+    "version": "0.3.0",
     "author": {
       "name": "Alfredo Perez",
       "url": "https://github.com/alfredoperez"
@@ -2395,8 +2780,8 @@
       "source": "github",
       "repo": "alfredoperez/speckit-companion",
       "path": "apps/copilot-canvas",
-      "ref": "canvas-v0.2.2",
-      "sha": "2a62503a0138d09d88cba86519674922dea64113"
+      "ref": "canvas-v0.3.0",
+      "sha": "243aa7967fd507e1cdbc6600ec9cfb91342a8986"
     }
   },
   {
@@ -2475,7 +2860,7 @@
   {
     "name": "sumo-logic",
     "description": "Query Sumo Logic logs, alerts, dashboards, and SIEM insights directly from Copilot.",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "author": {
       "name": "Sumo Logic",
       "url": "https://www.sumologic.com"
@@ -2498,8 +2883,60 @@
     "source": {
       "source": "github",
       "repo": "SumoLogic/sumologic-ai-plugins",
-      "ref": "v1.0.1",
-      "sha": "f905b914984fabb5e0571290eafd3013c277d9b1"
+      "ref": "v1.1.0",
+      "sha": "0b4cea497496fad04f6a5d4514b29ef52669b728"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
+    }
+  },
+  {
+    "name": "telegram-bot-ui",
+    "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
+    "version": "2.0.0",
+    "author": {
+      "name": "hlibsuslov",
+      "url": "https://github.com/hlibsuslov"
+    },
+    "repository": "https://github.com/hlibsuslov/telegram-bot-ui",
+    "license": "MIT",
+    "keywords": [
+      "telegram",
+      "telegram-bot",
+      "bot-api",
+      "ui",
+      "ux",
+      "widgets",
+      "channels",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "hlibsuslov/telegram-bot-ui",
+      "ref": "v2.0.0",
+      "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
     }
   },
   {
@@ -2529,7 +2966,7 @@
   {
     "name": "tmforge",
     "description": "The Strider agent that comes with the tmforge plugin adds evidence-backed STRIDE threat modeling to GitHub Copilot, with structured risk assessment, deterministic validation, and Markdown reports. Optional tmforge integration supports creating, updating, and verifying Microsoft Threat Modeling Tool (.tm7) models.",
-    "version": "0.11.0",
+    "version": "0.14.3",
     "author": {
       "name": "Mark Dalton Gray",
       "url": "https://github.com/Hacks4Snacks"
@@ -2553,8 +2990,8 @@
       "source": "github",
       "repo": "Hacks4Snacks/tmforge",
       "path": "plugins/tmforge",
-      "ref": "v0.11.0",
-      "sha": "8c22d85c4cb65f416c228bb2a73ae9f364aa549b"
+      "ref": "v0.14.3",
+      "sha": "0018d145e8563a893ba07e1194ffe1cb9e67e9c5"
     }
   },
   {
@@ -2608,7 +3045,7 @@
   {
     "name": "ui-theme-designer",
     "description": "Equips AI coding agents with knowledge and tooling for working with UI theme designer, the SAP Design System, and SAP Fiori design tokens.",
-    "version": "2.0.0",
+    "version": "2.0.2",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -2630,7 +3067,7 @@
       "source": "github",
       "repo": "SAP/ui-theme-designer-plugins-for-coding-agents",
       "path": "plugins/ui-theme-designer",
-      "ref": "v2.0.0"
+      "ref": "v2.0.2"
     }
   },
   {
@@ -2717,7 +3154,7 @@
   {
     "name": "upgrade-agent",
     "description": "AI-powered upgrade assistant for upgrading and migrating applications. Helps modernize legacy code and upgrade .NET applications to current frameworks.",
-    "version": "1.1.816",
+    "version": "1.1.866",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -2736,8 +3173,8 @@
       "source": "github",
       "repo": "microsoft/upgrade-agent-plugins",
       "path": "plugins/upgrade-agent",
-      "ref": "v1.1.816",
-      "sha": "66e4df70157385f4d8cfa1c5e1d6dd7361958059"
+      "ref": "v1.1.866",
+      "sha": "1eda8e2ffd41ae2062b8f810586a33665dd61368"
     }
   },
   {
@@ -2915,7 +3352,7 @@
   {
     "name": "wiqd",
     "description": "Developer toolkit for building, validating, provisioning, and publishing Microsoft 365 Copilot plugins, including extensibility capabilities such as declarative agents, skills, and connectors, using the wiqd CLI.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -2937,7 +3374,7 @@
       "source": "github",
       "repo": "microsoft/wiqd",
       "path": "plugins/wiqd",
-      "sha": "58e98d4a2a883c8a4b36614432a7dac3714da176"
+      "sha": "1d18ff4fe405440f0f2777b9f87263d236809956"
     }
   },
   {
