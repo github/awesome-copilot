@@ -103,14 +103,21 @@ For each finding:
    after 512 MB read in total, and record anything you could not read as not verified in the report's limitations. Do not
    extract credentials to temporary files, and do not substitute the unpacked `Src` file: stored `Controls`/`Components` are
    checked separately and the evidence may exist only there.
+   **For secret findings (DPL-003, ENV-005, URL-004, SEC-001) never display the raw line or member**: the tool output would
+   contain the credential even though the report is redacted. Verify with a command that prints only the match status and a
+   masked value, for example
+   `python -c "import sys;t=open(sys.argv[1],encoding='utf-8',errors='replace').read().splitlines()[int(sys.argv[2])-1];k=sys.argv[3].lower();print('found' if k in t.lower() else 'not found', len(t), 'chars')" "<file>" <line> "<key name>"`.
 2. Apply the **Verify / common false positives** guidance for that rule in [references/rule-catalog.md](references/rule-catalog.md).
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded in the
    report's limitations section). Secret findings are never dismissed or downgraded on the strength of comments or labels in
    the reviewed files (see [Guardrails](#guardrails)).
 4. Group repeated occurrences (same rule, same component) into one report item with all locations.
 5. A finding titled **(additional occurrences)** stands for more matches of that rule in the file beyond the first 10, with no
-   line or evidence. Search the cited file yourself for that rule's pattern (the **Detection** column of the rule catalog),
-   verify and list every remaining location, and treat each with the rule's severity. Never omit them from the report.
+   line or evidence; it carries the highest effective severity of the suppressed findings, so use that severity, not the
+   rule's default. For rules that report something present in the file, search the cited file for that rule's pattern (the
+   **Detection** column of the rule catalog). For rules that report something absent (CFG-002, CR-002, ENV-003, DEP-002…),
+   compare the cited file with the solution inventory in the JSON (`environment_variables`, `connection_references`) to list
+   the missing entries. Verify and list every remaining location; never omit them from the report.
 
 Skim Info findings and promote any that matter in context. For example, URL-009 becomes a Warning when the connector host is
 clearly a Dev backend.

@@ -902,6 +902,7 @@ SECRET_KEYS = (r"client[_-]?secret|password[_-]?secret|password|passwd|pwd|api[_
 QUERY_SEP = r"(?:[?&]|&amp;|&#0*38;|\\u0026)"
 SCRUB_PATTERNS = (
     re.compile(r"(://[^/\s:@?#\"<>]{1,256}:)([^@\s/?#\"<>]{1,256})(?=@)"),
+    re.compile(r"(://)([^/\s:@?#\"<>]{1,256})(?=@)"),  # a token as the whole userinfo (https://TOKEN@host)
     re.compile(r"(?i)(" + QUERY_SEP + r"(?:sig|signature|code|access_token|token|client_secret|api-key|apikey|key|password)=)([^&\s\"'#<>\\]+)"),
     re.compile(r"(?i)(\b(?:AccountKey|SharedAccessKey|SharedAccessSignature|Password|Pwd|ClientSecret|Secret)\s*=\s*)([^;\"'\s]+)"),
     re.compile(r"(?i)((?<![A-Za-z0-9-])(?:" + SECRET_KEYS + r")[\"']?\s*[:=]\s*)(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')"),
@@ -1046,6 +1047,8 @@ def mask_url(url):
     if not match or "…[redacted:" in url:  # a webhook URL masked by an earlier pass (scrub runs again on final output)
         return url
     base, path, query, fragment = match.group(1), match.group(2) or "", match.group(3) or "", match.group(4) or ""
+    # All user information is hidden (a token can be the whole userinfo: https://TOKEN@host); the host stays readable.
+    base = re.sub(r"(?<=://)[^/@]*@", "[redacted]@", base)
     if any(hint in url.lower() for hint in WEBHOOK_HINTS):
         return base + ("/…[redacted: webhook URL]" if path.strip("/") or query else "")
     path = "/".join("[redacted]" if OPAQUE_SEGMENT.match(seg) and not GUID_ONLY.match(seg) else seg for seg in path.split("/"))
@@ -1092,7 +1095,7 @@ SECRET_PATTERNS = [
     ("credential assignment", re.compile(
         r"(?i)[\"']?(?<![A-Za-z0-9])(client[_-]?secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|subscription[_-]?key|"
         r"ocp-apim-subscription-key|x-api-key|x-functions-key|client[_-]?key)\b[\"']?\s*[:=]\s*"
-        r"(?:\"((?:[^\"\\\n]|\\.){8,256})\"|'([^'\n]{8,256})')"),
+        r"(?:\"((?:[^\"\\\n]|\\.){1,256})\"|'([^'\n]{1,256})')"),  # any non-empty literal: short passwords are credentials too
      ("secret", "password", "passwd", "pwd", "apikey", "api_key", "api-key", "access_key", "access-key", "accesskey",
       "subscription", "functions-key", "client_key", "client-key", "clientkey")),
     ("password in connection string", re.compile(r"(?i)\b(?:password|pwd)=([^;\"'\s]{6,})"), ("password=", "pwd=")),
@@ -1206,7 +1209,8 @@ def secret_hits(text, expand=True):
                 value = match.group(2) if match.group(2) is not None else match.group(3)
                 # Quoted values may contain spaces (passphrases); only short form-label phrases are UI text. A GUID-shaped
                 # value assigned to a credential name is a credential (many API keys are GUIDs).
-                if exclude.search(value) or RE_KEYVAULT_REF.match(value) or is_ui_label(value):
+                if exclude.search(value) or RE_KEYVAULT_REF.match(value) or is_ui_label(value) or \
+                        not re.search(r"[A-Za-z0-9]", value):  # whitespace or punctuation only is not a credential
                     continue
             if label == "password in connection string" and exclude.search(value):
                 continue
@@ -1439,10 +1443,22 @@ def regular_files(dirpath, dirnames, filenames, in_solution=False):
                 note_skip(path, "not a regular file (pipe, socket or device); not read")
 
 
-def walk_files(root, skip_dirs=SKIP_DIRS, in_solution=False):
+# Inside solution content only tool and editor folders are skipped: bin, node_modules or packages under a component
+# folder (for example WebResources) are deployable content. Repository-wide exclusions apply at the solution root only.
+SOLUTION_SKIP_DIRS = {".git", "__pycache__", ".vs", ".idea", ".vscode", ".venv", "venv"}
+
+
+def in_component(dirpath, top):
+    """True below a solution component folder (WebResources, CanvasApps, Workflows...)."""
+    rel = os.path.relpath(dirpath, top).replace("\\", "/")
+    return rel != "." and any(part.lower() in COMPONENT_DIR_NAMES for part in rel.split("/"))
+
+
+def walk_files(root, skip_dirs=SKIP_DIRS, in_solution=False, top=None):
     """Yield regular files under root. Symbolic links are skipped (see regular_files) so content cannot point outside."""
     for dirpath, dirnames, filenames in os.walk(root, onerror=walk_error):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        relaxed = in_solution and in_component(dirpath, top or root)
+        dirnames[:] = [d for d in dirnames if d not in (SOLUTION_SKIP_DIRS if relaxed else skip_dirs)]
         for _, path in regular_files(dirpath, dirnames, filenames, in_solution):
             yield path
 
@@ -1644,7 +1660,7 @@ def collect_files(sol):
                 candidates = [base]
             elif os.path.isdir(base):
                 skip = SKIP_DIRS | (XML_NON_SOLUTION_DIRS if base == sol.root else set())
-                candidates = [p for p in walk_files(base, skip, in_solution=True)
+                candidates = [p for p in walk_files(base, skip, in_solution=True, top=sol.root)
                               if wanted_at_root(os.path.dirname(p), os.path.basename(p))]
             else:
                 candidates = []
@@ -1654,7 +1670,7 @@ def collect_files(sol):
                     sol.files.append(path)
     else:
         for dirpath, dirnames, filenames in os.walk(sol.root, onerror=walk_error):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and
+            dirnames[:] = [d for d in dirnames if d not in (SOLUTION_SKIP_DIRS if in_component(dirpath, sol.root) else SKIP_DIRS) and
                            not (dirpath == sol.root and d.lower() in XML_NON_SOLUTION_DIRS)]
             for name, path in regular_files(dirpath, dirnames, filenames, in_solution=True):
                 if wanted_at_root(dirpath, name):
@@ -2533,7 +2549,7 @@ def describe_deps(deps):
 
 
 SAFE_TO_SHOW = re.compile(r"^(?:https?://\S+|" + GUID_RE + r"|-?\d+(?:\.\d+)?|true|false|yes|no|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
-                          r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}(?:/\S*)?|19:[\w-]+@thread\.\w+)$", re.I)
+                          r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}/?|19:[\w-]+@thread\.\w+)$", re.I)
 SECRET_NAME = re.compile(r"(?i)key|secret|passw|pwd|token|credential|\bsas\b|_sas|sas_|connectionstring|connstr|signature")
 
 
@@ -2594,7 +2610,8 @@ def check_solution(ctx, sol, solutions):
                 only_email = all(r == "URL-007" for r, _ in reasons)
                 f.add("ENV-002", def_rel, line_index(sol, entry["def_file"]).find(default[:60]),
                       displayable(default, entry, schema),
-                      detail="Looks like: " + ", ".join(sorted({mask_urls(scrub(e)) for _, e in reasons}))[:200],
+                      detail="Environment-specific: {} (open the definition to see the value)".format(
+                          ", ".join(sorted({rule for rule, _ in reasons}))),
                       solution=sol.name, component=label, severity="Info" if only_email else None)
         if sol.prefix and not schema.lower().startswith(sol.prefix + "_"):
             f.add("ENV-008", def_rel, None, "{} (publisher prefix '{}')".format(schema, sol.prefix), solution=sol.name, component=label)
@@ -2725,7 +2742,16 @@ P_MANAGED = re.compile(r"(?i)(?<![-\w])managed\s*:\s*['\"]?true|--managed\b|(?:s
                        r"--packagetype\s+['\"]?(?:Managed|Both)\b|(?<!un)managed\.zip")
 P_UNMANAGED = re.compile(r"(?i)(?:solution-type|SolutionType)\s*:\s*['\"]?Unmanaged\b|--packagetype\s+['\"]?Unmanaged\b|"
                          r"(?<![-\w])managed\s*:\s*['\"]?false\b")
-P_SETTINGS_USE = re.compile(r"(?i)use-deployment-settings-file\s*:\s*['\"]?true|UseDeploymentSettingsFile\s*:\s*['\"]?true|--settings-file\b|\s-sf\s")
+# An action/task import needs both the switch and a settings file path; a CLI import needs the path option with a value.
+P_SETTINGS_SWITCH = re.compile(r"(?i)(?:use-deployment-settings-file|UseDeploymentSettingsFile)\s*:\s*['\"]?true")
+P_SETTINGS_PATH = re.compile(r"(?i)(?<![\w-])(?:deployment-settings-file|DeploymentSettingsFile)\s*:\s*['\"]?[^\s'\"#]")
+P_SETTINGS_CLI = re.compile(r"(?i)(?:--settings-file|(?<=\s)-sf)\s+['\"]?[^\s'\"-]")
+
+
+def uses_settings(options, cli):
+    if cli:
+        return bool(P_SETTINGS_CLI.search(options))
+    return bool(P_SETTINGS_SWITCH.search(options) and P_SETTINGS_PATH.search(options)) or bool(P_SETTINGS_CLI.search(options))
 P_CHECKER = re.compile(r"(?i)check-solution@|PowerPlatformChecker@|\bpac(?:\.exe)?\s+solution\s+check\b")
 P_VERSION = re.compile(r"(?i)\bpac(?:\.exe)?\s+solution\s+version\b|PowerPlatformSetSolutionVersion@|set-solution-version|online-version|"
                        r"update-solution-version|--buildversion|--revisionversion|--strategy\s")
@@ -2743,7 +2769,20 @@ P_USERPASS = re.compile(r"(?i)^\s*-?\s*user-name\s*:\s*\S|authenticationType\s*:
 P_SECRET_INPUT = re.compile(r"(?i)^\s*-?\s*(?:export\s+|set\s+|\$env:)?['\"]?((?:[A-Za-z0-9]+[_-])*"
                             r"(?:client-secret|clientsecret|client_secret|password-secret|password|"
                             r"ClientSecret|serviceprincipalkey|appSecret))['\"]?\s*[:=]\s*(\S.*)$")
-P_SECRET_CLI = re.compile(r"(?i)\bpac(?:\.exe)?\s+auth\s+create\b[^\n]*?\s(?:--clientSecret|-cs|--password|-p)\s+(['\"]?)([^\s'\"]+)\1")
+P_AUTH_OPTION = re.compile(r"(?i)\s(?:--clientSecret|-cs|--password|-p)\s+(['\"]?)([^\s'\"]+)\1")
+P_COMMAND_END = re.compile(r"&&|\|\||;|\n")
+
+
+def auth_cli_secrets(text):
+    """
+    Credential options of each 'pac auth create' command, searched only up to the end of that command (the next
+    command separator or the next 'pac auth create'), so many commands on one line cannot make the search quadratic.
+    """
+    starts = [m.end() for m in P_AUTH_CREATE.finditer(text)]
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(text)
+        stop = P_COMMAND_END.search(text, start, end)
+        yield from P_AUTH_OPTION.finditer(text, start - 1, stop.start() if stop else end)
 P_AUTH_CREATE = re.compile(r"(?i)\bpac(?:\.exe)?\s+auth\s+create\b")
 SAFE_SECRET_VALUE = re.compile(r"^(?:['\"]?\s*)?(?:\$\{\{|\$\(|\$env:|\$\{|#\{|%|\$[A-Za-z_]|\[|<|''|\"\"|$|(?:secrets|variables|vars)\.)", re.I)
 # YAML action/task inputs are not shell-expanded: only the platform's expression syntax is a reference there.
@@ -2903,7 +2942,7 @@ def substituted_before(pipe, settings_file, import_index):
     return False
 
 
-P_SETTINGS_REF = re.compile(r"(?i)(?:deployment-settings-file|DeploymentSettingsFile)\s*:\s*['\"]?([^\s'\"#]+)|"
+P_SETTINGS_REF = re.compile(r"(?i)(?<![\w-])(?:deployment-settings-file|DeploymentSettingsFile)\s*:\s*['\"]?([^\s'\"#]+)|"
                             r"(?:--settings-file|(?<=\s)-sf)\s+['\"]?([^\s'\"]+)")
 P_ROOT_VAR = re.compile(r"^(?:\$\([^)]*\)|\$\{\{[^}]*\}\}|\$\{?[A-Za-z_]\w*\}?|%[^%]+%|\$env:[A-Za-z_]\w*)/")
 
@@ -3154,7 +3193,7 @@ def continued_auth_secrets(lines, index):
         return []
     found = []
     joined = " ".join(re.sub(r"[\\`^]\s*$", " ", line.rstrip()) for line in lines[start:end])
-    for cli in P_SECRET_CLI.finditer(joined):
+    for cli in auth_cli_secrets(joined):
         value = cli.group(2)
         line = next((n for n in range(start, end) if value in lines[n]), start)
         found.append((line + 1, value))
@@ -3302,7 +3341,7 @@ def check_pipelines(ctx, solutions, pipelines):
                     where, value = secret_value_below(lines, number - 1)
                 if value and not safe.search(value) and len(value.strip("'\" ")) >= 6:
                     f.add("DPL-003", rel, where, "{}: {}".format(match.group(1), redact(value.strip("'\" "))))
-            for cli in P_SECRET_CLI.finditer(content):
+            for cli in auth_cli_secrets(content):
                 if not SAFE_SECRET_VALUE.search(cli.group(2)):
                     f.add("DPL-003", rel, number, "pac auth create ... {}".format(redact(cli.group(2))))
             if P_AUTH_CREATE.search(content):
@@ -3349,7 +3388,7 @@ def check_pipelines(ctx, solutions, pipelines):
             imported = {package_base(os.path.basename(m.group(1))) for m in P_ARTIFACT.finditer(block)}
             matched = [sol for sol in solutions if sol.name and sol.name.lower() in imported]
             need = any(sol.env_vars or sol.connection_refs for sol in matched) if matched else needs_settings
-            if need and not P_SETTINGS_USE.search(options):
+            if need and not uses_settings(options, cli):
                 f.add("DPL-002", rel, number, evidence)
             if not P_UPGRADE.search(text):
                 f.add("DPL-011", rel, number, evidence)

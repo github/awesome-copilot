@@ -24,6 +24,7 @@ import alm_scan  # noqa: E402
 
 GUID_A = "11111111-2222-3333-4444-555555555555"
 GUID_CHILD = "99999999-8888-7777-6666-555555555555"
+ENV_KEY_GUID = "a1b2c3d4-0000-4000-8000-123456789abc"
 
 
 def write(root, rel, content):
@@ -964,7 +965,7 @@ class ReviewRoundTwoTests(unittest.TestCase):
         for f in mine:
             lines[f["rule_id"]].append((f["line"], f["severity"]))
         self.assertEqual(lines["DPL-001"], [(19, "Critical")])  # the unmanaged package, despite the managed build
-        self.assertEqual(sorted(lines["DPL-002"]), [(27, "Warning")])  # only the second pac import lacks settings
+        self.assertEqual(sorted(lines["DPL-002"]), [(19, "Warning"), (27, "Warning")])  # switch without a path; pac without settings
         self.assertNotIn(10, [l for l, _ in lines.get("DPL-002", []) + lines.get("DPL-011", [])])  # commented import
 
     def test_flow_parameter_defaults_and_skipped_paths(self):
@@ -1274,17 +1275,18 @@ class ReviewRoundFourTests(unittest.TestCase):
             os.symlink(target, link_file)
             os.symlink(os.path.dirname(target), link_dir, target_is_directory=True)
             os.symlink(agents, os.path.join(self.root, "CLAUDE.md"))
-            result = alm_scan.scan(self.root)
         except (OSError, NotImplementedError):
             # No symlink privilege (Windows): simulate the links with plain entries reported as links.
-            write(self.root, "modernflows/linked.json", "{}")
             write(self.root, "modernflows/{}/linkeddir/inner.json".format(GUID_A), "{}")
+            write(self.root, "modernflows/linked.json", "{}")
             write(self.root, "CLAUDE.md", "# agents")
             real = os.path.islink
             links = ("linked.json", "linkeddir", "CLAUDE.md")
             with unittest.mock.patch("os.path.islink", lambda p: os.path.basename(p) in links or real(p)):
                 result = alm_scan.scan(self.root)
             self.assertNotIn("inner.json", json.dumps(result))
+        else:
+            result = alm_scan.scan(self.root)  # a scan error here must fail the test, not fall back to the simulation
         self.assertFalse(result["complete"])
         self.assertIn("linked.json", self.sc_files(result))
         self.assertIn("linkeddir", self.sc_files(result))
@@ -1920,6 +1922,62 @@ class ReviewRoundEightTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         with redirect_stdout(io.StringIO()), unittest.mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(alm_scan.main([empty, "--fail-on", "warning"]), 1)
+
+
+class ReviewRoundNineTests(unittest.TestCase):
+    """Regression tests for the eighth automated review round (12 threads on d3caa2dc)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r9-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_token_only_userinfo_is_masked(self):
+        url = "https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/org/repo"
+        self.assertNotIn("abcdefghijklmnop", alm_scan.displayable(url, {"type": "String"}, "cts_Repo"))
+        self.assertNotIn("Tok3nValue99", alm_scan.scrub("clone https://Tok3nValue99@git.contoso-corp.com/x.git"))
+
+    def test_short_credentials_are_reported(self):
+        for text in ('{"password": "abc"}', "{'apiKey': 'k1'}", '{"client_secret": "z"}'):
+            self.assertTrue(alm_scan.secret_hits(text), text)
+        self.assertFalse(alm_scan.secret_hits('{"lbl_password": "Password:"}'))
+        self.assertFalse(alm_scan.secret_hits('{"apiKey": " ", "pwd": "/"}'))
+
+    def test_component_subfolders_named_like_build_output_are_scanned(self):
+        repo = os.path.join(self.tmp, "web")
+        xml_solution(repo, "", "App")
+        write(repo, "WebResources/new_/node_modules/lib/config.js", 'var c = {"apiKey": "Zq8vN3kLp2Xr7"};')
+        write(repo, "WebResources/new_/bin/settings.js", 'var d = {"password": "Hunter2Secret99"};')
+        write(repo, "node_modules/tool/index.js", 'var e = {"password": "NotSolutionContent1"};')
+        files = sorted(f["file"] for f in alm_scan.scan(repo)["findings"] if f["rule_id"] == "SEC-001")
+        self.assertEqual(files, ["WebResources/new_/bin/settings.js", "WebResources/new_/node_modules/lib/config.js"])
+
+    def test_scheme_less_values_with_paths_are_hidden(self):
+        shown = alm_scan.displayable("hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXXXXXXXXXX", {"type": "String"}, "cts_Hook")
+        self.assertNotIn("XXXXXXXXXXXXXXXXXXXXXXXX", shown)
+        self.assertEqual(alm_scan.displayable("contoso.sharepoint.com", {"type": "String"}, "cts_Host"), "contoso.sharepoint.com")
+
+    def test_env_default_detail_lists_rules_not_values(self):
+        root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(root)
+        manifest = os.path.join(root, "solutions", "ContosoCore", "solutioncomponents.yml")
+        with open(manifest, encoding="utf-8") as handle:
+            write(root, "solutions/ContosoCore/solutioncomponents.yml", handle.read() + "  - '@path': /environmentvariabledefinitions/cts_ApiKey\n")
+        write(root, "environmentvariabledefinitions/cts_ApiKey/environmentvariabledefinition.xml",
+              '<environmentvariabledefinition schemaname="cts_ApiKey"><defaultvalue>' + ENV_KEY_GUID +
+              '</defaultvalue><type>100000000</type></environmentvariabledefinition>')
+        result = alm_scan.scan(root)
+        self.assertTrue([f for f in result["findings"] if f["rule_id"] == "ENV-002" and "cts_ApiKey" in f["file"]])
+        self.assertNotIn(ENV_KEY_GUID, json.dumps(result))
+
+    def test_many_auth_commands_on_one_line_stay_fast(self):
+        start = time.time()
+        line = "pac auth create " * 20000 + "x" * 100000
+        self.assertEqual(list(alm_scan.auth_cli_secrets(line)), [])
+        self.assertLess(time.time() - start, 3)
+        found = [m.group(2) for m in alm_scan.auth_cli_secrets("pac auth create --url u --clientSecret S3cretValue && pac auth create -p P4ss")]
+        self.assertEqual(found, ["S3cretValue", "P4ss"])
 
 
 class CatalogTests(unittest.TestCase):
