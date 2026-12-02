@@ -1070,6 +1070,32 @@
       "version": "1.0.0"
     },
     {
+      "name": "clickhouse-loom",
+      "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom and loom-code skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
+      "version": "1.2.0",
+      "author": {
+        "name": "ClickHouse",
+        "url": "https://github.com/ClickHouse"
+      },
+      "repository": "https://github.com/ClickHouse/loom",
+      "homepage": "https://clickhouse.github.io/loom/features/integrations/mcp-clients/#other-editors-and-agents",
+      "license": "Apache-2.0",
+      "keywords": [
+        "agent-memory",
+        "long-term-memory",
+        "code-intelligence",
+        "code-search",
+        "mcp",
+        "clickhouse",
+        "self-hosted"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ClickHouse/loom",
+        "sha": "300a5b66cca9e5cbbce4ed08ec7448374002db9f"
+      }
+    },
+    {
       "name": "clojure-interactive-programming",
       "source": "plugins/clojure-interactive-programming",
       "description": "Tools for REPL-first Clojure workflows featuring Clojure instructions, the interactive programming chat mode and supporting guidance.",
