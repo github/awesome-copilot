@@ -1466,6 +1466,31 @@
     }
   },
   {
+    "name": "ewake",
+    "description": "Ask Copilot about production: why an incident started, which team owns a service, and what changed before it failed. Includes skills to connect Ewake and set it up from the repository. Requires an Ewake account.",
+    "version": "0.2.0",
+    "author": {
+      "name": "Ewake",
+      "url": "https://www.ewake.ai"
+    },
+    "repository": "https://github.com/ewake-ai/skills",
+    "homepage": "https://docs.ewake.ai",
+    "license": "MIT",
+    "keywords": [
+      "ewake",
+      "incident-response",
+      "on-call",
+      "service-ownership",
+      "deployment-tracking"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ewake-ai/skills",
+      "ref": "v0.2.0",
+      "sha": "8bb34fba0ffd8dc2b65a0a7c7eaad63feaac9873"
+    }
+  },
+  {
     "name": "excel-cli",
     "description": "Let your coding agent work with real Microsoft Excel workbooks from the terminal: formulas, Power Query, PivotTables, charts, and VBA. Same features as Excel MCP, usually with fewer AI tokens. Requires Windows, desktop Excel 2016 or later, and Node.js 18 or later.",
     "version": "2.3.11",
@@ -2888,31 +2913,6 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
-    "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
-    },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
-    "license": "MIT",
-    "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
-      "mcp"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
-    }
-  },
-  {
     "name": "telegram-bot-ui",
     "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
     "version": "2.0.0",
@@ -2937,6 +2937,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {

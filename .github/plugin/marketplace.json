@@ -1704,6 +1704,31 @@
       }
     },
     {
+      "name": "ewake",
+      "description": "Ask Copilot about production: why an incident started, which team owns a service, and what changed before it failed. Includes skills to connect Ewake and set it up from the repository. Requires an Ewake account.",
+      "version": "0.2.0",
+      "author": {
+        "name": "Ewake",
+        "url": "https://www.ewake.ai"
+      },
+      "repository": "https://github.com/ewake-ai/skills",
+      "homepage": "https://docs.ewake.ai",
+      "license": "MIT",
+      "keywords": [
+        "ewake",
+        "incident-response",
+        "on-call",
+        "service-ownership",
+        "deployment-tracking"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ewake-ai/skills",
+        "ref": "v0.2.0",
+        "sha": "8bb34fba0ffd8dc2b65a0a7c7eaad63feaac9873"
+      }
+    },
+    {
       "name": "excel-cli",
       "description": "Let your coding agent work with real Microsoft Excel workbooks from the terminal: formulas, Power Query, PivotTables, charts, and VBA. Same features as Excel MCP, usually with fewer AI tokens. Requires Windows, desktop Excel 2016 or later, and Node.js 18 or later.",
       "version": "2.3.11",
