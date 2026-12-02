@@ -1354,6 +1354,29 @@
       "version": "1.2.0"
     },
     {
+      "name": "ctrader",
+      "description": "The MCP server connects your AI agent to cTrader, exposing account and market data as tools the agent can call on demand.",
+      "version": "0.1.3",
+      "author": {
+        "name": "Spotware Systems Ltd"
+      },
+      "repository": "https://github.com/spotware/ctrader-agent-plugin",
+      "homepage": "https://ctrader.com/",
+      "license": "Proprietary",
+      "keywords": [
+        "ctrader",
+        "account-data",
+        "market-data",
+        "analytics"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "spotware/ctrader-agent-plugin",
+        "ref": "v0.1.3",
+        "sha": "74ec26dc07a5cec3d909e660ba541766d30e4a4a"
+      }
+    },
+    {
       "name": "database-data-management",
       "source": "plugins/database-data-management",
       "description": "Database administration, SQL optimization, and data management tools for PostgreSQL, SQL Server, and general database development best practices.",
