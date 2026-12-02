@@ -235,15 +235,14 @@ these helpers skip it instead of changing an animation.
 unchanged, 200 lasts twice as long and plays at half speed.
 
 ```jsx
+/* Fits the trimmed length (in point to out point, not the whole source) to
+   `seconds`, or leaves it at full length, then sets the work area to the layer. */
 function fitToLength(comp, layer, seconds) {
-    var natural = layer.source.duration;
-    if (natural > seconds) {
-        layer.stretch = seconds / natural * 100;
-    } else {
-        layer.stretch = 100;
-    }
-    comp.workAreaStart = layer.inPoint;
-    comp.workAreaDuration = Math.min(natural, seconds);
+    var sign = layer.stretch < 0 ? -1 : 1;        /* a reversed layer stays reversed */
+    var natural = (layer.outPoint - layer.inPoint) * 100 / Math.abs(layer.stretch);
+    layer.stretch = sign * (natural > seconds ? seconds / natural * 100 : 100);
+    comp.workAreaStart = Math.max(0, layer.inPoint);
+    comp.workAreaDuration = Math.min(layer.outPoint, comp.duration) - comp.workAreaStart;
 }
 ```
 

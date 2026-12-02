@@ -61,6 +61,10 @@ standard output.
   `AfterFX.com` is the way to get feedback to the console.
 - **Dialogs:** a modal dialog blocks every later script, so an unattended run
   never opens one.
+- **Timeouts:** a script sent while After Effects is busy (rendering, or held
+  by a dialog) waits and runs once it is free, so a job that timed out can
+  still run. Never relaunch it automatically: wait for its result file, or
+  check the project first.
 
 ## Render with aerender
 

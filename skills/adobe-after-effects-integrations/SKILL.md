@@ -172,7 +172,8 @@ reliable:
   string with a single, tested function.
 - **Run one command at a time.** All of it lands on After Effects' main
   thread. Queue requests, time them out, and report "After Effects is busy"
-  when a render or a modal dialog holds it, rather than hanging.
+  when a render or a modal dialog holds it, rather than hanging. A request
+  that timed out can still run later, so never resend it automatically.
 - **Wrap each tool call in an undo group**, so the person at the keyboard can
   undo what an agent did, and return structured results with the error
   message and line when a script fails.
