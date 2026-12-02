@@ -19,11 +19,17 @@ Open it by asking Copilot to "open the plugin review board" (canvas id `external
   once intake is ready.
   Cards in each bucket are sorted oldest to newest by creation date.
 - **Perform review** asks the agent to review every intake-ready item without an AI review, using
-  [`review-guidance.md`](./review-guidance.md) and the decisions you've made from the board. Results are
-  recorded with the `record_review` canvas action and move cards into their recommended bucket.
+  the [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md),
+  its calibration cases, and [`review-guidance.md`](./review-guidance.md) for board procedure.
+  The skill is the single owner of plugin admission criteria and can also be used independently.
+  Results are recorded with the `record_review` canvas action and move cards into their recommended bucket.
+  New AI Accept results must contain the source/provenance, shipped-value and execution-boundary,
+  validation, and service-dependency fields described in the guide. Incomplete results are rejected
+  without replacing a saved review or consuming its queue token; field completeness is not a safety guarantee.
 - **Re-review** (in the details panel) takes optional guidance on what to focus on, then has the agent
   spin up a separate sub-session to re-assess that one submission. The sub-session reports its result
-  back and it's recorded on the card along with your guidance.
+  back and it's recorded on the card along with your guidance. The handoff is a JSON session request,
+  with submission text, guidance and previous reviews kept in an untrusted JSON evidence block.
 - **Refresh** fetches open `external-plugin` issues in `ready-for-review`, `awaiting-review`, or
   `requires-submitter-fixes` states. Pending intake cards stay on the board so their AI reviews,
   manual buckets, queued re-reviews, and fast-track dismissal state are preserved. Approval and

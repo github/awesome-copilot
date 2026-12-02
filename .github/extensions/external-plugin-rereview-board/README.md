@@ -71,6 +71,10 @@ through the host-local `icon` path on `createCanvas`.
    `session.rpc.tasks.startAgent` worker inspects the original approval context,
    current listing, and public pinned source read-only. Its cited recommendation
    never changes your decision or reason. No foreground fallback is used.
+   The worker loads the
+   [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
+   and its calibration cases for admission and trust criteria, alongside the
+   periodic review's listed/released/unreleased comparison requirements.
    Review results use the exact queued token. Without canvas tools, workers return
    the action/input JSON for the parent to record once. Cancel invalidates the
    token, not an already running read-only worker. Saving or moving also cancels it.

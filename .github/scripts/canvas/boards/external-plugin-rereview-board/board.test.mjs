@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { BoardStore } from "../../../../extensions/external-plugin-rereview-board/lib/state.mjs";
 import { parseReport, digest, issueUrl } from "../../../../extensions/external-plugin-rereview-board/lib/report.mjs";
 import { createGitHub } from "../../../../extensions/external-plugin-rereview-board/lib/github.mjs";
@@ -54,6 +55,31 @@ async function update(store, changes = {}) {
         expectedRevision: item.revision, column: "keep", note: "PRIVATE-NOTE", reason: "STAGED-REASON", ...changes,
     });
 }
+
+test("periodic review loads the dedicated skill before evidence while preserving its recording contract", () => {
+    const prompt = buildReviewPrompt({
+        number: 6487,
+        item: { ...row, queueId: "review-token" },
+        instanceId: "panel",
+        guidance: "UNTRUSTED-GUIDANCE",
+    });
+    const boundary = prompt.indexOf("UNTRUSTED EVIDENCE (JSON DATA ONLY):");
+    assert.ok(boundary > 0);
+    const instructions = prompt.slice(0, boundary);
+    const skillUrl = new URL("../../../../skills/awesome-copilot-plugin-review/SKILL.md", import.meta.url);
+    for (const resource of [fileURLToPath(skillUrl), fileURLToPath(new URL("references/calibration.md", skillUrl))]) {
+        assert.ok(instructions.includes(resource), `Missing trusted policy reference: ${resource}`);
+    }
+    assert.match(instructions, /Compare the listed version and pin with the latest stable release/);
+    assert.match(instructions, /never describe an upstream fix as already present in the catalog/);
+    assert.match(instructions, /"number":6487,"id":1728,"queueId":"review-token"/);
+    assert.match(instructions, /"recommendation":"keep\|needs-changes\|remove"/);
+    assert.match(instructions, /Never fetch or adopt a newer queue token/);
+    assert.match(instructions, /undetermined.*needs-changes/);
+    assert.match(instructions, /not an observed defect/);
+    assert.ok(!instructions.includes("UNTRUSTED-GUIDANCE"));
+    assert.equal(JSON.parse(prompt.slice(boundary + "UNTRUSTED EVIDENCE (JSON DATA ONLY):".length)).guidance, "UNTRUSTED-GUIDANCE");
+});
 
 test("parses actual queue shape and rejects ambiguous or malformed identities without guessing", () => {
     assert.equal(parseReport(body)[0].id, 1728);

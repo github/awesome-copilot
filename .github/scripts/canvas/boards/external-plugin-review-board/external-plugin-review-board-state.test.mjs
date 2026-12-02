@@ -27,6 +27,80 @@ async function createStore(t) {
   return new BoardStore(path.join(dir, "board.json"), "github/awesome-copilot");
 }
 
+const acceptanceEvidence = {
+  repoFacts: "The publisher and exact submitted source revision were inspected.",
+  contents: "High uplift: the shipped parser implements the documented domain-specific encoding; its execution boundary was inspected.",
+  signals: "Source and published test results were inspected; no contributed code was executed.",
+  commercial: "No account, paid service or remote data transfer is required by this fixture.",
+};
+
+test("incomplete AI acceptance preserves the review and queue until a complete correction arrives", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  store.getItem(1).review = { recommendation: "needs-review", rationale: "Previous assessment." };
+  store.getItem(1).manualColumn = "probably-reject";
+  await store.markQueued([1], { rereviewGuidance: "Check the actual installed route." });
+  const before = structuredClone(store.getItem(1));
+  const review = {
+    number: 1, queueId: before.queueId, recommendation: "accept",
+    rationale: "The source supports the inclusion case.", ...acceptanceEvidence,
+  };
+
+  const stale = await store.recordReviews([{ ...review, queueId: "obsolete", contents: "" }]);
+  assert.deepEqual(stale.skipped, [{ number: 1, reason: "stale review result" }]);
+  for (const field of Object.keys(acceptanceEvidence)) {
+    for (const value of [undefined, "", " \n ", 42]) {
+      const result = await store.recordReviews([{ ...review, [field]: value }]);
+      assert.deepEqual(result.recorded, []);
+      assert.equal(result.skipped[0].number, 1);
+      assert.ok(result.skipped[0].reason.includes(field));
+      assert.match(result.skipped[0].reason, /needs-review/);
+      assert.deepEqual(store.getItem(1), before);
+    }
+  }
+
+  assert.deepEqual(await store.recordReviews([review]), { recorded: [1], skipped: [] });
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  assert.equal(reloaded.getItem(1).review.contents, acceptanceEvidence.contents);
+  assert.equal(reloaded.getItem(1).queueId, undefined);
+  assert.equal(reloaded.getItem(1).rereviewGuidance, undefined);
+});
+
+test("a batch can record an undetermined hold without inventing evidence for an incomplete accept", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  await store.markQueued([1, 2]);
+  const firstToken = store.getItem(1).queueId;
+  const result = await store.recordReviews([
+    { number: 1, queueId: firstToken, recommendation: "accept", rationale: "Packaging passed." },
+    {
+      number: 2, queueId: store.getItem(2).queueId, recommendation: "needs-review",
+      rationale: "Uplift is undetermined because the pinned source could not be inspected.",
+    },
+  ]);
+  assert.deepEqual(result.recorded, [2]);
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].number, 1);
+  assert.equal(store.getItem(1).queueId, firstToken);
+  assert.equal(effectiveColumn(store.getItem(1)), "reviewing");
+  assert.equal(effectiveColumn(store.getItem(2)), "needs-review");
+});
+
+test("loading legacy acceptance and explicit manual choices does not apply the new AI evidence gate", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  const legacy = { recommendation: "accept", rationale: "Previously recorded.", reviewedAt: "earlier" };
+  store.getItem(1).review = legacy;
+  store.getItem(1).reviewStatus = "reviewed";
+  await store.moveItem(2, "accept");
+
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.deepEqual(reloaded.getItem(1).review, legacy);
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  assert.equal(effectiveColumn(reloaded.getItem(2)), "accept");
+});
+
 test("first-party submissions are fast-tracked to accept on refresh", async (t) => {
   const store = await createStore(t);
   const result = await store.syncIssues([issue(1, ["first party"]), issue(2, ["third party"]), issue(3)]);

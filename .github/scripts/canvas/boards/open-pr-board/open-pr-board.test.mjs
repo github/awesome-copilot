@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { test } from "node:test";
 import { BoardStore, isEligibleForAutomaticReview } from "../../../../extensions/open-pr-board/lib/state.mjs";
@@ -953,6 +954,47 @@ const promptItem = {
   reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "CLEAN", url: "https://github.com/example/repo/pull/5074",
 };
 const promptArgs = { instanceId: "board-1", repo: "example/repo", guidancePath: "guidance.md" };
+
+test("Awesome Copilot plugin PR briefs load the dedicated skill without imposing it on other repositories", () => {
+  const skillUrl = new URL("../../../../skills/awesome-copilot-plugin-review/SKILL.md", import.meta.url);
+  const resources = [fileURLToPath(skillUrl), fileURLToPath(new URL("references/calibration.md", skillUrl))];
+  for (const repo of ["github/awesome-copilot", "GitHub/Awesome-Copilot"]) {
+    const args = { ...promptArgs, repo };
+    for (const prompt of [
+      buildReviewPrompt({ ...args, items: [promptItem], decisions: [] }),
+      buildRereviewPrompt({ ...args, item: promptItem }),
+    ]) {
+      const [, brief] = prompt.split("--- Agent brief ---");
+      for (const resource of resources) {
+        assert.ok(brief.includes(resource), `Missing plugin skill in delegated brief: ${resource}`);
+      }
+      assert.match(brief, /For plugin additions, updates or external-listing PRs/);
+      assert.match(brief, /ordinary PR checks and recording contract still apply/);
+      assert.match(brief, /ACTION_REQUIRED is not a content-test failure/);
+    }
+  }
+  for (const prompt of [
+    buildReviewPrompt({ ...promptArgs, items: [promptItem], decisions: [] }),
+    buildRereviewPrompt({ ...promptArgs, item: promptItem }),
+  ]) {
+    for (const resource of resources) assert.ok(!prompt.includes(resource));
+  }
+});
+
+test("undetermined uplift maps missing inspection evidence to a neutral hold in both review modes", async () => {
+  for (const repo of ["github/awesome-copilot", "example/repo"]) {
+    for (const prompt of [
+      buildReviewPrompt({ ...promptArgs, repo, items: [promptItem], decisions: [] }),
+      buildRereviewPrompt({ ...promptArgs, repo, item: promptItem }),
+    ]) {
+      assert.match(prompt, /`undetermined`.*`needs-insight`/);
+      assert.match(prompt, /not an author-fix request/);
+    }
+  }
+  assert.match(REVIEW_FIELDS_SCHEMA.properties.differentiation.description, /undetermined/);
+  const generalReview = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
+  assert.match(generalReview, /\*\*undetermined\*\*/);
+});
 
 test("all public-comment prompt surfaces separate author feedback from internal maintainer advice", () => {
   const surfaces = [

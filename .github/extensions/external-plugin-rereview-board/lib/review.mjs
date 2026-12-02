@@ -1,7 +1,16 @@
+import { fileURLToPath } from "node:url";
+
+const REVIEW_SKILL_ROOT = new URL("../../../skills/awesome-copilot-plugin-review/", import.meta.url);
+const REVIEW_SKILL_PATH = fileURLToPath(new URL("SKILL.md", REVIEW_SKILL_ROOT));
+const CALIBRATION_PATH = fileURLToPath(new URL("references/calibration.md", REVIEW_SKILL_ROOT));
+
 export function buildReviewPrompt({ number, item, instanceId, guidance = "" }) {
     return [
         "You are a read-only background external-plugin six-month review agent. Complete this bounded task yourself; do not delegate.",
         "Assess whether the currently listed plugin should be kept, needs-changes, or removed.",
+        `Read the canonical Awesome Copilot plugin-review skill at ${REVIEW_SKILL_PATH} and its calibration cases at ${CALIBRATION_PATH} before deciding. Use the view tool with these absolute paths.`,
+        "Apply its inclusion and trust rubric to the currently listed offering. Put the deciding evidence, uplift, execution/data boundary, uncertainty and bounded follow-up in the existing rationale field; preserve this assignment's recommendation labels and identifiers.",
+        "If uplift is undetermined because material evidence is unavailable, use needs-changes as a local hold recommendation unless independent evidence already justifies removal, and explain the bounded gap. This is not an observed defect or an author-fix request for a reviewer-side access failure; do not infer no value or recommend keep.",
         "Read the original submission/discussion and current catalog metadata in the evidence below.",
         "Inspect the public source repository at the catalog's pinned ref/SHA and path: manifest, README, referenced resources, license, and maintenance signals.",
         "You must assess upstream updates, not only the listed version. Use evidence.upstream, collected read-only through the GitHub API, as the starting snapshot: latest stable release, manifests at this plugin's source path, and comparisons from the catalog pin to the release and default branch.",

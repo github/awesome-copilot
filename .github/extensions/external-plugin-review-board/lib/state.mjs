@@ -4,6 +4,7 @@ import path from "node:path";
 import { expectedNotice } from "../../open-pr-board/lib/errors.mjs";
 
 export const RECOMMENDATIONS = ["straight-reject", "probably-reject", "needs-review", "accept"];
+export const ACCEPT_EVIDENCE_FIELDS = ["repoFacts", "contents", "signals", "commercial"];
 
 export const COLUMNS = [
     { id: "unreviewed", title: "Unreviewed", droppable: true },
@@ -282,6 +283,18 @@ export class BoardStore {
             if (item.queueId && review.queueId !== item.queueId) {
                 skipped.push({ number: review.number, reason: "stale review result" });
                 continue;
+            }
+            if (review.recommendation === "accept") {
+                const missing = ACCEPT_EVIDENCE_FIELDS.filter(
+                    (field) => typeof review[field] !== "string" || !review[field].trim(),
+                );
+                if (missing.length) {
+                    skipped.push({
+                        number: review.number,
+                        reason: `accept requires non-empty evidence fields: ${missing.join(", ")}; use needs-review when evidence is unavailable`,
+                    });
+                    continue;
+                }
             }
             const { number, ...rest } = review;
             item.review = { ...rest, reviewedAt: new Date().toISOString() };
