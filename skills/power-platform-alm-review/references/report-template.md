@@ -80,4 +80,4 @@ with "None found." so readers can see the area was reviewed.
 |---|---|
 | Not deployable as-is | Any verified deployment blocker, or any Critical security finding |
 | Deployable with fixes | No blockers, but Warnings that will cause environment-specific misbehavior (hard-coded values, committed env var values, missing settings for some stages) |
-| Ready to promote | Only Info findings remain |
+| Ready to promote | Only Info findings remain and the scan was complete (no SCN-001) |

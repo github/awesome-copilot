@@ -54,24 +54,30 @@ See [references/solution-formats.md](references/solution-formats.md) for where e
 
 ### 2. Run the scanner
 
-Run from any directory; `<skill-dir>` is the folder containing this file.
+Run from any directory; `<skill-dir>` is the folder containing this file. Write the scanner output to a temporary folder
+**outside** the reviewed repository (`<temp>` below: `$env:TEMP` on Windows, `/tmp` elsewhere), so it is never committed and a
+second run does not scan the first run's output.
 
 ```bash
-python <skill-dir>/scripts/alm_scan.py <path-to-solution-or-repo> --format json --output alm-scan.json
-python <skill-dir>/scripts/alm_scan.py <path> --format markdown --output alm-scan.md   # optional human-readable baseline
-python <skill-dir>/scripts/alm_scan.py MySolution_managed.zip --format json             # exported package
-python <skill-dir>/scripts/alm_scan.py ./exports --format json                          # folder of exported packages
+python <skill-dir>/scripts/alm_scan.py <path-to-solution-or-repo> --format json --output <temp>/alm-scan.json
+python <skill-dir>/scripts/alm_scan.py <path> --format markdown --output <temp>/alm-scan.md   # optional human-readable baseline
+python <skill-dir>/scripts/alm_scan.py MySolution_managed.zip --format json                    # exported package
+python <skill-dir>/scripts/alm_scan.py ./exports --format json                                 # folder of exported packages
 ```
 
 - `--repo-root <dir>` sets where pipelines and settings files are searched (default: nearest folder containing `.git`).
-- `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. Exit code 1 means no
-  solution was found; exit code 2 without a report means the input was invalid (for example a corrupt `.zip`).
+- A folder may hold unpacked source and exported `.zip` files together; both are reviewed. A package of the same solution as
+  the unpacked source is listed under `duplicate_packages` and not scanned twice.
+- `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. An incomplete scan
+  (`complete: false`, SCN-001) always fails the gate. Exit code 1 means no solution was found; exit code 2 without a report
+  means the input was invalid (for example a corrupt `.zip`).
 - Use `python3` or `py -3` if `python` is not on the path. If no Python is available, follow
   [Manual review without Python](#manual-review-without-python).
 
-Read `summary`, `solutions` (inventory) and `findings` from the JSON. Each finding has `rule_id`, `severity`, `category`, `file`,
-`line`, `evidence`, `detail`, `why`, `remediation`, `reference` and `tags` (`deployment-blocker`, `environment-specific`,
-`security`).
+Read `summary`, `complete`, `solutions` (inventory) and `findings` from the JSON. Each finding has `rule_id`, `severity`,
+`category`, `file`, `line`, `evidence`, `detail`, `why`, `remediation`, `reference` and `tags` (`deployment-blocker`,
+`environment-specific`, `security`). If `complete` is `false`, name the SCN-001 files in the report's limitations: they were
+not reviewed, so the verdict cannot be *Ready to promote*.
 
 ### 3. Triage every Critical and Warning finding
 
@@ -162,6 +168,8 @@ If the scanner cannot run, apply the same rules by reading the files:
 - [references/solution-formats.md](references/solution-formats.md): XML/YAML/zip layouts, flow and canvas internals, code tables,
   deployment settings and pipeline task reference.
 - [references/report-template.md](references/report-template.md): required report structure and verdict guidance.
+- [tests/test_alm_scan.py](tests/test_alm_scan.py): regression tests for the scanner (rules, secret redaction, archive handling,
+  exit codes). Run `python -m unittest discover -s tests` from this folder.
 - Microsoft Learn: [Healthy ALM](https://learn.microsoft.com/power-platform/alm/implement-healthy-alm),
   [Environment variables](https://learn.microsoft.com/power-apps/maker/data-platform/environmentvariables),
   [Connection references](https://learn.microsoft.com/power-apps/maker/data-platform/create-connection-reference),

@@ -38,7 +38,7 @@ defaults). Tags: **B** = deployment blocker, **E** = environment-specific depend
 | ID | Sev | Tags | Detection | Verify / common false positives |
 |---|---|---|---|---|
 | DEP-001 | Warning (Info for Microsoft/first-party) | B | `MissingDependencies` (XML) or `missingdependencies.yml` lists required components, grouped by required solution. | First-party solutions (msdyn_, AppModuleWebResources, PowerAppsAppFramework…) are normally present but confirm in every target, especially in environments without Dynamics 365 apps. |
-| DEP-002 | Critical | B | A required component comes from solution `Active`/`Default` (unmanaged in the source environment). | Always real: the component has no managed owner and will not exist in the target. |
+| DEP-002 | Critical | B | A required component comes from solution `Active`/`Default` (unmanaged in the source environment) and no other solution scanned in the same run contains it. When another scanned solution does contain it, DEP-003 is reported instead. | Real unless the component is supplied by a solution that is not in the scanned folder: scan all solutions of the repository together, then confirm the providing solution is built and deployed as managed before this one. |
 | DEP-003 | Warning | B | A referenced environment variable, connection reference or child flow belongs to another solution in the repository. | Valid architecture (base + app solutions). The finding exists to make the required deployment order explicit. |
 | DEP-004 | Critical | B | A flow action of type `Workflow` references a `workflowReferenceName` not present among the solution's flows. | If the child flow lives in another repo solution, DEP-003 is reported instead. |
 | DEP-005 | Warning | B | A path in `solutioncomponents.yml` (YAML format) does not exist on disk. | Relationship/intersect entries (for example `botcomponent_workflowset/...`) may legitimately have no folder in some CLI versions. Confirm by packing with `pac solution pack` and reading its warnings. |
@@ -49,7 +49,7 @@ defaults). Tags: **B** = deployment blocker, **E** = environment-specific depend
 |---|---|---|---|---|
 | LAY-001 | Warning | | Root component type 1 (table) with `behavior="0"` (include all subcomponents) where the table is a system table (no prefix) or a Microsoft first-party table (msdyn_, mspp_, adx_…). | None for standard tables. `behavior` 1 = do not include subcomponents, 2 = shell only. |
 | LAY-002 | Warning | | Publisher prefix `new` or `crXXX`, or publisher unique name starting with `DefaultPublisher`. | None: always a default publisher. |
-| LAY-003 | Warning | | `<Managed>1</Managed>` in source. `2` means "Both" and is fine. | Repos that only *distribute* managed packages (ISV releases) can accept this. |
+| LAY-003 | Warning | | `<Managed>1</Managed>` in source. `2` means "Both" and is fine. Not reported for exported `.zip` packages, which are release artifacts rather than source. | Repos that only *distribute* managed packages (ISV releases) can accept this. |
 | LAY-004 | Warning | | Unique name contains `_Patch_` or the manifest has a parent solution element. | |
 | LAY-005 | Info | | Root table owned by a non-Microsoft publisher prefix different from the solution's. | Common after switching publishers or when the default `crXXX` publisher created tables. |
 | LAY-006 | Info | | Version is `1.0`, `1.0.0` or `1.0.0.0`. | Pipelines that stamp the version at build time keep 1.0.0.0 in source. Check DPL-010 together with this. |
@@ -87,7 +87,7 @@ defaults). Tags: **B** = deployment blocker, **E** = environment-specific depend
 |---|---|---|---|---|
 | CFG-001 | Warning (Info when no importing pipeline exists) | | Solution has environment variables or connection references but no deployment settings file (`{"EnvironmentVariables": [...], "ConnectionReferences": [...]}`) is associated with it. | Settings may live in a separate pipeline repository or a secure library; ask. |
 | CFG-002 | Critical (Warning when the variable has a default/value) | B | A settings file lacks a connection reference or environment variable that the solution contains. | |
-| CFG-003 | Critical (Info for an all-empty template) | B | Empty `ConnectionId`, or empty `Value` for a variable without default. Placeholder tokens are treated as filled. | A file without a stage name in its path whose values are all empty is reported once as a template. |
+| CFG-003 | Critical (Info for an all-empty template) | B | Empty `ConnectionId`, or empty `Value` for a variable without default. Placeholder tokens are treated as filled. | A file without a stage name in its path whose values are all empty is reported once as a template, unless a pipeline imports with it and has no token-substitution step; then every empty value is Critical. |
 | CFG-004 | Info | | Settings entries for components that are not in the (single) solution. | |
 | CFG-005 | Warning | B | `ConnectorId` differs from the solution's connection reference. | |
 | CFG-006 | Info | | Publisher-owned tables named like configuration (config/setting/parameter/referencedata) and no Configuration Migration schema (`data_schema.xml`) in the repository. | Heuristic: confirm the table holds configuration rather than transactional data. |
@@ -119,7 +119,13 @@ Pipelines are detected in `.github/workflows`, Azure Pipelines YAML and PowerShe
 
 | ID | Sev | Tags | Detection | Verify / common false positives |
 |---|---|---|---|---|
-| SEC-001 | Critical | S | Storage account keys, SAS signatures, JWTs, private keys, GitHub tokens, bearer tokens, `password=` in connection strings, and quoted literal values assigned to client_secret / password / api_key / subscription_key / x-functions-key… in any scanned file. Expressions, placeholders, GUIDs and Key Vault references are ignored. Evidence is always redacted. | Do not dismiss a value because it looks like, or is labeled as, a sample or test value. Keep Critical, recommend removal and rotation unless the user confirms it was never a real credential. Never print the full secret in the report. |
+| SEC-001 | Critical | S | Storage account keys, SAS signatures, JWTs, private keys, GitHub tokens, bearer tokens, `password=` in connection strings, and quoted literal values assigned to client_secret / password / api_key / subscription_key / x-functions-key… in any scanned file, including the original JSON of cloud flows (so `"password": "..."` in an HTTP action is found). Only expressions, variable references, masks and wrapped placeholders (`<...>`, `[...]`, `%...%`, `#{...}#`) are ignored, plus GUIDs and Key Vault references. A SAS signature is not repeated when it is the signature of a URL-004 callback URL or of a Microsoft-generated canvas asset URL. Evidence and details of **every** rule are redacted. | Do not dismiss a value because it looks like, or is labeled as, a sample or test value. Keep Critical, recommend removal and rotation unless the user confirms it was never a real credential. Never print the full secret in the report. |
+
+## Scan coverage
+
+| ID | Sev | Tags | Detection | Verify / common false positives |
+|---|---|---|---|---|
+| SCN-001 | Warning | | A file or solution could not be scanned: larger than 15 MB, unreadable, malformed JSON/XML, a solution manifest without an identity, a canvas app package that cannot be opened, a component path outside the solution, or the scan budget (2 GB / 200,000 files across packages, 512 MB of nested canvas content) was reached. When present, `complete` is `false` in the JSON and `--fail-on` always exits 2. | Never dismiss: say in the report which files were not reviewed. Fix or unpack the file and re-run, or record the gap under limitations. |
 
 ## Manual review checklist
 

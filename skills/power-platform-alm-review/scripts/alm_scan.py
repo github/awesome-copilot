@@ -26,8 +26,10 @@ import json
 import os
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 SCANNER_NAME = "power-platform-alm-review"
 SCANNER_VERSION = "1.0.0"
@@ -38,7 +40,10 @@ TAG_ENV = "environment-specific"
 TAG_SECURITY = "security"
 
 MAX_TEXT_BYTES = 15 * 1024 * 1024
-MAX_ZIP_UNCOMPRESSED_BYTES = 2 * 1024 ** 3
+MAX_ZIP_UNCOMPRESSED_BYTES = 2 * 1024 ** 3  # scan-wide budget for extracted solution packages
+MAX_ZIP_ENTRIES = 200000  # scan-wide budget for archive members
+MAX_NESTED_BYTES = 512 * 1024 * 1024  # scan-wide budget for members read from nested .msapp archives
+MAX_TREE_NODES = 2000000
 MAX_FINDINGS_PER_RULE_PER_FILE = 10
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", ".vs", ".vscode", "__pycache__", ".idea", "packages", ".venv", "venv"}
 TEXT_EXTENSIONS = {".json", ".xml", ".xaml", ".yml", ".yaml", ".js", ".ts", ".html", ".htm", ".resx", ".txt", ".fx", ".svg"}
@@ -367,6 +372,11 @@ RULES = {
                      "Credentials in solution files are exported to every environment and visible to anyone with access to the repository or the solution.",
                      "Remove the secret, rotate it, and use a secret environment variable backed by Azure Key Vault or secure plug-in configuration.",
                      "env_kv", (TAG_SECURITY,)),
+    # ---------------------------------------------------------------- Scan coverage
+    "SCN-001": _rule("Warning", "Scan coverage", "Part of the input could not be scanned",
+                     "A file or solution could not be read or parsed (too large, unreadable, malformed, or over the scan budget), so the findings and inventory are incomplete and a clean result cannot be trusted.",
+                     "Fix or unpack the listed file (check its size, encoding and JSON/XML validity) and run the scan again. Treat the review as incomplete until this finding is gone.",
+                     "packager"),
 }
 
 # =============================================================================
@@ -420,13 +430,25 @@ def dig(obj, *keys):
     return obj
 
 
+_SKIPPED = None  # per-scan list of (path, reason) for SCN-001; set by scan()
+SKIP_REPORT_EXTENSIONS = TEXT_EXTENSIONS | {".msapp", ".ps1", ".psm1", ".sh", ".cmd", ".bat"}
+
+
+def note_skip(path, reason):
+    if _SKIPPED is not None:
+        _SKIPPED.append((path, reason))
+
+
 def read_text(path):
     try:
         if os.path.getsize(path) > MAX_TEXT_BYTES:
+            if os.path.splitext(path)[1].lower() in SKIP_REPORT_EXTENSIONS:
+                note_skip(path, "larger than {} MB; not scanned".format(MAX_TEXT_BYTES // (1024 * 1024)))
             return None
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except OSError as exc:
+        note_skip(path, "unreadable ({})".format(exc.__class__.__name__))
         return None
     return decode_bytes(raw)
 
@@ -445,7 +467,7 @@ def decode_bytes(raw):
 def load_json_text(text):
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
 
 
@@ -503,17 +525,22 @@ def xml_to_dict(elem):
 def parse_xml_file(path):
     try:
         root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError):
-        return None, None
-    return local_name(root.tag), xml_to_dict(root)
+        return local_name(root.tag), xml_to_dict(root)
+    except ET.ParseError:
+        note_skip(path, "malformed XML; not scanned")
+    except RecursionError:
+        note_skip(path, "XML nested too deeply; not scanned")
+    except OSError as exc:
+        note_skip(path, "unreadable ({})".format(exc.__class__.__name__))
+    return None, None
 
 
 def parse_xml_text(text):
     try:
         root = ET.fromstring(text.encode("utf-8"))
-    except ET.ParseError:
+        return local_name(root.tag), xml_to_dict(root)
+    except (ET.ParseError, RecursionError):
         return None, None
-    return local_name(root.tag), xml_to_dict(root)
 
 
 # ----------------------------------------------------------------------------- YAML
@@ -709,10 +736,28 @@ class MiniYaml:
         return (" " if folded else "\n").join(lines)
 
 
+def is_plain_tree(obj, budget=MAX_TREE_NODES):
+    """True when no container is shared or recursive (YAML aliases) and the node count stays within budget."""
+    seen = set()
+    stack = [obj]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                return False
+            seen.add(id(node))
+            if len(seen) > budget:
+                return False
+            stack.extend(node.values() if isinstance(node, dict) else node)
+    return True
+
+
 def load_yaml_text(text):
     try:
         import yaml  # type: ignore
-        return yaml.safe_load(text)
+        data = yaml.safe_load(text)
+        if is_plain_tree(data):
+            return data
     except ImportError:
         pass
     except Exception:  # noqa: BLE001 - fall back to the subset parser on any PyYAML error
@@ -746,6 +791,31 @@ def redact(value, keep=4):
     return value[:keep] + "…[redacted]"
 
 
+SCRUB_PATTERNS = (
+    re.compile(r"(?i)([?&](?:sig|signature|code|access_token|token|client_secret|api-key|apikey|key|password)=)([^&\s\"'#<>]+)"),
+    re.compile(r"(?i)(\b(?:AccountKey|SharedAccessKey|SharedAccessSignature|Password|Pwd|ClientSecret|Secret)\s*=\s*)([^;\"'\s]+)"),
+    re.compile(r"(?i)((?<![\w-])(?:client[_-]?secret|password[_-]?secret|password|passwd|pwd|api[_-]?key|access[_-]?key|secret[_-]?key|"
+               r"subscription[_-]?key|ocp-apim-subscription-key|x-api-key|x-functions-key|client[_-]?key|serviceprincipalkey|appsecret|"
+               r"access[_-]?token|refresh[_-]?token)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;}]+)"),
+    re.compile(r"(?i)((?<![\w-])(?:--clientSecret|-cs|--password)\s+[\"']?)([^\s\"']+)"),
+    re.compile(r"(\bBearer\s+)([A-Za-z0-9\-_.~+/]{8,}=*)"),
+    re.compile(r"()\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
+    re.compile(r"()\b(gh[pousr]_[A-Za-z0-9]{36,})\b"),
+    re.compile(r"()(-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[^\n]*)"),
+)
+SCRUB_KEEP = re.compile(r"^(?:@|\$\{\{|\$\(|\$\{|\$env:|\$[A-Za-z_]\w*$|#\{|\{\{|__\w+__$|<[^<>]*>?$|\[[^\]]*\]?$|%\w+%$|\*+$|"
+                        r"(?:true|false|null|none)$)|\[redacted\]|^\*{4}$|(?:^|\b)(?:secrets|variables|vars|parameters)[.(\[]", re.I)
+
+
+def scrub(text):
+    """Redact credential values inside free text (keys and URLs stay readable). Applied to all evidence and details."""
+    if not text:
+        return text
+    for pattern in SCRUB_PATTERNS:
+        text = pattern.sub(lambda m: m.group(0) if SCRUB_KEEP.search(m.group(2)) else m.group(1) + redact(m.group(2)), text)
+    return text
+
+
 def shorten(value, limit=180):
     value = re.sub(r"\s+", " ", value or "").strip()
     return value if len(value) <= limit else value[: limit - 1] + "…"
@@ -761,23 +831,29 @@ class Findings:
     def add(self, rule_id, file=None, line=None, evidence=None, detail=None, solution=None, severity=None,
             extra_tags=(), component=None):
         rule = RULES[rule_id]
-        key = (rule_id, file, shorten(evidence or "", 120), component, detail if not evidence else None)
+        evidence, detail = scrub(evidence), scrub(detail)
+        key = (rule_id, file, line, solution, shorten(evidence or "", 120), component, detail if not evidence else None)
         if key in self._seen:
             return
         self._seen.add(key)
-        bucket = (rule_id, file)
-        count = self._per_file.get(bucket, 0)
-        if file and count >= MAX_FINDINGS_PER_RULE_PER_FILE:
-            self._overflow[bucket] = self._overflow.get(bucket, 0) + 1
-            return
-        self._per_file[bucket] = count + 1
+        severity = severity or rule["severity"]
         tags = list(rule["tags"])
         for tag in extra_tags:
             if tag not in tags:
                 tags.append(tag)
+        bucket = (rule_id, file)
+        count = self._per_file.get(bucket, 0)
+        if file and count >= MAX_FINDINGS_PER_RULE_PER_FILE:
+            extra = self._overflow.setdefault(bucket, {"count": 0, "severity": severity, "tags": []})
+            extra["count"] += 1
+            if SEVERITY_ORDER[severity] < SEVERITY_ORDER[extra["severity"]]:
+                extra["severity"] = severity
+            extra["tags"] += [t for t in tags if t not in extra["tags"]]
+            return
+        self._per_file[bucket] = count + 1
         self.items.append({
             "rule_id": rule_id,
-            "severity": severity or rule["severity"],
+            "severity": severity,
             "category": rule["category"],
             "title": rule["title"],
             "solution": solution,
@@ -796,11 +872,11 @@ class Findings:
         for (rule_id, file), extra in sorted(self._overflow.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
             rule = RULES[rule_id]
             self.items.append({
-                "rule_id": rule_id, "severity": rule["severity"], "category": rule["category"],
+                "rule_id": rule_id, "severity": extra["severity"], "category": rule["category"],
                 "title": rule["title"] + " (additional occurrences)", "solution": None, "component": None,
                 "file": file, "line": None, "evidence": None,
-                "detail": "{} more occurrence(s) of {} in this file were suppressed.".format(extra, rule_id),
-                "why": rule["why"], "remediation": rule["fix"], "reference": rule["reference"], "tags": list(rule["tags"]),
+                "detail": "{} more occurrence(s) of {} in this file were suppressed.".format(extra["count"], rule_id),
+                "why": rule["why"], "remediation": rule["fix"], "reference": rule["reference"], "tags": extra["tags"],
             })
         self.items.sort(key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["rule_id"], f["file"] or "", f["line"] or 0))
         return self.items
@@ -825,7 +901,7 @@ RE_URL = re.compile(r"\bhttps?://([a-z0-9.-]+)(?::\d+)?[^\s\"'<>\\,)]*", re.I)
 RE_LOCALHOST = re.compile(r"\bhttps?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[^\s\"'<>\\]*", re.I)
 RE_EMAIL = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\b")
 RE_TENANT = re.compile(r"login\.microsoftonline\.(?:com|us)/(" + GUID_RE + r"|[a-z0-9-]+\.onmicrosoft\.com)|(?<![@\w.-])[a-z0-9-]+\.onmicrosoft\.com\b", re.I)
-RE_RECORD_BIND = re.compile(r"/?(\w+)\((" + GUID_RE + r")\)")
+RE_RECORD_BIND = re.compile(r"/?(?<!\w)(\w+)\((" + GUID_RE + r")\)")
 RE_FILTER_GUID = re.compile(r"\b(?:eq|ne)\s+'?(" + GUID_RE + r")'?", re.I)
 RE_ENV_IDENTITY = re.compile(r"workflow\(\)\??\[\s*'tags'\s*\]\??\[\s*'environmentName'\s*\]", re.I)
 RE_STAGE_LITERAL = "|".join(ENV_TOKENS)
@@ -861,9 +937,12 @@ SECRET_PATTERNS = [
       "subscription", "functions-key", "client_key", "client-key", "clientkey")),
     ("password in connection string", re.compile(r"(?i)\b(?:password|pwd)=([^;\"'\s]{6,})"), ("password=", "pwd=")),
 ]
+# Only expression, variable, mask and wrapped-placeholder syntax is excluded. Values that merely look like samples
+# ("changeme", "sample...", "test") are still reported: the label is not evidence that the value was never valid.
 SECRET_VALUE_EXCLUDE = re.compile(
-    r"^(?:@|\$|#\{|\{\{|__|parameters\(|variables\(|body\(|outputs\(|triggerBody|item\(|environment|true$|false$|null$|string$|password$|"
-    r"securestring$|secureobject$|\*+$|x+$|<|\[|%|sample|example|placeholder|your[_-]?|changeme|dummy|test$)", re.I)
+    r"^(?:@\{|@[A-Za-z_][\w.]*\(|\$\{\{|\$\(|\$\{|\$env:|\$[A-Za-z_]\w*$|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|"
+    r"(?:parameters|variables|body|outputs|triggerBody|triggerOutputs|item|items|environment|secrets|vars)\s*[(.\[]|"
+    r"(?:true|false|null|none|string|password|securestring|secureobject)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$)", re.I)
 
 MS_INFRA_HOSTS = ("microsoft.com", "microsoftonline.com", "azurefd.net", "azureedge.net", "aka.ms", "office.com",
                   "office365.com", "office.net", "w3.org", "schema.org", "json-schema.org", "xmlsoap.org", "openxmlformats.org",
@@ -932,6 +1011,32 @@ def secret_hits(text):
     return hits
 
 
+class SpanSet:
+    """Disjoint, sorted character spans with O(log n) overlap checks (claimed matches in classify_string)."""
+
+    def __init__(self):
+        self.starts, self.ends = [], []
+
+    def add(self, start, end):
+        i = bisect.bisect_left(self.ends, start)
+        j = bisect.bisect_right(self.starts, end)
+        if i < j:
+            start, end = min(start, self.starts[i]), max(end, self.ends[j - 1])
+        self.starts[i:j], self.ends[i:j] = [start], [end]
+
+    def overlaps(self, start, end):
+        """True when 'start' falls inside a span or 'end' falls inside (start, end] of a span."""
+        i = bisect.bisect_right(self.starts, start) - 1
+        if i >= 0 and start < self.ends[i]:
+            return True
+        j = bisect.bisect_left(self.starts, end) - 1
+        return j >= 0 and end <= self.ends[j]
+
+    def contains(self, pos):
+        i = bisect.bisect_right(self.starts, pos) - 1
+        return i >= 0 and pos < self.ends[i]
+
+
 def classify_string(value, context="generic"):
     """
     Return a list of (rule_id, evidence, start_offset) tuples describing environment-specific
@@ -943,22 +1048,26 @@ def classify_string(value, context="generic"):
     if not value or len(value) < 6:
         return hits
     low = value.lower()
-    claimed = []
+    claimed = SpanSet()
+    generated = SpanSet()
+    callbacks = SpanSet()
 
     def find(pattern, *anchors, **kw):
         return anchored(pattern, value, low, anchors, **kw)
 
     def claim(match):
-        claimed.append((match.start(), match.end()))
+        claimed.add(match.start(), match.end())
 
     def overlaps(match):
-        return any(a <= match.start() < b or a < match.end() <= b for a, b in claimed)
+        return claimed.overlaps(match.start(), match.end())
 
     for match in find(RE_MS_GENERATED, "blob.core.windows.net", "appdynamicresources", before=200, after=1500):
         claim(match)
+        generated.add(match.start(), match.end())
     for match in find(RE_SAS_TRIGGER, "sig=", before=1500, after=200):
-        hits.append(("URL-004", redact(match.group(0), 60), match.start()))
+        hits.append(("URL-004", scrub(match.group(0)), match.start()))
         claim(match)
+        callbacks.add(match.start(), match.end())
     for match in find(RE_DEFAULT_ENV, "default-"):
         hits.append(("STG-004", match.group(0), match.start()))
         claim(match)
@@ -1014,9 +1123,7 @@ def classify_string(value, context="generic"):
         for match in find(RE_XAML_ENTITYREF, "entityreference"):
             hits.append(("URL-006", match.group(0), match.start()))
     for start, label, secret in secret_hits(value):
-        if any(rule == "URL-004" and abs(pos - start) < 400 for rule, _, pos in hits):
-            continue
-        if any(a <= start < b for a, b in claimed):
+        if label == "SAS signature" and (callbacks.contains(start) or generated.contains(start)):
             continue
         hits.append(("SEC-001", "{}: {}".format(label, redact(secret)), start))
     return hits
@@ -1062,10 +1169,23 @@ class Solution:
 
 
 def walk_files(root, skip_dirs=SKIP_DIRS):
+    """Yield regular files under root. Symbolic links are skipped so untrusted content cannot point outside the tree."""
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
         for name in filenames:
-            yield os.path.join(dirpath, name)
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                yield path
+
+
+def is_within(path, root):
+    real_path = os.path.normcase(os.path.realpath(path))
+    real_root = os.path.normcase(os.path.realpath(root))
+    return real_path == real_root or real_path.startswith(real_root.rstrip(os.sep) + os.sep)
+
+
+SAFE_NAME = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.\-]+$")
+ROOT_ARTIFACT_EXTENSIONS = (".yml", ".yaml", ".json", ".ps1", ".psm1", ".sh", ".cmd", ".bat", ".md")
 
 
 def discover_solutions(scan_root):
@@ -1073,7 +1193,7 @@ def discover_solutions(scan_root):
     for dirpath, dirnames, filenames in os.walk(scan_root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         base = os.path.basename(dirpath)
-        lower = {f.lower(): f for f in filenames}
+        lower = {f.lower(): f for f in filenames if not os.path.islink(os.path.join(dirpath, f))}
         if base.lower() == "other" and "solution.xml" in lower and "customizations.xml" in lower:
             found.append(Solution("xml", os.path.dirname(dirpath), os.path.join(dirpath, lower["solution.xml"])))
         if "solution.yml" in lower and os.path.basename(os.path.dirname(dirpath)).lower() == "solutions":
@@ -1095,9 +1215,9 @@ def load_manifest(sol):
         publisher = dict(manifest.get("Publisher") or {})
         sol_dir = os.path.dirname(sol.manifest_path)
         pub_name = s(publisher.get("UniqueName"))
-        if pub_name:
+        if pub_name and SAFE_NAME.match(pub_name):
             pub_file = os.path.join(sol.root, "publishers", pub_name, "publisher.yml")
-            pub_data = load_structured(pub_file) if os.path.isfile(pub_file) else None
+            pub_data = load_structured(pub_file) if os.path.isfile(pub_file) and is_within(pub_file, sol.root) else None
             if isinstance(pub_data, dict):
                 publisher.update(pub_data.get("Publisher") or {})
         rc = load_structured(os.path.join(sol_dir, "rootcomponents.yml")) or {}
@@ -1114,7 +1234,12 @@ def load_manifest(sol):
                 else:
                     path = s(entry)
                 if path:
-                    sol.component_paths.append(path.strip("/"))
+                    path = path.replace("\\", "/").strip("/")
+                    if os.path.isabs(path) or re.match(r"^[A-Za-z]:", path) or ".." in path.split("/"):
+                        note_skip(os.path.join(sol_dir, "solutioncomponents.yml"),
+                                  "component path '{}' points outside the solution and was ignored".format(path[:120]))
+                        continue
+                    sol.component_paths.append(path)
     sol.name = s(manifest.get("UniqueName"))
     names = as_list(dig(manifest, "LocalizedNames", "LocalizedName"))
     sol.display_name = s(names[0].get("@description")) if names and isinstance(names[0], dict) else sol.name
@@ -1143,6 +1268,10 @@ def load_manifest(sol):
 
 
 def collect_files(sol):
+    def wanted_at_root(dirpath, name):
+        # Root-level pipelines, settings and docs belong to the repository, not to the solution package.
+        return not (dirpath == sol.root and name.lower().endswith(ROOT_ARTIFACT_EXTENSIONS))
+
     if sol.fmt == "yaml":
         roots = [os.path.dirname(sol.manifest_path)]
         if sol.component_paths is not None:
@@ -1151,10 +1280,16 @@ def collect_files(sol):
             roots = [sol.root]
         seen = set()
         for base in roots:
+            if not os.path.lexists(base):
+                continue
+            if not is_within(base, sol.root):
+                note_skip(base, "resolves outside the solution folder and was ignored")
+                continue
             if os.path.isfile(base):
-                candidates = [base]
+                candidates = [base] if not os.path.islink(base) else []
             elif os.path.isdir(base):
-                candidates = walk_files(base, SKIP_DIRS | ({".github"} if base == sol.root else set()))
+                skip = SKIP_DIRS | (XML_NON_SOLUTION_DIRS if base == sol.root else set())
+                candidates = [p for p in walk_files(base, skip) if wanted_at_root(os.path.dirname(p), os.path.basename(p))]
             else:
                 candidates = []
             for path in candidates:
@@ -1166,7 +1301,9 @@ def collect_files(sol):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and
                            not (dirpath == sol.root and d.lower() in XML_NON_SOLUTION_DIRS)]
             for name in filenames:
-                sol.files.append(os.path.join(dirpath, name))
+                path = os.path.join(dirpath, name)
+                if not os.path.islink(path) and wanted_at_root(dirpath, name):
+                    sol.files.append(path)
 
 
 def path_parts(path):
@@ -1194,8 +1331,8 @@ def parse_connection_references(sol):
                                 "connector_id": s(data.get("connectorid")),
                                 "display_name": s(data.get("connectionreferencedisplayname")), "file": path}
                         elem.clear()
-            except (ET.ParseError, OSError):
-                pass
+            except (ET.ParseError, OSError) as exc:
+                note_skip(path, "malformed or unreadable Customizations.xml ({}); connection references not read".format(exc.__class__.__name__))
         elif name in ("connectionreference.yml", "connectionreference.yaml", "connectionreference.xml"):
             data = load_structured(path) or {}
             data = data.get("connectionreference", data) if isinstance(data, dict) else {}
@@ -1210,18 +1347,20 @@ ENV_TYPES = {"100000000": "String", "100000001": "Number", "100000002": "Boolean
              "100000004": "Data source", "100000005": "Secret"}
 
 
-def _find_value(obj):
+def _find_value(obj, depth=0):
+    if depth > 64:
+        return None
     if isinstance(obj, dict):
         for key in ("value", "Value"):
             if key in obj and not isinstance(obj[key], (dict, list)):
                 return s(obj[key])
         for child in obj.values():
-            found = _find_value(child)
+            found = _find_value(child, depth + 1)
             if found is not None:
                 return found
     if isinstance(obj, list):
         for child in obj:
-            found = _find_value(child)
+            found = _find_value(child, depth + 1)
             if found is not None:
                 return found
     return None
@@ -1255,18 +1394,20 @@ def parse_environment_variables(sol):
             sol.handled_files.add(path)
 
 
-def _collect_schema_values(obj, out=None):
+def _collect_schema_values(obj, out=None, depth=0):
     out = [] if out is None else out
+    if depth > 64:
+        return out
     if isinstance(obj, dict):
         schema = s(obj.get("@schemaname") or obj.get("schemaname") or obj.get("SchemaName"))
         if schema and any(k in obj for k in ("value", "Value")):
             out.append((schema, s(obj.get("value", obj.get("Value")))))
         for child in obj.values():
             if isinstance(child, (dict, list)):
-                _collect_schema_values(child, out)
+                _collect_schema_values(child, out, depth + 1)
     elif isinstance(obj, list):
         for child in obj:
-            _collect_schema_values(child, out)
+            _collect_schema_values(child, out, depth + 1)
     return out
 
 
@@ -1288,6 +1429,9 @@ def parse_flows(sol):
             continue
         text = text_of(sol, path)
         data = load_json_text(text) if text else None
+        if text and data is None:
+            note_skip(path, "flow definition is not valid JSON; not scanned")
+            continue
         definition = dig(data, "properties", "definition")
         if not isinstance(definition, dict):
             continue
@@ -1325,8 +1469,8 @@ def parse_canvas_apps(sol):
                                                     "connection_refs": _json_field(data.get("ConnectionReferences")) or {},
                                                     "cds_dependencies": _json_field(data.get("CdsDependencies")) or {}})
                         elem.clear()
-            except (ET.ParseError, OSError):
-                pass
+            except (ET.ParseError, OSError) as exc:
+                note_skip(path, "malformed or unreadable Customizations.xml ({}); canvas apps not read".format(exc.__class__.__name__))
             continue
         if "canvasapps" not in parts:
             continue
@@ -1386,6 +1530,13 @@ class Context:
         self.has_cmt = False
         self.mounts = []
         self.scanned_zips = set()
+        self.extracted_bytes = 0
+        self.extracted_entries = 0
+        self.nested_bytes = 0
+        self.duplicate_packages = []
+
+    def is_mounted(self, path):
+        return any(path == prefix or path.startswith(prefix + os.sep) for prefix, _ in self.mounts)
 
     def rel(self, path):
         for prefix, label in self.mounts:
@@ -1430,7 +1581,12 @@ def record_cr_use(sol, logical, where):
         sol.cr_usage.setdefault(logical, set()).add(where)
 
 
+MAX_WALK_DEPTH = 200
+
+
 def iter_strings(node, path=()):
+    if len(path) > MAX_WALK_DEPTH:
+        return
     if isinstance(node, dict):
         for key, val in node.items():
             yield from iter_strings(val, path + (key,))
@@ -1441,14 +1597,16 @@ def iter_strings(node, path=()):
         yield path, node
 
 
-def iter_dicts(node):
+def iter_dicts(node, depth=0):
+    if depth > MAX_WALK_DEPTH:
+        return
     if isinstance(node, dict):
         yield node
         for val in node.values():
-            yield from iter_dicts(val)
+            yield from iter_dicts(val, depth + 1)
     elif isinstance(node, list):
         for val in node:
-            yield from iter_dicts(val)
+            yield from iter_dicts(val, depth + 1)
 
 
 def flow_path_skipped(path):
@@ -1525,10 +1683,12 @@ def analyze_flow(ctx, sol, flow):
     for key, ref in (props.get("connectionReferences") or {}).items():
         if isinstance(ref, dict):
             conn_api[key] = (s(dig(ref, "api", "name")) or (s(ref.get("id")) or "").split("/")[-1] or key).lower()
+    flow_secrets = set()
     for spath, value in iter_strings(data):
         if flow_path_skipped(spath):
             continue
         hits = classify_string(value, "flow")
+        flow_secrets.update(evidence for rule_id, evidence, _ in hits if rule_id == "SEC-001")
         last = spath[-1] if spath else ""
         if "expression" in spath and value.strip().lower() in ENV_TOKEN_SET:
             hits.append(("STG-001", "condition compares with '{}'".format(value.strip()), 0))
@@ -1551,6 +1711,15 @@ def analyze_flow(ctx, sol, flow):
                     (GUID_ONLY.match(stripped) or RE_TEAMS_THREAD.match(stripped) or re.match(r"^b![A-Za-z0-9_\-]{20,}$", stripped)):
                 hits.append(("URL-011", "{} = {}".format(last, value), 0))
         emit_hits(ctx, sol, hits, rel, index, value, component=label, key=last if isinstance(last, str) else None)
+    # Strings above are scanned without their property names, so key/value credentials ("password": "...") and
+    # values in skipped paths are found with a second pass over the original JSON text.
+    for start, kind, secret in secret_hits(text):
+        if kind not in ("credential assignment", "password in connection string"):
+            continue
+        evidence = "{}: {}".format(kind, redact(secret))
+        if evidence not in flow_secrets:
+            flow_secrets.add(evidence)
+            ctx.findings.add("SEC-001", rel, index.line_of(start), evidence, solution=sol.name, component=label)
     if flow.get("state") == "0" and flow.get("category") in (None, "5"):
         ctx.findings.add("DPL-015", rel, None, "StateCode 0 (Off)", solution=sol.name, component=label)
     if STAGE_NAME.search(flow["name"] or ""):
@@ -1614,7 +1783,8 @@ def analyze_msapp(ctx, sol, path):
     rel = ctx.rel(path)
     try:
         archive = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError) as exc:
+        note_skip(path, "canvas app package cannot be opened ({}); not scanned".format(exc.__class__.__name__))
         return
     with archive:
         names = archive.namelist()
@@ -1624,9 +1794,21 @@ def analyze_msapp(ctx, sol, path):
             if not canvas_entry_wanted(parts, has_src):
                 continue
             info = archive.getinfo(name)
+            member = "{}!{}".format(path, name.replace("\\", "/"))
             if info.file_size > MAX_TEXT_BYTES:
+                note_skip(member, "larger than {} MB; not scanned".format(MAX_TEXT_BYTES // (1024 * 1024)))
                 continue
-            text = decode_bytes(archive.read(name))
+            if ctx.nested_bytes + info.file_size > MAX_NESTED_BYTES:
+                note_skip(path, "scan budget for nested canvas app content ({} MB) exhausted; remaining members not scanned".format(
+                    MAX_NESTED_BYTES // (1024 * 1024)))
+                return
+            ctx.nested_bytes += info.file_size
+            try:
+                raw = archive.read(name)
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as exc:
+                note_skip(member, "cannot be extracted ({}); not scanned".format(exc.__class__.__name__))
+                continue
+            text = decode_bytes(raw)
             if text is None:
                 continue
             ctx.add_tokens(sol, text)
@@ -1636,9 +1818,15 @@ def analyze_msapp(ctx, sol, path):
                                  solution=sol.name, component="canvas app " + os.path.basename(path))
 
 
+def is_own_output(text):
+    """Scanner JSON/markdown output or a saved ALM REVIEW report: never re-scan it (it quotes findings and inventory)."""
+    head = (text or "")[:600]
+    return head.lstrip().startswith("# ALM REVIEW") or '"name": "{}"'.format(SCANNER_NAME) in head
+
+
 def analyze_text_file(ctx, sol, path, context):
     text = text_of(sol, path)
-    if text is None:
+    if text is None or is_own_output(text):
         return
     if os.path.basename(path).lower() != "customizations.xml":
         ctx.add_tokens(sol, text)
@@ -1802,6 +1990,35 @@ def listed_as_missing(sol, schema):
     return any(schema_lower in d.get("required_keys", set()) for d in sol.missing_deps)
 
 
+def component_keys(sol):
+    keys = {k.lower() for k in sol.env_vars} | {k.lower() for k in sol.connection_refs} | set(sol.flows)
+    for rc in sol.root_components:
+        for value in (rc.get("schema"), rc.get("id")):
+            if value:
+                keys.add(value.lower().strip("{}"))
+    return keys
+
+
+def component_owner(solutions, sol, dep):
+    """Another scanned solution that contains the required component of a missing dependency, if any."""
+    wanted = {k.strip("{}") for k in dep.get("required_keys", set()) if re.fullmatch(r"\{?" + GUID_RE + r"\}?", k)}
+    if dep.get("required_schema"):
+        wanted.add(dep["required_schema"].lower())
+    for other in solutions:
+        if other is not sol and wanted & component_keys(other):
+            return other
+    return None
+
+
+def describe_deps(deps):
+    sample = "; ".join("{} ({}) needed by {}".format(d.get("required_display") or d.get("required_schema"),
+                                                     ROOT_COMPONENT_TYPES.get(d.get("required_type") or "", d.get("required_type")),
+                                                     d.get("dependent_display") or d.get("dependent_schema")) for d in deps[:5])
+    if len(deps) > 5:
+        sample += "; +{} more".format(len(deps) - 5)
+    return sample
+
+
 def check_solution(ctx, sol, solutions):
     f = ctx.findings
     manifest_rel = ctx.rel(sol.manifest_path)
@@ -1818,12 +2035,12 @@ def check_solution(ctx, sol, solutions):
             continue
         if value not in (None, ""):
             reasons = env_specific_reasons(value)
-            detail = "Committed value: {}".format(shorten(value, 120) if entry.get("type") != "Secret" else redact(value))
+            shown = redact(value) if entry.get("type") == "Secret" or secret_hits(value) else shorten(value, 120)
+            detail = "Committed value: {}".format(shown)
             if reasons:
                 detail += " (environment-specific: {})".format(", ".join(sorted({r for r, _ in reasons})))
             f.add("ENV-001", val_rel, LineIndex(text_of(sol, entry["value_file"]) or "").find(value[:60]) or 1,
-                  shorten(value, 120) if entry.get("type") != "Secret" else redact(value),
-                  detail=detail, solution=sol.name, component=label)
+                  shown, detail=detail, solution=sol.name, component=label)
         for source, raw, rel in (("default value", default, def_rel), ("current value", value, val_rel)):
             if raw in (None, ""):
                 continue
@@ -1838,8 +2055,10 @@ def check_solution(ctx, sol, solutions):
             reasons = env_specific_reasons(default)
             if reasons:
                 only_email = all(r == "URL-007" for r, _ in reasons)
+                has_secret = bool(secret_hits(default))
                 f.add("ENV-002", def_rel, LineIndex(text_of(sol, entry["def_file"]) or "").find(default[:60]),
-                      shorten(default, 160), detail="Looks like: " + ", ".join(sorted({e for _, e in reasons}))[:200],
+                      redact(default) if has_secret else shorten(default, 160),
+                      detail="Looks like: " + ", ".join(sorted({scrub(e) for _, e in reasons}))[:200],
                       solution=sol.name, component=label, severity="Info" if only_email else None)
         if sol.prefix and not schema.lower().startswith(sol.prefix + "_"):
             f.add("ENV-008", def_rel, None, "{} (publisher prefix '{}')".format(schema, sol.prefix), solution=sol.name, component=label)
@@ -1847,27 +2066,27 @@ def check_solution(ctx, sol, solutions):
             f.add("ENV-006", def_rel, None, schema, solution=sol.name, component=label)
     known_env = {k.lower() for k in sol.env_vars}
     for schema, users in sorted(sol.structured_env_refs.items()):
-        if schema.lower() in known_env or listed_as_missing(sol, schema):
+        if schema.lower() in known_env:
             continue
         owner = find_owner(solutions, sol, "env_vars", schema)
         detail = "Referenced by: " + ", ".join(sorted(users))[:300]
         if owner:
             f.add("DEP-003", manifest_rel, None, "environment variable {} is defined in solution '{}'".format(schema, owner.name),
                   detail=detail, solution=sol.name)
-        else:
+        elif not listed_as_missing(sol, schema):
             f.add("ENV-003", manifest_rel, None, schema, detail=detail, solution=sol.name)
 
     # ---- connection references
     known_cr = {k.lower() for k in sol.connection_refs}
     for logical, users in sorted(sol.cr_usage.items()):
-        if logical.lower() in known_cr or listed_as_missing(sol, logical):
+        if logical.lower() in known_cr:
             continue
         owner = find_owner(solutions, sol, "connection_refs", logical)
         detail = "Used by: " + ", ".join(sorted(users))[:300]
         if owner:
             f.add("DEP-003", manifest_rel, None, "connection reference {} is defined in solution '{}'".format(logical, owner.name),
                   detail=detail, solution=sol.name)
-        else:
+        elif not listed_as_missing(sol, logical):
             f.add("CR-002", manifest_rel, None, logical, detail=detail, solution=sol.name)
     for logical, cref in sorted(sol.connection_refs.items()):
         rel = ctx.rel(cref["file"])
@@ -1888,15 +2107,18 @@ def check_solution(ctx, sol, solutions):
     for dep in sol.missing_deps:
         by_solution.setdefault(dep.get("required_solution") or "(unknown)", []).append(dep)
     for req_solution, deps in sorted(by_solution.items()):
-        sample = "; ".join("{} ({}) needed by {}".format(d.get("required_display") or d.get("required_schema"),
-                                                         ROOT_COMPONENT_TYPES.get(d.get("required_type") or "", d.get("required_type")),
-                                                         d.get("dependent_display") or d.get("dependent_schema")) for d in deps[:5])
-        if len(deps) > 5:
-            sample += "; +{} more".format(len(deps) - 5)
+        sample = describe_deps(deps)
         name = req_solution.split(" (")[0].strip()
         if name.lower() in ("active", "default", "(unknown)"):
-            f.add("DEP-002", manifest_rel, LineIndex(text_of(sol, sol.manifest_path) or "").find(req_solution),
-                  "solution '{}'".format(req_solution), detail=sample, solution=sol.name)
+            owned = [(d, component_owner(solutions, sol, d)) for d in deps]
+            for owner_name in sorted({o.name for _, o in owned if o}):
+                provided = [d for d, o in owned if o and o.name == owner_name]
+                f.add("DEP-003", manifest_rel, None, "{} component(s) are provided by solution '{}' in this repository".format(
+                    len(provided), owner_name), detail=describe_deps(provided), solution=sol.name)
+            unowned = [d for d, o in owned if not o]
+            if unowned:
+                f.add("DEP-002", manifest_rel, LineIndex(text_of(sol, sol.manifest_path) or "").find(req_solution),
+                      "solution '{}'".format(req_solution), detail=describe_deps(unowned), solution=sol.name)
         else:
             first_party = bool(FIRST_PARTY_SOLUTION.match(name))
             f.add("DEP-001", manifest_rel, None, "requires solution {}".format(req_solution),
@@ -1924,7 +2146,7 @@ def check_solution(ctx, sol, solutions):
     if is_default_publisher(sol):
         f.add("LAY-002", manifest_rel, manifest_text.find(sol.publisher.get("unique_name") or ""),
               "publisher '{}' prefix '{}'".format(sol.publisher.get("unique_name"), sol.prefix), solution=sol.name)
-    if sol.managed == "1":
+    if sol.managed == "1" and not ctx.is_mounted(sol.root):
         f.add("LAY-003", manifest_rel, manifest_text.find("Managed"), "Managed = 1", solution=sol.name)
     if re.search(r"_patch_", sol.name or "", re.I) or dig(sol.manifest, "ParentSolution") or dig(sol.manifest, "ParentSolutionId"):
         f.add("LAY-004", manifest_rel, None, sol.name, solution=sol.name)
@@ -2017,7 +2239,9 @@ def walk_repo_artifact_candidates(repo_root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and
                        not (d.lower() in COMPONENT_DIR_NAMES and not (parent == ".github" and d.lower() == "workflows"))]
         for name in filenames:
-            yield os.path.join(dirpath, name)
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                yield path
 
 
 def discover_repo_artifacts(ctx, solutions):
@@ -2051,7 +2275,7 @@ def discover_repo_artifacts(ctx, solutions):
             except OSError:
                 continue
             text = read_text(path) or ""
-            if "connectionreferences" not in text.lower() and "environmentvariables" not in text.lower():
+            if is_own_output(text) or ("connectionreferences" not in text.lower() and "environmentvariables" not in text.lower()):
                 continue
             data = load_json_text(text)
             if isinstance(data, dict) and (isinstance(ci_get(data, "EnvironmentVariables"), list) or
@@ -2077,7 +2301,21 @@ def settings_entries(data):
     return env, crs
 
 
-def check_settings(ctx, solutions, settings, has_import):
+P_SUBSTITUTION = re.compile(r"(?i)replacetokens|replace-tokens|qetza|FileTransform|variable-substitution|envsubst|tokenize|"
+                            r"Set-Content|jq\s|yq\s|sed\s+-i|ConvertTo-Json")
+
+
+def imported_unsubstituted(settings_file, pipelines):
+    """A pipeline imports with this settings file and has no step that fills in its values first."""
+    name = os.path.basename(settings_file).lower()
+    for pipe in pipelines:
+        text = pipe["text"]
+        if name in text.lower() and P_IMPORT.search(text) and not P_SUBSTITUTION.search(text):
+            return True
+    return False
+
+
+def check_settings(ctx, solutions, settings, has_import, pipelines=()):
     f = ctx.findings
     for entry in settings:
         entry["env"], entry["crs"] = settings_entries(entry["data"])
@@ -2100,7 +2338,8 @@ def check_settings(ctx, solutions, settings, has_import):
             env_lower = {k.lower(): v for k, v in entry["env"].items()}
             cr_lower = {k.lower(): v for k, v in entry["crs"].items()}
             values = [v for v in entry["env"].values()] + [c["ConnectionId"] for c in entry["crs"].values()]
-            template = entry["stage"] is None and values and all(v in (None, "") for v in values)
+            template = entry["stage"] is None and values and all(v in (None, "") for v in values) and \
+                not imported_unsubstituted(entry["file"], pipelines)
             if template:
                 f.add("CFG-003", rel, None, "all values are empty", solution=sol.name, severity="Info",
                       detail="Looks like a 'pac solution create-settings' template. Keep one filled-in file per stage or substitute values in the pipeline.")
@@ -2137,8 +2376,8 @@ def check_settings(ctx, solutions, settings, has_import):
                         for match in RE_URL.finditer(value):
                             other = stage_of(match.group(1))
                             if other and other != entry["stage"]:
-                                f.add("STG-005", rel, line, "{} = {} in a '{}' settings file".format(schema, match.group(0), entry["stage"]),
-                                      solution=sol.name)
+                                f.add("STG-005", rel, line, "{} points to host {} in a '{}' settings file".format(
+                                    schema, match.group(1), entry["stage"]), solution=sol.name)
                     problems = validate_env_value(var, value)
                     if problems:
                         f.add("ENV-007", rel, line, "{} {}".format(schema, "; ".join(problems)), solution=sol.name)
@@ -2172,17 +2411,50 @@ def check_settings(ctx, solutions, settings, has_import):
                       detail=None if automated else "No importing pipeline or settings file found: a manual import will prompt for this value.")
 
 
+def line_indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def step_block(lines, index):
+    """Text of the YAML step (list item) that contains line 'index'; for plain scripts the line plus continuations."""
+    start, threshold = index, line_indent(lines[index])
+    if not lines[index].lstrip().startswith("- "):
+        j = index - 1
+        while j >= 0:
+            line = lines[j]
+            if line.strip() and line_indent(line) < threshold:
+                if line.lstrip().startswith("- "):
+                    start = j
+                    break
+                threshold = line_indent(line)
+            j -= 1
+    base = line_indent(lines[start]) if lines[start].lstrip().startswith("- ") else -1
+    end = index + 1
+    while end < len(lines):
+        line, previous = lines[end], lines[end - 1].rstrip()
+        if (base >= 0 and (not line.strip() or line_indent(line) > base)) or previous.endswith(("\\", "`", "^")):
+            end += 1
+        else:
+            break
+    return "\n".join(lines[start:end])
+
+
+def import_evidence(line):
+    match = P_IMPORT.search(line)
+    return "import step: {}".format(match.group(0).rstrip("@") if match else "solution import")
+
+
 def check_pipelines(ctx, solutions, pipelines):
     f = ctx.findings
     if not pipelines:
         return False
     all_text = "\n".join(p["text"] for p in pipelines)
-    repo_managed = bool(P_MANAGED.search(all_text))
     needs_settings = any(sol.env_vars or sol.connection_refs for sol in solutions)
     any_import = False
     for pipe in pipelines:
         text, rel = pipe["text"], ctx.rel(pipe["file"])
         lines = text.splitlines()
+        is_yaml = rel.lower().endswith((".yml", ".yaml"))
         import_lines = [i + 1 for i, line in enumerate(lines) if P_IMPORT.search(line)]
         any_import = any_import or bool(import_lines)
         for number, line in enumerate(lines, 1):
@@ -2194,8 +2466,12 @@ def check_pipelines(ctx, solutions, pipelines):
             for cli in P_SECRET_CLI.finditer(line):
                 if not SAFE_SECRET_VALUE.search(cli.group(2)):
                     f.add("DPL-003", rel, number, "pac auth create ... {}".format(redact(cli.group(2))))
-            for rule_id, pattern in (("DPL-004", P_USERPASS), ("DPL-006", P_SKIP_DEPS), ("DPL-007", P_FORCE),
-                                     ("DPL-008", P_CONVERT), ("DPL-009", P_DEPRECATED)):
+            userpass = P_USERPASS.search(line)
+            if userpass:
+                kind = userpass.group(0).lower()
+                f.add("DPL-004", rel, number, "pac auth create --username" if "pac" in kind else
+                      "authenticationType: PowerPlatformEnvironment" if "authenticationtype" in kind else "user-name input")
+            for rule_id, pattern in (("DPL-006", P_SKIP_DEPS), ("DPL-007", P_FORCE), ("DPL-008", P_CONVERT), ("DPL-009", P_DEPRECATED)):
                 hit = pattern.search(line)
                 if hit:
                     f.add(rule_id, rel, number, hit.group(0).strip())
@@ -2204,21 +2480,26 @@ def check_pipelines(ctx, solutions, pipelines):
                     f.add("SEC-001", rel, number, "{}: {}".format(secret[1], redact(secret[2])))
         if not import_lines:
             continue
-        first = import_lines[0]
         unmanaged = P_UNMANAGED.search(text)
-        if unmanaged and not P_MANAGED.search(text):
-            f.add("DPL-001", rel, first, unmanaged.group(0))
-        elif not repo_managed:
-            f.add("DPL-001", rel, first, lines[first - 1].strip(), severity="Info",
-                  detail="No evidence of a managed package was found in any pipeline; confirm the imported artifact is managed.")
-        if needs_settings and not P_SETTINGS_USE.search(text):
-            f.add("DPL-002", rel, first, lines[first - 1].strip())
-        if not P_UPGRADE.search(all_text):
-            f.add("DPL-011", rel, first, lines[first - 1].strip())
+        file_managed = bool(P_MANAGED.search(text))
+        for number in import_lines:
+            # YAML steps are judged on their own options; plain scripts often set options in variables elsewhere in the file.
+            block = step_block(lines, number - 1) if is_yaml else text
+            evidence = import_evidence(lines[number - 1])
+            if unmanaged and not file_managed:
+                f.add("DPL-001", rel, number, unmanaged.group(0))
+            elif not P_MANAGED.search(block) and not file_managed:
+                f.add("DPL-001", rel, number, evidence, severity="Info",
+                      detail="No evidence of a managed package for this import; confirm the imported artifact is managed.")
+            if needs_settings and not P_SETTINGS_USE.search(block):
+                f.add("DPL-002", rel, number, evidence)
+            if not P_UPGRADE.search(text):
+                f.add("DPL-011", rel, number, evidence)
+        first = import_lines[0]
         is_github = ".github/workflows/" in rel.lower()
         if is_github and not re.search(r"(?m)^\s*environment\s*:", text):
             f.add("DPL-012", rel, first, "GitHub job without 'environment:'")
-        if not is_github and rel.lower().endswith((".yml", ".yaml")) and not re.search(r"(?m)^\s*-?\s*(?:deployment|environment)\s*:", text):
+        if not is_github and is_yaml and not re.search(r"(?m)^\s*-?\s*(?:deployment|environment)\s*:", text):
             f.add("DPL-012", rel, first, "Azure Pipelines job without a deployment environment")
     builds = [p for p in pipelines if P_IMPORT.search(p["text"]) or P_PACK_OR_EXPORT.search(p["text"])]
     if builds and not P_CHECKER.search(all_text):
@@ -2324,30 +2605,42 @@ def summarize(findings):
 
 def scan(scan_path, repo_root=None):
     """Scan unpacked source, an exported solution .zip, or a folder of exported .zip files."""
-    import tempfile
+    global _SKIPPED
     scan_path = long_path(scan_path)
     repo_root = long_path(repo_root) if repo_root else detect_repo_root(scan_path)
-    with tempfile.TemporaryDirectory(prefix="alm-scan-") as tmp:
-        return _scan(scan_path, repo_root, long_path(tmp))
+    previous, _SKIPPED = _SKIPPED, []
+    try:
+        with tempfile.TemporaryDirectory(prefix="alm-scan-") as tmp:
+            return _scan(scan_path, repo_root, long_path(tmp))
+    finally:
+        _SKIPPED = previous
 
 
 class ScanError(Exception):
     pass
 
 
-def _extract(zip_path, target):
+def _extract(ctx, zip_path, target):
+    name = os.path.basename(zip_path)
     try:
         archive = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as exc:
-        raise ScanError("cannot open {} as a zip file: {}".format(os.path.basename(zip_path), exc))
+        raise ScanError("cannot open {} as a zip file: {}".format(name, exc))
     with archive:
-        if sum(member.file_size for member in archive.infolist()) > MAX_ZIP_UNCOMPRESSED_BYTES:
-            raise ScanError("{} expands to more than {} GB; refusing to extract it".format(
-                os.path.basename(zip_path), MAX_ZIP_UNCOMPRESSED_BYTES // (1024 ** 3)))
-        for member in archive.infolist():
-            dest = os.path.realpath(os.path.join(target, member.filename))
-            if dest.startswith(os.path.realpath(target) + os.sep):
-                archive.extract(member, target)
+        members = archive.infolist()
+        ctx.extracted_bytes += sum(member.file_size for member in members)
+        ctx.extracted_entries += len(members)
+        if ctx.extracted_bytes > MAX_ZIP_UNCOMPRESSED_BYTES or ctx.extracted_entries > MAX_ZIP_ENTRIES:
+            raise ScanError("{} exceeds the scan budget ({} GB or {} files across all packages); refusing to extract it".format(
+                name, MAX_ZIP_UNCOMPRESSED_BYTES // (1024 ** 3), MAX_ZIP_ENTRIES))
+        real_target = os.path.realpath(target)
+        try:
+            for member in members:
+                dest = os.path.realpath(os.path.join(target, member.filename))
+                if dest.startswith(real_target + os.sep):
+                    archive.extract(member, target)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as exc:
+            raise ScanError("cannot extract {}: {}".format(name, exc))
 
 
 def _scan(scan_path, repo_root, tmp):
@@ -2362,21 +2655,36 @@ def _scan(scan_path, repo_root, tmp):
         if not solutions:
             zipped = discover_zip_layout(scan_path)
             solutions = [zipped] if zipped else []
-        if not solutions:
-            zips = find_solution_zips(scan_path)
+        zips = find_solution_zips(scan_path)
+    unreadable = []
+    for sol in solutions:
+        load_manifest(sol)
+        if not sol.name:
+            unreadable.append(sol)
+    source_names = {sol.name.lower() for sol in solutions if sol.name}
     for number, zip_path in enumerate(zips):
         target = os.path.join(tmp, "pkg{}".format(number))
         os.makedirs(target)
-        _extract(zip_path, target)
+        _extract(ctx, zip_path, target)
         rel = os.path.relpath(zip_path, repo_root)
         label = (os.path.basename(zip_path) if rel.startswith("..") else rel).replace("\\", "/")
         ctx.mounts.append((target, label))
         found = discover_zip_layout(target)
-        if found:
+        if not found:
+            continue
+        load_manifest(found)
+        if not found.name:
+            unreadable.append(found)
+        elif found.name.lower() in source_names:
+            # Unpacked source is the source of truth; an exported package of the same solution is not scanned twice.
+            ctx.duplicate_packages.append({"file": label, "solution": found.name})
+        else:
             solutions.append(found)
     ctx.scanned_zips = set(zips)
+    for sol in unreadable:
+        note_skip(sol.manifest_path, "solution manifest could not be read; this solution was not reviewed")
+    solutions = [sol for sol in solutions if sol.name]
     for sol in solutions:
-        load_manifest(sol)
         collect_files(sol)
         parse_connection_references(sol)
         parse_environment_variables(sol)
@@ -2389,14 +2697,18 @@ def _scan(scan_path, repo_root, tmp):
     has_import = check_pipelines(ctx, solutions, pipelines)
     for sol in solutions:
         check_solution(ctx, sol, solutions)
-    check_settings(ctx, solutions, settings, has_import)
+    check_settings(ctx, solutions, settings, has_import, pipelines)
+    for path, reason in _SKIPPED or []:
+        findings.add("SCN-001", ctx.rel(path), None, reason)
     items = findings.finalize()
     return {
         "scanner": {"name": SCANNER_NAME, "version": SCANNER_VERSION},
         "generated_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
         "scanned_path": display_path(scan_path), "repo_root": display_path(repo_root),
         "summary": summarize(items),
+        "complete": not any(item["rule_id"] == "SCN-001" for item in items),
         "solutions": [inventory(ctx, sol) for sol in solutions],
+        "duplicate_packages": ctx.duplicate_packages,
         "deployment_settings_files": [{"file": ctx.rel(e["file"]), "stage": e["stage"]} for e in settings],
         "pipelines": [{"file": ctx.rel(p["file"]), "imports_solution": bool(P_IMPORT.search(p["text"]))} for p in pipelines],
         "findings": items,
@@ -2505,6 +2817,13 @@ def render_markdown(result):
         out.append("")
     out.append("Pipelines detected: " + (", ".join("`{}`".format(p["file"]) for p in result["pipelines"]) or "none"))
     out.append("")
+    if result.get("duplicate_packages"):
+        out.append("Packages not scanned separately (same solution as the unpacked source): " +
+                   ", ".join("`{}` ({})".format(d["file"], d["solution"]) for d in result["duplicate_packages"]))
+        out.append("")
+    if not result.get("complete", True):
+        out.append("**Scan incomplete:** see the SCN-001 findings. Files listed there were not reviewed.")
+        out.append("")
     return "\n".join(out)
 
 
@@ -2528,8 +2847,7 @@ def main(argv=None):
                          "or an exported solution .zip).\n".format(args.path))
     payload = json.dumps(result, indent=2, ensure_ascii=False) if args.format == "json" else render_markdown(result)
     if args.output:
-        with io.open(args.output, "w", encoding="utf-8") as handle:
-            handle.write(payload)
+        write_output(args.output, payload)
     else:
         stream = getattr(sys.stdout, "buffer", None)
         if stream is not None:
@@ -2538,11 +2856,28 @@ def main(argv=None):
         else:
             print(payload)
     summary = result["summary"]
+    if not result["complete"] and args.fail_on != "none":
+        sys.stderr.write("Scan incomplete (SCN-001): some input could not be scanned, so the quality gate cannot pass.\n")
+        return 2
     if args.fail_on == "critical" and summary["critical"]:
         return 2
     if args.fail_on == "warning" and (summary["critical"] or summary["warning"]):
         return 2
     return 0 if result["solutions"] else 1
+
+
+def write_output(path, payload):
+    """Write via a new temporary file and an atomic rename, so an existing symlink at 'path' is replaced, never followed."""
+    folder = os.path.dirname(os.path.abspath(path))
+    handle, temp_path = tempfile.mkstemp(prefix=".alm-scan-", suffix=".tmp", dir=folder)
+    try:
+        with io.open(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(payload)
+        os.replace(temp_path, path)
+    except BaseException:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
 
 
 if __name__ == "__main__":
