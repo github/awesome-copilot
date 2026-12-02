@@ -717,12 +717,9 @@ jobs:
         self.assertLess(time.time() - start, 10)
 
     def test_shared_or_recursive_yaml_graphs_are_rejected(self):
-        loop = []
-        loop.append(loop)
-        shared = {"k": "v"}
-        self.assertFalse(alm_scan.is_plain_tree(loop))
-        self.assertFalse(alm_scan.is_plain_tree({"a": shared, "b": shared}))
-        self.assertTrue(alm_scan.is_plain_tree({"a": {"k": "v"}, "b": [{"k": "v"}]}))
+        self.assertIsNone(alm_scan.load_yaml_text("a: &x\n  k: v\nb: *x\n"))
+        self.assertIsNone(alm_scan.load_yaml_text("a: {k: v}\n"))  # flow collections are not machine-generated output
+        self.assertEqual(alm_scan.load_yaml_text("a:\n  k: v\nb:\n- k: v\n"), {"a": {"k": "v"}, "b": [{"k": "v"}]})
         self.assertIsNone(alm_scan._find_value(functools.reduce(lambda acc, _: {"x": acc}, range(500), {"value": "deep"})))
 
     def test_component_paths_cannot_escape_the_solution(self):
@@ -924,7 +921,7 @@ class ReviewRoundTwoTests(unittest.TestCase):
         self.assertNotIn("Zq8vN3kLp2Xr7TbW", json.dumps(result) + alm_scan.render_markdown(result))
         self.assertTrue([f for f in result["findings"] if f["rule_id"] == "ENV-001"])
         self.assertNotIn("battery", alm_scan.displayable("correct horse battery staple", {"type": "String"}, "cts_ApiKey"))
-        self.assertEqual(alm_scan.displayable("Monthly newsletter", {"type": "String"}, "cts_Subject"), "Monthly newsletter")
+        self.assertNotIn("newsletter", alm_scan.displayable("Monthly newsletter", {"type": "String"}, "cts_Subject"))
 
     def test_pipeline_comments_block_scalars_and_per_command_imports(self):
         self.workflow("ci.yml", """      - run: echo build
@@ -1086,7 +1083,8 @@ jobs:
         self.assertFalse(any("Pr0dS3cretPass" in h[1] for h in hits))
         self.assertNotIn("Pr0dS3cretPass", alm_scan.scrub(value))
         self.assertNotIn("Pr0dS3cretPass", alm_scan.displayable(value, {"type": "String"}, "cts_Url"))
-        self.assertFalse(alm_scan.secret_hits("https://host.contoso-corp.com:8443@x"))
+        self.assertTrue(alm_scan.secret_hits("https://x:8443@api.contoso.com"))  # digits before '@' are a password
+        self.assertFalse(alm_scan.secret_hits("https://host.contoso-corp.com:8443/orders?owner=a@contoso-corp.com"))
 
     def test_package_names_match_solutions_exactly(self):
         self.assertEqual(alm_scan.package_base("ContosoFlows_1_0_0_2_managed.zip"), "contosoflows")
@@ -1094,18 +1092,25 @@ jobs:
         self.assertEqual(alm_scan.package_base("contoso-v2.zip"), "contoso")
 
     def test_damaged_archives_and_config_files_are_reported_without_crashing(self):
-        with zipfile.ZipFile(os.path.join(self.root, "icons.zip"), "w") as archive:
+        path = os.path.join(self.root, "icons.zip")
+        with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("a.txt", "x")
-        with open(os.path.join(self.root, "icons.zip"), "rb") as handle:
-            data = handle.read().replace(b"a.txt", b"a\xff\xfe.t")
-        with open(os.path.join(self.root, "icons.zip"), "wb") as handle:
-            handle.write(data.replace(b"\x00\x00a\xff", b"\x00\x08a\xff"))  # set the UTF-8 name flag
+        with open(path, "rb") as handle:
+            data = bytearray(handle.read().replace(b"a.txt", b"a\xff\xfe.t"))
+        local, central = data.find(b"PK\x03\x04"), data.find(b"PK\x01\x02")
+        for flags_at in (local + 6, central + 8):  # general-purpose flags: set bit 11 (UTF-8 file names)
+            data[flags_at:flags_at + 2] = (int.from_bytes(data[flags_at:flags_at + 2], "little") | 0x800).to_bytes(2, "little")
+        with open(path, "wb") as handle:
+            handle.write(bytes(data))
+        with self.assertRaises(UnicodeDecodeError):
+            zipfile.ZipFile(path)
         write(self.root, "publishers/contoso/publisher.yml", "")
         write(self.root, "deploy/settings/uat.json", "{broken")
         result = alm_scan.scan(self.root)
         reasons = " ".join(f["file"] for f in result["findings"] if f["rule_id"] == "SCN-001")
         self.assertIn("publisher.yml", reasons)
         self.assertIn("uat.json", reasons)
+        self.assertIn("icons.zip", reasons)
 
     def test_explicit_unmanaged_export_is_a_blocker(self):
         write(self.root, ".github/workflows/rel.yml", """name: rel
@@ -1184,6 +1189,175 @@ jobs:
         self.assertFalse(alm_scan.secret_hits("https://{username}:{password}@api.contoso.com"))
         self.assertFalse(alm_scan.secret_hits("https://api.contoso.com:8080?a=b@c.com"))
         self.assertTrue(alm_scan.secret_hits("https://svc:Pr0dS3cret@api.contoso.com"))
+
+
+class ReviewRoundFourTests(unittest.TestCase):
+    """Regression tests for the third automated review round (15 threads on 89da1ea9)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r4-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def sc_files(self, result):
+        return " ".join("{} {}".format(f["file"], f["evidence"]) for f in result["findings"] if f["rule_id"] == "SCN-001")
+
+    def test_yaml_parsing_does_not_depend_on_pyyaml(self):
+        fake = unittest.mock.MagicMock()
+        fake.safe_load.return_value = {"a": {"k": "v"}}
+        with unittest.mock.patch.dict(sys.modules, {"yaml": fake}):
+            self.assertIsNone(alm_scan.load_yaml_text("a: {k: v}\n"))
+        fake.safe_load.assert_not_called()
+
+    def test_labels_and_inventory_names_are_scrubbed(self):
+        repo = os.path.join(self.tmp, "labels")
+        xml_solution(repo, "", "App")
+        data = flow({}, {})
+        data["properties"]["displayName"] = 'Sync password="Hunter2Secret99"'
+        write(repo, "Workflows/Sync-" + GUID_A.upper() + ".json", data)
+        result = alm_scan.scan(repo)
+        self.assertTrue(result["solutions"][0]["cloud_flows"])
+        self.assertNotIn("Hunter2Secret99", json.dumps(result))
+        findings = alm_scan.Findings()
+        findings.add("SCN-001", "x.json", None, "e", component='flow pwd="Hunter2Secret99"')
+        self.assertNotIn("Hunter2Secret99", json.dumps(findings.items))
+
+    def test_encoded_query_separators_before_sig(self):
+        callback = "https://prod-1.westus.logic.azure.com/w?api-version=1&amp;sp=x&amp;sig=AbCdEfGhIjKlMnOpQrStUv"
+        self.assertIn("URL-004", [h[0] for h in alm_scan.classify_string(callback, "flow")])
+        blob = "https://acct.blob.core.windows.net/c/f.txt?sv=2020-08-04&amp;sig=AbCdEfGhIjKlMnOpQrStUv%3D"
+        self.assertIn("SAS signature", [h[1] for h in alm_scan.secret_hits(blob)])
+
+    def test_long_passphrases_are_credentials(self):
+        self.assertTrue(alm_scan.secret_hits('{"password": "correct horse battery staple purple monkey"}'))
+        self.assertTrue(alm_scan.secret_hits('{"password": "my secret key is here"}'))
+        self.assertFalse(alm_scan.secret_hits('{"lbl_password": "Please enter your password"}'))
+        for message in ("Password must be at least 8 characters long.",
+                        "Your password must contain at least one uppercase letter, one digit and one symbol",
+                        "The password you entered is incorrect. Please try again."):
+            self.assertFalse(alm_scan.secret_hits(json.dumps({"password": message})), message)
+        self.assertTrue(alm_scan.secret_hits('{"password": "Summer 2024 Rocks4ever"}'))
+
+    def test_numeric_url_passwords_are_detected_and_redacted(self):
+        hits = alm_scan.classify_string("https://admin:84431234@api.contoso.com/orders", "flow")
+        self.assertIn("SEC-001", [h[0] for h in hits])
+        self.assertNotIn("84431234", json.dumps(hits))
+        self.assertNotIn("84431234", alm_scan.scrub("https://admin:84431234@api.contoso.com/orders"))
+
+    def test_env_values_show_only_clearly_safe_values(self):
+        entry = {"type": "String"}
+        self.assertNotIn("horse", alm_scan.displayable("Shared passphrase is correct horse battery", entry, "cts_Note"))
+        shown = alm_scan.displayable('{"endpoint": "https://a.contoso.com", "opaque": "Zm9vYmFyYmF6cXV4"}', entry, "cts_Cfg")
+        self.assertIn("endpoint", shown)
+        self.assertNotIn("Zm9vYmFyYmF6cXV4", shown)
+        self.assertEqual(alm_scan.displayable("https://contoso.sharepoint.com/sites/a", entry, "cts_Url"),
+                         "https://contoso.sharepoint.com/sites/a")
+
+    def test_symbolic_links_are_coverage_gaps(self):
+        target = write(self.tmp, "outside/flow.json", "{}")
+        agents = write(self.root, "AGENTS.md", "# agents")
+        link_file = os.path.join(self.root, "modernflows", "linked.json")
+        link_dir = os.path.join(self.root, "modernflows", GUID_A, "linkeddir")
+        try:
+            os.symlink(target, link_file)
+            os.symlink(os.path.dirname(target), link_dir, target_is_directory=True)
+            os.symlink(agents, os.path.join(self.root, "CLAUDE.md"))
+            result = alm_scan.scan(self.root)
+        except (OSError, NotImplementedError):
+            # No symlink privilege (Windows): simulate the links with plain entries reported as links.
+            write(self.root, "modernflows/linked.json", "{}")
+            write(self.root, "modernflows/{}/linkeddir/inner.json".format(GUID_A), "{}")
+            write(self.root, "CLAUDE.md", "# agents")
+            real = os.path.islink
+            links = ("linked.json", "linkeddir", "CLAUDE.md")
+            with unittest.mock.patch("os.path.islink", lambda p: os.path.basename(p) in links or real(p)):
+                result = alm_scan.scan(self.root)
+            self.assertNotIn("inner.json", json.dumps(result))
+        self.assertFalse(result["complete"])
+        self.assertIn("linked.json", self.sc_files(result))
+        self.assertIn("linkeddir", self.sc_files(result))
+        self.assertNotIn("CLAUDE.md", self.sc_files(result))  # an unrelated link is not a coverage gap
+
+    def test_unrelated_links_keep_the_scan_complete(self):
+        write(self.root, "AGENTS.md", "# agents")
+        real = os.path.islink
+        with unittest.mock.patch("os.path.islink", lambda p: os.path.basename(p) == "AGENTS.md" or real(p)):
+            result = alm_scan.scan(self.root)
+        self.assertTrue(result["complete"])
+
+    def test_stored_canvas_controls_are_checked_when_src_exists(self):
+        repo = os.path.join(self.tmp, "canvas")
+        xml_solution(repo, "", "App")
+        os.makedirs(os.path.join(repo, "CanvasApps"))
+        with zipfile.ZipFile(os.path.join(repo, "CanvasApps", "cts_app_DocumentUri.msapp"), "w") as archive:
+            archive.writestr("Src/App.pa.yaml", "App:\n  Properties:\n    OnStart: =Set(x, 1)\n")
+            archive.writestr("Controls/1.json", '{"Name": "Screen1", "password": "Hunter2Secret99"}')
+        result = alm_scan.scan(repo)
+        files = [f["file"] for f in result["findings"] if f["rule_id"] == "SEC-001"]
+        self.assertTrue(any(f.endswith("!Controls/1.json") for f in files), files)
+        self.assertNotIn("Hunter2Secret99", json.dumps(result))
+
+    def test_large_settings_files_are_scanned(self):
+        write(self.root, "deploy/settings/uat.json", {
+            "EnvironmentVariables": [{"SchemaName": "cts_SiteUrl", "Value": "https://contoso.sharepoint.com/sites/orders-uat"}],
+            "ConnectionReferences": [], "Notes": "x" * (3 * 1024 * 1024)})
+        result = alm_scan.scan(self.root)
+        self.assertIn("deploy/settings/uat.json", [s["file"] for s in result["deployment_settings_files"]])
+
+    def test_continued_pac_auth_commands_are_checked_for_secrets(self):
+        write(self.root, ".github/workflows/auth.yml", """name: auth
+on: workflow_dispatch
+jobs:
+  go:
+    environment: test
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pac auth create --url https://contoso-test.crm.dynamics.com \\
+            --applicationId 00000000-0000-0000-0000-000000000001 \\
+            --clientSecret Xq8QrealLookingSecret123 \\
+            --tenant contoso.onmicrosoft.com
+""")
+        write(self.root, "scripts/auth.ps1", "pac auth create --url https://contoso-test.crm.dynamics.com `\n"
+                                             "  --password Hunter2Secret99 `\n  --username svc@contoso-corp.com\n")
+        result = alm_scan.scan(self.root)
+        dpl = sorted((f["file"], f["line"]) for f in result["findings"] if f["rule_id"] == "DPL-003")
+        self.assertIn((".github/workflows/auth.yml", 11), dpl)
+        self.assertIn(("scripts/auth.ps1", 2), dpl)
+        self.assertNotIn("Xq8QrealLookingSecret123", json.dumps(result))
+
+    def test_duplicate_zip_entries_are_coverage_gaps(self):
+        path = solution_zip(os.path.join(self.tmp, "dup", "App_1_0.zip"), "App", extra={"WebResources/cfg.js": "var a = 1;"})
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr("WebResources/cfg.js", 'var c = {"password": "Hunter2Secret99"};')
+        result = alm_scan.scan(path)
+        self.assertFalse(result["complete"])
+        self.assertIn("duplicate entry", self.sc_files(result))
+
+    def test_half_solution_zips_in_a_folder_are_coverage_gaps(self):
+        folder = os.path.join(self.tmp, "exports")
+        solution_zip(os.path.join(folder, "App_1_0_managed.zip"), "App")
+        with zipfile.ZipFile(os.path.join(folder, "Broken_1_0.zip"), "w") as archive:
+            archive.writestr("solution.xml", "<ImportExportXml/>")
+        result = alm_scan.scan(folder)
+        self.assertFalse(result["complete"])
+        self.assertIn("Broken_1_0.zip", self.sc_files(result))
+
+    def test_flow_files_without_a_definition_are_coverage_gaps(self):
+        repo = os.path.join(self.tmp, "flows")
+        xml_solution(repo, "", "App")
+        write(repo, "Workflows/Empty-" + GUID_A.upper() + ".json", {"properties": {"definition": {}}})
+        write(repo, "Workflows/Missing-" + GUID_CHILD.upper() + ".json", {"properties": {"displayName": "x"}})
+        result = alm_scan.scan(repo)
+        gaps = self.sc_files(result)
+        self.assertIn("Empty-", gaps)
+        self.assertIn("Missing-", gaps)
 
 
 class CatalogTests(unittest.TestCase):
