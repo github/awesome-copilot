@@ -169,9 +169,9 @@ function buildDemo() {
 ### Center or align a layer
 
 ```jsx
-/* Set x and y on the pre-expression value, so a 3D layer keeps its z. */
-function setXY(prop, x, y) {
-    var value = prop.valueAtTime(0, true);
+/* Set x and y on the pre-expression value at `time`, so a 3D layer keeps its z. */
+function setXY(prop, x, y, time) {
+    var value = prop.valueAtTime(time, true);
     value[0] = x;
     value[1] = y;
     prop.setValue(value);
@@ -189,42 +189,46 @@ function canSetTransform(layer) {
         position.numKeys === 0 && !position.expressionEnabled && !position.dimensionsSeparated;
 }
 
-function centerAnchor(layer) {
-    var rect = layer.sourceRectAtTime(0, false);
+/* Centers the anchor on the layer's bounds at `time` and returns those bounds. */
+function centerAnchor(layer, time) {
+    var rect = layer.sourceRectAtTime(time, false);
     setXY(layer.property("ADBE Transform Group").property("ADBE Anchor Point"),
-        rect.left + rect.width / 2, rect.top + rect.height / 2);
+        rect.left + rect.width / 2, rect.top + rect.height / 2, time);
+    return rect;
 }
 
-/* Returns false, changing nothing, when the transform cannot be set. */
+/* Centers the layer as it looks at the playhead (comp.time). Returns false,
+   changing nothing, when the transform cannot be set. */
 function centerLayer(comp, layer) {
     if (!canSetTransform(layer)) { return false; }
-    centerAnchor(layer);
+    centerAnchor(layer, comp.time);
     setXY(layer.property("ADBE Transform Group").property("ADBE Position"),
-        comp.width / 2, comp.height / 2);
+        comp.width / 2, comp.height / 2, comp.time);
     return true;
 }
 
-/* Top-right corner, `margin` pixels in, at the layer's current scale.
-   Math.abs keeps a flipped (negative-scale) layer inside the margin. It
-   declines 3D layers (away from z 0 the camera's perspective moves them off
+/* Top-right corner, `margin` pixels in, at the layer's size and scale at the
+   playhead. Math.abs keeps a flipped (negative-scale) layer inside the margin.
+   It declines 3D layers (away from z 0 the camera's perspective moves them off
    the margin) and rotated layers (their corners stick out). */
 function alignTopRight(comp, layer, margin) {
     if (!canSetTransform(layer) || layer.threeDLayer) { return false; }
     var transform = layer.property("ADBE Transform Group");
     if (transform.property("ADBE Rotate Z").value !== 0) { return false; }
-    var rect = layer.sourceRectAtTime(comp.time, false);
+    var rect = centerAnchor(layer, comp.time);
     var scale = transform.property("ADBE Scale").value;
     var w = rect.width * Math.abs(scale[0]) / 100;
     var h = rect.height * Math.abs(scale[1]) / 100;
-    setXY(transform.property("ADBE Anchor Point"),
-        rect.left + rect.width / 2, rect.top + rect.height / 2);
-    setXY(transform.property("ADBE Position"), comp.width - margin - w / 2, margin + h / 2);
+    setXY(transform.property("ADBE Position"),
+        comp.width - margin - w / 2, margin + h / 2, comp.time);
     return true;
 }
 ```
 
 A two-value `setValue` on a 3D layer's Anchor Point or Position sets z to 0
-(checked in 26.0), so `setXY` changes only x and y. To move a keyframed layer,
+(checked in 26.0), so `setXY` changes only x and y. Both helpers measure the
+bounds at `comp.time`, so a text or shape layer whose size changes over time
+is placed as it looks at the playhead. To move a keyframed layer,
 write a keyframe at the current time with `setValueAtTime(comp.time, value)`;
 these helpers skip it instead of changing an animation.
 
