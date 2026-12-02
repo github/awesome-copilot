@@ -2129,6 +2129,35 @@
     }
   },
   {
+    "name": "motherduck",
+    "description": "MotherDuck skills and the MotherDuck MCP server for agents and developers: use the CLI and Guides, explore schemas, write DuckDB SQL, build Dives and Flights, and ship analytics apps and pipelines.",
+    "version": "3.2.0",
+    "author": {
+      "name": "MotherDuck",
+      "url": "https://motherduck.com"
+    },
+    "repository": "https://github.com/motherduckdb/agent-skills",
+    "homepage": "https://motherduck.com",
+    "license": "MIT",
+    "keywords": [
+      "motherduck",
+      "duckdb",
+      "data-warehouse",
+      "analytics",
+      "sql",
+      "mcp",
+      "dives",
+      "flights"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "motherduckdb/agent-skills",
+      "path": "plugins/motherduck-skills-copilot",
+      "ref": "v3.2.0",
+      "sha": "20ce5f04cee808386bbc1a2d0b5e5e12c43ba460"
+    }
+  },
+  {
     "name": "msgraph-developer-skills",
     "description": "Builds and modernizes Microsoft Graph applications with minimal, purpose-built API clients. The plugin identifies the required Microsoft Graph endpoints and their least-privileged permissions, generates a focused client with [Kiota](https://aka.ms/kiota) or an AI-assisted workflow, and applies recommended authentication and SDK patterns.",
     "version": "1.0.0",
