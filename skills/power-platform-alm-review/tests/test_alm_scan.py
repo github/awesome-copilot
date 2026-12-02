@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -1483,11 +1484,18 @@ class ReviewRoundFiveTests(unittest.TestCase):
                          "https://contoso.sharepoint.com/sites/orders")
 
     def test_env_default_evidence_uses_the_safe_formatter(self):
-        write(self.root, "environmentvariabledefinitions/cts_Cfg/environmentvariabledefinition.yml",
-              "EnvironmentVariableDefinition:\n  '@schemaname': cts_Cfg\n  defaultvalue: '{\"endpoint\": \"https://api-dev.contoso-corp.com\", "
-              "\"auth\": \"Basic Zm9vOmJhcjEyMzQ1Njc4\"}'\n  type: 100000003\n")
+        self.add_component("environmentvariabledefinitions/cts_Cfg")
+        write(self.root, "environmentvariabledefinitions/cts_Cfg/environmentvariabledefinition.xml",
+              '<environmentvariabledefinition schemaname="cts_Cfg"><defaultvalue>{"endpoint": "https://api-dev.contoso-corp.com", '
+              '"auth": "Basic Zm9vOmJhcjEyMzQ1Njc4"}</defaultvalue><type>100000003</type></environmentvariabledefinition>')
         result = alm_scan.scan(self.root)
+        self.assertTrue([f for f in self.rules(result, "ENV-002") if f["file"].endswith("cts_Cfg/environmentvariabledefinition.xml")])
         self.assertNotIn("Zm9vOmJhcjEyMzQ1Njc4", json.dumps(result))
+
+    def add_component(self, path):
+        manifest = os.path.join(self.root, "solutions", "ContosoCore", "solutioncomponents.yml")
+        with open(manifest, encoding="utf-8") as handle:
+            write(self.root, "solutions/ContosoCore/solutioncomponents.yml", handle.read() + "  - '@path': /{}\n".format(path))
 
     def test_settings_files_are_matched_to_imports_by_path(self):
         repo = os.path.join(self.tmp, "twosols")
@@ -1589,6 +1597,130 @@ class ReviewRoundFiveTests(unittest.TestCase):
         write(self.root, "deploy/settings/uat.json", {"EnvironmentVariables": 42, "ConnectionReferences": []})
         result = alm_scan.scan(self.root)
         self.assertIn("uat.json", self.gaps(result))
+
+
+class ReviewRoundSixTests(unittest.TestCase):
+    """Regression tests for the fifth automated review round (11 threads on 115349a5)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r6-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def rules(self, result, rule_id):
+        return [f for f in result["findings"] if f["rule_id"] == rule_id]
+
+    def gaps(self, result):
+        return " ".join("{} {}".format(f["file"], f["evidence"]) for f in self.rules(result, "SCN-001"))
+
+    def flow_repo(self, flows):
+        repo = os.path.join(self.tmp, "flows")
+        xml_solution(repo, "", "App")
+        for name, data in flows.items():
+            write(repo, "Workflows/" + name, data)
+        return repo
+
+    def test_shell_assignment_followed_by_more_lines_does_not_crash(self):
+        write(self.root, ".github/workflows/sh.yml", "name: x\non: workflow_dispatch\njobs:\n  go:\n    environment: test\n"
+              "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          export CLIENT_SECRET=$SECRET_REF\n"
+              "          pac auth create --applicationId x --clientSecret $CLIENT_SECRET --tenant t\n"
+              + "".join("          echo step {}\n".format(i) for i in range(30)))
+        result = alm_scan.scan(self.root)
+        self.assertFalse([f for f in self.rules(result, "DPL-003") if f["file"].endswith("sh.yml")])
+
+    def test_urls_in_every_finding_hide_opaque_parts(self):
+        hook = "https://contoso.webhook.office.com/webhookb2/" + GUID_A + "/IncomingWebhook/0a1b2c3d4e5f60718293a4b5c6d7e8f9/" + GUID_CHILD
+        repo = self.flow_repo({"F-" + GUID_A.upper() + ".json": flow({}, {
+            "Hook": {"type": "Http", "inputs": {"uri": hook}},
+            "Api": {"type": "Http", "inputs": {"uri": "https://api-uat.contoso-corp.com/v1/keys/Zq8vN3kLp2Xr7TbWq9?code=Yt5aLp0Qw"}}})})
+        text = json.dumps(alm_scan.scan(repo))
+        for token in ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", "Zq8vN3kLp2Xr7TbWq9", "Yt5aLp0Qw"):
+            self.assertNotIn(token, text)
+
+    def test_anchor_windows_use_bounded_memory(self):
+        import tracemalloc
+        value = "password=" * 400000
+        tracemalloc.start()
+        alm_scan.secret_hits(value)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_special_files_are_never_opened(self):
+        pipe = write(self.root, "deploy/pipe.json", "{}")
+        real = os.lstat
+
+        def fake_lstat(path, *args, **kwargs):
+            result = real(path, *args, **kwargs)
+            if os.path.basename(str(path)) == "pipe.json":
+                return os.stat_result((stat.S_IFIFO | 0o644,) + tuple(result)[1:])
+            return result
+
+        with unittest.mock.patch("os.lstat", fake_lstat):
+            result = alm_scan.scan(self.root)
+        self.assertIn("pipe.json", self.gaps(result))
+        self.assertTrue(os.path.exists(pipe))
+
+    def test_flows_with_the_same_id_are_both_checked(self):
+        repo = self.flow_repo({"A-" + GUID_A.upper() + ".json": flow({}, {}),
+                               "B-" + GUID_A.upper() + ".json": '{"properties": {"definition": {"actions": {"x": {"inputs": '
+                                                                '{"password": "Hunter2Secret99"}}}}}}'})
+        result = alm_scan.scan(repo)
+        self.assertIn("same workflow ID", self.gaps(result))
+        self.assertTrue([f for f in self.rules(result, "SEC-001") if "B-" in f["file"]])
+
+    def test_every_repeated_credential_keeps_its_location(self):
+        repo = self.flow_repo({"F-" + GUID_A.upper() + ".json": flow({}, {
+            "A": {"type": "Http", "inputs": {"uri": "https://a.contoso-corp.com", "authentication": {"password": "Hunter2Secret99"}}},
+            "B": {"type": "Http", "inputs": {"uri": "https://b.contoso-corp.com", "authentication": {"password": "Hunter2Secret77"}}},
+            "C": {"type": "Http", "inputs": {"uri": "https://c.contoso-corp.com",
+                                             "body": '{"client_id": "@{variables(\'id\')}", "client_secret": "Pa55w0rd-Real-42"}'}},
+            "D": {"type": "Compose", "inputs": "Server=sql;Password=Zx9Qw8Er7Ty6"},
+            "E": {"type": "Http", "inputs": {"uri": "https://e.contoso-corp.com", "authentication": {"password": "Short1x9q"}}},
+            "F": {"type": "Http", "inputs": {"uri": "https://f.contoso-corp.com", "body": '{"password": "Short2y8w"}'}}})})
+        result = alm_scan.scan(repo)
+        sec = self.rules(result, "SEC-001")
+        self.assertEqual(len({f["line"] for f in sec}), 6, [(f["line"], f["evidence"]) for f in sec])
+        self.assertEqual(len(sec), 6)
+
+    def test_unrelated_tool_words_do_not_hide_empty_imported_settings(self):
+        write(self.root, "deploy/settings.json", {"EnvironmentVariables": [{"SchemaName": "cts_SiteUrl", "Value": ""}],
+                                                  "ConnectionReferences": [{"LogicalName": "cts_sharepoint", "ConnectionId": "",
+                                                                            "ConnectorId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}]})
+        write(self.root, "azure-pipelines.yml", """steps:
+- script: jq --version
+- task: PowerPlatformImportSolution@2
+  inputs:
+    SolutionInputFile: out/ContosoCore_managed.zip
+    UseDeploymentSettingsFile: true
+    DeploymentSettingsFile: deploy/settings.json
+""")
+        result = alm_scan.scan(self.root)
+        self.assertIn("Critical", [f["severity"] for f in self.rules(result, "CFG-003") if f["file"] == "deploy/settings.json"])
+        self.assertTrue(alm_scan.substituted_before({"file": "p.yml", "text": "steps:\n- task: qetza.replacetokens@5\n  inputs:\n"
+                                                     "    targetFiles: '**/settings.json'\n- task: PowerPlatformImportSolution@2\n"},
+                                                    "deploy/settings.json", 4))
+
+    def test_linked_root_manifest_is_not_a_solution(self):
+        folder = os.path.join(self.tmp, "extracted")
+        write(folder, "solution.xml", "<ImportExportXml/>")
+        write(folder, "customizations.xml", "<ImportExportXml/>")
+        real = os.path.islink
+        with unittest.mock.patch("os.path.islink", lambda p: os.path.basename(p) == "solution.xml" or real(p)):
+            self.assertIsNone(alm_scan.discover_zip_layout(folder))
+
+    def test_templated_secret_variable_values_are_not_secrets(self):
+        manifest = os.path.join(self.root, "solutions", "ContosoCore", "solutioncomponents.yml")
+        with open(manifest, encoding="utf-8") as handle:
+            write(self.root, "solutions/ContosoCore/solutioncomponents.yml", handle.read() + "  - '@path': /environmentvariabledefinitions/cts_Pwd\n")
+        write(self.root, "environmentvariabledefinitions/cts_Pwd/environmentvariabledefinition.xml",
+              '<environmentvariabledefinition schemaname="cts_Pwd"><defaultvalue>#{ApiSecret}#</defaultvalue>'
+              '<type>100000005</type></environmentvariabledefinition>')
+        result = alm_scan.scan(self.root)
+        self.assertFalse(self.rules(result, "ENV-005"))
 
 
 class CatalogTests(unittest.TestCase):

@@ -22,11 +22,13 @@ Usage:
 import argparse
 import array
 import bisect
+import collections
 import datetime
 import io
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -920,7 +922,7 @@ def scrub(text):
         return text
     for pattern in SCRUB_PATTERNS:
         text = pattern.sub(_scrub_match, text)
-    return mask_webhook_urls(text)
+    return mask_urls(text)
 
 
 def shorten(value, limit=180):
@@ -1036,15 +1038,8 @@ def mask_url(url):
 
 
 def mask_urls(text):
+    """Applied by scrub() to every finding: webhook paths, opaque path segments and query values are credentials-risky."""
     return RE_URL_TOKEN.sub(lambda m: mask_url(m.group(0)), text) if text and "://" in text else text
-
-
-def mask_webhook_urls(text):
-    """Applied by scrub() to every finding: the path of a webhook URL is its credential."""
-    if not text or not any(hint in text.lower() for hint in WEBHOOK_HINTS):
-        return text
-    return RE_URL_TOKEN.sub(lambda m: mask_url(m.group(0)) if any(h in m.group(0).lower() for h in WEBHOOK_HINTS)
-                            else m.group(0), text)
 RE_AZURE = re.compile(r"\b(?:https?://)?(" + HOST_CHARS + r")\.(vault\.azure\.net|servicebus\.windows\.net|blob\.core\.windows\.net|table\.core\.windows\.net|queue\.core\.windows\.net|file\.core\.windows\.net|dfs\.core\.windows\.net|database\.windows\.net|azurewebsites\.net|azure-api\.net|cognitiveservices\.azure\.com|openai\.azure\.com|search\.windows\.net|documents\.azure\.com|azurecr\.io|eventgrid\.azure\.net|azure-devices\.net|redis\.cache\.windows\.net)\b[^\s\"'<>\\,)]*", re.I)
 RE_URL = re.compile(r"\bhttps?://([a-z0-9.-]+)(?::\d+)?[^\s\"'<>\\,)]*", re.I)
 RE_LOCALHOST = re.compile(r"\bhttps?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[^\s\"'<>\\]*", re.I)
@@ -1144,22 +1139,29 @@ def anchored(pattern, value, low, anchors, before=130, after=700):
         if any(a in low for a in anchors):
             yield from pattern.finditer(value)
         return
-    spans = []
+    # Windows are merged as they are found (occurrences of one anchor arrive in order), so a repetitive string keeps a
+    # handful of ranges instead of one tuple per occurrence.
+    merged = []
     for anchor in anchors:
-        pos = low.find(anchor)
+        ranges, pos = [], low.find(anchor)
         while pos >= 0:
-            spans.append((max(0, pos - before), min(len(value), pos + len(anchor) + after)))
+            start, end = max(0, pos - before), min(len(value), pos + len(anchor) + after)
+            if ranges and start <= ranges[-1][1]:
+                ranges[-1][1] = max(ranges[-1][1], end)
+            else:
+                ranges.append([start, end])
             pos = low.find(anchor, pos + 1)
-    if not spans:
+        merged.extend(ranges)
+    if not merged:
         return
-    spans.sort()
-    merged = [list(spans[0])]
-    for start, end in spans[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
+    merged.sort()
+    spans = [merged[0]]
+    for start, end in merged[1:]:
+        if start <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], end)
         else:
-            merged.append([start, end])
-    for start, end in merged:
+            spans.append([start, end])
+    for start, end in spans:
         yield from pattern.finditer(value, start, end)
 
 
@@ -1388,10 +1390,20 @@ def regular_files(dirpath, dirnames, filenames, in_solution=False):
     dirnames[:] = [name for name in dirnames if name not in linked]
     for name in filenames:
         path = os.path.join(dirpath, name)
-        if not os.path.islink(path):
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            if name.lower().endswith(LINK_REPORT_EXTENSIONS):
+                note_skip(path, "cannot be read (file disappeared or access denied); not scanned")
+            continue
+        if stat.S_ISREG(mode) and not os.path.islink(path):
             yield name, path
         elif name.lower().endswith(LINK_REPORT_EXTENSIONS):
-            note_link(path)
+            # Links are never followed; named pipes and devices are never opened (reading one can block forever).
+            if stat.S_ISLNK(mode) or os.path.islink(path):
+                note_link(path)
+            else:
+                note_skip(path, "not a regular file (pipe, socket or device); not read")
 
 
 def walk_files(root, skip_dirs=SKIP_DIRS, in_solution=False):
@@ -1712,6 +1724,11 @@ def parse_flows(sol):
         meta_file, meta = flow_metadata(path, sol.root)
         match = re.search(r"(" + GUID_RE + r")\.json$", path, re.I)
         flow_id = (s(meta.get("@WorkflowId")) or (match.group(1) if match else os.path.basename(path))).strip("{}").lower()
+        if flow_id in sol.flows:
+            # Keep the first; the second is not marked handled, so its text is still checked for credentials and URLs.
+            note_skip(path, "same workflow ID as {}; this copy of the flow was not reviewed as a flow".format(
+                os.path.basename(sol.flows[flow_id]["file"])))
+            continue
         sol.flows[flow_id] = {"id": flow_id, "file": path, "data": data, "meta_file": meta_file,
                               "name": s(meta.get("@Name")) or s(dig(data, "properties", "displayName")) or os.path.basename(path),
                               "state": s(meta.get("StateCode")), "category": s(meta.get("Category"))}
@@ -1957,18 +1974,35 @@ def analyze_flow(ctx, sol, flow):
     for key, ref in (props.get("connectionReferences") or {}).items():
         if isinstance(ref, dict):
             conn_api[key] = (s(dig(ref, "api", "name")) or (s(ref.get("id")) or "").split("/")[-1] or key).lower()
-    flow_secrets = set()
+    # Strings are walked without their property names, so key/value credentials ("password": "...") are found in the
+    # original JSON text, one finding per occurrence at its exact line. A credential inside a string value that is itself
+    # JSON (an HTTP body stored as a string) has escaped quotes there and is found by the value walk instead; the walk
+    # skips as many occurrences of each credential as the raw pass already reported.
+    raw_kinds = ("credential assignment", "password in connection string")
+    raw_hits = [(start, kind, secret) for start, kind, secret in secret_hits(text) if kind in raw_kinds]
+    raw_left = collections.Counter((kind, secret) for _, kind, secret in raw_hits)  # compared unredacted, in memory only
+
+    def value_hits(value, keep=None):
+        hits = [h for h in classify_string(value, "flow")
+                if not (h[0] == "SEC-001" and h[1].startswith(tuple(k + ": " for k in raw_kinds))) and (keep is None or h[0] in keep)]
+        for start, kind, secret in secret_hits(value):
+            if kind not in raw_kinds:
+                continue
+            if raw_left[(kind, secret)] > 0:
+                raw_left[(kind, secret)] -= 1  # this occurrence is already reported from the raw text
+            else:
+                hits.append(("SEC-001", "{}: {}".format(kind, redact(secret)), start))
+        return hits
+
     env_params = frozenset(name for name, param in (dig(props, "definition", "parameters") or {}).items()
                            if isinstance(param, dict) and s(dig(param, "metadata", "schemaName")))
     for spath, value in iter_strings(data):
         if flow_path_skipped(spath, env_params):
             # Metadata and environment-variable snapshots are not flow logic, but credentials there are still exposed.
-            hits = [h for h in classify_string(value, "flow") if h[0] in ("SEC-001", "URL-004")]
-            flow_secrets.update(evidence for rule_id, evidence, _ in hits if rule_id == "SEC-001")
+            hits = value_hits(value, keep=("SEC-001", "URL-004"))
             emit_hits(ctx, sol, hits, rel, index, value, component=label)
             continue
-        hits = classify_string(value, "flow")
-        flow_secrets.update(evidence for rule_id, evidence, _ in hits if rule_id == "SEC-001")
+        hits = value_hits(value)
         last = spath[-1] if spath else ""
         if "expression" in spath and value.strip().lower() in ENV_TOKEN_SET:
             hits.append(("STG-001", "condition compares with '{}'".format(value.strip()), 0))
@@ -1991,15 +2025,9 @@ def analyze_flow(ctx, sol, flow):
                     (GUID_ONLY.match(stripped) or RE_TEAMS_THREAD.match(stripped) or re.match(r"^b![A-Za-z0-9_\-]{20,}$", stripped)):
                 hits.append(("URL-011", "{} = {}".format(last, value), 0))
         emit_hits(ctx, sol, hits, rel, index, value, component=label, key=last if isinstance(last, str) else None)
-    # Strings above are scanned without their property names, so key/value credentials ("password": "...") and
-    # values in skipped paths are found with a second pass over the original JSON text.
-    for start, kind, secret in secret_hits(text):
-        if kind not in ("credential assignment", "password in connection string"):
-            continue
-        evidence = "{}: {}".format(kind, redact(secret))
-        if evidence not in flow_secrets:
-            flow_secrets.add(evidence)
-            ctx.findings.add("SEC-001", rel, index.line_of(start), evidence, solution=sol.name, component=label)
+    for start, kind, secret in raw_hits:
+        ctx.findings.add("SEC-001", rel, index.line_of(start), "{}: {}".format(kind, redact(secret)), solution=sol.name,
+                         component=label)
     if flow.get("state") == "0" and flow.get("category") in (None, "5"):
         ctx.findings.add("DPL-015", rel, None, "StateCode 0 (Off)", solution=sol.name, component=label)
     if STAGE_NAME.search(flow["name"] or ""):
@@ -2404,7 +2432,7 @@ def check_solution(ctx, sol, solutions):
         for source, raw, rel in (("default value", default, def_rel), ("current value", value, val_rel)):
             if raw in (None, ""):
                 continue
-            if entry.get("type") == "Secret" and not RE_KEYVAULT_REF.match(raw.strip()):
+            if entry.get("type") == "Secret" and not RE_KEYVAULT_REF.match(raw.strip()) and not is_placeholder(raw):
                 f.add("ENV-005", rel, None, "{}: {}".format(source, redact(raw)), solution=sol.name, component=label)
             for start, kind, secret in secret_hits(raw):
                 f.add("SEC-001", rel, None, "{} in {}: {}".format(kind, source, redact(secret)), solution=sol.name, component=label)
@@ -2700,14 +2728,30 @@ P_SUBSTITUTION = re.compile(r"(?i)replacetokens|replace-tokens|qetza|FileTransfo
                             r"Set-Content|jq\s|yq\s|sed\s+-i|ConvertTo-Json")
 
 
-def import_blocks(pipe):
-    """The text of each (uncommented) import step or command in a pipeline."""
+def pipeline_lines(pipe):
     lines = pipe["text"].splitlines()
-    is_yaml = pipe["file"].lower().endswith((".yml", ".yaml"))
-    comments = comment_mask(lines, pipe["file"].lower().endswith((".ps1", ".psm1")))
+    return lines, pipe["file"].lower().endswith((".yml", ".yaml")), comment_mask(lines, pipe["file"].lower().endswith((".ps1", ".psm1")))
+
+
+def import_blocks(pipe):
+    """(line index, text) of each (uncommented) import step or command in a pipeline."""
+    lines, is_yaml, comments = pipeline_lines(pipe)
     for index, line in enumerate(lines):
         if not comments[index] and P_IMPORT.search(line):
-            yield command_block(lines, index) if P_CLI_IMPORT.search(line) or not is_yaml else step_block(lines, index)
+            yield index, command_block(lines, index) if P_CLI_IMPORT.search(line) or not is_yaml else step_block(lines, index)
+
+
+def substituted_before(pipe, settings_file, import_index):
+    """A token-replacement step before this import that targets the settings file (by name or a JSON file pattern)."""
+    lines, is_yaml, comments = pipeline_lines(pipe)
+    name = os.path.basename(settings_file).lower()
+    for index in range(min(import_index, len(lines))):
+        if comments[index] or not P_SUBSTITUTION.search(lines[index]):
+            continue
+        block = (step_block(lines, index) if is_yaml else command_block(lines, index)).lower()
+        if name in block or re.search(r"\*[^\s'\"]*\.json|\*\*", block):
+            return True
+    return False
 
 
 P_SETTINGS_REF = re.compile(r"(?i)(?:deployment-settings-file|DeploymentSettingsFile)\s*:\s*['\"]?([^\s'\"#]+)|"
@@ -2746,9 +2790,9 @@ def uses_settings_file(block, settings_file, name_unique=False):
 def imported_unsubstituted(settings_file, pipelines, name_unique=False):
     """A pipeline imports with this settings file and has no step that fills in its values first."""
     for pipe in pipelines:
-        if not P_SUBSTITUTION.search(pipe["text"]) and any(uses_settings_file(b, settings_file, name_unique)
-                                                            for b in import_blocks(pipe)):
-            return True
+        for index, block in import_blocks(pipe):
+            if uses_settings_file(block, settings_file, name_unique) and not substituted_before(pipe, settings_file, index):
+                return True
     return False
 
 
@@ -2766,7 +2810,7 @@ def settings_import_owners(settings_file, pipelines, solutions, name_unique=Fals
     """(referenced, owners): whether an import uses this settings file, and the solutions whose package that import deploys."""
     referenced, owners = False, []
     for pipe in pipelines:
-        for block in import_blocks(pipe):
+        for _, block in import_blocks(pipe):
             if not uses_settings_file(block, settings_file, name_unique):
                 continue
             referenced = True
@@ -3116,9 +3160,9 @@ def check_pipelines(ctx, solutions, pipelines):
                 for where, value in continued_auth_secrets(lines, number - 1):
                     if not SAFE_SECRET_VALUE.search(value):
                         f.add("DPL-003", rel, where, "pac auth create ... {}".format(redact(value)))
-            for shell in P_SECRET_SHELL.finditer(content):
-                if not match and not SAFE_SECRET_VALUE.search(shell.group(3)) and len(shell.group(3)) >= 6:
-                    f.add("DPL-003", rel, number, "{}: {}".format(shell.group(1), redact(shell.group(3))))
+            for assignment in P_SECRET_SHELL.finditer(content):
+                if not match and not SAFE_SECRET_VALUE.search(assignment.group(3)) and len(assignment.group(3)) >= 6:
+                    f.add("DPL-003", rel, number, "{}: {}".format(assignment.group(1), redact(assignment.group(3))))
             for secret in secret_hits(content):
                 if not safe.search(secret[2]):
                     f.add("SEC-001", rel, number, "{}: {}".format(secret[1], redact(secret[2])))
@@ -3206,7 +3250,9 @@ def detect_repo_root(path):
 def discover_zip_layout(root):
     lower = {n.lower(): n for n in os.listdir(root)}
     if "solution.xml" in lower and "customizations.xml" in lower:
-        return Solution("xml", root, os.path.join(root, lower["solution.xml"]))
+        # Same containment checks as every other manifest: a linked file could point outside the reviewed folder.
+        if all(safe_file(os.path.join(root, lower[n]), root) for n in ("solution.xml", "customizations.xml")):
+            return Solution("xml", root, os.path.join(root, lower["solution.xml"]))
     return None
 
 
