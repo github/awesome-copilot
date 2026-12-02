@@ -2509,6 +2509,29 @@
     }
   },
   {
+    "name": "pyor",
+    "description": "Opens the current branch's working changes as a local pre-PR review in the Pyor desktop app. The agent groups the changed files and adds short inline hints.",
+    "version": "0.13.0",
+    "author": {
+      "name": "Pyor",
+      "url": "https://github.com/Pyor-review"
+    },
+    "repository": "https://github.com/Pyor-review/pyor-cli",
+    "homepage": "https://pyor.review",
+    "license": "MIT",
+    "keywords": [
+      "code-review",
+      "pull-request",
+      "git"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Pyor-review/pyor-cli",
+      "path": "plugins/pyor",
+      "sha": "fb8ffb3a5dc4d0d915b3da8fe9e66cff6428d991"
+    }
+  },
+  {
     "name": "radius",
     "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
     "version": "0.6.1",
@@ -2888,31 +2911,6 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
-    "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
-    },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
-    "license": "MIT",
-    "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
-      "mcp"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
-    }
-  },
-  {
     "name": "telegram-bot-ui",
     "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
     "version": "2.0.0",
@@ -2937,6 +2935,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {

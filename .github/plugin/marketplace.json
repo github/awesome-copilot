@@ -3023,6 +3023,29 @@
       "version": "1.0.0"
     },
     {
+      "name": "pyor",
+      "description": "Opens the current branch's working changes as a local pre-PR review in the Pyor desktop app. The agent groups the changed files and adds short inline hints.",
+      "version": "0.13.0",
+      "author": {
+        "name": "Pyor",
+        "url": "https://github.com/Pyor-review"
+      },
+      "repository": "https://github.com/Pyor-review/pyor-cli",
+      "homepage": "https://pyor.review",
+      "license": "MIT",
+      "keywords": [
+        "code-review",
+        "pull-request",
+        "git"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Pyor-review/pyor-cli",
+        "path": "plugins/pyor",
+        "sha": "fb8ffb3a5dc4d0d915b3da8fe9e66cff6428d991"
+      }
+    },
+    {
       "name": "python-mcp-development",
       "source": "plugins/python-mcp-development",
       "description": "Build Model Context Protocol (MCP) servers in Python with the official MCP Python SDK v2 (MCPServer). Includes a skill that generates a server project and an expert agent for guidance.",
