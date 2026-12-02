@@ -73,8 +73,8 @@ function acmeWriteAtomically(path, text) {
     var temp = new File(path + ".tmp");
     temp.encoding = "UTF-8";
     var written = temp.open("w") && temp.write(text);
-    temp.close();
-    if (!written || (target.exists && !target.remove()) || !temp.rename(target.name)) {
+    var closed = temp.close();
+    if (!written || !closed || (target.exists && !target.remove()) || !temp.rename(target.name)) {
         throw new Error("Could not write " + target.fsName);
     }
 }
