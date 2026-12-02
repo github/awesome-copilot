@@ -3673,6 +3673,30 @@
       }
     },
     {
+      "name": "tuvl",
+      "description": "The tuvl agent: install tuvl, then spec, build, test, ship and deploy tuvl projects, with approval gates.",
+      "version": "2.1.1",
+      "author": {
+        "name": "tuvl",
+        "url": "https://tuvl.org"
+      },
+      "repository": "https://github.com/tuvl-io/tuvl-agents",
+      "homepage": "https://tuvl.org",
+      "license": "Apache-2.0",
+      "keywords": [
+        "tuvl",
+        "workflow",
+        "spec-driven",
+        "agent"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "tuvl-io/tuvl-agents",
+        "ref": "v2.1.1",
+        "sha": "9052f28584f18ca244178737f5d040895eda8c23"
+      }
+    },
+    {
       "name": "typescript",
       "description": "Skills from the TypeScript team for coding agents working with TypeScript, JavaScript, and Node.js, including project setup, strictness, build references, declaration publishing, and TypeScript upgrades.",
       "version": "0.2.0",

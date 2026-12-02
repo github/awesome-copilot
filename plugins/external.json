@@ -2888,31 +2888,6 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
-    "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
-    },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
-    "license": "MIT",
-    "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
-      "mcp"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
-    }
-  },
-  {
     "name": "telegram-bot-ui",
     "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
     "version": "2.0.0",
@@ -2937,6 +2912,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {
@@ -3018,6 +3018,30 @@
       "repo": "ToolJet/tooljet-mcp",
       "ref": "copilot-v0.11.1",
       "sha": "f38d3109c26ae585acf51ef62f43ead019b64832"
+    }
+  },
+  {
+    "name": "tuvl",
+    "description": "The tuvl agent: install tuvl, then spec, build, test, ship and deploy tuvl projects, with approval gates.",
+    "version": "2.1.1",
+    "author": {
+      "name": "tuvl",
+      "url": "https://tuvl.org"
+    },
+    "repository": "https://github.com/tuvl-io/tuvl-agents",
+    "homepage": "https://tuvl.org",
+    "license": "Apache-2.0",
+    "keywords": [
+      "tuvl",
+      "workflow",
+      "spec-driven",
+      "agent"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "tuvl-io/tuvl-agents",
+      "ref": "v2.1.1",
+      "sha": "9052f28584f18ca244178737f5d040895eda8c23"
     }
   },
   {
