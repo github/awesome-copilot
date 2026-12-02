@@ -46,8 +46,16 @@ standard output.
   The script reads `acmeJob`, and should check `typeof acmeJob` first.
 - **Out:** write a result file the caller reads, for example JSON built with
   `json2.js` into `Folder.temp`. Write it under a temporary name and rename it
-  when done, so the caller never reads half a file. File writes need **Allow
-  Scripts To Write Files And Access Network**.
+  when done, so the caller never reads half a file; check what `write` and
+  `rename` return.
+- **One result file per job.** Name it in the job (`acmeJob.resultFile`) and
+  echo a job ID in it, or have the caller delete the old one before launching,
+  so an earlier run's result is never read as this one's.
+- **File writes need Allow Scripts To Write Files And Access Network.**
+  Without it `write` and `rename` throw, and so would the error report, so
+  check `Pref_SCRIPTING_FILE_NETWORK_SECURITY` first (see
+  [object-model.md](object-model.md#file-and-folder)). When it is off, set
+  `app.exitCode` to a non-zero value instead.
 - **Status:** `app.exitCode` is returned on the command line on Windows, and
   as the `DoScript` result on macOS. The SDK guide notes that on Windows
   `AfterFX.com` is the way to get feedback to the console.

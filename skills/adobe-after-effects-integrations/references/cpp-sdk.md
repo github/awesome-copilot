@@ -90,17 +90,23 @@ A_Err EntryPointFunc(
 this flag is set." Thread-safe means:
 
 - no static or global state that two renders could race on;
-- no writes to `in_data->global_data` or to sequence data at render time;
-  read sequence data through `PF_EffectSequenceDataSuite1`, and use
-  `PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER` or the Compute Cache when
-  render-time state is unavoidable;
-- no mutex held while calling back into the host.
+- no writes to `in_data->global_data` at render time (write it only in
+  `PF_Cmd_GLOBAL_SETUP` and `PF_Cmd_GLOBAL_SETDOWN`);
+- no writes to sequence data at render time or during
+  `PF_Cmd_UPDATE_PARAMS_UI`; read it through `PF_EffectSequenceDataSuite1`.
+  When render-time state is unavoidable, the guide prefers the Compute Cache
+  to `PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER`, which gives each
+  render thread its own copy;
+- no mutex or other blocking lock held while calling back into the host,
+  which "will very likely result in deadlocks".
 
 Sequence setup, resetup and setdown, smart pre-render, render and smart
-render can all arrive on several threads at once. The guide warns that
-effects compiled with the June 2020 SDK do not get Multi-Frame Rendering, and
-that an effect setting `PF_OutFlag2_SEQUENCE_DATA_NEEDS_FLATTENING` must also
-set `PF_OutFlag2_SUPPORTS_GET_FLATTENED_SEQUENCE_DATA`.
+render may arrive on several threads at once, while the user interface
+selectors are being handled; global setup and setdown arrive only on the
+main thread. Effects compiled with the June 2020 SDK must be recompiled with
+the March 2021 SDK or later to support Multi-Frame Rendering, and an effect
+setting `PF_OutFlag2_SEQUENCE_DATA_NEEDS_FLATTENING` must also set
+`PF_OutFlag2_SUPPORTS_GET_FLATTENED_SEQUENCE_DATA`.
 
 ## SmartFX and GPU
 
@@ -134,12 +140,16 @@ A_Err AEGP_RegisterIdleHook(
 
 - The script may be UTF-8, or the application encoding when
   `platform_encodingB` is true. The value of the script's last line comes back
-  in `outResultPH0`; both out handles are optional, and the plugin frees them.
+  in `outResultPH0`. Both out handles are optional. The guide does not say who
+  frees them here; free them with `AEGP_FreeMemHandle` (`AEGP_MemorySuite1`),
+  as it says for the suite's other returned handles.
 - "AEGP supports no threading at all." Everything happens on the main thread,
   in a callback or the idle hook, which After Effects calls "sporadically".
   The one call safe from another thread is
   `AEGP_CauseIdleRoutinesToBeCalled()`, so a socket thread queues the work and
-  calls it to wake the idle hook.
+  calls it to wake the idle hook. `SPBasicSuite` is not thread-safe, so the
+  guide says to save that function pointer on the main thread for the child
+  thread to use. Never hold the queue's lock while the idle hook runs a script.
 
 ## Build tools
 

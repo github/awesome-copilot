@@ -132,7 +132,9 @@ affected.** A new panel meant to last past 2028 needs a UXP plan.
 - **Running ExtendScript from C++:** `AEGP_ExecuteScript` in
   `AEGP_UtilitySuite6` returns the value of the script's last line.
 - **AEGP threading:** none. Every AEGP call happens on the main thread, in a
-  callback or the idle hook (`AEGP_RegisterIdleHook`).
+  callback or the idle hook (`AEGP_RegisterIdleHook`), except
+  `AEGP_CauseIdleRoutinesToBeCalled()`, which a worker thread calls through a
+  function pointer saved on the main thread to wake the idle hook.
 - **macOS 15 and later** refuse to load unsigned plugins.
 
 Signatures, the thread-safety rules and build requirements are in

@@ -29,44 +29,76 @@ A ScriptUI panel or a `Startup` script polls a folder:
 ```jsx
 /* Inside After Effects. ES3; JSON comes from json2.js. */
 var acmeMailbox = new Folder(Folder.temp.fsName + "/acme-ae-bridge");
-var acmeTaskId = app.scheduleTask("acmeCheckMailbox()", 1000, true);
+var acmeTaskId = 0;
+if (app.preferences.getPrefAsLong("Main Pref Section", "Pref_SCRIPTING_FILE_NETWORK_SECURITY") === 1) {
+    acmeTaskId = app.scheduleTask("acmeCheckMailbox()", 1000, true);
+} else {
+    writeLn("Acme bridge not started: turn on Allow Scripts To Write Files And Access Network.");
+}
 
 function acmeCheckMailbox() {
     var command = new File(acmeMailbox.fsName + "/command.json");
     if (!command.exists) { return; }
-    command.encoding = "UTF-8";
-    command.open("r");
-    var text = command.read();
-    command.close();
-    if (!command.remove()) {
-        acmeWriteAtomically(acmeMailbox.fsName + "/result.json",
-            JSON.stringify({ ok: false, error: "Could not consume command.json; no command was run." }));
-        return;
-    }
-    var reply;
     try {
-        var request = JSON.parse(text);
-        reply = acmeRun(request);     /* dispatch to a known command, inside an undo group */
-    } catch (err) {
-        reply = { ok: false, error: err.toString(), line: err.line };
+        command.encoding = "UTF-8";
+        if (!command.open("r")) { return; }       /* not readable yet: next poll */
+        var text = command.read();
+        command.close();
+        var request = null, problem = "", reply;
+        try { request = JSON.parse(text); } catch (parseErr) { problem = parseErr.toString(); }
+        if (!command.remove()) {
+            reply = { ok: false, error: "Could not consume command.json; no command was run." };
+        } else if (!request) {
+            reply = { ok: false, error: "command.json is not a JSON request. " + problem };
+        } else {
+            try {
+                reply = acmeRun(request);     /* a known command, inside an undo group */
+            } catch (err) {
+                reply = { ok: false, error: err.toString(), line: err.line };
+            }
+        }
+        reply.id = request ? request.id : null;
+        acmeWriteAtomically(acmeMailbox.fsName + "/result.json", JSON.stringify(reply));
+    } catch (fileErr) {
+        /* Most often a file call: the preference was turned off, or the folder
+           is not writable. Stop, rather than throw again on every poll. */
+        app.cancelTask(acmeTaskId);
+        writeLn("Acme bridge stopped: " + fileErr.toString());
     }
-    acmeWriteAtomically(acmeMailbox.fsName + "/result.json", JSON.stringify(reply));
+}
+
+/* Write a temporary file, then rename it into place. Throws if a step fails. */
+function acmeWriteAtomically(path, text) {
+    var target = new File(path);
+    var temp = new File(path + ".tmp");
+    temp.encoding = "UTF-8";
+    var written = temp.open("w") && temp.write(text);
+    temp.close();
+    if (!written || (target.exists && !target.remove()) || !temp.rename(target.name)) {
+        throw new Error("Could not write " + target.fsName);
+    }
 }
 ```
 
-`acmeRun` and `acmeWriteAtomically` are the bridge's own helpers: a lookup
-from command name to function, and a write to a temporary file followed by a
-rename.
+`acmeRun` is the bridge's own lookup from command name to function, and
+returns a reply object.
 
 - Pure ExtendScript, no listening port. Needs **Allow Scripts To Write Files
-  And Access Network**.
+  And Access Network**: without it `remove`, `write` and `rename` throw rather
+  than return `false`, so check the preference before polling starts.
 - Write every file under a temporary name and rename it into place, on both
-  sides, so neither reads half a file.
-- Consume the command file before parsing it, and answer a request that fails
-  to parse or run with an error reply. An exception that escapes the
-  scheduled task repeats on every poll and the client never hears back.
-- Give each request an ID and echo it in the reply, so a slow reply is never
-  mistaken for the answer to a newer request.
+  sides, so neither reads half a file. `File` calls report most failures by
+  returning `false`; check every one.
+- Consume the command file before running it, and answer a request that fails
+  to parse or run with an error reply. Nothing may escape the scheduled task:
+  an exception there leaves the client without a reply, and repeats on every
+  poll while the command file is still there.
+- Give each request an ID and echo it in every reply, errors included, so a
+  slow reply is never mistaken for the answer to a newer request.
+- On a timeout, the client deletes `command.json` if it is still there, so the
+  command does not run after the client has given up. If it is already gone,
+  or the delete fails, After Effects may have taken it: report After Effects
+  as busy until the reply with that ID arrives.
 - Latency is the polling interval; `app.cancelTask(acmeTaskId)` stops it.
 - Dispatch only to known commands. A mailbox that evaluates whatever it is
   handed lets any process able to write the folder run code in After
@@ -82,17 +114,41 @@ Node.js in a CEP panel listens on loopback and answers each request with
   client out of band.
 - Refuse requests that carry an `Origin` or `Referer` header, so a web page in
   a browser cannot reach the server through the user's machine.
-- Serialize arguments as JSON and parse them in the host script.
+- Serialize arguments as JSON and parse them in the host script, which
+  dispatches to a known function. Never `evalScript` text taken from a
+  request.
 - CEP is scheduled to be off by default in After Effects from December 2028
   and removed at the end of 2029, so plan a UXP or native successor.
 
 ### 4. AEGP
 
-A C++ plugin runs a socket on its own thread, queues requests, and wakes the
-main thread with `AEGP_CauseIdleRoutinesToBeCalled()`. Its idle hook runs each
-request with `AEGP_ExecuteScript` and replies with the script's last-line
-value. Fastest and needs no panel, at the cost of native builds per platform
-and the main-thread-only rule.
+A C++ plugin runs a socket on its own thread and hands each request to the
+main thread, where all of its After Effects work happens. Fastest and needs
+no panel, at the cost of native builds per platform.
+
+- **Threads.** "AEGP supports no threading at all": the one call safe from
+  another thread is `AEGP_CauseIdleRoutinesToBeCalled()`. Suite lookups are
+  not thread-safe either, so acquire `AEGP_UtilitySuite6` on the main thread
+  and save that function pointer for the socket thread.
+- **Queues.** The socket thread pushes each request onto a mutex-guarded queue
+  and calls `AEGP_CauseIdleRoutinesToBeCalled()`. The idle hook pops one
+  request, releases the mutex, and only then runs it with
+  `AEGP_ExecuteScript`, so a long script never stalls the socket thread; it
+  calls `AEGP_CauseIdleRoutinesToBeCalled()` again while requests remain.
+  Replies go back through a second mutex-guarded queue for the socket thread
+  to send, so the main thread never blocks on the network.
+- **Commands.** Map each request to a known command. `AEGP_ExecuteScript`
+  takes only script text, so build it from a fixed call, such as
+  `acmeRun(JSON.parse("..."))`, with the arguments as one JSON string escaped
+  by a single, tested function. ExtendScript has no native `JSON`, so load
+  `json2.js` and the command functions once at startup, for example with one
+  `AEGP_ExecuteScript` call that runs `$.evalFile`. A socket that runs any
+  script it receives lets whoever can reach it run code in After Effects.
+- **Socket.** Secure it like the CEP panel server: `127.0.0.1` only, a
+  per-session token, and, over HTTP, no requests that carry an `Origin` or
+  `Referer` header.
+- **Shutdown.** Close the socket and join the thread in a death hook
+  (`AEGP_RegisterDeathHook`), which After Effects calls when it quits.
 
 ## An MCP server in front
 
