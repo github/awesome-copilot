@@ -3345,6 +3345,37 @@
       }
     },
     {
+      "name": "sosie",
+      "description": "Your AI agent sees a double of your data, never the real thing. Sosie's MCP server and skill let the agent read your Postgres, MySQL, MongoDB, SQL Server, REST or GraphQL sources through a local proxy that answers with realistic, consistent fakes.",
+      "version": "0.6.0",
+      "author": {
+        "name": "MonkiLabs",
+        "url": "https://github.com/monkilabs"
+      },
+      "repository": "https://github.com/monkilabs/sosie",
+      "homepage": "https://monkilabs.github.io/sosie/",
+      "license": "MIT",
+      "keywords": [
+        "mcp",
+        "postgres",
+        "mysql",
+        "mongodb",
+        "sqlserver",
+        "rest",
+        "graphql",
+        "privacy",
+        "fake-data",
+        "anonymization"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "monkilabs/sosie",
+        "path": "plugins/sosie",
+        "ref": "v0.6.0",
+        "sha": "959fc1de863f5e2f586c18cb2fb76214c71d06cb"
+      }
+    },
+    {
       "name": "spacefast",
       "description": "Build and publish websites, dashboards, reports, and small web tools with Spacefast. Includes skills for editing Spaces, sharing previews, connecting domains, and restoring deployments.",
       "version": "0.5.1",
