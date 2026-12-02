@@ -325,7 +325,9 @@ class ScannerTestCase(unittest.TestCase):
 
 class BadRepoTests(ScannerTestCase):
     def test_solution_discovered(self):
-        self.assertEqual([s["name"] for s in self.bad["solutions"]], ["BadSolution"])
+        # The committed export of the same solution is reviewed too (it may differ from the source) and listed as a duplicate.
+        self.assertEqual([s["name"] for s in self.bad["solutions"]], ["BadSolution", "BadSolution"])
+        self.assertEqual([d["file"] for d in self.bad["duplicate_packages"]], ["BadSolution_1_0_0_0.zip"])
         inv = self.bad["solutions"][0]
         self.assertEqual(inv["format"], "xml")
         self.assertEqual(len(inv["connection_references"]), 2)
@@ -800,7 +802,7 @@ jobs:
         solution_zip(os.path.join(repo, "exports", "App_1_2_managed.zip"), "App")
         solution_zip(os.path.join(repo, "exports", "Other_1_0_managed.zip"), "Other")
         result = alm_scan.scan(repo)
-        self.assertEqual(sorted(s["name"] for s in result["solutions"]), ["App", "Other"])
+        self.assertEqual(sorted(s["name"] for s in result["solutions"]), ["App", "App", "Other"])
         self.assertEqual([d["solution"] for d in result["duplicate_packages"]], ["App"])
         self.assertNotIn("LAY-003", {f["rule_id"] for f in result["findings"]})  # managed release package, not source
 
@@ -865,6 +867,173 @@ jobs:
                  if f["rule_id"] == "CFG-003" and f["file"] == "deploy/template.json"]
         self.assertIn("Critical", after)
         self.assertNotIn("Info", after)
+
+
+class ReviewRoundTwoTests(unittest.TestCase):
+    """Regression tests for the second automated review of PR #6733."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r2-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def scn(self, result):
+        return [(f["file"], f["evidence"]) for f in result["findings"] if f["rule_id"] == "SCN-001"]
+
+    def workflow(self, name, body):
+        write(self.root, ".github/workflows/" + name, "name: x\non: workflow_dispatch\njobs:\n  go:\n    environment: test\n"
+                                                      "    runs-on: ubuntu-latest\n    steps:\n" + body)
+
+    def test_unreadable_inputs_make_the_scan_incomplete(self):
+        with open(os.path.join(self.root, "modernflows", GUID_A, "Binary.js"), "wb") as handle:
+            handle.write(b"var a = 1;\x00\x00\x00")
+        write(self.root, "solutions/ContosoCore/missingdependencies.yml", "MissingDependencies: {MissingDependency: [a]}\n")
+        write(self.root, "environmentvariabledefinitions/cts_SiteUrl/environmentvariablevalues.json", "{broken")
+        write(self.root, "deploy/settings/uat.json", '{"EnvironmentVariables": [ {"SchemaName": ')
+        write(self.root, "modernflows/{}/Empty-{}.json".format(GUID_CHILD, GUID_CHILD.upper()), "")
+        write(self.root, "environmentvariabledefinitions/cts_ListId/environmentvariabledefinition.yml", "- just\n- a list\n")
+        result = alm_scan.scan(self.root)
+        reasons = " | ".join("{} {}".format(f, e) for f, e in self.scn(result))
+        self.assertFalse(result["complete"])
+        for expected in ("Binary.js", "missingdependencies.yml", "environmentvariablevalues.json", "uat.json",
+                         "Empty-", "environmentvariabledefinition.yml"):
+            self.assertIn(expected, reasons)
+
+    def test_decoding_does_not_guess_utf16(self):
+        self.assertEqual(alm_scan.decode_bytes("été café".encode("cp1252")), "été café")
+        self.assertEqual(alm_scan.decode_bytes("\ufeffhi".encode("utf-16")), "\ufeffhi".encode("utf-16").decode("utf-16"))
+        self.assertIsNone(alm_scan.decode_bytes(b"a\x00b\x00"))
+
+    def test_redaction_gaps_are_closed(self):
+        self.assertEqual(alm_scan.redact("abc12345"), "[redacted]")
+        self.assertEqual(alm_scan.redact("Pa55w0rd-NotReal-123"), "Pa55…[redacted]")
+        self.assertNotIn("SIGVALUE123456", alm_scan.scrub("https://a.blob.core.windows.net/c?sv=1&amp;sig=SIGVALUE123456"))
+        self.assertNotIn("secretvalue12345", alm_scan.scrub("password: @secretvalue12345"))
+        self.assertNotIn("horse battery", alm_scan.scrub('"apiKey": "correct horse battery staple"'))
+        self.assertIn("@{parameters('x')}", alm_scan.scrub("password: @{parameters('x')}"))
+        self.assertEqual([h[2] for h in alm_scan.secret_hits('"password": "correct horse battery"')], ["correct horse battery"])
+        self.assertIsNone(alm_scan.SAFE_SECRET_VALUE.search("Abcsecrets.Value99"))
+
+    def test_plain_text_environment_values_are_not_printed(self):
+        write(self.root, "environmentvariabledefinitions/cts_ListId/environmentvariablevalues.json",
+              {"environmentvariablevalues": {"environmentvariablevalue": {"@schemaname": "cts_ListId", "value": "Zq8vN3kLp2Xr7TbW"}}})
+        result = alm_scan.scan(self.root)
+        self.assertNotIn("Zq8vN3kLp2Xr7TbW", json.dumps(result) + alm_scan.render_markdown(result))
+        self.assertTrue([f for f in result["findings"] if f["rule_id"] == "ENV-001"])
+        self.assertNotIn("battery", alm_scan.displayable("correct horse battery staple", {"type": "String"}, "cts_ApiKey"))
+        self.assertEqual(alm_scan.displayable("Monthly newsletter", {"type": "String"}, "cts_Subject"), "Monthly newsletter")
+
+    def test_pipeline_comments_block_scalars_and_per_command_imports(self):
+        self.workflow("ci.yml", """      - run: echo build
+        # password: OldSecret-Value-77
+      # - uses: microsoft/powerplatform-actions/import-solution@v1
+      - uses: microsoft/powerplatform-actions/pack-solution@v1
+        with:
+          solution-file: out/ContosoCore_unmanaged.zip
+          solution-type: Unmanaged
+      - uses: microsoft/powerplatform-actions/pack-solution@v1
+        with:
+          solution-file: out/ContosoCore_managed.zip
+          solution-type: Managed
+      - uses: microsoft/powerplatform-actions/import-solution@v1
+        with:
+          client-secret: |-
+            BlockSecret-Value-88
+          solution-file: out/ContosoCore_unmanaged.zip
+          use-deployment-settings-file: true
+      - run: |
+          pac solution import --path out/ContosoCore_managed.zip --settings-file deploy/settings/test.json
+          pac solution import --path out/ContosoCore_managed.zip
+""")
+        result = alm_scan.scan(self.root)
+        mine = [f for f in result["findings"] if (f["file"] or "").endswith("ci.yml")]
+        text = json.dumps(mine)
+        self.assertNotIn("OldSecret-Value-77", text)
+        self.assertNotIn("BlockSecret-Value-88", text)
+        self.assertEqual(sorted(f["line"] for f in mine if f["rule_id"] == "DPL-003"), [9, 22])
+        lines = {f["rule_id"]: [] for f in mine}
+        for f in mine:
+            lines[f["rule_id"]].append((f["line"], f["severity"]))
+        self.assertEqual(lines["DPL-001"], [(19, "Critical")])  # the unmanaged package, despite the managed build
+        self.assertEqual(sorted(lines["DPL-002"]), [(27, "Warning")])  # only the second pac import lacks settings
+        self.assertNotIn(10, [l for l, _ in lines.get("DPL-002", []) + lines.get("DPL-011", [])])  # commented import
+
+    def test_flow_parameter_defaults_and_skipped_paths(self):
+        path = os.path.join(self.root, "modernflows", GUID_A, "SyncOrders-{}.json".format(GUID_A.upper()))
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        params = data["properties"]["definition"]["parameters"]
+        params["BaseUrl"] = {"defaultValue": "https://orders-dev.contoso-corp.com/api", "type": "String"}
+        params["Site (cts_SiteUrl)"]["metadata"]["note"] = "https://acct.blob.core.windows.net/c?sv=1&sig=" + "S" * 24
+        write(self.root, os.path.relpath(path, self.root).replace("\\", "/"), data)
+        result = alm_scan.scan(self.root)
+        rules = {(f["rule_id"], (f["evidence"] or "")[:40]) for f in result["findings"] if "SyncOrders" in (f["file"] or "")}
+        self.assertIn(("URL-005", "https://orders-dev.contoso-corp.com/api"), rules)
+        self.assertTrue(any(r == "SEC-001" for r, _ in rules))
+        self.assertNotIn("S" * 24, json.dumps(result))
+
+    def test_folder_mode_reports_bad_packages_and_keeps_good_ones(self):
+        exports = os.path.join(self.tmp, "exports")
+        solution_zip(os.path.join(exports, "Good_1_0.zip"), "Good")
+        os.makedirs(exports, exist_ok=True)
+        with open(os.path.join(exports, "Broken_1_0.zip"), "w", encoding="utf-8") as handle:
+            handle.write("not a zip")
+        crc = solution_zip(os.path.join(exports, "Crc_1_0.zip"), "Crc", extra={"payload.txt": "A" * 64})
+        with open(crc, "rb") as handle:
+            data = bytearray(handle.read())
+        data[data.find(b"A" * 64)] = ord("B")
+        with open(crc, "wb") as handle:
+            handle.write(bytes(data))
+        result = alm_scan.scan(exports)
+        self.assertEqual([s["name"] for s in result["solutions"]], ["Good"])
+        reasons = " ".join(f + " " + e for f, e in self.scn(result))
+        self.assertIn("Broken_1_0.zip", reasons)
+        self.assertIn("Crc_1_0.zip", reasons)
+
+    def test_settings_files_are_tied_to_the_solution_they_configure(self):
+        repo = os.path.join(self.tmp, "multi")
+        os.makedirs(os.path.join(repo, ".git"))
+        for name in ("Alpha", "Beta"):
+            xml_solution(repo, "src/" + name, name)
+            write(repo, "src/{0}/Other/Customizations.xml".format(name), """<ImportExportXml><connectionreferences>
+<connectionreference connectionreferencelogicalname="cts_{0}_sp"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>
+</connectionreferences></ImportExportXml>""".format(name.lower()))
+        write(repo, "deploy/unrelated.json", {"EnvironmentVariables": [{"SchemaName": "zz_other", "Value": "x"}], "ConnectionReferences": []})
+        write(repo, "deploy/shared.json", {"EnvironmentVariables": [], "ConnectionReferences": [
+            {"LogicalName": "cts_alpha_sp", "ConnectionId": "c1", "ConnectorId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"},
+            {"LogicalName": "cts_beta_sp", "ConnectionId": "c2", "ConnectorId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}]})
+        result = alm_scan.scan(repo)
+        cfg = [(f["file"], f["severity"]) for f in result["findings"] if f["rule_id"] == "CFG-002"]
+        self.assertNotIn("deploy/unrelated.json", [f for f, _ in cfg])
+        self.assertTrue(all(s == "Info" for f, s in cfg if f == "deploy/shared.json"))
+
+    def test_hostile_yaml_and_interleaved_urls_stay_fast(self):
+        start = time.time()
+        long_line = "a" * 200000
+        with self.assertRaises(alm_scan.UnsupportedYaml):
+            alm_scan.MiniYaml("key: value\n" + long_line + "\n").parse()
+        quoted = "k: \"" + "\n".join("w{}".format(i) for i in range(40000)) + "\"\n"
+        self.assertTrue(alm_scan.MiniYaml(quoted).parse()["k"].startswith("w0 w1"))
+        mixed = " ".join("https://org{0}.crm.dynamics.com https://t{0}.sharepoint.com/sites/s".format(i) for i in range(20000))
+        hits = alm_scan.classify_string(mixed, "flow")
+        self.assertEqual(len([h for h in hits if h[0] == "URL-001"]), 20000)
+        self.assertLess(time.time() - start, 15)
+
+    def test_stale_package_keeps_only_its_differences(self):
+        repo = os.path.join(self.tmp, "dup")
+        xml_solution(repo, "src/App", "App")
+        write(repo, "src/App/WebResources/cfg.js", "var u = 'https://app-dev.contoso-corp.com';")
+        solution_zip(os.path.join(repo, "App_1_2.zip"), "App", managed=0, extra={
+            "WebResources/cfg.js": "var u = 'https://app-dev.contoso-corp.com';",
+            "WebResources/old.js": "var k = {\"apiKey\": \"Stale-Package-Key-99\"};"})
+        result = alm_scan.scan(repo)
+        package = [f for f in result["findings"] if (f["file"] or "").startswith("App_1_2.zip!")]
+        self.assertEqual({f["rule_id"] for f in package}, {"SEC-001"})
+        self.assertEqual(len([f for f in result["findings"] if f["rule_id"] == "URL-005"]), 1)
+        self.assertNotIn("Stale-Package-Key-99", json.dumps(result))
 
 
 class CatalogTests(unittest.TestCase):

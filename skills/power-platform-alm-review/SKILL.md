@@ -67,7 +67,8 @@ python <skill-dir>/scripts/alm_scan.py ./exports --format json                  
 
 - `--repo-root <dir>` sets where pipelines and settings files are searched (default: nearest folder containing `.git`).
 - A folder may hold unpacked source and exported `.zip` files together; both are reviewed. A package of the same solution as
-  the unpacked source is listed under `duplicate_packages` and not scanned twice.
+  the unpacked source is listed under `duplicate_packages`. It is reviewed too, because it may be stale, but only findings
+  that differ from the source are kept for it.
 - `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. An incomplete scan
   (`complete: false`, SCN-001) always fails the gate. Exit code 1 means no solution was found; exit code 2 without a report
   means the input was invalid (for example a corrupt `.zip`).
