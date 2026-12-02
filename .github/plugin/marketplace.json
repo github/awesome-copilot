@@ -2251,6 +2251,28 @@
       "version": "0.3.2"
     },
     {
+      "name": "looki-plugin",
+      "description": "Search and summarize personal memories saved by Looki using a Copilot skill and an OAuth-authenticated MCP server.",
+      "version": "1.0.6",
+      "author": {
+        "name": "Looki",
+        "url": "https://looki.ai"
+      },
+      "repository": "https://github.com/looki-ai/looki-plugin",
+      "license": "MIT",
+      "keywords": [
+        "looki",
+        "memory",
+        "lifelogging",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "looki-ai/looki-plugin",
+        "sha": "2b792d0b0403b53ef92dcf52d6c957910f4ceec1"
+      }
+    },
+    {
       "name": "markdstage",
       "description": "Create, edit, present, and export Markdown slides in a GitHub Copilot Canvas.",
       "version": "4.6.3",
