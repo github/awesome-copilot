@@ -953,6 +953,16 @@ When a plugin and a standalone MCP server connect to the same endpoint, the CLI 
 
 Assisted Permissions are available without enabling experimental mode. In Assisted permission mode, the `assistedApprovalInstructions` setting lets you supply your own guidance to the permission judge, so confirmation decisions reflect your team's norms (for example, which commands are always safe to run). In plan mode, Assisted Permissions asks before actions such as creating a Git branch or installing packages, rather than approving them before you approve the plan. In autopilot, you can ask in a later chat message to retry an automatically denied action once; the retry still goes through permission review.
 
+### Transcript Views and Session Resume
+
+The CLI shows a **concise transcript** by default, folding each run of tool calls into one row. Press `Ctrl+O` to step through collapsed, grouped, and detailed views, or set `timelineExpansion` in `/settings` to pick one permanently. Tool calls that are waiting for approval are shown as such, and sub-agent or tool calls interrupted with `Ctrl+C` appear as cancelled rather than failed. Press `Up` to recall prompts you submitted and then canceled before they were sent.
+
+Terminals that support the Program Resume Protocol (OSC 7577) automatically resume the saved local session when the terminal restarts. You can also enable the **Change session directory** tool in Settings so the agent can move the session's tools to another existing directory mid-session without reloading project configuration.
+
+### Blocking Child Process Launches
+
+Set `COPILOT_ALLOW_PROCESS_SPAWN=0` before starting the CLI to prevent its runtime from launching child processes, including shell commands and Git. Use it for locked-down environments where the CLI should only read and edit. Command hooks can locate scripts next to their hook file through `COPILOT_HOOK_DIR`, even when the global `env` setting defines that variable.
+
 ### Shared Code Search Indexing
 
 The `/index` commands manage tgrep code-search indexes. Managed shared indexing is on by default for eligible repositories, so code search across large repos works without manual setup.
