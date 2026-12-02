@@ -1,6 +1,6 @@
 # OG Preview Plugin
 
-Preview how any URL, including localhost dev servers, unfurls on Facebook, X, LinkedIn, Slack, Discord, and more, with raw OpenGraph metadata and diagnostics in a Copilot canvas.
+Preview how any URL, including localhost dev servers, unfurls on Facebook, X, LinkedIn, Slack, Discord, and more, with raw OpenGraph metadata, diagnostics, and an SEO prompt composer in a Copilot canvas.
 
 ## Installation
 

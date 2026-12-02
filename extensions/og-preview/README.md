@@ -11,6 +11,10 @@ platforms, alongside a raw OpenGraph metadata view and a diagnostics checklist.
 - **Raw metadata** — every `og:*`, `twitter:*`, and other `<meta>` tag, grouped,
   with per-value quick **copy buttons** and a one-click **Copy JSON**.
 - **Diagnostics** — checks for the required/recommended OpenGraph tags.
+- **Prompt composer** — a **Prompt** tab that turns the page into a
+  ready-to-paste AI prompt: a full JSON snapshot of its SEO and social metadata
+  plus task modules you can mix and match. See
+  [Prompt composer](#prompt-composer).
 - **Collapsible page-info footer** — final URL, HTTP status, tag count, and
   diagnostics summary; expanded/collapsed state is remembered.
 - **I'm feeling lucky** — one-tap preview of a rotating set of sites with rich
@@ -34,12 +38,18 @@ port) that serves the static UI from `ui/` and a JSON API:
 | Route | Purpose |
 | --- | --- |
 | `GET /` | Renderer page (auto-loads `?u=<url>`) |
+| `GET /build-prompt.mjs` | Prompt composer module, shared with `get_prompt` |
 | `GET /api/fetch?u=` | Fetch + parse the target, return metadata JSON |
 | `GET /api/img?u=` | Image proxy fallback |
 | `GET /events` | Server-Sent Events; agent-driven loads are pushed here |
 
 The target page is fetched and parsed server-side (no external dependencies),
-which sidesteps browser CORS and lets it reach `localhost`.
+which sidesteps browser CORS and lets it reach `localhost`. Page and resource
+fetches are capped at 6 MiB: an oversized HTML page is truncated rather than
+rejected (its metadata lives in the head), while oversized scripts, styles,
+images, and other files fail to load. The Browse tab runs the whole document,
+and large API reference pages put their interactive content after several MB of
+inline data, so the page it loads gets a 16 MiB cap; past that it is cut off.
 
 ## Network access and isolation
 
@@ -80,6 +90,84 @@ node --test extensions/og-preview/tests/*.test.mjs
   and return its resolved preview fields.
 - **`get_metadata`** `{ url }` *(canvas action)* — fetch + parse a URL and return
   all raw metadata as JSON, without opening the canvas.
+- **`get_prompt`** `{ url, modules?, instructions?, includeAgentReadiness? }`
+  *(canvas action)* — build the composed prompt and its JSON payload for a URL,
+  without loading the page into the canvas. It returns the `prompt`, the JSON
+  `payload`, the final `url`, and the `modules` used. See
+  [Prompt composer](#prompt-composer).
+
+## Prompt composer
+
+The **Prompt** tab (and the `get_prompt` action) turns the loaded page into one
+prompt for any AI assistant: a short context block, the tasks you pick, your own
+notes, and a JSON snapshot of the page's SEO and social metadata. Page content is
+untrusted, so the prompt tells the assistant to treat the JSON as data and never
+follow instructions found inside it.
+
+In the tab you can:
+
+- **Pick tasks** — the selection only changes the task text; the JSON is always
+  the same. Audit and Fix head tags are on by default.
+- **Add instructions** — optional notes (up to 8,000 characters) that are added
+  to the prompt. Your tasks and notes are remembered in the browser.
+- **Check the size** — the prompt's length in characters and an estimated token
+  count.
+- **Copy prompt** or **Copy JSON** — the JSON is the same snapshot that ends the
+  prompt.
+- **Open in Copilot** or **Create issue** — shown when the page links to its
+  source GitHub repository (for example, an "Edit this page" link). They send
+  the current prompt to a new Copilot session or to an issue in that repository,
+  like the Diagnostics tab's actions.
+
+The agent-readiness checks run after the page loads and join the snapshot when
+they finish; until then `agentReadiness` is `null`.
+
+| Task module | Tab label | What it asks for |
+| --- | --- | --- |
+| `audit` | Audit | Find SEO and social-sharing issues |
+| `fix-tags` | Fix head tags | Exact markup for the issues found |
+| `copy` | Rewrite copy | Better title and description options |
+| `social-image` | Share image | Review `og:image` and the Twitter card |
+| `structured-data` | Structured data | Review and fix JSON-LD |
+| `agent-readiness` | Agent readiness | AI crawler and agent discovery |
+| `implement` | Implement | Make the edits in the source repo |
+| `verify` | Verify | Re-check the page after the change |
+
+`get_prompt` takes `url` plus optional `modules` (the ids above; defaults to
+`audit` and `fix-tags`, and an empty list returns only the context and the JSON),
+`instructions` (up to 8,000 characters), and `includeAgentReadiness` (defaults to
+`true`; set it to `false` to skip about 17 extra requests).
+
+The JSON payload is versioned with `schemaVersion` and bounded. Whatever was cut
+is named in `truncated`, so a clipped value is never mistaken for a complete one:
+
+- Every string outside JSON-LD `data` is clipped at 1,000 characters (meta tag
+  values at 500, tag names at 100).
+- Lists are capped: 200 other meta tags, 60 Open Graph and 60 Twitter tags, 20
+  icons, 50 alternate links, 5 `h1` headings, and 10 JSON-LD blocks.
+- A JSON-LD block's `data` is included when it is at most 6,000 characters and 8
+  levels deep, and while the included blocks total at most 20,000 characters. Any
+  other valid block is marked `dataOmitted: true` and is judged by its `types`
+  and `size` alone.
+
+The text above the JSON names only the URL you asked for. Redirect targets, the
+canonical URL, and the detected repository appear only inside the JSON, which the
+prompt marks as untrusted.
+
+A page that pushes every limit at once can still produce a large prompt. Copying
+always works, but **Open in Copilot** and **Create issue** requests are limited to
+512 KB, and a GitHub issue body to 65,536 characters.
+
+| Field | Contents |
+| --- | --- |
+| `url` | Input and final URL, whether it redirected, canonical URL, origin, hostname |
+| `http` | Status, content type, `bodyTruncated`, and the `x-robots-tag`, `link`, `content-language`, and `last-modified` headers |
+| `seo` | Title and description with their lengths, `lang`, robots (meta, googlebot, `x-robots-tag`), viewport, `h1` headings, hreflang `alternates`, JSON-LD `structuredData` (each block's types and size, plus its data when small enough) |
+| `social` | The `resolved` card fields plus the raw `openGraph` and `twitter` tags |
+| `otherMeta`, `icons` | Every other meta tag as found, and the declared icons |
+| `diagnostics` | The same checks as the Diagnostics tab |
+| `agentReadiness` | The agent-readiness checks, or `null` when they weren't run |
+| `repository`, `document` | The detected source repository (or `null`) and the tag count |
 
 ## Files
 
@@ -88,6 +176,7 @@ og-preview/
   extension.mjs        wiring: server, routes, canvas declaration + actions
   lib/http-fetch.mjs   dependency-free http/https fetch (redirects, timeout)
   lib/parse-og.mjs     meta-tag parser -> resolved fields, groups, diagnostics
+  lib/build-prompt.mjs JSON payload + composable prompt (server and canvas UI)
   ui/index.html        renderer markup
   ui/styles.css        platform-styled cards + app-theme chrome
   ui/app.js            client logic (fetch, render, tabs, SSE)
