@@ -2160,6 +2160,33 @@
       "version": "1.0.0"
     },
     {
+      "name": "kling-ai",
+      "description": "Use Kling AI from GitHub Copilot to create and edit images with Kling Image 4.0, generate videos from text and reference media, and check credits and task status through the official Global MCP endpoint. OAuth is required; generation uses Kling AI credits.",
+      "version": "1.0.6",
+      "author": {
+        "name": "Kling AI",
+        "url": "https://kling.ai"
+      },
+      "repository": "https://github.com/klingai-dev/chatgpt-plugin",
+      "homepage": "https://kling.ai/app/mcp/guide",
+      "license": "MIT",
+      "keywords": [
+        "kling",
+        "kling-ai",
+        "image-generation",
+        "video-generation",
+        "mcp",
+        "github-copilot",
+        "global"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "klingai-dev/chatgpt-plugin",
+        "path": "plugins/Kling AI",
+        "sha": "48173f044bc03c0814834321841df3acb9d53488"
+      }
+    },
+    {
       "name": "kody",
       "description": "Your agents' cloud for individuals and teams. Search, execute, packages, jobs, credentials, and durable memory through MCP.",
       "version": "1.0.7",
