@@ -18,9 +18,11 @@ This hook pairs with the [`activity-log`](../../skills/activity-log/SKILL.md) sk
 
 ## Installation
 
-1. Copy this hook folder to your repository's `.github/hooks/` directory:
+1. Copy the hook script into `.github/hooks/activity-log/` and place the hook configuration directly in `.github/hooks/` (Copilot discovers repository hook configs at `.github/hooks/*.json`):
    ```bash
-   cp -r hooks/activity-log .github/hooks/
+   mkdir -p .github/hooks/activity-log
+   cp hooks/activity-log/activity-log.py .github/hooks/activity-log/
+   cp hooks/activity-log/hooks.json .github/hooks/activity-log.json
    ```
 
 2. Ensure the script is executable:
@@ -52,5 +54,5 @@ All configuration is controlled through environment variables (can be set in you
 
 ## Privacy & Security
 
-- All data stays local in the JSONL file and temporary per-session state files under your OS temp directory.
+- All data stays local in the JSONL file and a private owner-only state directory (`.activity-log-state` beside the log file).
 - The hook only emits short nudge messages; it never transmits data over the network or modifies your repository.

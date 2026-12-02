@@ -66,12 +66,12 @@ On end-of-turn checks, logging is **optional** — skip logging if nothing meani
 
 ## Appending entries
 
-Always append with `jq -nc` so quotes and special characters in `summary` are safely escaped. Omit `--arg` / `--argjson` flags for any optional field you do not have.
+Always append with `jq -nc` so quotes and special characters in `summary` are safely escaped. Enforce owner-only permissions (`umask 077` and `chmod 600`) before every append so local logs are not readable by other users. Omit `--arg` / `--argjson` flags for any optional field you do not have.
 
 ```bash
 LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
 LOG="${LOG/#\~/$HOME}"
-mkdir -p "$(dirname "$LOG")"
+(umask 077 && mkdir -p "$(dirname "$LOG")" && touch "$LOG" && chmod 600 "$LOG")
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
 jq -nc \
@@ -91,7 +91,7 @@ Example work event with `topic` and `tags`:
 ```bash
 LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
 LOG="${LOG/#\~/$HOME}"
-mkdir -p "$(dirname "$LOG")"
+(umask 077 && mkdir -p "$(dirname "$LOG")" && touch "$LOG" && chmod 600 "$LOG")
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
 jq -nc \

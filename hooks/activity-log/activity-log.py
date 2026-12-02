@@ -7,19 +7,23 @@
   to log meaningful work if the log was not already updated this turn.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re
+import stat
 import sys
-import tempfile
 from pathlib import Path
-
-STATE_DIR = Path(tempfile.gettempdir()) / "copilot-activity-log-state"
 
 
 def log_file() -> Path:
     raw = os.environ.get("ACTIVITY_LOG_PATH") or "~/.copilot/activity-log.jsonl"
     return Path(os.path.expanduser(raw))
+
+
+def state_dir() -> Path:
+    return log_file().parent / ".activity-log-state"
 
 
 def env_truthy(name: str) -> bool:
@@ -36,27 +40,100 @@ def watch_dirs() -> list[str]:
     return dirs
 
 
-def state_file(session_id: str) -> Path:
+def ensure_private_state_dir() -> Path | None:
+    d = state_dir()
+    try:
+        if d.is_symlink():
+            return None
+        if not d.exists():
+            d.mkdir(parents=True, mode=0o700, exist_ok=True)
+        st = os.lstat(d)
+        if not stat.S_ISDIR(st.st_mode):
+            return None
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            return None
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+        return d
+    except OSError:
+        return None
+
+
+def state_file(session_id: str) -> Path | None:
+    d = ensure_private_state_dir()
+    if d is None:
+        return None
     safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", session_id)
-    return STATE_DIR / f"{safe}.json"
+    return d / f"{safe}.json"
 
 
 def load_state(session_id: str) -> dict:
     p = state_file(session_id)
-    if p.exists():
-        try:
-            return json.loads(p.read_text())
-        except Exception:
-            pass
-    return {}
+    if p is None or p.is_symlink() or not p.exists():
+        return {}
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(p, flags)
+    except OSError:
+        return {}
+    fd_owned = True
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return {}
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            return {}
+        fd_owned = False
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+    finally:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def save_state(session_id: str, state: dict) -> None:
+    p = state_file(session_id)
+    if p is None or p.is_symlink():
+        return
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_TRUNC
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        state_file(session_id).write_text(json.dumps(state))
+        fd = os.open(p, flags, 0o600)
+    except OSError:
+        return
+    fd_owned = True
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            return
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass
+        fd_owned = False
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f)
     except Exception:
         pass
+    finally:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def log_mtime() -> float:
@@ -96,13 +173,23 @@ def is_watched_doc(path: str, watched: list[str]) -> bool:
     return False
 
 
+SHELL_TRIGGER_RE = re.compile(
+    r"(?:^|[;&|\n(]\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)"
+    r"(?:git(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+(?:commit|push)\b"
+    r"|gh\s+(?:pr\s+create|workflow\s+run)\b)"
+)
+
+
 def handle_stop(data: dict) -> None:
     if not env_truthy("ACTIVITY_LOG_ON_STOP"):
         return
-    if data.get("stop_hook_active"):
-        return
     session_id = data.get("sessionId") or data.get("session_id") or ""
     if not session_id:
+        return
+    if data.get("stop_hook_active"):
+        state = load_state(session_id)
+        state["last_stop_log_mtime"] = log_mtime()
+        save_state(session_id, state)
         return
 
     state = load_state(session_id)
@@ -152,10 +239,7 @@ def handle_post_tool(data: dict) -> None:
 
     # 1. Git commit/push, PR creation, or CI workflow run
     shell_hit = tool in ("bash", "powershell", "shell") and bool(
-        re.search(
-            r"\bgit\b[^;&|]*\b(commit|push)\b|\bgh\s+pr\s+create\b|\bgh\s+workflow\s+run\b",
-            cmd,
-        )
+        SHELL_TRIGGER_RE.search(cmd)
     )
     tool_hit = bool(re.search(r"(create_pull_request|push_files)", tool))
     if shell_hit or tool_hit:
