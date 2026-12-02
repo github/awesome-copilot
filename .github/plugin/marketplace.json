@@ -440,13 +440,13 @@
     {
       "name": "azure-app-platform",
       "description": "Create or assemble an Azure App Platform app centered on ACA Sandboxes in a Copilot canvas, then trace and operate it through an evidence-backed App Map. Includes trusted app templates and companion skills.",
-      "version": "0.5.8",
+      "version": "0.5.9",
       "author": {
         "name": "Microsoft",
         "url": "https://github.com/microsoft"
       },
       "repository": "https://github.com/microsoft/azure-dev-tools",
-      "homepage": "https://github.com/microsoft/azure-dev-tools/tree/azure-app-platform-v0-5-8-2359dae/canvases/azure-app-platform",
+      "homepage": "https://github.com/microsoft/azure-dev-tools/tree/azure-app-platform-v0-5-9-db923c4/canvases/azure-app-platform",
       "license": "MIT",
       "keywords": [
         "canvas",
@@ -460,8 +460,8 @@
         "source": "github",
         "repo": "microsoft/azure-dev-tools",
         "path": "canvases/azure-app-platform",
-        "ref": "azure-app-platform-v0-5-8-2359dae",
-        "sha": "7b270702591aec1297245f9cc39ab6089dba2aba"
+        "ref": "azure-app-platform-v0-5-9-db923c4",
+        "sha": "affff479d8f7e8ef75528279756262acc631a106"
       }
     },
     {
@@ -2392,7 +2392,7 @@
     {
       "name": "microsoft-foundry",
       "description": "Skills and interactive Copilot canvas for designing, configuring, testing and deploying agents to Microsoft Foundry.",
-      "version": "1.0.20",
+      "version": "1.0.21",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2413,7 +2413,7 @@
         "source": "github",
         "repo": "microsoft/foundry-dev-tools",
         "path": "microsoft-foundry",
-        "sha": "3ee0c83a69f05e5e39a8ca47b28cde86edede85c"
+        "sha": "307c85b14a145969086c86b5b5ae64914b30e882"
       }
     },
     {
