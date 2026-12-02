@@ -14,7 +14,7 @@ Default path: `~/.copilot/activity-log.jsonl` (override with `ACTIVITY_LOG_PATH`
 - One JSON object per line (JSONL).
 - Append to the end only; never rewrite or reorder existing lines.
 - Newest entries are at the bottom.
-- The bundled writer creates missing parent directories.
+- Create missing parent directories; keep the file private to you (`0600`).
 
 ## Line schema
 
@@ -66,37 +66,7 @@ Before finishing a turn, logging is **optional** — skip logging if nothing mea
 
 ## Appending entries
 
-Build entries with `jq -nc` so quotes and special characters in `summary` are safely escaped, then pipe them to the bundled [scripts/append.py](scripts/append.py) writer. Resolve the writer's absolute path from this installed skill's directory and use it in place of `/absolute/path/to/activity-log/scripts/append.py` below. The writer validates the opened directory and file before changing permissions or appending, rejects symlinks and multiply linked files, and enforces owner-only file permissions (`0600`). The log directory must be owned by you and not writable by other users. Safe appends require Python 3 on a POSIX system with no-follow and directory-descriptor support. Omit `--arg` / `--argjson` flags for any optional field you do not have.
-
-```bash
-TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
-
-jq -nc \
-  --arg ts "$TS" \
-  --arg area git \
-  --arg type git.push \
-  --arg repo owner/repo \
-  --argjson pr 123 \
-  --arg branch fix-retry \
-  --arg sha abc1234 \
-  --arg summary "Fix retry loop backoff" \
-  '$ARGS.named' | python3 /absolute/path/to/activity-log/scripts/append.py
-```
-
-Example work event with `topic` and `tags`:
-
-```bash
-TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
-
-jq -nc \
-  --arg ts "$TS" \
-  --arg area work \
-  --arg type work.decision \
-  --arg topic auth-migration \
-  --argjson tags '["auth","tokens"]' \
-  --arg summary "Chose short-lived tokens with background refresh" \
-  '$ARGS.named' | python3 /absolute/path/to/activity-log/scripts/append.py
-```
+Append one valid, single-line JSON object matching the schema above to the end of the log file. Omit optional fields you do not have.
 
 ## Reading and filtering the log
 

@@ -47,7 +47,6 @@ All configuration is controlled through environment variables (can be set in you
 ## Requirements
 
 - `python3` (standard library only) for the hook script.
-- `jq` and Python 3 with POSIX no-follow and directory-descriptor support for the paired `activity-log` skill's safe append commands.
 
 ## Files
 
