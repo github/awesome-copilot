@@ -3,8 +3,8 @@
 
 - postToolUse: nudge after git commit/push, PR creation, CI workflow runs, or
   markdown edits in optional ACTIVITY_LOG_WATCH_DIRS.
-- agentStop (--stop): when ACTIVITY_LOG_ON_STOP=1, optionally prompt the agent
-  to log meaningful work if the log was not already updated this turn.
+- ACTIVITY_LOG_ON_STOP=1: include optional milestone guidance once per session
+  in post-tool context. Legacy --stop invocations do nothing.
 """
 
 from __future__ import annotations
@@ -136,13 +136,6 @@ def save_state(session_id: str, state: dict) -> None:
                 pass
 
 
-def log_mtime() -> float:
-    try:
-        return log_file().stat().st_mtime
-    except OSError:
-        return 0.0
-
-
 def extract_paths(tool: str, args) -> list[str]:
     paths = []
     if isinstance(args, dict):
@@ -174,54 +167,15 @@ def is_watched_doc(path: str, watched: list[str]) -> bool:
 
 
 SHELL_TRIGGER_RE = re.compile(
-    r"(?:^|[;&|\n(]\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)"
-    r"(?:git(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+(?:commit|push)\b"
+    r"(?:^|[;&|\n(])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*"
+    r"(?:git(?:\s+(?:-[Cc]\s+\S+|-(?![Cc](?:\s|$))\S+))*\s+(?:commit|push)\b"
     r"|gh\s+(?:pr\s+create|workflow\s+run)\b)"
 )
 
 
-def handle_stop(data: dict) -> None:
-    if not env_truthy("ACTIVITY_LOG_ON_STOP"):
-        return
-    session_id = data.get("sessionId") or data.get("session_id") or ""
-    if not session_id:
-        return
-    if data.get("stop_hook_active"):
-        state = load_state(session_id)
-        state["last_stop_log_mtime"] = log_mtime()
-        save_state(session_id, state)
-        return
-
-    state = load_state(session_id)
-    current_mtime = log_mtime()
-    last_mtime = state.get("last_stop_log_mtime")
-
-    # Skip if the log was already written since the last check in this session.
-    if last_mtime is not None and current_mtime > last_mtime:
-        state["last_stop_log_mtime"] = current_mtime
-        save_state(session_id, state)
-        return
-
-    state["last_stop_log_mtime"] = current_mtime
-    save_state(session_id, state)
-    print(
-        json.dumps(
-            {
-                "decision": "block",
-                "reason": (
-                    "Optional check: if something meaningful happened in this turn "
-                    "(a key decision, finding, or milestone), run the activity-log "
-                    "skill to record it. Logging is optional — if nothing is worth "
-                    "logging, do nothing and finish."
-                ),
-            }
-        )
-    )
-
-
 def handle_post_tool(data: dict) -> None:
     session_id = data.get("sessionId") or data.get("session_id") or ""
-    tool = data.get("toolName") or data.get("tool_name") or ""
+    tool = (data.get("toolName") or data.get("tool_name") or "").rsplit(".", 1)[-1]
     args = data.get("toolArgs", data.get("tool_input"))
     if isinstance(args, str):
         try:
@@ -230,12 +184,7 @@ def handle_post_tool(data: dict) -> None:
             args = {"command": args}
     cmd = args.get("command", "") if isinstance(args, dict) else ""
     paths = extract_paths(tool, args)
-
-    if session_id and env_truthy("ACTIVITY_LOG_ON_STOP"):
-        state = load_state(session_id)
-        if "last_stop_log_mtime" not in state:
-            state["last_stop_log_mtime"] = log_mtime()
-            save_state(session_id, state)
+    messages = []
 
     # 1. Git commit/push, PR creation, or CI workflow run
     shell_hit = tool in ("bash", "powershell", "shell") and bool(
@@ -243,17 +192,10 @@ def handle_post_tool(data: dict) -> None:
     )
     tool_hit = bool(re.search(r"(create_pull_request|push_files)", tool))
     if shell_hit or tool_hit:
-        print(
-            json.dumps(
-                {
-                    "additionalContext": (
-                        "A git commit/push, pull request creation, or CI workflow run "
-                        "just happened. Run the activity-log skill to record it."
-                    )
-                }
-            )
+        messages.append(
+            "A git commit/push, pull request creation, or CI workflow run "
+            "just happened. Run the activity-log skill to record it."
         )
-        return
 
     # 2. Optional watched markdown/doc directories
     watched = watch_dirs()
@@ -262,27 +204,39 @@ def handle_post_tool(data: dict) -> None:
         and tool in ("edit", "create", "apply_patch")
         and any(is_watched_doc(p, watched) for p in paths)
     ):
-        print(
-            json.dumps(
-                {
-                    "additionalContext": (
-                        "A watched documentation file was updated. Run the activity-log "
-                        "skill if this change represents meaningful work worth logging."
-                    )
-                }
-            )
+        messages.append(
+            "A watched documentation file was updated. Run the activity-log "
+            "skill if this change represents meaningful work worth logging."
         )
+
+    if session_id and env_truthy("ACTIVITY_LOG_ON_STOP"):
+        state = load_state(session_id)
+        if not state.get("work_reminder_sent"):
+            state["work_reminder_sent"] = True
+            save_state(session_id, state)
+            messages.append(
+                "Before finishing each turn, use the activity-log skill only if "
+                "a meaningful decision, finding, or milestone is worth logging. "
+                "Nothing new means no logging."
+            )
+
+    if messages:
+        messages.append(
+            "Do bookkeeping within the current turn. Do not announce it, report "
+            "skipped checks, or add a logging-only chat reply."
+        )
+        print(json.dumps({"additionalContext": " ".join(messages)}))
 
 
 def main() -> None:
+    # Already-running sessions may still invoke the old stop-hook command.
+    if "--stop" in sys.argv:
+        return
     try:
         data = json.load(sys.stdin)
     except Exception:
         sys.exit(0)
-    if "--stop" in sys.argv:
-        handle_stop(data)
-    else:
-        handle_post_tool(data)
+    handle_post_tool(data)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ Default path: `~/.copilot/activity-log.jsonl` (override with `ACTIVITY_LOG_PATH`
 - One JSON object per line (JSONL).
 - Append to the end only; never rewrite or reorder existing lines.
 - Newest entries are at the bottom.
-- Create the parent directory first if it does not exist.
+- The bundled writer creates missing parent directories.
 
 ## Line schema
 
@@ -62,16 +62,13 @@ Log meaningful non-code outcomes when they happen (or when asked):
 - `work.finding`: root cause, benchmark result, or investigation takeaway.
 - `work.milestone`: notable progress or handoff point without a PR.
 
-On end-of-turn checks, logging is **optional** — skip logging if nothing meaningful happened.
+Before finishing a turn, logging is **optional** — skip logging if nothing meaningful happened. Do bookkeeping within the current turn without announcing it, reporting skipped checks, or adding logging-only replies. The paired hook supplies post-tool context, not a blocking stop hook or a separate background agent.
 
 ## Appending entries
 
-Always append with `jq -nc` so quotes and special characters in `summary` are safely escaped. Enforce owner-only permissions (`umask 077` and `chmod 600`) before every append so local logs are not readable by other users. Omit `--arg` / `--argjson` flags for any optional field you do not have.
+Build entries with `jq -nc` so quotes and special characters in `summary` are safely escaped, then pipe them to the bundled [scripts/append.py](scripts/append.py) writer. Resolve the writer's absolute path from this installed skill's directory and use it in place of `/absolute/path/to/activity-log/scripts/append.py` below. The writer validates the opened directory and file before changing permissions or appending, rejects symlinks and multiply linked files, and enforces owner-only file permissions (`0600`). The log directory must be owned by you and not writable by other users. Safe appends require Python 3 on a POSIX system with no-follow and directory-descriptor support. Omit `--arg` / `--argjson` flags for any optional field you do not have.
 
 ```bash
-LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
-LOG="${LOG/#\~/$HOME}"
-(umask 077 && mkdir -p "$(dirname "$LOG")" && touch "$LOG" && chmod 600 "$LOG")
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
 jq -nc \
@@ -83,15 +80,12 @@ jq -nc \
   --arg branch fix-retry \
   --arg sha abc1234 \
   --arg summary "Fix retry loop backoff" \
-  '$ARGS.named' >> "$LOG"
+  '$ARGS.named' | python3 /absolute/path/to/activity-log/scripts/append.py
 ```
 
 Example work event with `topic` and `tags`:
 
 ```bash
-LOG="${ACTIVITY_LOG_PATH:-$HOME/.copilot/activity-log.jsonl}"
-LOG="${LOG/#\~/$HOME}"
-(umask 077 && mkdir -p "$(dirname "$LOG")" && touch "$LOG" && chmod 600 "$LOG")
 TS="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\(..\)$/:\1/')"
 
 jq -nc \
@@ -101,7 +95,7 @@ jq -nc \
   --arg topic auth-migration \
   --argjson tags '["auth","tokens"]' \
   --arg summary "Chose short-lived tokens with background refresh" \
-  '$ARGS.named' >> "$LOG"
+  '$ARGS.named' | python3 /absolute/path/to/activity-log/scripts/append.py
 ```
 
 ## Reading and filtering the log

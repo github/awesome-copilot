@@ -8,14 +8,6 @@
         "powershell": "python3 .github/hooks/activity-log/activity-log.py",
         "timeoutSec": 5
       }
-    ],
-    "agentStop": [
-      {
-        "type": "command",
-        "bash": ".github/hooks/activity-log/activity-log.py --stop",
-        "powershell": "python3 .github/hooks/activity-log/activity-log.py --stop",
-        "timeoutSec": 5
-      }
     ]
   }
 }
