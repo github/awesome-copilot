@@ -2888,28 +2888,30 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
+    "name": "tekyous",
+    "description": "Choose and draw your tech stack with Tekyous: stack recommendations from a curated developer tools catalogue, and tech stack diagrams for your README that open editable in the Tekyous builder. Bundles the Tekyous MCP server and two skills.",
+    "version": "1.3.6",
     "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
+      "name": "Tekyous",
+      "url": "https://tekyous.dev"
     },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
+    "repository": "https://github.com/tekyous/agent-skills",
+    "homepage": "https://tekyous.dev/agents",
     "license": "MIT",
     "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
+      "tech-stack",
+      "tech-stack-diagram",
+      "tech-stack-recommendation",
+      "diagram",
+      "readme",
+      "developer-tools",
       "mcp"
     ],
     "source": {
       "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
+      "repo": "tekyous/agent-skills",
+      "ref": "v1.3.6",
+      "sha": "4b584ec6fe48e5861add233160ab731fad87624e"
     }
   },
   {
@@ -2937,6 +2939,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {

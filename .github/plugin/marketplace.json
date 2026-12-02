@@ -3516,6 +3516,33 @@
       "version": "1.0.0"
     },
     {
+      "name": "tekyous",
+      "description": "Choose and draw your tech stack with Tekyous: stack recommendations from a curated developer tools catalogue, and tech stack diagrams for your README that open editable in the Tekyous builder. Bundles the Tekyous MCP server and two skills.",
+      "version": "1.3.6",
+      "author": {
+        "name": "Tekyous",
+        "url": "https://tekyous.dev"
+      },
+      "repository": "https://github.com/tekyous/agent-skills",
+      "homepage": "https://tekyous.dev/agents",
+      "license": "MIT",
+      "keywords": [
+        "tech-stack",
+        "tech-stack-diagram",
+        "tech-stack-recommendation",
+        "diagram",
+        "readme",
+        "developer-tools",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "tekyous/agent-skills",
+        "ref": "v1.3.6",
+        "sha": "4b584ec6fe48e5861add233160ab731fad87624e"
+      }
+    },
+    {
       "name": "telegram-bot-ui",
       "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
       "version": "2.0.0",
