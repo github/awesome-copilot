@@ -46,6 +46,8 @@ MAX_ZIP_ENTRIES = 200000  # scan-wide budget for archive members
 MAX_NESTED_BYTES = 512 * 1024 * 1024  # scan-wide budget for members read from nested .msapp archives
 MAX_TREE_NODES = 2000000
 MAX_FINDINGS_PER_RULE_PER_FILE = 10
+# Everything zipfile can raise on a damaged or hostile archive (ValueError covers undecodable member names).
+ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError, NotImplementedError, RuntimeError, zlib.error)
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", ".vs", ".vscode", "__pycache__", ".idea", "packages", ".venv", "venv"}
 TEXT_EXTENSIONS = {".json", ".xml", ".xaml", ".yml", ".yaml", ".js", ".ts", ".html", ".htm", ".resx", ".txt", ".fx", ".svg"}
 
@@ -555,19 +557,23 @@ def iter_xml_elements(path, wanted, what):
         if os.path.getsize(path) > MAX_STREAMED_XML_BYTES:
             note_skip(path, "larger than {} MB; {} not read".format(MAX_STREAMED_XML_BYTES // (1024 * 1024), what))
             return
-        keep = 0
+        keep, stack = 0, []
         for event, elem in ET.iterparse(path, events=("start", "end")):
             name = local_name(elem.tag)
             if event == "start":
+                stack.append(elem)
                 if name in wanted:
                     keep += 1
                 continue
+            stack.pop()
             if name in wanted:
                 keep -= 1
                 yield xml_to_dict(elem)
+            if keep == 0 and stack:
+                # Outside any wanted subtree every child already attached to the open parent is finished and handled,
+                # so release them (at any depth, not only under the root).
                 elem.clear()
-            elif keep == 0:
-                elem.clear()
+                del stack[-1][:]
     except (ET.ParseError, OSError, RecursionError) as exc:
         note_skip(path, "malformed or unreadable XML ({}); {} not read".format(exc.__class__.__name__, what))
 
@@ -836,6 +842,9 @@ def load_structured(path):
     text = read_text(path)
     if text is None:
         return None
+    if ext in (".yml", ".yaml", ".json") and not text.strip():
+        note_skip(path, "empty file; not read")
+        return None
     if ext in (".yml", ".yaml"):
         return load_yaml_text(text, path)
     if ext == ".json":
@@ -859,10 +868,11 @@ SECRET_KEYS = (r"client[_-]?secret|password[_-]?secret|password|passwd|pwd|api[_
                r"access[_-]?token|refresh[_-]?token")
 QUERY_SEP = r"(?:[?&]|&amp;|&#0*38;|\\u0026)"
 SCRUB_PATTERNS = (
+    re.compile(r"(://[^/\s:@\"'<>]{1,256}:)([^@\s/\"'<>]{1,256})(?=@)"),
     re.compile(r"(?i)(" + QUERY_SEP + r"(?:sig|signature|code|access_token|token|client_secret|api-key|apikey|key|password)=)([^&\s\"'#<>\\]+)"),
     re.compile(r"(?i)(\b(?:AccountKey|SharedAccessKey|SharedAccessSignature|Password|Pwd|ClientSecret|Secret)\s*=\s*)([^;\"'\s]+)"),
-    re.compile(r"(?i)((?<![\w-])(?:" + SECRET_KEYS + r")[\"']?\s*[:=]\s*)(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')"),
-    re.compile(r"(?i)((?<![\w-])(?:" + SECRET_KEYS + r")[\"']?\s*[:=]\s*[\"']?)([^\s\"',;}]+)"),
+    re.compile(r"(?i)((?<![A-Za-z0-9-])(?:" + SECRET_KEYS + r")[\"']?\s*[:=]\s*)(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')"),
+    re.compile(r"(?i)((?<![A-Za-z0-9-])(?:" + SECRET_KEYS + r")[\"']?\s*[:=]\s*[\"']?)([^\s\"',;}]+)"),
     re.compile(r"(?i)((?<![\w-])(?:--clientSecret|-cs|--password)\s+)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']+)"),
     re.compile(r"(\bBearer\s+)([A-Za-z0-9\-_.~+/]{8,}=*)"),
     re.compile(r"()\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
@@ -972,7 +982,16 @@ RE_PP_ENV = re.compile(
     r"|(?:make\.powerautomate\.com|flow\.microsoft\.com)/(?:manage/)?environments/[^\s\"'<>\\]+"
     r"|\b" + HOST_CHARS + r"\.environment\.api\.powerplatform\.com[^\s\"'<>\\]*", re.I)
 RE_DEFAULT_ENV = re.compile(r"\bDefault-" + GUID_RE + r"\b", re.I)
-RE_SAS_TRIGGER = re.compile(r"https?://[^\s\"'<>\\]*(?:logic\.azure\.com|environment\.api\.powerplatform\.com|azure-api\.net)[^\s\"'<>\\]*[?&]sig=[A-Za-z0-9%_\-]{10,}", re.I)
+# URLs are found as linear tokens and then classified in Python, so no pattern backtracks across a long untrusted string.
+RE_URL_TOKEN = re.compile(r"https?://[^\s\"'<>\\]+", re.I)
+RE_URL_USERINFO = re.compile(r"(?<=://)[^/\s:@\"'<>]{1,256}:[^@\s/\"'<>]{1,256}@")
+CALLBACK_HOSTS = ("logic.azure.com", "environment.api.powerplatform.com", "azure-api.net")
+RE_SIG_PARAM = re.compile(r"[?&]sig=[A-Za-z0-9%_\-]{10,}", re.I)
+
+
+def is_signed_callback(token):
+    low = token.lower()
+    return any(host in low for host in CALLBACK_HOSTS) and bool(RE_SIG_PARAM.search(token))
 RE_AZURE = re.compile(r"\b(?:https?://)?(" + HOST_CHARS + r")\.(vault\.azure\.net|servicebus\.windows\.net|blob\.core\.windows\.net|table\.core\.windows\.net|queue\.core\.windows\.net|file\.core\.windows\.net|dfs\.core\.windows\.net|database\.windows\.net|azurewebsites\.net|azure-api\.net|cognitiveservices\.azure\.com|openai\.azure\.com|search\.windows\.net|documents\.azure\.com|azurecr\.io|eventgrid\.azure\.net|azure-devices\.net|redis\.cache\.windows\.net)\b[^\s\"'<>\\,)]*", re.I)
 RE_URL = re.compile(r"\bhttps?://([a-z0-9.-]+)(?::\d+)?[^\s\"'<>\\,)]*", re.I)
 RE_LOCALHOST = re.compile(r"\bhttps?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[^\s\"'<>\\]*", re.I)
@@ -989,8 +1008,7 @@ RE_STAGE_COMPARE = re.compile(
     re.I)
 RE_XAML_ENTITYREF = re.compile(r"EntityReference\(\s*\"(\w+)\"\s*,\s*New\s+(?:System\.)?Guid\(\s*\"(" + GUID_RE + r")\"\s*\)", re.I)
 RE_KEYVAULT_REF = re.compile(r"^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.KeyVault/vaults/[^/]+/secrets/[^/]+(?:/[^/]+)?$", re.I)
-RE_MS_GENERATED = re.compile(r"https://(?:docserverpwa|pafeblob|pafe|paeu|pawu|appresources)[a-z0-9]*\.blob\.core\.windows\.net/[^\s\"'<>\\]*"
-                             r"|https://[a-z0-9.-]+/[^\s\"'<>\\]*appdynamicresources/[^\s\"'<>\\]*", re.I)
+RE_MS_GENERATED = re.compile(r"https://(?:docserverpwa|pafeblob|pafe|paeu|pawu|appresources)[a-z0-9]*\.blob\.core\.windows\.net/[^\s\"'<>\\]*", re.I)
 RE_TEAMS_THREAD = re.compile(r"^19:[A-Za-z0-9_\-]+@thread\.(?:tacv2|skype|v2)$")
 M365_ID_KEY = re.compile(r"(?i)(?:^|/)(?:team|teamid|groupid|group|channel|channelid|planid|plan|bucketid|driveid|drive|"
                          r"siteid|calendarid|chatid|conversationid|threadid|mailboxid|folderid)$")
@@ -1008,19 +1026,32 @@ SECRET_PATTERNS = [
     ("GitHub token", re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{36,})\b"), ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")),
     ("bearer token", re.compile(r"\bBearer\s+([A-Za-z0-9\-_.~+/]{30,}=*)"), ("bearer ",)),
     ("credential assignment", re.compile(
-        r"(?i)[\"']?\b(client[_-]?secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|subscription[_-]?key|"
+        r"(?i)[\"']?(?<![A-Za-z0-9])(client[_-]?secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|subscription[_-]?key|"
         r"ocp-apim-subscription-key|x-api-key|x-functions-key|client[_-]?key)\b[\"']?\s*[:=]\s*"
         r"(?:\"((?:[^\"\\\n]|\\.){8,256})\"|'([^'\n]{8,256})')"),
      ("secret", "password", "passwd", "pwd", "apikey", "api_key", "api-key", "access_key", "access-key", "accesskey",
       "subscription", "functions-key", "client_key", "client-key", "clientkey")),
     ("password in connection string", re.compile(r"(?i)\b(?:password|pwd)=([^;\"'\s]{6,})"), ("password=", "pwd=")),
+    ("password in URL", re.compile(r"://[^/\s:@?#\"'<>]{1,256}:([^@\s/?#\"'<>]{3,256})@"), ("://",)),
 ]
 # Only expression, variable, mask and wrapped-placeholder syntax is excluded. Values that merely look like samples
 # ("changeme", "sample...", "test") are still reported: the label is not evidence that the value was never valid.
 SECRET_VALUE_EXCLUDE = re.compile(
     r"^(?:@\{|@[A-Za-z_][\w.]*\(|\$\{\{|\$\(|\$\{|\$env:|\$[A-Za-z_]\w*$|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|"
     r"(?:parameters|variables|body|outputs|triggerBody|triggerOutputs|item|items|environment|secrets|vars)\s*[(.\[]|"
-    r"(?:true|false|null|none|string|password|securestring|secureobject)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$)", re.I)
+    r"(?:true|false|null|none|string|password|securestring|secureobject)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$|"
+    r"\{[^{}]+\}$)", re.I)
+# UI text assigned to a credential-named key ("lbl_password": "Enter your password", "Password:"), not a credential.
+CREDENTIAL_LABEL_WORDS = re.compile(r"(?i)\b(?:password|passwords|passwd|passcode|secret|key|enter|your|please|confirm|"
+                                    r"required|invalid|incorrect|must|re-enter|current|new|show|hide|forgot|reset)\b")
+CREDENTIAL_KEY_WORDS = {"password", "passwd", "pwd", "secret", "clientsecret", "apikey", "accesskey", "secretkey",
+                        "subscriptionkey", "clientkey"}
+
+
+def is_ui_label(value):
+    if re.search(r"\s", value):
+        return bool(re.match(r"^[A-Za-z][A-Za-z .,:;!?'()-]*$", value)) and bool(CREDENTIAL_LABEL_WORDS.search(value))
+    return re.sub(r"[^a-z]", "", value.lower()) in CREDENTIAL_KEY_WORDS and bool(re.match(r"^[A-Za-z]+[\s:.!?*]*$", value))
 
 MS_INFRA_HOSTS = ("microsoft.com", "microsoftonline.com", "azurefd.net", "azureedge.net", "aka.ms", "office.com",
                   "office365.com", "office.net", "w3.org", "schema.org", "json-schema.org", "xmlsoap.org", "openxmlformats.org",
@@ -1083,10 +1114,12 @@ def secret_hits(text):
                 value = match.group(2) if match.group(2) is not None else match.group(3)
                 # Quoted values may contain spaces (passphrases), but sentences are UI text, not credentials.
                 if SECRET_VALUE_EXCLUDE.search(value) or RE_KEYVAULT_REF.match(value) or GUID_ONLY.match(value) or \
-                        value.count(" ") >= 4:
+                        value.count(" ") >= 4 or is_ui_label(value):
                     continue
             if label == "password in connection string" and SECRET_VALUE_EXCLUDE.search(value):
                 continue
+            if label == "password in URL" and (value.isdigit() or SECRET_VALUE_EXCLUDE.search(value)):
+                continue  # host:port@ or a placeholder, not a credential
             hits.append((match.start(), label, value))
     return hits
 
@@ -1158,13 +1191,20 @@ def classify_string(value, context="generic"):
     def overlaps(match):
         return claimed.overlaps(match.start(), match.end())
 
-    for match in find(RE_MS_GENERATED, "blob.core.windows.net", "appdynamicresources", before=200, after=1500):
+    for match in find(RE_MS_GENERATED, "blob.core.windows.net", before=200, after=1500):
         claim(match)
         generated.add(match.start(), match.end())
-    for match in find(RE_SAS_TRIGGER, "sig=", before=1500, after=200):
-        hits.append(("URL-004", scrub(match.group(0)), match.start()))
-        claim(match)
-        callbacks.add(match.start(), match.end())
+    for match in find(RE_URL_TOKEN, "appdynamicresources", before=200, after=1500):
+        if "appdynamicresources/" in match.group(0).lower():
+            claim(match)
+            generated.add(match.start(), match.end())
+    for match in find(RE_URL_TOKEN, "sig=", before=1500, after=200):
+        if is_signed_callback(match.group(0)):
+            hits.append(("URL-004", scrub(match.group(0)), match.start()))
+            claim(match)
+            callbacks.add(match.start(), match.end())
+    for match in find(RE_URL_USERINFO, "://"):
+        claim(match)  # user:password@host is reported as SEC-001 below, never as an email address
     for match in find(RE_DEFAULT_ENV, "default-"):
         hits.append(("STG-004", match.group(0), match.start()))
         claim(match)
@@ -1926,7 +1966,7 @@ def analyze_msapp(ctx, sol, path):
     rel = ctx.rel(path)
     try:
         archive = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except ZIP_ERRORS as exc:
         note_skip(path, "canvas app package cannot be opened ({}); not scanned".format(exc.__class__.__name__))
         return
     with archive:
@@ -1949,7 +1989,7 @@ def analyze_msapp(ctx, sol, path):
             ctx.extracted_entries += 1
             try:
                 raw = archive.read(name)
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as exc:
+            except ZIP_ERRORS as exc:
                 note_skip(member, "cannot be extracted ({}); not scanned".format(exc.__class__.__name__))
                 continue
             text = decode_bytes(raw)
@@ -1962,16 +2002,41 @@ def analyze_msapp(ctx, sol, path):
                                  solution=sol.name, component="canvas app " + os.path.basename(path))
 
 
+def canvas_regions(text):
+    """(start, end) of each <CanvasApps>...</CanvasApps> block, found with str.find (linear; unclosed blocks run to the end)."""
+    regions, pos = [], 0
+    while True:
+        start = text.find("<CanvasApps>", pos)
+        if start < 0:
+            return regions
+        end = text.find("</CanvasApps>", start)
+        end = len(text) if end < 0 else end + len("</CanvasApps>")
+        regions.append((start, end))
+        if end >= len(text):
+            return regions
+        pos = end
+
+
 def analyze_text_file(ctx, sol, path, context):
     text = text_of(sol, path)
     if text is None:
         return
+    rel = ctx.rel(path)
     if os.path.basename(path).lower() != "customizations.xml":
         ctx.add_tokens(sol, text)
     else:
-        # Canvas app metadata is analyzed structurally (data source overrides); don't re-flag its resolved URLs.
-        text = re.sub(r"(?s)<CanvasApps>.*?</CanvasApps>", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-    rel = ctx.rel(path)
+        # Canvas app metadata is analyzed structurally (data source overrides), so its resolved URLs are not re-flagged;
+        # credentials in it are still reported.
+        full_index, parts, last = LineIndex(text), [], 0
+        for start, end in canvas_regions(text):
+            for rule_id, evidence, offset in classify_string(text[start:end], context):
+                if rule_id in ("SEC-001", "URL-004"):
+                    ctx.findings.add(rule_id, rel, full_index.line_of(start + offset), evidence, solution=sol.name)
+            parts.append(text[last:start])
+            parts.append(re.sub(r"[^\n]", " ", text[start:end]))
+            last = end
+        parts.append(text[last:])
+        text = "".join(parts)
     index = LineIndex(text)
     for rule_id, evidence, start in classify_string(text, context):
         ctx.findings.add(rule_id, rel, index.line_of(start), evidence, solution=sol.name)
@@ -1989,8 +2054,12 @@ def analyze_connector_definition(ctx, sol, connector):
     if connector["kind"] != "openapi":
         return
     path = connector["file"]
-    data = load_json_text(text_of(sol, path) or "")
+    text = text_of(sol, path)
+    if text is None or not path.lower().endswith(".json"):
+        return
+    data = load_json_text(text)
     if not isinstance(data, dict):
+        note_skip(path, "custom connector definition is empty or not a JSON object; host not checked")
         return
     host = s(data.get("host")) or ""
     if host and "@environmentvariables" not in host.lower():
@@ -2349,7 +2418,8 @@ P_IMPORT = re.compile(r"powerplatform-actions/import-solution@|PowerPlatformImpo
 P_PACK_OR_EXPORT = re.compile(r"powerplatform-actions/(?:pack|export)-solution@|PowerPlatform(?:Pack|Export)Solution@|\bpac(?:\.exe)?\s+solution\s+(?:pack|export)\b", re.I)
 P_MANAGED = re.compile(r"(?i)(?<![-\w])managed\s*:\s*['\"]?true|--managed\b|(?:solution-type|SolutionType)\s*:\s*['\"]?(?:Managed|Both)\b|"
                        r"--packagetype\s+['\"]?(?:Managed|Both)\b|(?<!un)managed\.zip")
-P_UNMANAGED = re.compile(r"(?i)(?:solution-type|SolutionType)\s*:\s*['\"]?Unmanaged\b|--packagetype\s+['\"]?Unmanaged\b")
+P_UNMANAGED = re.compile(r"(?i)(?:solution-type|SolutionType)\s*:\s*['\"]?Unmanaged\b|--packagetype\s+['\"]?Unmanaged\b|"
+                         r"(?<![-\w])managed\s*:\s*['\"]?false\b")
 P_SETTINGS_USE = re.compile(r"(?i)use-deployment-settings-file\s*:\s*['\"]?true|UseDeploymentSettingsFile\s*:\s*['\"]?true|--settings-file\b|\s-sf\s")
 P_CHECKER = re.compile(r"(?i)check-solution@|PowerPlatformChecker@|\bpac(?:\.exe)?\s+solution\s+check\b")
 P_VERSION = re.compile(r"(?i)\bpac(?:\.exe)?\s+solution\s+version\b|PowerPlatformSetSolutionVersion@|set-solution-version|online-version|"
@@ -2362,10 +2432,15 @@ P_CONVERT = re.compile(r"(?i)convert-to-managed\s*:\s*['\"]?true|ConvertToManage
 P_DEPRECATED = re.compile(r"(?i)microsoft/powerplatform-actions/[\w-]+@(?:v0\b|main\b|master\b|latest\b)|PowerPlatform\w+@0\b")
 P_USERPASS = re.compile(r"(?i)^\s*-?\s*user-name\s*:\s*\S|authenticationType\s*:\s*['\"]?PowerPlatformEnvironment\b|"
                         r"\bpac(?:\.exe)?\s+auth\s+create\b[^\n]*\s(?:--username|-un)\s")
-P_SECRET_INPUT = re.compile(r"(?i)^\s*-?\s*['\"]?(client-secret|clientsecret|client_secret|password-secret|password|"
-                            r"ClientSecret|serviceprincipalkey|appSecret)['\"]?\s*[:=]\s*(.+?)\s*$")
+# Accepts prefixed names (AZURE_CLIENT_SECRET, PP_PASSWORD) and shell assignments (export / set / $env:). The value is
+# captured without a trailing lazy group, so long lines cannot cause backtracking; it is right-trimmed in code.
+P_SECRET_INPUT = re.compile(r"(?i)^\s*-?\s*(?:export\s+|set\s+|\$env:)?['\"]?((?:[A-Za-z0-9]+[_-])*"
+                            r"(?:client-secret|clientsecret|client_secret|password-secret|password|"
+                            r"ClientSecret|serviceprincipalkey|appSecret))['\"]?\s*[:=]\s*(\S.*)$")
 P_SECRET_CLI = re.compile(r"(?i)\bpac(?:\.exe)?\s+auth\s+create\b[^\n]*?\s(?:--clientSecret|-cs|--password|-p)\s+(['\"]?)([^\s'\"]+)\1")
 SAFE_SECRET_VALUE = re.compile(r"^(?:['\"]?\s*)?(?:\$\{\{|\$\(|\$env:|\$\{|#\{|%|\$[A-Za-z_]|\[|<|''|\"\"|$|(?:secrets|variables|vars)\.)", re.I)
+P_SECRET_SHELL = re.compile(r"(?i)(?:\bexport\s+|\bset\s+|\$env:)((?:[A-Za-z0-9]+[_-])*(?:client[_-]?secret|password[_-]?secret|"
+                            r"password|serviceprincipalkey|appsecret))\s*=\s*(['\"]?)([^\s'\";&|]+)\2")
 P_BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*\s*(?:#.*)?$")
 P_COMMENT_LINE = re.compile(r"^\s*(?:#(?!\{)|(?i:rem)\b|::)")
 P_CLI_IMPORT = re.compile(r"(?i)\bpac(?:\.exe)?\s+solution\s+import\b|Import-CrmSolution")
@@ -2403,6 +2478,15 @@ MARKER_HINTS = ("powerplatform", "pac ", "pac.exe", "solutionpackager", "import-
                 "isvexptools", "xrm.data.powershell")
 
 
+SETTINGS_PATH = re.compile(r"(?i)(?:^|/)(?:settings|deploymentsettings|deployment-settings|deployment_settings)/[^/]+\.json$|"
+                           r"(?:^|/)(?!appsettings)(?!local\.settings\.json$)[^/]*settings[^/]*\.json$")
+
+
+def in_settings_location(rel):
+    """Deployment settings by folder or file name; .NET/Functions app config and editor settings are not."""
+    return bool(SETTINGS_PATH.search(rel)) and not re.search(r"(?i)(?:^|/)\.vscode/", rel)
+
+
 def walk_repo_artifact_candidates(repo_root):
     for dirpath, dirnames, filenames in os.walk(repo_root, onerror=walk_error):
         parent = os.path.basename(dirpath).lower()
@@ -2428,7 +2512,7 @@ def discover_repo_artifacts(ctx, solutions):
             try:
                 with zipfile.ZipFile(path) as archive:
                     entries = {n.lower() for n in archive.namelist()}
-            except (zipfile.BadZipFile, OSError):
+            except ZIP_ERRORS:
                 continue
             if "data_schema.xml" in entries:
                 ctx.has_cmt = True
@@ -2446,6 +2530,9 @@ def discover_repo_artifacts(ctx, solutions):
                 continue
             text = read_text(path) or ""
             if not re.search(r"(?i)\"(?:environmentvariables|connectionreferences)\"\s*:", text):
+                # A file in a settings location that is not valid JSON may be a broken deployment settings file.
+                if in_settings_location(ctx.rel(path)) and load_json_text(text) is None:
+                    note_skip(path, "file in a deployment settings location is empty or not valid JSON; not checked")
                 continue
             data = load_json_text(text)
             if data is None:
@@ -2488,6 +2575,16 @@ def imported_unsubstituted(settings_file, pipelines):
     return False
 
 
+def package_base(file_name):
+    """Solution unique name from a package file name: 'Contoso_1_0_0_2_managed.zip' -> 'contoso'."""
+    base = re.sub(r"(?i)\.zip$", "", file_name).lower()
+    while True:
+        stripped = re.sub(r"(?:[_.-](?:managed|unmanaged)|[_.-]v?\d+(?:[_.]\d+)*)$", "", base)
+        if stripped == base:
+            return base
+        base = stripped
+
+
 def settings_import_owners(settings_file, pipelines, solutions):
     """(referenced, owners): whether an import uses this settings file, and the solutions whose package that import deploys."""
     name = os.path.basename(settings_file).lower()
@@ -2504,8 +2601,8 @@ def settings_import_owners(settings_file, pipelines, solutions):
                 continue
             referenced = True
             for match in P_ARTIFACT.finditer(block):
-                package = os.path.basename(match.group(1)).lower()
-                owners += [sol for sol in solutions if sol.name and sol.name.lower() in package and sol not in owners]
+                base = package_base(os.path.basename(match.group(1)))
+                owners += [sol for sol in solutions if sol.name and sol.name.lower() == base and sol not in owners]
     return referenced, owners
 
 
@@ -2766,6 +2863,9 @@ def check_pipelines(ctx, solutions, pipelines):
             for cli in P_SECRET_CLI.finditer(content):
                 if not SAFE_SECRET_VALUE.search(cli.group(2)):
                     f.add("DPL-003", rel, number, "pac auth create ... {}".format(redact(cli.group(2))))
+            for shell in P_SECRET_SHELL.finditer(content):
+                if not match and not SAFE_SECRET_VALUE.search(shell.group(3)) and len(shell.group(3)) >= 6:
+                    f.add("DPL-003", rel, number, "{}: {}".format(shell.group(1), redact(shell.group(3))))
             for secret in secret_hits(content):
                 if not SAFE_SECRET_VALUE.search(secret[2]):
                     f.add("SEC-001", rel, number, "{}: {}".format(secret[1], redact(secret[2])))
@@ -2942,20 +3042,26 @@ def drop_findings_shared_with_source(findings, duplicates):
         return next((label for label in labels if file == label or file.startswith(label + "!")), None)
 
     def key(item):
-        # Flows are identified by the GUID in their file name in both layouts (the display label can differ).
-        guid = re.search(GUID_RE, os.path.basename(item["file"] or ""))
-        component = guid.group(0).lower() if guid else item["component"]
+        # Flows are identified by the GUID in their file name in both layouts (the display label can differ); other
+        # file-level findings by the file name.
+        name = os.path.basename((item["file"] or "").split("!")[-1])
+        guid = re.search(GUID_RE, name)
+        component = guid.group(0).lower() if guid else (item["component"] or name.lower())
         return (item["rule_id"], (item["solution"] or "").lower(), component, item["evidence"])
 
+    def always_kept(item):
+        # Every copy of a credential must be removed, and coverage gaps are never hidden.
+        return TAG_SECURITY in item["tags"] or item["rule_id"] == "SCN-001"
+
     source = {key(i) for i in findings.items if package_of(i) is None}
-    findings.items = [i for i in findings.items if package_of(i) is None or key(i) not in source]
+    findings.items = [i for i in findings.items if package_of(i) is None or always_kept(i) or key(i) not in source]
 
 
 def _extract(ctx, zip_path, target):
     name = os.path.basename(zip_path)
     try:
         archive = zipfile.ZipFile(zip_path)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except ZIP_ERRORS as exc:
         raise ScanError("cannot open {} as a zip file: {}".format(name, exc))
     with archive:
         members = archive.infolist()
@@ -2971,7 +3077,7 @@ def _extract(ctx, zip_path, target):
                 dest = os.path.realpath(os.path.join(target, member.filename))
                 if dest.startswith(real_target + os.sep):
                     archive.extract(member, target)
-        except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as exc:
+        except ZIP_ERRORS as exc:
             raise ScanError("cannot extract {}: {}".format(name, exc))
 
 
@@ -3069,7 +3175,7 @@ def find_solution_zips(folder):
         try:
             with zipfile.ZipFile(path) as archive:
                 names = {n.lower() for n in archive.namelist()}
-        except (zipfile.BadZipFile, OSError) as exc:
+        except ZIP_ERRORS as exc:
             note_skip(path, "cannot open as a zip file ({}); not reviewed".format(exc.__class__.__name__))
             continue
         if "solution.xml" in names and "customizations.xml" in names:
@@ -3189,7 +3295,10 @@ def main(argv=None):
                          "or an exported solution .zip).\n".format(args.path))
     payload = json.dumps(result, indent=2, ensure_ascii=False) if args.format == "json" else render_markdown(result)
     if args.output:
-        write_output(args.output, payload)
+        try:
+            write_output(args.output, payload)
+        except OSError as exc:
+            parser.error("cannot write {}: {}".format(args.output, exc.strerror or exc))
     else:
         stream = getattr(sys.stdout, "buffer", None)
         if stream is not None:

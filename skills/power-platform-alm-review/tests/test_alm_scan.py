@@ -1036,6 +1036,156 @@ class ReviewRoundTwoTests(unittest.TestCase):
         self.assertNotIn("Stale-Package-Key-99", json.dumps(result))
 
 
+class PrePushReviewTests(unittest.TestCase):
+    """Regression tests for the independent pre-push review (round 3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r3-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_hostile_patterns_stay_fast(self):
+        start = time.time()
+        alm_scan.classify_string("https://logic.azure.com&sig=x" * 2000, "flow")
+        alm_scan.classify_string("https://a.b/appdynamicresources" * 3000, "flow")
+        alm_scan.P_SECRET_INPUT.match("password: a" + " " * 20000 + "b")
+        alm_scan.P_SECRET_INPUT.match("a_" * 20000 + "x: y")
+        self.assertEqual(alm_scan.canvas_regions("<CanvasApps>" * 20000)[0], (0, 240000))
+        self.assertLess(time.time() - start, 5)
+        hits = alm_scan.classify_string("https://prod-1.westus.logic.azure.com/w?api=1&sig=AbCdEfGhIjKlMn", "flow")
+        self.assertEqual([h[0] for h in hits if h[0] in ("URL-004", "SEC-001")], ["URL-004"])
+
+    def test_prefixed_and_shell_secret_names_are_detected(self):
+        write(self.root, ".github/workflows/env.yml", """name: env
+on: workflow_dispatch
+env:
+  AZURE_CLIENT_SECRET: Xq8Q~realLookingSecretValue123
+jobs:
+  go:
+    environment: test
+    runs-on: ubuntu-latest
+    steps:
+      - run: export PP_CLIENT_SECRET=Yz9R~anotherSecretValue456 && pac auth create --applicationId x
+""")
+        result = alm_scan.scan(self.root)
+        dpl = sorted(f["line"] for f in result["findings"] if f["rule_id"] == "DPL-003" and f["file"].endswith("env.yml"))
+        self.assertEqual(dpl, [4, 10])
+        text = json.dumps(result)
+        self.assertNotIn("realLookingSecretValue123", text)
+        self.assertNotIn("anotherSecretValue456", text)
+        self.assertTrue(alm_scan.secret_hits('{"AZURE_CLIENT_SECRET": "Xq8Q~realLookingSecret"}'))
+
+    def test_password_in_url_is_a_secret_and_never_printed(self):
+        value = "https://svc-account:Pr0dS3cretPass@api.contoso-dev.com/orders"
+        hits = alm_scan.classify_string(value, "flow")
+        self.assertIn("SEC-001", [h[0] for h in hits])
+        self.assertNotIn("URL-007", [h[0] for h in hits])
+        self.assertFalse(any("Pr0dS3cretPass" in h[1] for h in hits))
+        self.assertNotIn("Pr0dS3cretPass", alm_scan.scrub(value))
+        self.assertNotIn("Pr0dS3cretPass", alm_scan.displayable(value, {"type": "String"}, "cts_Url"))
+        self.assertFalse(alm_scan.secret_hits("https://host.contoso-corp.com:8443@x"))
+
+    def test_package_names_match_solutions_exactly(self):
+        self.assertEqual(alm_scan.package_base("ContosoFlows_1_0_0_2_managed.zip"), "contosoflows")
+        self.assertEqual(alm_scan.package_base("Contoso_managed.zip"), "contoso")
+        self.assertEqual(alm_scan.package_base("contoso-v2.zip"), "contoso")
+
+    def test_damaged_archives_and_config_files_are_reported_without_crashing(self):
+        with zipfile.ZipFile(os.path.join(self.root, "icons.zip"), "w") as archive:
+            archive.writestr("a.txt", "x")
+        with open(os.path.join(self.root, "icons.zip"), "rb") as handle:
+            data = handle.read().replace(b"a.txt", b"a\xff\xfe.t")
+        with open(os.path.join(self.root, "icons.zip"), "wb") as handle:
+            handle.write(data.replace(b"\x00\x00a\xff", b"\x00\x08a\xff"))  # set the UTF-8 name flag
+        write(self.root, "publishers/contoso/publisher.yml", "")
+        write(self.root, "deploy/settings/uat.json", "{broken")
+        result = alm_scan.scan(self.root)
+        reasons = " ".join(f["file"] for f in result["findings"] if f["rule_id"] == "SCN-001")
+        self.assertIn("publisher.yml", reasons)
+        self.assertIn("uat.json", reasons)
+
+    def test_explicit_unmanaged_export_is_a_blocker(self):
+        write(self.root, ".github/workflows/rel.yml", """name: rel
+on: workflow_dispatch
+jobs:
+  go:
+    environment: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: microsoft/powerplatform-actions/export-solution@v1
+        with:
+          solution-output-file: out/App.zip
+          managed: false
+      - uses: microsoft/powerplatform-actions/import-solution@v1
+        with:
+          solution-file: out/App.zip
+          use-deployment-settings-file: true
+""")
+        result = alm_scan.scan(self.root)
+        self.assertIn(("DPL-001", "Critical"), [(f["rule_id"], f["severity"]) for f in result["findings"]
+                                                if f["file"].endswith("rel.yml")])
+
+    def test_streamed_xml_memory_is_bounded(self):
+        import tracemalloc
+        path = os.path.join(self.tmp, "big.xml")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("<ImportExportXml><Entities>" + "<a><b/></a>" * 150000 + "</Entities><CanvasApps><CanvasApp><Name>x</Name>"
+                         "</CanvasApp></CanvasApps></ImportExportXml>")
+        tracemalloc.start()
+        found = list(alm_scan.iter_xml_elements(path, {"CanvasApp"}, "canvas apps"))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertEqual(found, [{"Name": "x"}])
+        self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_package_only_secret_is_kept_even_when_redacted_evidence_matches(self):
+        repo = os.path.join(self.tmp, "dup")
+        xml_solution(repo, "src/App", "App")
+        write(repo, "src/App/WebResources/cfg.js", 'var c = {"apiKey": "abcd1234"};')
+        solution_zip(os.path.join(repo, "App_1_2.zip"), "App", managed=0, extra={
+            "WebResources/cfg.js": 'var c = {"apiKey": "abcd1234"};', "WebResources/old.js": 'var c = {"password": "zz9999yy"};'})
+        result = alm_scan.scan(repo)
+        files = sorted(f["file"] for f in result["findings"] if f["rule_id"] == "SEC-001")
+        self.assertIn("App_1_2.zip!WebResources/old.js", files)
+        self.assertIn("App_1_2.zip!WebResources/cfg.js", files)  # every copy of a credential must be removed
+
+    def test_output_to_a_missing_folder_is_a_clean_error(self):
+        stderr = io.StringIO()
+        with redirect_stdout(io.StringIO()), unittest.mock.patch("sys.stderr", stderr):
+            with self.assertRaises(SystemExit) as raised:
+                alm_scan.main([self.root, "--output", os.path.join(self.tmp, "missing", "r.json")])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("cannot write", stderr.getvalue())
+
+    def test_app_config_json_is_not_a_damaged_settings_file(self):
+        write(self.root, "src/Functions/appsettings.json", '{\n  // comment\n  "Logging": {}\n}')
+        write(self.root, "src/Functions/local.settings.json", '{"IsEncrypted": false,}')
+        write(self.root, ".vscode/settings.json", '{\n  // editor\n}')
+        write(self.root, "deploy/arm/main.parameters.json", '{ /* ARM allows comments */ }')
+        result = alm_scan.scan(self.root)
+        self.assertTrue(result["complete"])
+        self.assertFalse([f for f in result["findings"] if f["rule_id"] == "SCN-001"])
+        for rel in ("deploy/settings/uat.json", "deploymentsettings.prod.json", "config/settings-test.json"):
+            self.assertTrue(alm_scan.in_settings_location(rel), rel)
+
+    def test_ui_labels_on_credential_keys_are_not_secrets(self):
+        for text in ('{"lbl_password": "Enter your password"}', '{"confirm_password": "Confirm password"}',
+                     "msg_password: 'Password is required'", '{"error_password": "Password:"}',
+                     '{"password": "{password}"}'):
+            self.assertFalse(alm_scan.secret_hits(text), text)
+        for text in ('{"password": "correct horse battery staple"}', '{"password": "MyPassword2024"}',
+                     '{"db_password": "Summer2024!"}'):
+            self.assertTrue(alm_scan.secret_hits(text), text)
+
+    def test_url_placeholders_and_query_strings_are_not_url_passwords(self):
+        self.assertFalse(alm_scan.secret_hits("https://{username}:{password}@api.contoso.com"))
+        self.assertFalse(alm_scan.secret_hits("https://api.contoso.com:8080?a=b@c.com"))
+        self.assertTrue(alm_scan.secret_hits("https://svc:Pr0dS3cret@api.contoso.com"))
+
+
 class CatalogTests(unittest.TestCase):
     def test_catalog_documents_every_rule(self):
         with open(os.path.join(SKILL, "references", "rule-catalog.md"), encoding="utf-8") as handle:
