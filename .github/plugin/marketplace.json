@@ -3272,6 +3272,32 @@
       }
     },
     {
+      "name": "shiro",
+      "description": "Connects your agent to Shiro, a book-writing app, through its hosted MCP server (Streamable HTTP, OAuth 2.1), with a skill for working on a novel or non-fiction book: scenes, outline, characters and places, continuity checks and EPUB export.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Shiro",
+        "url": "https://meetshiro.com/"
+      },
+      "repository": "https://github.com/meetshiro/shiro-mcp",
+      "homepage": "https://meetshiro.com/agents/",
+      "license": "MIT",
+      "keywords": [
+        "shiro",
+        "writing",
+        "books",
+        "novel",
+        "manuscript",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "meetshiro/shiro-mcp",
+        "ref": "v1.0.0",
+        "sha": "683c744d5681fdcf03a290ddb04f2a5ec3823ec1"
+      }
+    },
+    {
       "name": "signals-dashboard",
       "source": "plugins/signals-dashboard",
       "description": "Real-time Workshop dashboard with agent signals, honesty calibration, cost-aware desk profiles, and fail-closed Local Delegation.",
