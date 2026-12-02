@@ -1360,6 +1360,237 @@ jobs:
         self.assertIn("Missing-", gaps)
 
 
+class ReviewRoundFiveTests(unittest.TestCase):
+    """Regression tests for the fourth automated review round (24 threads on cf44ef2f) and the untested rules."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r5-")
+        self.root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def gaps(self, result):
+        return " ".join("{} {}".format(f["file"], f["evidence"]) for f in result["findings"] if f["rule_id"] == "SCN-001")
+
+    def rules(self, result, rule_id):
+        return [f for f in result["findings"] if f["rule_id"] == rule_id]
+
+    def workflow(self, name, body):
+        write(self.root, ".github/workflows/" + name, "name: x\non: workflow_dispatch\njobs:\n" + body)
+
+    # ---- the nine rules that had no behavioral test
+    def test_connector_canvas_patch_and_binary_app_rules(self):
+        repo = os.path.join(self.tmp, "xml")
+        xml_solution(repo, "", "App_Patch_1a2b")
+        custom = "/providers/Microsoft.PowerApps/apis/shared_cts-5fmyapi-5f0123456789abcdef"
+        write(repo, "Other/Customizations.xml", """<ImportExportXml><connectionreferences>
+  <connectionreference connectionreferencelogicalname="shared_myapi_8f1e2d">
+    <connectorid>{0}</connectorid></connectionreference></connectionreferences>
+  <CanvasApps><CanvasApp><Name>cts_app_1a2b3</Name><DisplayName>Orders</DisplayName>
+    <ConnectionReferences>{{"c1": {{"id": "{0}", "connectionReferenceLogicalName": "shared_myapi_8f1e2d"}}}}</ConnectionReferences>
+  </CanvasApp></CanvasApps></ImportExportXml>""".format(custom))
+        write(repo, "Connectors/cts_myapi_openapidefinition.json", {"swagger": "2.0", "info": {"title": "My API"}})
+        os.makedirs(os.path.join(repo, "CanvasApps"))
+        with zipfile.ZipFile(os.path.join(repo, "CanvasApps", "cts_app_1a2b3_DocumentUri.msapp"), "w") as archive:
+            archive.writestr("Controls/1.json", '{"Name": "Screen1"}')
+        result = alm_scan.scan(repo)
+        found = {f["rule_id"] for f in result["findings"]}
+        for rule_id in ("CR-005", "CR-007", "CR-008", "LAY-004", "DPL-014"):
+            self.assertIn(rule_id, found)
+        self.assertIn("shared_myapi_8f1e2d", [f["evidence"] for f in self.rules(result, "CR-005")])
+
+    def test_missing_component_path_is_reported(self):
+        path = os.path.join(self.root, "solutions", "ContosoCore", "solutioncomponents.yml")
+        with open(path, encoding="utf-8") as handle:
+            write(self.root, "solutions/ContosoCore/solutioncomponents.yml", handle.read() + "  - '@path': /modernflows/gone-flow\n")
+        result = alm_scan.scan(self.root)
+        self.assertIn("modernflows/gone-flow", [f["evidence"] for f in self.rules(result, "DEP-005")])
+
+    def test_environment_tenant_and_default_environment_identifiers(self):
+        hits = alm_scan.classify_string("open https://make.powerapps.com/environments/" + GUID_A + "/solutions then "
+                                        "https://login.microsoftonline.com/contoso-corp.onmicrosoft.com/oauth2 in Default-" + GUID_A, "flow")
+        rules = [h[0] for h in hits]
+        for rule_id in ("URL-003", "URL-008", "STG-004"):
+            self.assertIn(rule_id, rules)
+
+    # ---- fixes for the review threads
+    def test_child_flow_in_another_solution_stays_critical(self):
+        repo = os.path.join(self.tmp, "child")
+        xml_solution(repo, "src/App", "App")
+        xml_solution(repo, "src/Base", "Base")
+        write(repo, "src/App/Workflows/Parent-" + GUID_A.upper() + ".json",
+              flow({}, {"Child": {"type": "Workflow", "inputs": {"host": {"workflowReferenceName": GUID_CHILD}}}}))
+        write(repo, "src/Base/Workflows/Child-" + GUID_CHILD.upper() + ".json", flow({}, {}))
+        result = alm_scan.scan(repo)
+        dep = [f for f in self.rules(result, "DEP-004") if f["solution"] == "App"]
+        self.assertEqual([f["severity"] for f in dep], ["Critical"])
+        self.assertIn("'Base'", dep[0]["detail"])
+
+    def test_line_index_is_compact_and_exact(self):
+        text = "".join("line {}\n".format(i) for i in range(100000)) + "end"
+        index = alm_scan.LineIndex(text)
+        self.assertLess(len(index.marks), 500)
+        for offset in (0, 5, 255 * 9, text.index("line 99999"), len(text) - 1, len(text) + 10):
+            self.assertEqual(index.line_of(offset), text.count("\n", 0, min(offset, len(text))) + 1, offset)
+
+    def test_unterminated_quoted_yaml_is_a_coverage_gap(self):
+        self.assertIsNone(alm_scan.load_yaml_text("a: 'never closed\nb: 1\nc: 2\n"))
+
+    def test_malformed_flow_collections_are_coverage_gaps_not_crashes(self):
+        repo = os.path.join(self.tmp, "badflow")
+        xml_solution(repo, "", "App")
+        data = flow({}, {})
+        data["properties"]["connectionReferences"] = ["shared_office365"]
+        write(repo, "Workflows/Bad-" + GUID_A.upper() + ".json", data)
+        result = alm_scan.scan(repo)
+        self.assertIn("connectionReferences is not a mapping", self.gaps(result))
+
+    def test_repeated_values_in_a_flow_are_located_separately(self):
+        repo = os.path.join(self.tmp, "lines")
+        xml_solution(repo, "", "App")
+        uri = "https://api-uat.contoso-corp.com/orders"
+        write(repo, "Workflows/F-" + GUID_A.upper() + ".json",
+              flow({}, {"A": {"type": "Http", "inputs": {"uri": uri}}, "B": {"type": "Http", "inputs": {"uri": uri}}}))
+        result = alm_scan.scan(repo)
+        self.assertEqual(len({f["line"] for f in self.rules(result, "URL-005")}), 2)
+
+    def test_every_canvas_entry_is_inspected(self):
+        repo = os.path.join(self.tmp, "canvasdup")
+        xml_solution(repo, "", "App")
+        os.makedirs(os.path.join(repo, "CanvasApps"))
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(os.path.join(repo, "CanvasApps", "cts_app_DocumentUri.msapp"), "w") as archive:
+                archive.writestr("Controls/1.json", '{"password": "Hunter2Secret99"}')
+                archive.writestr("Controls/1.json", '{"Name": "Screen1"}')
+                archive.writestr("Controls/2.json", b"\x00\x01binary\x00")
+        result = alm_scan.scan(repo)
+        self.assertTrue(self.rules(result, "SEC-001"))
+        self.assertIn("Controls/2.json", self.gaps(result))
+
+    def test_credentials_in_url_paths_are_not_printed(self):
+        hook = "https://contoso.webhook.office.com/webhookb2/" + GUID_A + "/IncomingWebhook/0a1b2c3d4e5f60718293a4b5c6d7e8f9/" + GUID_CHILD
+        shown = alm_scan.displayable(hook, {"type": "String"}, "cts_TeamsHook")
+        self.assertNotIn("0a1b2c3d4e5f60718293a4b5c6d7e8f9", shown)
+        self.assertNotIn("0a1b2c3d4e5f60718293a4b5c6d7e8f9", alm_scan.scrub("posting to " + hook))
+        api = alm_scan.displayable("https://api.contoso-corp.com/v1/keys/Zq8vN3kLp2Xr7TbWq9?token=abc123", {"type": "String"}, "cts_Api")
+        self.assertNotIn("Zq8vN3kLp2Xr7TbWq9", api)
+        self.assertNotIn("abc123", api)
+        self.assertEqual(alm_scan.displayable("https://contoso.sharepoint.com/sites/orders", {"type": "String"}, "cts_Site"),
+                         "https://contoso.sharepoint.com/sites/orders")
+
+    def test_env_default_evidence_uses_the_safe_formatter(self):
+        write(self.root, "environmentvariabledefinitions/cts_Cfg/environmentvariabledefinition.yml",
+              "EnvironmentVariableDefinition:\n  '@schemaname': cts_Cfg\n  defaultvalue: '{\"endpoint\": \"https://api-dev.contoso-corp.com\", "
+              "\"auth\": \"Basic Zm9vOmJhcjEyMzQ1Njc4\"}'\n  type: 100000003\n")
+        result = alm_scan.scan(self.root)
+        self.assertNotIn("Zm9vOmJhcjEyMzQ1Njc4", json.dumps(result))
+
+    def test_settings_files_are_matched_to_imports_by_path(self):
+        repo = os.path.join(self.tmp, "twosols")
+        os.makedirs(os.path.join(repo, ".git"))
+        for name in ("Alpha", "Beta"):
+            xml_solution(repo, "src/" + name, name)
+            write(repo, "src/{0}/environmentvariabledefinitions/cts_{0}Url/environmentvariabledefinition.xml".format(name),
+                  '<environmentvariabledefinition schemaname="cts_{}Url"><type>100000000</type></environmentvariabledefinition>'.format(name))
+            write(repo, "deploy/{0}/settings.prod.json".format(name),
+                  {"EnvironmentVariables": [{"SchemaName": "cts_{}Url".format(name), "Value": "https://x.contoso-corp.com"}],
+                   "ConnectionReferences": []})
+        write(repo, "azure-pipelines.yml", """steps:
+- task: PowerPlatformImportSolution@2
+  inputs:
+    SolutionInputFile: out/Alpha_managed.zip
+    UseDeploymentSettingsFile: true
+    DeploymentSettingsFile: $(System.DefaultWorkingDirectory)/deploy/Alpha/settings.prod.json
+- task: PowerPlatformImportSolution@2
+  inputs:
+    SolutionInputFile: out/Beta_managed.zip
+    UseDeploymentSettingsFile: true
+    DeploymentSettingsFile: deploy/Beta/settings.prod.json
+""")
+        result = alm_scan.scan(repo)
+        self.assertFalse([f for f in self.rules(result, "CFG-002") if f["severity"] == "Critical"])
+
+    def test_settings_used_through_a_build_artifact_copy(self):
+        write(self.root, "deploy/settings.json", {"EnvironmentVariables": [{"SchemaName": "cts_SiteUrl", "Value": ""}],
+                                                  "ConnectionReferences": [{"LogicalName": "cts_sharepoint", "ConnectionId": "",
+                                                                            "ConnectorId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}]})
+        write(self.root, "azure-pipelines.yml", """steps:
+- task: PowerPlatformImportSolution@2
+  inputs:
+    SolutionInputFile: $(Pipeline.Workspace)/drop/ContosoCore_managed.zip
+    UseDeploymentSettingsFile: true
+    DeploymentSettingsFile: $(Pipeline.Workspace)/drop/settings.json
+""")
+        result = alm_scan.scan(self.root)
+        self.assertIn(("cts_sharepoint ConnectionId is empty", "Critical"),
+                      [(f["evidence"], f["severity"]) for f in self.rules(result, "CFG-003") if f["file"] == "deploy/settings.json"])
+
+    def test_dollar_names_are_variables_only_in_shell(self):
+        write(self.root, ".gitlab-ci.yml", "variables:\n  PP_CLIENT_SECRET: $PP_SECRET_FROM_SETTINGS\n  PP_PASSWORD: ${PP_PASSWORD_MASKED}\n"
+                                           "deploy:\n  script:\n    - pac solution import --path out/App_managed.zip\n")
+        self.workflow("vars.yml", """  deploy:
+    environment: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: microsoft/powerplatform-actions/import-solution@v1
+        with:
+          client-secret: $Xq8QliteralSecret
+          solution-file: out/App_managed.zip
+      - run: |
+          pac auth create --applicationId x --clientSecret $PAC_SECRET --tenant t
+""")
+        result = alm_scan.scan(self.root)
+        lines = [f["line"] for f in self.rules(result, "DPL-003") if f["file"].endswith("vars.yml")]
+        self.assertEqual(lines, [10])
+        self.assertFalse([f for f in self.rules(result, "DPL-003") if f["file"].endswith(".gitlab-ci.yml")])
+
+    def test_deployment_protection_is_checked_per_importing_job(self):
+        self.workflow("jobs.yml", """  validate:
+    environment: test
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo validate
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: microsoft/powerplatform-actions/import-solution@v1
+        with:
+          solution-file: out/App_managed.zip
+          use-deployment-settings-file: true
+""")
+        result = alm_scan.scan(self.root)
+        self.assertTrue([f for f in self.rules(result, "DPL-012") if f["file"].endswith("jobs.yml")])
+
+    def test_non_canonical_zip_entries_are_not_extracted(self):
+        path = solution_zip(os.path.join(self.tmp, "pkg", "App_1_0.zip"), "App",
+                            extra={"WebResources/../WebResources/a.js": "var a = 1;", "./b.js": "var b = 2;"})
+        result = alm_scan.scan(path)
+        self.assertFalse(result["complete"])
+        self.assertEqual(self.gaps(result).count("non-canonical"), 2)
+
+    def test_markdown_report_escapes_untrusted_names(self):
+        self.assertEqual(alm_scan.md("Orders\n# Ready *now*"), "Orders \\# Ready \\*now\\*")
+        self.assertEqual(alm_scan.code("a`b\nc"), "`a'b c`")
+        repo = os.path.join(self.tmp, "md")
+        xml_solution(repo, "", "App")
+        path = os.path.join(repo, "Other", "Solution.xml")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read().replace("<Version>", '<LocalizedNames><LocalizedName description="Orders&#10;# Verdict: Ready" '
+                                                       'languagecode="1033" /></LocalizedNames><Version>')
+        write(repo, "Other/Solution.xml", text)
+        report = alm_scan.render_markdown(alm_scan.scan(repo))
+        self.assertFalse([line for line in report.splitlines() if line.startswith("# Verdict")])
+
+    def test_settings_collections_must_both_be_lists(self):
+        write(self.root, "deploy/settings/uat.json", {"EnvironmentVariables": 42, "ConnectionReferences": []})
+        result = alm_scan.scan(self.root)
+        self.assertIn("uat.json", self.gaps(result))
+
+
 class CatalogTests(unittest.TestCase):
     def test_catalog_documents_every_rule(self):
         with open(os.path.join(SKILL, "references", "rule-catalog.md"), encoding="utf-8") as handle:

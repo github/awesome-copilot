@@ -20,6 +20,7 @@ Usage:
 """
 
 import argparse
+import array
 import bisect
 import datetime
 import io
@@ -182,8 +183,8 @@ RULES = {
                      "Document the dependency and enforce the deployment order in the pipeline (base solution first).",
                      "organize", (TAG_BLOCKER,)),
     "DEP-004": _rule("Critical", "Dependencies", "Flow calls a child flow that is not in the solution",
-                     "Child flows must be in the same solution as the parent flow. A missing child flow breaks import or the parent flow at runtime.",
-                     "Add the child flow to this solution (or to a base solution that is deployed first).",
+                     "Child flows must be in the same solution as the parent flow (Microsoft: build the parent flow in the same solution as the child flow). A missing child flow breaks import or the parent flow at runtime.",
+                     "Add the child flow to this solution, the same solution as its parent flow.",
                      "child_flows", (TAG_BLOCKER,)),
     "DEP-005": _rule("Warning", "Dependencies", "Component path listed in the solution manifest is missing from source",
                      "SolutionPackager drops missing components with only a warning, so the packed solution silently lacks them and the import can fail later.",
@@ -352,7 +353,7 @@ RULES = {
                      "update"),
     "DPL-011": _rule("Info", "Deployment configuration", "Import does not use upgrade semantics",
                      "Without stage-and-upgrade (or holding solution plus apply upgrade), the import runs as an update and components deleted from the solution are not removed in the target.",
-                     "Use stage-and-upgrade (or HoldingSolution plus PowerPlatformApplySolutionUpgrade@2) when components are removed.",
+                     "Use stage-and-upgrade (or a holding-solution import followed by PowerPlatformApplySolutionUpgrade@2 / the upgrade-solution action / pac solution upgrade) when components are removed.",
                      "update"),
     "DPL-012": _rule("Info", "Deployment configuration", "Deployment job has no environment protection",
                      "Without a GitHub environment or Azure DevOps environment, deployments to Test/Prod run without approvals or protection rules.",
@@ -482,27 +483,73 @@ def load_json_text(text):
 
 
 class LineIndex:
-    """Maps character offsets to 1-based line numbers."""
+    """
+    Maps character offsets to 1-based line numbers. Only every 256th line start is stored (compact array), and the lines
+    in between are counted on demand, so a newline-heavy 64 MB file needs about 1 MB of index instead of gigabytes.
+    """
+
+    STEP = 256
 
     def __init__(self, text):
         self.text = text or ""
-        self.starts = [0]
-        for match in re.finditer("\n", self.text):
-            self.starts.append(match.end())
+        self._lower = None
+        self.cursor, self.fallbacks = 0, 0
+        self.marks = array.array("q", [0])  # offset just after the (k * STEP)-th newline
+        count, pos = 0, self.text.find("\n")
+        while pos >= 0:
+            count += 1
+            if count % self.STEP == 0:
+                self.marks.append(pos + 1)
+            pos = self.text.find("\n", pos + 1)
 
     def line_of(self, offset):
-        return bisect.bisect_right(self.starts, max(offset, 0))
+        offset = min(max(offset, 0), len(self.text))
+        block = bisect.bisect_right(self.marks, offset) - 1
+        return block * self.STEP + self.text.count("\n", self.marks[block], offset) + 1
 
-    def find(self, needle, start=0):
-        if not needle:
-            return None
+    def _search(self, needle, start=0):
         pos = self.text.find(needle, start)
         if pos < 0:
             escaped = json.dumps(needle)[1:-1]
             pos = self.text.find(escaped, start) if escaped != needle else -1
         if pos < 0:
-            pos = self.text.lower().find(needle.lower(), start)
+            if self._lower is None:
+                self._lower = self.text.lower()  # built once, not per lookup
+            pos = self._lower.find(needle.lower(), start)
+        return pos
+
+    def find(self, needle, start=0):
+        if not needle:
+            return None
+        pos = self._search(needle, start)
         return self.line_of(pos) if pos >= 0 else None
+
+    WINDOW = 65536
+    MAX_FALLBACKS = 64
+
+    def find_next(self, needles):
+        """
+        Line of the first of 'needles' found after the previous match. Values of a parsed document arrive in document
+        order, so a bounded forward window usually finds them; only a capped number of lookups fall back to a whole-text
+        search, so many findings in one file cannot make locating them quadratic.
+        """
+        needles = [n for n in needles if n]
+        needles += [e for e in (json.dumps(n)[1:-1] for n in needles) if e not in needles]
+        pos = -1
+        for needle in needles:
+            pos = self.text.find(needle, self.cursor, self.cursor + self.WINDOW + len(needle))
+            if pos >= 0:
+                break
+        if pos < 0 and needles and self.fallbacks < self.MAX_FALLBACKS:
+            self.fallbacks += 1
+            for needle in needles:
+                pos = self._search(needle)
+                if pos >= 0:
+                    break
+        if pos < 0:
+            return None
+        self.cursor = pos + 1  # the next identical value is a later occurrence
+        return self.line_of(pos)
 
 
 def local_name(tag):
@@ -743,7 +790,7 @@ class MiniYaml:
                 break
             chunks.append(text)
             if self.i >= len(self.lines):
-                break
+                raise UnsupportedYaml("unterminated quoted value (starts before line {})".format(self.i))
             nxt = self.lines[self.i].strip()
             self.i += 1
             text = ("\n" if nxt == "" else " ") + nxt
@@ -873,7 +920,7 @@ def scrub(text):
         return text
     for pattern in SCRUB_PATTERNS:
         text = pattern.sub(_scrub_match, text)
-    return text
+    return mask_webhook_urls(text)
 
 
 def shorten(value, limit=180):
@@ -965,6 +1012,39 @@ RE_SIG_PARAM = re.compile(QUERY_SEP + r"sig=[A-Za-z0-9%_\-]{10,}", re.I)
 def is_signed_callback(token):
     low = token.lower()
     return any(host in low for host in CALLBACK_HOSTS) and bool(RE_SIG_PARAM.search(token))
+
+
+WEBHOOK_HINTS = ("webhook", "hooks.", "/hooks/")
+RE_URL_PARTS = re.compile(r"(?i)^(https?://[^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(#\S*)?$")
+OPAQUE_SEGMENT = re.compile(r"^(?=[^\d]*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9_\-+=.~%]{16,}$")
+
+
+def mask_url(url):
+    """
+    A URL that is safe to print: webhook URLs (Teams, Slack, Discord… embed their credential in the path) keep only the
+    host, opaque path segments (16+ characters mixing letters and digits, other than GUIDs) and all query values are hidden.
+    """
+    match = RE_URL_PARTS.match(url)
+    if not match:
+        return url
+    base, path, query, fragment = match.group(1), match.group(2) or "", match.group(3) or "", match.group(4) or ""
+    if any(hint in url.lower() for hint in WEBHOOK_HINTS):
+        return base + ("/…[redacted: webhook URL]" if path.strip("/") or query else "")
+    path = "/".join("[redacted]" if OPAQUE_SEGMENT.match(seg) and not GUID_ONLY.match(seg) else seg for seg in path.split("/"))
+    query = re.sub(r"=[^&]+", "=[redacted]", query)
+    return base + path + query + ("#[redacted]" if fragment else "")
+
+
+def mask_urls(text):
+    return RE_URL_TOKEN.sub(lambda m: mask_url(m.group(0)), text) if text and "://" in text else text
+
+
+def mask_webhook_urls(text):
+    """Applied by scrub() to every finding: the path of a webhook URL is its credential."""
+    if not text or not any(hint in text.lower() for hint in WEBHOOK_HINTS):
+        return text
+    return RE_URL_TOKEN.sub(lambda m: mask_url(m.group(0)) if any(h in m.group(0).lower() for h in WEBHOOK_HINTS)
+                            else m.group(0), text)
 RE_AZURE = re.compile(r"\b(?:https?://)?(" + HOST_CHARS + r")\.(vault\.azure\.net|servicebus\.windows\.net|blob\.core\.windows\.net|table\.core\.windows\.net|queue\.core\.windows\.net|file\.core\.windows\.net|dfs\.core\.windows\.net|database\.windows\.net|azurewebsites\.net|azure-api\.net|cognitiveservices\.azure\.com|openai\.azure\.com|search\.windows\.net|documents\.azure\.com|azurecr\.io|eventgrid\.azure\.net|azure-devices\.net|redis\.cache\.windows\.net)\b[^\s\"'<>\\,)]*", re.I)
 RE_URL = re.compile(r"\bhttps?://([a-z0-9.-]+)(?::\d+)?[^\s\"'<>\\,)]*", re.I)
 RE_LOCALHOST = re.compile(r"\bhttps?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[^\s\"'<>\\]*", re.I)
@@ -1379,6 +1459,8 @@ def load_manifest(sol):
         root_components = as_list(dig(rc, "RootComponents", "RootComponent"))
         md_source = os.path.join(sol_dir, "missingdependencies.yml")
         md = load_companion(md_source, sol.root, "missing dependencies")
+        if md:
+            sol.missing_deps_file = md_source  # findings point at the declaration, not at solution.yml
         missing = as_list(dig(md, "MissingDependencies", "MissingDependency"))
         sc_path = os.path.join(sol_dir, "solutioncomponents.yml")
         sc = load_structured(sc_path) if safe_file(sc_path, sol.root) else None
@@ -1621,6 +1703,12 @@ def parse_flows(sol):
             note_skip(path, "flow file has {} properties.definition; flow not reviewed".format(
                 "an empty" if isinstance(definition, dict) or definition in ("", []) else "no usable"))
             continue
+        bad = [name for name, value in (("properties.connectionReferences", dig(data, "properties", "connectionReferences")),
+                                        ("properties.definition.parameters", definition.get("parameters")))
+               if value and not isinstance(value, dict)]
+        if bad:
+            note_skip(path, "{} is not a mapping; flow not reviewed".format(" and ".join(bad)))
+            continue
         meta_file, meta = flow_metadata(path, sol.root)
         match = re.search(r"(" + GUID_RE + r")\.json$", path, re.I)
         flow_id = (s(meta.get("@WorkflowId")) or (match.group(1) if match else os.path.basename(path))).strip("{}").lower()
@@ -1737,19 +1825,16 @@ def emit_hits(ctx, sol, hits, rel, text_index, value, component=None, severity_m
         return
     pair_line = None
     if key and text_index and value:
-        for candidate in ('{}: {}'.format(json.dumps(key), json.dumps(value)),
-                          '{}: {}'.format(json.dumps(key, ensure_ascii=False), json.dumps(value, ensure_ascii=False))):
-            pos = text_index.text.find(candidate)
-            if pos >= 0:
-                pair_line = text_index.line_of(pos)
-                break
+        pair_line = text_index.find_next(['{}: {}'.format(json.dumps(key), json.dumps(value)),
+                                          '{}: {}'.format(json.dumps(key, ensure_ascii=False), json.dumps(value, ensure_ascii=False))])
+    located = {}
     for rule_id, evidence, start in hits:
         line = pair_line
-        if line is None:
-            needle = value[start:start + 60] if value else None
-            line = text_index.find(needle) if text_index and needle else None
         if line is None and text_index and value:
-            line = text_index.find(value[:60])
+            needle = value[start:start + 60]
+            if needle not in located:  # several findings in one value share its location
+                located[needle] = text_index.find_next([needle, value[:60]])
+            line = located[needle]
         severity = (severity_map or {}).get(rule_id)
         ctx.findings.add(rule_id, rel, line, evidence, solution=sol.name, component=component, severity=severity)
 
@@ -1995,14 +2080,14 @@ def analyze_msapp(ctx, sol, path):
         note_skip(path, "canvas app package cannot be opened ({}); not scanned".format(exc.__class__.__name__))
         return
     with archive:
-        names = archive.namelist()
-        has_src = any(re.split(r"[\\/]", n)[0].lower() == "src" for n in names)
-        for name in names:
+        infos = archive.infolist()
+        has_src = any(re.split(r"[\\/]", i.filename)[0].lower() == "src" for i in infos)
+        for info in infos:  # every entry, including later entries that repeat an earlier name
+            name = info.filename
             parts = re.split(r"[\\/]", name)
             mode = canvas_entry_wanted(parts, has_src)
-            if not mode:
+            if not mode or info.is_dir():
                 continue
-            info = archive.getinfo(name)
             member = "{}!{}".format(path, name.replace("\\", "/"))
             if info.file_size > MAX_TEXT_BYTES:
                 note_skip(member, "larger than {} MB; not scanned".format(MAX_TEXT_BYTES // (1024 * 1024)))
@@ -2014,12 +2099,13 @@ def analyze_msapp(ctx, sol, path):
             ctx.nested_bytes += info.file_size
             ctx.extracted_entries += 1
             try:
-                raw = archive.read(name)
+                raw = archive.read(info)
             except ZIP_ERRORS as exc:
                 note_skip(member, "cannot be extracted ({}); not scanned".format(exc.__class__.__name__))
                 continue
             text = decode_bytes(raw)
             if text is None:
+                note_skip(member, "binary or undecodable content; not scanned")
                 continue
             index = LineIndex(text)
             if mode == "secrets":
@@ -2285,7 +2371,7 @@ def displayable(value, entry, schema=""):
     if entry.get("type") == "Secret" or secret_hits(stripped) or SECRET_NAME.search(schema or ""):
         return redact(stripped)
     if SAFE_TO_SHOW.match(stripped):
-        return scrub(shorten(stripped, 120))
+        return scrub(shorten(mask_urls(stripped), 120))
     as_json = load_json_text(stripped) if stripped[:1] in ("{", "[") else None
     if isinstance(as_json, dict) and as_json:
         keys = ", ".join(shorten(str(k), 40) for k in list(as_json)[:8]) + (", …" if len(as_json) > 8 else "")
@@ -2329,10 +2415,9 @@ def check_solution(ctx, sol, solutions):
             reasons = env_specific_reasons(default)
             if reasons:
                 only_email = all(r == "URL-007" for r, _ in reasons)
-                has_secret = bool(secret_hits(default))
                 f.add("ENV-002", def_rel, LineIndex(text_of(sol, entry["def_file"]) or "").find(default[:60]),
-                      redact(default) if has_secret else shorten(default, 160),
-                      detail="Looks like: " + ", ".join(sorted({scrub(e) for _, e in reasons}))[:200],
+                      displayable(default, entry, schema),
+                      detail="Looks like: " + ", ".join(sorted({mask_urls(scrub(e)) for _, e in reasons}))[:200],
                       solution=sol.name, component=label, severity="Info" if only_email else None)
         if sol.prefix and not schema.lower().startswith(sol.prefix + "_"):
             f.add("ENV-008", def_rel, None, "{} (publisher prefix '{}')".format(schema, sol.prefix), solution=sol.name, component=label)
@@ -2377,6 +2462,8 @@ def check_solution(ctx, sol, solutions):
         f.add("CR-007", ctx.rel(sol.connectors[0]["file"]), None, ", ".join(custom_used), solution=sol.name)
 
     # ---- dependencies
+    deps_file = getattr(sol, "missing_deps_file", None) or sol.manifest_path
+    deps_rel, deps_index = ctx.rel(deps_file), LineIndex(text_of(sol, deps_file) or "")
     by_solution = {}
     for dep in sol.missing_deps:
         by_solution.setdefault(dep.get("required_solution") or "(unknown)", []).append(dep)
@@ -2387,15 +2474,16 @@ def check_solution(ctx, sol, solutions):
             owned = [(d, component_owner(solutions, sol, d)) for d in deps]
             for owner_name in sorted({o.name for _, o in owned if o}):
                 provided = [d for d, o in owned if o and o.name == owner_name]
-                f.add("DEP-003", manifest_rel, None, "{} component(s) are provided by solution '{}' in this repository".format(
+                f.add("DEP-003", deps_rel, None, "{} component(s) are provided by solution '{}' in this repository".format(
                     len(provided), owner_name), detail=describe_deps(provided), solution=sol.name)
             unowned = [d for d, o in owned if not o]
             if unowned:
-                f.add("DEP-002", manifest_rel, LineIndex(text_of(sol, sol.manifest_path) or "").find(req_solution),
+                first = unowned[0].get("required_display") or unowned[0].get("required_schema") or req_solution
+                f.add("DEP-002", deps_rel, deps_index.find(first) or deps_index.find(req_solution),
                       "solution '{}'".format(req_solution), detail=describe_deps(unowned), solution=sol.name)
         else:
             first_party = bool(FIRST_PARTY_SOLUTION.match(name))
-            f.add("DEP-001", manifest_rel, None, "requires solution {}".format(req_solution),
+            f.add("DEP-001", deps_rel, deps_index.find(req_solution), "requires solution {}".format(req_solution),
                   detail=sample + (" — Microsoft/first-party solution: confirm it is installed in every target." if first_party else ""),
                   solution=sol.name, severity="Info" if first_party else None)
     flow_ids = set(sol.flows)
@@ -2404,12 +2492,11 @@ def check_solution(ctx, sol, solutions):
             if child in flow_ids:
                 continue
             owner = next((o for o in solutions if is_other_solution(o, sol) and child in o.flows), None)
-            if owner:
-                f.add("DEP-003", ctx.rel(flow["file"]), None, "child flow {} is in solution '{}'".format(child, owner.name),
-                      solution=sol.name, component="flow '{}'".format(flow["name"]))
-            else:
-                f.add("DEP-004", ctx.rel(flow["file"]), LineIndex(text_of(sol, flow["file"]) or "").find(child),
-                      "workflowReferenceName {}".format(child), solution=sol.name, component="flow '{}'".format(flow["name"]))
+            # Microsoft requires the parent and child flow in the same solution, so a child in another solution is
+            # still a blocker; the detail names where it is.
+            f.add("DEP-004", ctx.rel(flow["file"]), LineIndex(text_of(sol, flow["file"]) or "").find(child),
+                  "workflowReferenceName {}".format(child), solution=sol.name, component="flow '{}'".format(flow["name"]),
+                  detail="The child flow is in solution '{}'; move it into this solution.".format(owner.name) if owner else None)
     for comp_path in sol.component_paths or []:
         if not os.path.exists(os.path.join(sol.root, comp_path.replace("/", os.sep))):
             f.add("DEP-005", ctx.rel(os.path.join(os.path.dirname(sol.manifest_path), "solutioncomponents.yml")), None,
@@ -2466,7 +2553,8 @@ P_CHECKER = re.compile(r"(?i)check-solution@|PowerPlatformChecker@|\bpac(?:\.exe
 P_VERSION = re.compile(r"(?i)\bpac(?:\.exe)?\s+solution\s+version\b|PowerPlatformSetSolutionVersion@|set-solution-version|online-version|"
                        r"update-solution-version|--buildversion|--revisionversion|--strategy\s")
 P_UPGRADE = re.compile(r"(?i)stage-and-upgrade\s*:\s*['\"]?true|--stage-and-upgrade|import-as-holding\s*:\s*['\"]?true|--import-as-holding|"
-                       r"HoldingSolution\s*:\s*['\"]?true|apply-solution-upgrade|PowerPlatformApplySolutionUpgrade@|\bpac(?:\.exe)?\s+solution\s+upgrade\b")
+                       r"HoldingSolution\s*:\s*['\"]?true|powerplatform-actions/upgrade-solution@|PowerPlatformApplySolutionUpgrade@|"
+                       r"\bpac(?:\.exe)?\s+solution\s+upgrade\b")
 P_SKIP_DEPS = re.compile(r"(?i)skip-dependency-check\s*:\s*['\"]?true|SkipProductUpdateDependencies\s*:\s*['\"]?true|--skip-dependency-check")
 P_FORCE = re.compile(r"(?i)force-overwrite\s*:\s*['\"]?true|OverwriteUnmanagedCustomizations\s*:\s*['\"]?true|--force-overwrite")
 P_CONVERT = re.compile(r"(?i)convert-to-managed\s*:\s*['\"]?true|ConvertToManaged\s*:\s*['\"]?true|--convert-to-managed")
@@ -2481,6 +2569,9 @@ P_SECRET_INPUT = re.compile(r"(?i)^\s*-?\s*(?:export\s+|set\s+|\$env:)?['\"]?((?
 P_SECRET_CLI = re.compile(r"(?i)\bpac(?:\.exe)?\s+auth\s+create\b[^\n]*?\s(?:--clientSecret|-cs|--password|-p)\s+(['\"]?)([^\s'\"]+)\1")
 P_AUTH_CREATE = re.compile(r"(?i)\bpac(?:\.exe)?\s+auth\s+create\b")
 SAFE_SECRET_VALUE = re.compile(r"^(?:['\"]?\s*)?(?:\$\{\{|\$\(|\$env:|\$\{|#\{|%|\$[A-Za-z_]|\[|<|''|\"\"|$|(?:secrets|variables|vars)\.)", re.I)
+# YAML action/task inputs are not shell-expanded: only the platform's expression syntax is a reference there.
+SAFE_INPUT_VALUE = re.compile(r"^(?:['\"]?\s*)?(?:\$\{\{|\$\(|\$\[|#\{|\[|<|''|\"\"|$|(?:secrets|variables|vars)\.)", re.I)
+P_SCRIPT_KEY = re.compile(r"(?i)^(\s*)-?\s*(?:run|script|inlineScript|inline|bash|pwsh|powershell|cmd|scriptBlock)\s*:\s*(.*)$")
 P_SECRET_SHELL = re.compile(r"(?i)(?:\bexport\s+|\bset\s+|\$env:)((?:[A-Za-z0-9]+[_-])*(?:client[_-]?secret|password[_-]?secret|"
                             r"password|serviceprincipalkey|appsecret))\s*=\s*(['\"]?)([^\s'\";&|]+)\2")
 P_BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*\s*(?:#.*)?$")
@@ -2575,8 +2666,15 @@ def discover_repo_artifacts(ctx, solutions):
             if data is None:
                 note_skip(path, "looks like a deployment settings file but is not valid JSON; not checked")
                 continue
-            if isinstance(data, dict) and (isinstance(ci_get(data, "EnvironmentVariables"), list) or
-                                           isinstance(ci_get(data, "ConnectionReferences"), list)):
+            collections = [c for c in (ci_get(data, key) for key in ("EnvironmentVariables", "ConnectionReferences"))
+                           if c is not None] if isinstance(data, dict) else []
+            if collections:
+                if not all(isinstance(c, list) for c in collections):
+                    # Report it when it is clearly a settings file; other tools' JSON may use these key names too.
+                    if any(isinstance(c, list) for c in collections) or in_settings_location(ctx.rel(path)):
+                        note_skip(path, "deployment settings file has EnvironmentVariables/ConnectionReferences that is "
+                                        "not a list; not checked")
+                    continue
                 settings.append({"file": path, "data": data, "stage": stage_of(ctx.rel(path))})
         elif lower.endswith((".yml", ".yaml", ".ps1", ".psm1", ".sh", ".cmd", ".bat")):
             text = read_text(path)
@@ -2602,12 +2700,54 @@ P_SUBSTITUTION = re.compile(r"(?i)replacetokens|replace-tokens|qetza|FileTransfo
                             r"Set-Content|jq\s|yq\s|sed\s+-i|ConvertTo-Json")
 
 
-def imported_unsubstituted(settings_file, pipelines):
+def import_blocks(pipe):
+    """The text of each (uncommented) import step or command in a pipeline."""
+    lines = pipe["text"].splitlines()
+    is_yaml = pipe["file"].lower().endswith((".yml", ".yaml"))
+    comments = comment_mask(lines, pipe["file"].lower().endswith((".ps1", ".psm1")))
+    for index, line in enumerate(lines):
+        if not comments[index] and P_IMPORT.search(line):
+            yield command_block(lines, index) if P_CLI_IMPORT.search(line) or not is_yaml else step_block(lines, index)
+
+
+P_SETTINGS_REF = re.compile(r"(?i)(?:deployment-settings-file|DeploymentSettingsFile)\s*:\s*['\"]?([^\s'\"#]+)|"
+                            r"(?:--settings-file|(?<=\s)-sf)\s+['\"]?([^\s'\"]+)")
+P_ROOT_VAR = re.compile(r"^(?:\$\([^)]*\)|\$\{\{[^}]*\}\}|\$\{?[A-Za-z_]\w*\}?|%[^%]+%|\$env:[A-Za-z_]\w*)/")
+
+
+def uses_settings_file(block, settings_file, name_unique=False):
+    """
+    Whether an import step deploys with this settings file. A literal argument (after a leading workspace variable such
+    as $(System.DefaultWorkingDirectory)/ or ${{ github.workspace }}/) is matched by normalized path, so
+    deploy/Alpha/settings.prod.json and deploy/Beta/settings.prod.json stay apart. When the path does not match (the
+    import may read a copy, for example $(Pipeline.Workspace)/drop/settings.json) or the argument contains other
+    expressions, the file name is used, but only when no other discovered settings file has the same name.
+    Without a recognizable argument, the file name appearing in the step is used.
+    """
+    target = settings_file.replace("\\", "/").lower()
+    name = target.rsplit("/", 1)[-1]
+    refs = [(m.group(1) or m.group(2)).replace("\\", "/") for m in P_SETTINGS_REF.finditer(block)]
+    if not refs:
+        return name in block.lower()
+    for ref in refs:
+        ref = P_ROOT_VAR.sub("", ref).lower()
+        if re.search(r"[$%{}]", ref):
+            if ref.rsplit("/", 1)[-1] == name:
+                return True  # unresolved expression: every same-named file may be the one used (kept ambiguous)
+            continue
+        ref = "/".join(p for p in ref.split("/") if p not in ("", ".", ".."))  # relative to an unknown working folder
+        if ref and (target == ref or target.endswith("/" + ref)):
+            return True
+        if name_unique and ref.rsplit("/", 1)[-1] == name:
+            return True  # a copy of the only settings file with this name (for example a published build artifact)
+    return False
+
+
+def imported_unsubstituted(settings_file, pipelines, name_unique=False):
     """A pipeline imports with this settings file and has no step that fills in its values first."""
-    name = os.path.basename(settings_file).lower()
     for pipe in pipelines:
-        text = pipe["text"]
-        if name in text.lower() and P_IMPORT.search(text) and not P_SUBSTITUTION.search(text):
+        if not P_SUBSTITUTION.search(pipe["text"]) and any(uses_settings_file(b, settings_file, name_unique)
+                                                            for b in import_blocks(pipe)):
             return True
     return False
 
@@ -2622,19 +2762,12 @@ def package_base(file_name):
         base = stripped
 
 
-def settings_import_owners(settings_file, pipelines, solutions):
+def settings_import_owners(settings_file, pipelines, solutions, name_unique=False):
     """(referenced, owners): whether an import uses this settings file, and the solutions whose package that import deploys."""
-    name = os.path.basename(settings_file).lower()
     referenced, owners = False, []
     for pipe in pipelines:
-        lines = pipe["text"].splitlines()
-        is_yaml = pipe["file"].lower().endswith((".yml", ".yaml"))
-        comments = comment_mask(lines, pipe["file"].lower().endswith((".ps1", ".psm1")))
-        for index, line in enumerate(lines):
-            if comments[index] or not P_IMPORT.search(line):
-                continue
-            block = command_block(lines, index) if P_CLI_IMPORT.search(line) or not is_yaml else step_block(lines, index)
-            if name not in block.lower():
+        for block in import_blocks(pipe):
+            if not uses_settings_file(block, settings_file, name_unique):
                 continue
             referenced = True
             for match in P_ARTIFACT.finditer(block):
@@ -2649,9 +2782,11 @@ def assign_settings_owners(settings, solutions, pipelines):
     with it; otherwise the solutions whose environment variables / connection references it lists. Files that list
     entries of several solutions are marked ambiguous, so missing entries are not reported as blockers for each of them.
     """
+    names = [os.path.basename(e["file"]).lower() for e in settings]
     for entry in settings:
+        entry["name_unique"] = names.count(os.path.basename(entry["file"]).lower()) == 1
         keys = {k.lower() for k in entry["env"]} | {k.lower() for k in entry["crs"]}
-        referenced, owners = settings_import_owners(entry["file"], pipelines, solutions)
+        referenced, owners = settings_import_owners(entry["file"], pipelines, solutions, entry["name_unique"])
         entry["ambiguous"] = False
         if not owners:
             owners = [sol for sol in solutions
@@ -2689,7 +2824,7 @@ def check_settings(ctx, solutions, settings, has_import, pipelines=()):
             cr_lower = {k.lower(): v for k, v in entry["crs"].items()}
             values = [v for v in entry["env"].values()] + [c["ConnectionId"] for c in entry["crs"].values()]
             template = entry["stage"] is None and values and all(v in (None, "") for v in values) and \
-                not imported_unsubstituted(entry["file"], pipelines)
+                not imported_unsubstituted(entry["file"], pipelines, entry.get("name_unique", False))
             if template:
                 f.add("CFG-003", rel, None, "all values are empty", solution=sol.name, severity="Info",
                       detail="Looks like a 'pac solution create-settings' template. Keep one filled-in file per stage or substitute values in the pipeline.")
@@ -2833,6 +2968,53 @@ def continued_auth_secrets(lines, index):
     return found
 
 
+def script_mask(lines):
+    """True for YAML lines that are shell script: inline 'run: ...' values and the lines of 'run: |' style blocks."""
+    mask, block_indent = [], None
+    for line in lines:
+        if block_indent is not None:
+            if not line.strip() or line_indent(line) > block_indent:
+                mask.append(True)
+                continue
+            block_indent = None
+        match = P_SCRIPT_KEY.match(line)
+        if match and P_BLOCK_SCALAR.match(match.group(2).strip()):
+            block_indent = len(match.group(1))
+            mask.append(False)
+        else:
+            mask.append(bool(match and match.group(2).strip()))
+    return mask
+
+
+def _content(line):
+    return bool(line.strip()) and not line.lstrip().startswith("#")
+
+
+def github_job_span(lines, index):
+    """(start, end) of the GitHub Actions job (a key under 'jobs:') that contains line 'index', or None."""
+    jobs = next((i for i, line in enumerate(lines) if re.match(r"^jobs\s*:\s*(?:#.*)?$", line)), None)
+    if jobs is None or index <= jobs:
+        return None
+    job_indent = next((line_indent(line) for line in lines[jobs + 1:] if _content(line)), None)
+    start = next((j for j in range(index, jobs, -1) if _content(lines[j]) and line_indent(lines[j]) == job_indent), None)
+    if start is None:
+        return None
+    end = next((j for j in range(start + 1, len(lines)) if _content(lines[j]) and line_indent(lines[j]) <= job_indent), len(lines))
+    return start, end
+
+
+def ado_job_span(lines, index):
+    """(start, end) of the Azure Pipelines '- job:' / '- deployment:' item that contains line 'index', or None."""
+    start = next((j for j in range(index, -1, -1) if re.match(r"^\s*-\s*(?:job|deployment)\s*:", lines[j])), None)
+    if start is None:
+        return None
+    indent = line_indent(lines[start])
+    end = next((j for j in range(start + 1, len(lines)) if _content(lines[j]) and
+                (line_indent(lines[j]) < indent or (line_indent(lines[j]) == indent and lines[j].lstrip().startswith("- ")))),
+               len(lines))
+    return start, end
+
+
 def comment_mask(lines, powershell):
     """True for lines that are comments (YAML/shell '#', cmd REM/::, PowerShell <# ... #> blocks)."""
     mask, in_block = [], False
@@ -2908,17 +3090,24 @@ def check_pipelines(ctx, solutions, pipelines):
         lower_rel = rel.lower()
         is_yaml = lower_rel.endswith((".yml", ".yaml"))
         comments = comment_mask(lines, lower_rel.endswith((".ps1", ".psm1")))
+        # GitHub Actions and Azure DevOps do not expand $name in step inputs; GitLab, Bitbucket and others do.
+        strict_inputs = is_yaml and (".github/workflows/" in lower_rel or bool(re.search(r"(?m)^\s*-\s*task\s*:", text)))
+        shell = script_mask(lines) if strict_inputs else [True] * len(lines)
         import_lines = [i + 1 for i, line in enumerate(lines) if not comments[i] and P_IMPORT.search(line)]
         any_import = any_import or bool(import_lines)
         for number, line in enumerate(lines, 1):
             # Credentials are checked on every line: commenting a secret out does not remove it from the repository.
             content = re.sub(r"^(\s*)(?:#|(?i:rem)\b|::)\s?", r"\1", line) if comments[number - 1] else line
+            # $name is a variable only where a shell expands it, not in YAML action/task inputs.
+            safe = SAFE_SECRET_VALUE if shell[number - 1] else SAFE_INPUT_VALUE
             match = P_SECRET_INPUT.match(content)
             if match:
                 value, where = match.group(2).strip(), number
+                if re.match(r"(?i)^\s*-?\s*(?:export\s|set\s|\$env:)", content):
+                    safe = SAFE_SECRET_VALUE
                 if P_BLOCK_SCALAR.match(value):
                     where, value = secret_value_below(lines, number - 1)
-                if value and not SAFE_SECRET_VALUE.search(value) and len(value.strip("'\" ")) >= 6:
+                if value and not safe.search(value) and len(value.strip("'\" ")) >= 6:
                     f.add("DPL-003", rel, where, "{}: {}".format(match.group(1), redact(value.strip("'\" "))))
             for cli in P_SECRET_CLI.finditer(content):
                 if not SAFE_SECRET_VALUE.search(cli.group(2)):
@@ -2931,7 +3120,7 @@ def check_pipelines(ctx, solutions, pipelines):
                 if not match and not SAFE_SECRET_VALUE.search(shell.group(3)) and len(shell.group(3)) >= 6:
                     f.add("DPL-003", rel, number, "{}: {}".format(shell.group(1), redact(shell.group(3))))
             for secret in secret_hits(content):
-                if not SAFE_SECRET_VALUE.search(secret[2]):
+                if not safe.search(secret[2]):
                     f.add("SEC-001", rel, number, "{}: {}".format(secret[1], redact(secret[2])))
             if comments[number - 1]:
                 continue
@@ -2967,12 +3156,19 @@ def check_pipelines(ctx, solutions, pipelines):
                 f.add("DPL-002", rel, number, evidence)
             if not P_UPGRADE.search(text):
                 f.add("DPL-011", rel, number, evidence)
-        first = import_lines[0]
         is_github = ".github/workflows/" in lower_rel
-        if is_github and not re.search(r"(?m)^\s*environment\s*:", text):
-            f.add("DPL-012", rel, first, "GitHub job without 'environment:'")
-        if not is_github and is_yaml and not re.search(r"(?m)^\s*-?\s*(?:deployment|environment)\s*:", text):
-            f.add("DPL-012", rel, first, "Azure Pipelines job without a deployment environment")
+        if is_yaml:
+            # Deployment protection is a property of the job that imports, so each importing job is checked on its own.
+            flagged = set()
+            for number in import_lines:
+                span = github_job_span(lines, number - 1) if is_github else ado_job_span(lines, number - 1)
+                block = "\n".join(lines[span[0]:span[1]]) if span else text
+                protected = re.search(r"(?m)^\s*environment\s*:", block) if is_github else \
+                    re.search(r"(?m)^\s*-?\s*(?:deployment|environment)\s*:", block)
+                if not protected and (span or "file") not in flagged:
+                    flagged.add(span or "file")
+                    f.add("DPL-012", rel, number, "GitHub job without 'environment:'" if is_github else
+                          "Azure Pipelines job without a deployment environment")
     builds = [p for p in pipelines if P_IMPORT.search(p["text"]) or P_PACK_OR_EXPORT.search(p["text"])]
     if builds and not P_CHECKER.search(all_text):
         f.add("DPL-005", ctx.rel(builds[0]["file"]), None, "no PowerPlatformChecker / check-solution / pac solution check")
@@ -3139,16 +3335,26 @@ def _extract(ctx, zip_path, target):
         ctx.extracted_entries += len(members)
         real_target = os.path.realpath(target)
         destinations = set()
+        windows = os.sep == "\\"
         try:
             for member in members:
-                dest = os.path.realpath(os.path.join(target, member.filename))
-                if not dest.startswith(real_target + os.sep):
+                entry = member.filename
+                parts = re.split(r"[\\/]" if windows else "/", entry.rstrip("/\\" if windows else "/"))
+                # zipfile.extract() rewrites such names (drops '..', '.', absolute and drive prefixes; on Windows also
+                # invalid characters and trailing dots or spaces), so they could land on another member's path. They
+                # are reported and not extracted.
+                if not entry or entry[:1] in ("/", "\\") or any(p in ("", ".", "..") for p in parts) or \
+                        (windows and any(re.search(r'[:<>|"?*\x00-\x1f]', p) or p != p.rstrip(". ") for p in parts)):
+                    note_skip("{}!{}".format(zip_path, entry), "unsafe or non-canonical entry name; not extracted")
                     continue
-                key = os.path.normcase(dest.rstrip(os.sep))
+                dest = os.path.realpath(os.path.join(target, *parts))
+                if not dest.startswith(real_target + os.sep):
+                    note_skip("{}!{}".format(zip_path, entry), "entry resolves outside the extraction folder; not extracted")
+                    continue
+                key = os.path.normcase(dest)
                 if key in destinations and not member.is_dir():
                     # A later member would overwrite an earlier one, which would then never be reviewed.
-                    note_skip("{}!{}".format(zip_path, member.filename),
-                              "duplicate entry for the same path; only one copy can be reviewed")
+                    note_skip("{}!{}".format(zip_path, entry), "duplicate entry for the same path; only one copy can be reviewed")
                     continue
                 destinations.add(key)
                 archive.extract(member, target)
@@ -3261,15 +3467,29 @@ def find_solution_zips(folder):
     return sorted(zips)
 
 
+RE_CONTROL = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
+
+
+def md(text):
+    """Untrusted text (names, details) as inline Markdown: one line, control characters removed, markup escaped."""
+    text = RE_CONTROL.sub(" ", "" if text is None else str(text)).strip()
+    return re.sub(r"([\\`*_\[\]<>#|~!])", r"\\\1", text)
+
+
+def code(text):
+    """Untrusted text inside an inline code span: one line, no backticks."""
+    return "`{}`".format(RE_CONTROL.sub(" ", "" if text is None else str(text)).replace("`", "'"))
+
+
 def location(item):
     if not item["file"]:
         return ""
-    return "`{}{}`".format(item["file"], ":{}".format(item["line"]) if item["line"] else "")
+    return code("{}{}".format(item["file"], ":{}".format(item["line"]) if item["line"] else ""))
 
 
 def render_markdown(result):
     out = []
-    names = ", ".join("{} v{}".format(s_["name"], s_["version"]) for s_ in result["solutions"]) or "no solution found"
+    names = ", ".join("{} v{}".format(md(s_["name"]), md(s_["version"])) for s_ in result["solutions"]) or "no solution found"
     summ = result["summary"]
     out.append("# ALM REVIEW — {}".format(names))
     out.append("")
@@ -3295,14 +3515,14 @@ def render_markdown(result):
             return
         for item in items:
             where = location(item)
-            comp = " — {}".format(item["component"]) if item.get("component") else ""
+            comp = " — {}".format(md(item["component"])) if item.get("component") else ""
             out.append("- **[{}] {}**{}  ".format(item["rule_id"], item["title"], comp))
             if where:
                 out.append("  Where: {}  ".format(where))
             if item.get("evidence"):
-                out.append("  Evidence: `{}`  ".format(item["evidence"].replace("`", "'")))
+                out.append("  Evidence: {}  ".format(code(item["evidence"])))
             if item.get("detail"):
-                out.append("  Detail: {}  ".format(item["detail"]))
+                out.append("  Detail: {}  ".format(md(item["detail"])))
         out.append("")
 
     findings = result["findings"]
@@ -3328,24 +3548,25 @@ def render_markdown(result):
     out.append("## Inventory")
     out.append("")
     for sol in result["solutions"]:
-        out.append("### {} ({})".format(sol["display_name"] or sol["name"], sol["name"]))
+        out.append("### {} ({})".format(md(sol["display_name"] or sol["name"]), md(sol["name"])))
         out.append("")
-        out.append("- Format: {} — manifest `{}`".format(sol["format"].upper(), sol["manifest"]))
-        out.append("- Version: {} — package type: {}".format(sol["version"], sol["package_type"]))
-        out.append("- Publisher: {} (prefix `{}`)".format(sol["publisher"].get("unique_name"), sol["publisher"].get("prefix")))
-        out.append("- Root components: " + (", ".join("{} × {}".format(v, k) for k, v in sol["root_components"].items()) or "none"))
+        out.append("- Format: {} — manifest {}".format(sol["format"].upper(), code(sol["manifest"])))
+        out.append("- Version: {} — package type: {}".format(md(sol["version"]), md(sol["package_type"])))
+        out.append("- Publisher: {} (prefix {})".format(md(sol["publisher"].get("unique_name")), code(sol["publisher"].get("prefix"))))
+        out.append("- Root components: " + (", ".join("{} × {}".format(v, md(k)) for k, v in sol["root_components"].items()) or "none"))
         out.append("- Cloud flows: {} — canvas apps: {} — agents: {} — custom connectors: {}".format(
             len(sol["cloud_flows"]), len(sol["canvas_apps"]), len(sol["agents"]), sol["custom_connector_files"]))
         out.append("- Environment variables: {} — connection references: {} — missing dependencies: {}".format(
             len(sol["environment_variables"]), len(sol["connection_references"]), sol["missing_dependencies"]))
-        out.append("- Deployment settings files: " + (", ".join("`{}`".format(f) for f in sol["deployment_settings_files"]) or "none"))
-        out.append("- Connectors used (check DLP in every target): " + (", ".join("`{}`".format(c) for c in sol["connectors_used"]) or "none"))
+        out.append("- Deployment settings files: " + (", ".join(code(f["file"] if isinstance(f, dict) else f)
+                                                               for f in sol["deployment_settings_files"]) or "none"))
+        out.append("- Connectors used (check DLP in every target): " + (", ".join(code(c) for c in sol["connectors_used"]) or "none"))
         out.append("")
-    out.append("Pipelines detected: " + (", ".join("`{}`".format(p["file"]) for p in result["pipelines"]) or "none"))
+    out.append("Pipelines detected: " + (", ".join(code(p["file"]) for p in result["pipelines"]) or "none"))
     out.append("")
     if result.get("duplicate_packages"):
         out.append("Packages not scanned separately (same solution as the unpacked source): " +
-                   ", ".join("`{}` ({})".format(d["file"], d["solution"]) for d in result["duplicate_packages"]))
+                   ", ".join("{} ({})".format(code(d["file"]), md(d["solution"])) for d in result["duplicate_packages"]))
         out.append("")
     if not result.get("complete", True):
         out.append("**Scan incomplete:** see the SCN-001 findings. Files listed there were not reviewed.")

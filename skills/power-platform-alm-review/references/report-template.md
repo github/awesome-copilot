@@ -14,7 +14,7 @@ with "None found." so readers can see the area was reviewed.
 # ALM REVIEW — [Solution display name] ([UniqueName]) v[version]
 
 **Scope:** [path reviewed] · [XML | YAML | exported .zip] format · [n] solution(s) · pipelines: [list or "none found"] · deployment settings: [list or "none found"]
-**Verdict:** [Not deployable as-is | Deployable with fixes | Ready to promote] — [one-sentence justification]
+**Verdict:** [Not deployable as-is | Incomplete review | Deployable with fixes | Ready to promote] — [one-sentence justification]
 
 | Category | Count |
 |---|---|
@@ -76,8 +76,11 @@ with "None found." so readers can see the area was reviewed.
 
 ## Verdict guidance
 
+Apply the first row that matches, top to bottom:
+
 | Verdict | Use when |
 |---|---|
 | Not deployable as-is | Any verified deployment blocker, or any Critical security finding |
-| Deployable with fixes | No blockers, but Warnings that will cause environment-specific misbehavior (hard-coded values, committed env var values, missing settings for some stages) |
+| Incomplete review | No verified blocker or Critical security finding, but the scan was incomplete (`complete: false`, SCN-001): the unscanned files may hide blockers, so readiness cannot be stated. List them and what is needed to review them |
+| Deployable with fixes | No blockers and the scan was complete, but at least one verified Warning remains: environment-specific misbehavior (hard-coded values, committed env var values, missing settings for some stages) or an ALM-practice Warning (for example LAY-002) that should be fixed before or soon after promotion |
 | Ready to promote | Only Info findings remain and the scan was complete (no SCN-001) |

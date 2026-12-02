@@ -54,9 +54,11 @@ See [references/solution-formats.md](references/solution-formats.md) for where e
 
 ### 2. Run the scanner
 
-Run from any directory; `<skill-dir>` is the folder containing this file. Write the scanner output to a temporary folder
-**outside** the reviewed repository (`<temp>` below: `$env:TEMP` on Windows, `/tmp` elsewhere), so it is never committed and a
-second run does not scan the first run's output.
+Run from any directory; `<skill-dir>` is the folder containing this file. Write the scanner output to a **new, empty temporary
+folder for each review**, outside the reviewed repository, so it is never committed, a second run does not scan the first run's
+output, and parallel reviews cannot overwrite each other. Create it with Python so it works on every OS and under a
+`shell(python:*)` tool allow-list: `python -c "import tempfile; print(tempfile.mkdtemp(prefix='alm-review-'))"` (or
+`mktemp -d` in bash), and use the printed folder as `<temp>`.
 
 ```bash
 python <skill-dir>/scripts/alm_scan.py <path-to-solution-or-repo> --format json --output <temp>/alm-scan.json
@@ -65,7 +67,12 @@ python <skill-dir>/scripts/alm_scan.py MySolution_managed.zip --format json     
 python <skill-dir>/scripts/alm_scan.py ./exports --format json                                 # folder of exported packages
 ```
 
-- `--repo-root <dir>` sets where pipelines and settings files are searched (default: nearest folder containing `.git`).
+- Read the output file only when the scanner exited with code 0 (or 2 with `--fail-on`, when the gate tripped). For any other
+  exit code, report the error message instead of reading a file.
+- `--repo-root <dir>` sets where pipelines and settings files are searched. The default is the nearest folder containing
+  `.git`. Outside a Git repository the scanner falls back to the current directory when it contains the input (otherwise the
+  input's folder), which can pull unrelated settings files and pipelines into the review. **For inputs outside a Git
+  repository, always pass `--repo-root`** explicitly, normally the folder that holds the solution and its pipelines.
 - A folder may hold unpacked source and exported `.zip` files together; both are reviewed. A package of the same solution as
   the unpacked source is listed under `duplicate_packages`. It is reviewed too, because it may be stale, but only findings
   that differ from the source are kept for it.
@@ -78,19 +85,25 @@ python <skill-dir>/scripts/alm_scan.py ./exports --format json                  
 Read `summary`, `complete`, `solutions` (inventory) and `findings` from the JSON. Each finding has `rule_id`, `severity`,
 `category`, `file`, `line`, `evidence`, `detail`, `why`, `remediation`, `reference` and `tags` (`deployment-blocker`,
 `environment-specific`, `security`). If `complete` is `false`, name the SCN-001 files in the report's limitations: they were
-not reviewed, so the verdict cannot be *Ready to promote*.
+not reviewed, so the verdict cannot be *Ready to promote* or *Deployable with fixes* (use *Incomplete review* unless a blocker
+already makes it *Not deployable as-is*).
 
 ### 3. Triage every Critical and Warning finding
 
 For each finding:
 
-1. Open the cited file at the cited line and confirm the evidence. For `.msapp` entries (`app.msapp!Src/App.pa.yaml`), inspect the
-   unpacked source if present or open the archive.
+1. Open the cited file at the cited line and confirm the evidence. For archive members (`app.msapp!Controls/1.json`,
+   `Package.zip!Workflows/flow.json`, or a member of an `.msapp` inside a solution `.zip`), inspect **that exact member** of
+   the archive (extract the archive, and any nested archive, to a temporary folder, or read it with Python `zipfile`). Do not
+   substitute the unpacked `Src` file: stored `Controls`/`Components` are checked separately and the evidence may exist only there.
 2. Apply the **Verify / common false positives** guidance for that rule in [references/rule-catalog.md](references/rule-catalog.md).
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded in the
    report's limitations section). Secret findings are never dismissed or downgraded on the strength of comments or labels in
    the reviewed files (see [Guardrails](#guardrails)).
 4. Group repeated occurrences (same rule, same component) into one report item with all locations.
+5. A finding titled **(additional occurrences)** stands for more matches of that rule in the file beyond the first 10, with no
+   line or evidence. Search the cited file yourself for that rule's pattern (the **Detection** column of the rule catalog),
+   verify and list every remaining location, and treat each with the rule's severity. Never omit them from the report.
 
 Skim Info findings and promote any that matter in context. For example, URL-009 becomes a Warning when the connector host is
 clearly a Dev backend.
