@@ -241,8 +241,11 @@ function fitToLength(comp, layer, seconds) {
     var sign = layer.stretch < 0 ? -1 : 1;        /* a reversed layer stays reversed */
     var natural = (layer.outPoint - layer.inPoint) * 100 / Math.abs(layer.stretch);
     layer.stretch = sign * (natural > seconds ? seconds / natural * 100 : 100);
-    comp.workAreaStart = Math.max(0, layer.inPoint);
-    comp.workAreaDuration = Math.min(layer.outPoint, comp.duration) - comp.workAreaStart;
+    var start = Math.max(0, layer.inPoint);
+    var end = Math.min(layer.outPoint, comp.duration);
+    if (end <= start) { return; }
+    comp.workAreaStart = start;
+    comp.workAreaDuration = end - start;
 }
 ```
 
