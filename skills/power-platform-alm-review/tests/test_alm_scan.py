@@ -1846,6 +1846,82 @@ class ReviewRoundSevenTests(unittest.TestCase):
         self.assertEqual([f["line"] for f in self.rules(result, "DPL-002")], [5])
 
 
+class ReviewRoundEightTests(unittest.TestCase):
+    """Regression tests for the seventh automated review round (10 threads on e61e77e5)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="alm-r8-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def gaps(self, result):
+        return " ".join("{} {}".format(f["file"], f["evidence"]) for f in result["findings"] if f["rule_id"] == "SCN-001")
+
+    def test_apostrophes_and_dollar_signs_in_credentials_are_redacted(self):
+        url = "https://svc:Pa'ss0rd99x@api.contoso-corp.com/orders"
+        self.assertTrue(alm_scan.secret_hits(url))
+        self.assertNotIn("ss0rd99x", alm_scan.displayable(url, {"type": "String"}, "cts_Url"))
+        self.assertNotIn("ss0rd99x", alm_scan.scrub("calls " + url))
+        self.assertNotIn("Hunter2Secret99", alm_scan.scrub("Sync flow password=$Hunter2Secret99"))
+        for assembled in ("@{concat('https://',variables('user'),':',variables('pwd'),'@',variables('host'),'/api')}",
+                          "var u='https://'+e.user+':'+e.pass+'@'+e.host;"):
+            self.assertFalse([h for h in alm_scan.classify_string(assembled, "flow") if h[0] == "SEC-001"], assembled)
+
+    def test_bot_tokens_with_colons_are_masked(self):
+        url = "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage"
+        self.assertNotIn("AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", alm_scan.displayable(url, {"type": "String"}, "cts_Bot"))
+
+    def test_member_records_are_counted_not_trusted(self):
+        path = solution_zip(os.path.join(self.tmp, "App_1_0.zip"), "App", extra={"a.js": "1", "b.js": "2", "c.js": "3"})
+        with open(path, "rb") as handle:
+            data = bytearray(handle.read())
+        eocd = data.rfind(b"PK\x05\x06")
+        data[eocd + 8:eocd + 12] = (1).to_bytes(2, "little") * 2  # declare a single member
+        with open(path, "wb") as handle:
+            handle.write(bytes(data))
+        with unittest.mock.patch.object(alm_scan, "MAX_ZIP_ENTRIES", 3):
+            with self.assertRaises(zipfile.LargeZipFile):
+                alm_scan.open_zip(path)
+
+    def test_partial_unpacked_solution_is_a_coverage_gap(self):
+        repo = os.path.join(self.tmp, "partial")
+        xml_solution(repo, "src/App", "App")
+        write(repo, "src/Broken/Other/Solution.xml", "<ImportExportXml/>")
+        result = alm_scan.scan(repo)
+        self.assertFalse(result["complete"])
+        self.assertIn("lacks Customizations.xml", self.gaps(result))
+
+    def test_every_duplicate_environment_value_is_checked(self):
+        root = os.path.join(self.tmp, "repo")
+        build_clean_yaml_repo(root)
+        write(root, "environmentvariabledefinitions/cts_SiteUrl/environmentvariablevalues.json", {"environmentvariablevalues": {
+            "environmentvariablevalue": [{"@schemaname": "cts_SiteUrl", "value": "https://contoso.sharepoint.com/sites/a"},
+                                         {"@schemaname": "cts_SiteUrl", "value": "Server=sql;Password=Zx9Qw8Er7Ty6"}]}})
+        result = alm_scan.scan(root)
+        self.assertIn("several different current values", self.gaps(result))
+        self.assertTrue([f for f in result["findings"] if f["rule_id"] == "SEC-001" and "environmentvariablevalues" in f["file"]])
+        self.assertNotIn("Zx9Qw8Er7Ty6", json.dumps(result))
+
+    def test_malformed_nested_flow_structures_do_not_abort_the_scan(self):
+        repo = os.path.join(self.tmp, "hostlist")
+        xml_solution(repo, "", "App")
+        write(repo, "Workflows/F-" + GUID_A.upper() + ".json", flow({}, {"A": {"type": "OpenApiConnection", "inputs": {
+            "host": ["unexpected"], "parameters": {"site": "https://api-uat.contoso-corp.com/x"}}}}))
+        with unittest.mock.patch.object(alm_scan, "flow_action_info", side_effect=AttributeError("boom")):
+            result = alm_scan.scan(repo)
+        self.assertIn("unexpected structure", self.gaps(result))
+        self.assertTrue(alm_scan.scan(repo)["complete"])
+
+    def test_no_solution_is_never_a_complete_review(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        result = alm_scan.scan(empty)
+        self.assertFalse(result["complete"])
+        with redirect_stdout(io.StringIO()), unittest.mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(alm_scan.main([empty, "--fail-on", "warning"]), 1)
+
+
 class CatalogTests(unittest.TestCase):
     def test_catalog_documents_every_rule(self):
         with open(os.path.join(SKILL, "references", "rule-catalog.md"), encoding="utf-8") as handle:

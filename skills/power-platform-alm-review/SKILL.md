@@ -68,8 +68,9 @@ python "<skill-dir>/scripts/alm_scan.py" "MySolution_managed.zip" --format json 
 python "<skill-dir>/scripts/alm_scan.py" "./exports" --format json                                 # folder of exported packages
 ```
 
-- Exit codes: **0** the report was written; read it. **1** no solution was found, but the report is still written and may
-  list SCN-001 coverage gaps (for example a corrupt package in the folder): read it and report those gaps. **2** with
+- Exit codes: **0** the report was written; read it. **1** no solution was found (`complete` is `false`): the report is still
+  written and may list SCN-001 coverage gaps (for example a corrupt package in the folder); read it, report those gaps, ask
+  for a valid solution path, and never give a positive verdict. **2** with
   `--fail-on` and a report: the quality gate tripped; read it. **2** with a `usage:` error and no report: the input was
   invalid (for example a corrupt `.zip`); report the error message. Never read an output file that this run did not write.
 - `--repo-root <dir>` sets where pipelines and settings files are searched. The default is the nearest folder containing
@@ -98,8 +99,10 @@ For each finding:
    `Package.zip!Workflows/flow.json`, or a member of an `.msapp` inside a solution `.zip`), inspect **that exact member** in
    memory with Python `zipfile`: iterate `infolist()` and read every `ZipInfo` whose name matches (an archive can hold several
    entries with the same name, and extracting or opening by name shows only one of them), opening nested archives from the
-   bytes with `io.BytesIO`. Do not extract credentials to temporary files, and do not substitute the unpacked `Src` file:
-   stored `Controls`/`Components` are checked separately and the evidence may exist only there.
+   bytes with `io.BytesIO`. Keep the scanner's limits while doing so: skip any member whose `file_size` is over 64 MB, stop
+   after 512 MB read in total, and record anything you could not read as not verified in the report's limitations. Do not
+   extract credentials to temporary files, and do not substitute the unpacked `Src` file: stored `Controls`/`Components` are
+   checked separately and the evidence may exist only there.
 2. Apply the **Verify / common false positives** guidance for that rule in [references/rule-catalog.md](references/rule-catalog.md).
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded in the
    report's limitations section). Secret findings are never dismissed or downgraded on the strength of comments or labels in
