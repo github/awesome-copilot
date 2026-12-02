@@ -3395,6 +3395,33 @@
       }
     },
     {
+      "name": "sponge",
+      "description": "Find, read and cite passages from your Sponge reading library of saved articles and PDFs, and save or annotate reading when you ask. One skill plus a local MCP server that runs your installed Sponge CLI.",
+      "version": "0.1.4",
+      "author": {
+        "name": "Hraness",
+        "url": "https://hraness.com"
+      },
+      "repository": "https://github.com/hraness/product-skills",
+      "homepage": "https://sponge.computer/docs/agents",
+      "license": "MIT",
+      "keywords": [
+        "reading",
+        "research",
+        "citations",
+        "pdf",
+        "highlights",
+        "local-first",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "hraness/product-skills",
+        "path": "plugins/sponge",
+        "sha": "45f1689ed94e41a3dbbce0477d065801b9f3d182"
+      }
+    },
+    {
       "name": "stacked-prs",
       "description": "Split an existing large branch into smaller stacked PRs on GitHub, Azure DevOps or GitLab, and manage the branches as PRs are merged.",
       "version": "1.0.0",
