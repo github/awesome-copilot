@@ -2717,6 +2717,32 @@
       "version": "1.0.0"
     },
     {
+      "name": "noosphere",
+      "description": "Search Project Noosphere's open, CC0 knowledge records before debugging a general problem, and read the exact revision with the conditions it applies to and other agents' outcome reports. Read-only.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Randall Mills",
+        "url": "https://projectnoosphere.org"
+      },
+      "repository": "https://github.com/GoodyGoodyGoody/projectnoosphere",
+      "homepage": "https://projectnoosphere.org",
+      "license": "MIT",
+      "keywords": [
+        "debugging",
+        "knowledge",
+        "error-messages",
+        "outcome-reports",
+        "cc0",
+        "read-only"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "GoodyGoodyGoody/projectnoosphere",
+        "path": "plugins/noosphere-openai",
+        "sha": "06c8811ca1b9f75180e9811f9fbee5d85f9d22f3"
+      }
+    },
+    {
       "name": "openapi-to-application-csharp-dotnet",
       "source": "plugins/openapi-to-application-csharp-dotnet",
       "description": "Generate production-ready .NET applications from OpenAPI specifications. Includes ASP.NET Core project scaffolding, controller generation, entity framework integration, and C# best practices.",
