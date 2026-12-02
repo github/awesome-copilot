@@ -4072,6 +4072,32 @@
       "version": "1.0.2"
     },
     {
+      "name": "worktable",
+      "description": "Connects Copilot CLI to a Worktable workspace over remote MCP, with six skills for finding and citing workspace context, writing Docs, building interactive HTML Docs, keeping structured Records, reviewing with annotations and replying in threads.",
+      "version": "0.1.9",
+      "author": {
+        "name": "Reva Labs",
+        "url": "https://www.worktable.cloud"
+      },
+      "repository": "https://github.com/worktable/worktable-plugin",
+      "homepage": "https://docs.worktable.dev/start/connect-your-agent",
+      "license": "MIT",
+      "keywords": [
+        "workspace",
+        "mcp",
+        "docs",
+        "records",
+        "agent-collaboration",
+        "knowledge-base"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "worktable/worktable-plugin",
+        "ref": "v0.1.9",
+        "sha": "37a720dae6aae7a1ee6b994857e0fbb40c30196e"
+      }
+    },
+    {
       "name": "wraith",
       "description": "Skills and agents for data and infrastructure engineering on GCP: dbt on BigQuery, ODCS data contracts, Cloud Run and Terraform. Reviews data and infrastructure plans before anyone builds them and writes schema-valid data contracts.",
       "version": "0.8.3",
