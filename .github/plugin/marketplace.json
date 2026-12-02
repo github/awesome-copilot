@@ -2841,6 +2841,34 @@
       "version": "1.0.0"
     },
     {
+      "name": "pixelbolt",
+      "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
+      "version": "0.21.0",
+      "author": {
+        "name": "skulitom",
+        "url": "https://github.com/skulitom"
+      },
+      "repository": "https://github.com/skulitom/Pixelbolt",
+      "license": "MIT",
+      "keywords": [
+        "pixel-art",
+        "sprites",
+        "sprite-sheet",
+        "sprite-animation",
+        "tileset",
+        "game-assets",
+        "gamedev",
+        "gif",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "skulitom/Pixelbolt",
+        "ref": "v0.21.0",
+        "sha": "4d48768d3e4a41e2d577d914e9fdede4badef36e"
+      }
+    },
+    {
       "name": "pm-skills",
       "description": "MCP server and 12 skills for product analysis, specification writing, strategy, narrative, and stakeholder alignment. Run competitive analyses, write zero-question specs, design metrics, and produce executive-ready documents directly from Copilot.",
       "version": "2.1.0",
