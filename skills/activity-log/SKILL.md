@@ -78,7 +78,7 @@ LOG="${LOG/#\~/$HOME}"
 tail -n 20 "$LOG"
 
 # Filter by type
-grep '"type":"pr.create"' "$LOG" | tail -n 20
+jq -c 'select(.type == "pr.create")' "$LOG" | tail -n 20
 
 # Filter by area with jq
 jq -c 'select(.area == "work")' "$LOG" | tail -n 20
