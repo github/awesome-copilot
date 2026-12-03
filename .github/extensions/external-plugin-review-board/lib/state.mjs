@@ -283,7 +283,12 @@ export class BoardStore {
                 skipped.push({ number: review.number, reason: `invalid recommendation ${review.recommendation}` });
                 continue;
             }
-            if ((item.queueId != null || review.queueId != null) && review.queueId !== item.queueId) {
+            if (
+                item.reviewStatus !== "queued" ||
+                typeof item.queueId !== "string" ||
+                !item.queueId ||
+                review.queueId !== item.queueId
+            ) {
                 skipped.push({ number: review.number, reason: "stale review result" });
                 continue;
             }

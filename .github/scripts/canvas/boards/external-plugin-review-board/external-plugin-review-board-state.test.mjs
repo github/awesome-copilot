@@ -244,6 +244,40 @@ test("re-review merges new checks without overwriting live completion or accepti
   assert.deepEqual(store.getItem(1), before);
 });
 
+test("AI results require the active queue token and cannot overwrite a cancelled review", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  const previous = { recommendation: "needs-review", rationale: "Maintainer-held assessment." };
+  store.getItem(1).review = previous;
+  store.getItem(1).reviewStatus = "reviewed";
+  await store.markQueued([1, 2]);
+  await store.moveItem(1, "probably-reject");
+  const cancelled = structuredClone(store.getItem(1));
+  assert.equal(cancelled.queueId, undefined);
+  const result = { recommendation: "accept", ...acceptanceEvidence, checkNext: ["Tokenless check"] };
+
+  for (const queueId of [undefined, "", "guessed"]) {
+    const outcome = await store.recordReviews([{ number: 1, queueId, ...result }]);
+    assert.deepEqual(outcome, { recorded: [], skipped: [{ number: 1, reason: "stale review result" }] });
+    assert.deepEqual(store.getItem(1), cancelled);
+  }
+  const unqueued = structuredClone(store.getItem(2));
+  delete store.getItem(2).queueId;
+  const missingActive = await store.recordReviews([{ number: 2, ...result }]);
+  assert.match(missingActive.skipped[0].reason, /stale review result/);
+  Object.assign(store.getItem(2), unqueued);
+
+  const tokenless = await store.recordReviews([{ number: 2, ...result }]);
+  assert.match(tokenless.skipped[0].reason, /stale review result/);
+  assert.equal(effectiveColumn(store.getItem(2)), "reviewing");
+  assert.deepEqual(await store.recordReviews([{ number: 2, queueId: unqueued.queueId, ...result }]), {
+    recorded: [2], skipped: [],
+  });
+  assert.equal(effectiveColumn(store.getItem(2)), "accept");
+  assert.equal(effectiveColumn(store.getItem(1)), "probably-reject");
+  assert.deepEqual(store.getItem(1).review, previous);
+});
+
 test("invalid checklist suggestions leave the queued review and previous checks intact", async (t) => {
   const store = await createStore(t);
   await store.syncIssues([issue(1)]);

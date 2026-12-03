@@ -11,10 +11,10 @@ export const REVIEW_FIELDS_SCHEMA = {
     type: "object",
     description: `An accept review requires non-empty evidence in ${ACCEPT_EVIDENCE_FIELDS.join(", ")}; holds and declines require a non-empty rationale. Completeness is not proof of correctness or safety.`,
     additionalProperties: false,
-    required: ["number", "recommendation"],
+    required: ["number", "queueId", "recommendation"],
     properties: {
         number: { type: "integer", description: "Issue number." },
-        queueId: { type: "string", description: "Review token from the queued board card." },
+        queueId: { type: "string", minLength: 1, description: "Exact review token from the queued board card; results without the active token are skipped." },
         recommendation: {
             type: "string",
             enum: ["straight-reject", "probably-reject", "needs-review", "accept"],

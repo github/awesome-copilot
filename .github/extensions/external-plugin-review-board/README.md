@@ -23,6 +23,8 @@ Open it by asking Copilot to "open the plugin review board" (canvas id `external
   its calibration cases, and [`review-guidance.md`](./review-guidance.md) for board procedure.
   The skill is the single owner of plugin admission criteria and can also be used independently.
   Results are recorded with the `record_review` canvas action and move cards into their recommended bucket.
+  Each result must carry the card's active queue token exactly; tokenless or stale results, including
+  those for a review cancelled by moving its card, are skipped without changing the card.
   New AI Accept results must contain the source/provenance, shipped-value and execution-boundary,
   validation, and service-dependency fields described in the guide. Incomplete results are rejected
   without replacing a saved review or consuming its queue token; field completeness is not a safety guarantee.
