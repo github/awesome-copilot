@@ -27,8 +27,8 @@ platforms, alongside a raw OpenGraph metadata view and a diagnostics checklist.
   View-Transition cross-fades (respecting `prefers-reduced-motion`).
 - **localhost support** — fetches are made by the extension process over plain
   `http`/`https`, so loopback URLs work.
-- **Image proxy fallback** — preview images that block hotlinking are retried
-  through a local proxy.
+- **Proxied images** — preview images and favicons load through the local,
+  policy-checked image proxy, so hotlink protection doesn't break cards.
 
 ## How it works
 
@@ -40,11 +40,16 @@ port) that serves the static UI from `ui/` and a JSON API:
 | `GET /` | Renderer page (auto-loads `?u=<url>`) |
 | `GET /build-prompt.mjs` | Prompt composer module, shared with `get_prompt` |
 | `GET /api/fetch?u=` | Fetch + parse the target, return metadata JSON |
-| `GET /api/img?u=` | Image proxy fallback |
+| `GET /api/img?u=` | Image proxy (served with `nosniff` and a sandbox CSP) |
+| `GET /api/proxy?u=` | Browse document, rewritten to run in the sandboxed frame |
+| `GET /api/agent-readiness?u=` | Agent-readiness probes, run when Diagnostics or Prompt is shown |
 | `GET /events` | Server-Sent Events; agent-driven loads are pushed here |
 
 The target page is fetched and parsed server-side (no external dependencies),
-which sidesteps browser CORS and lets it reach `localhost`. Page and resource
+which sidesteps browser CORS and lets it reach `localhost`. Responses are decoded
+using their BOM, HTTP charset, or `<meta charset>`, and the parser makes a single
+linear pass over the document. Every fetch has a wall-clock deadline covering
+DNS, redirects, and the body. Page and resource
 fetches are capped at 6 MiB: an oversized HTML page is truncated rather than
 rejected (its metadata lives in the head), while oversized scripts, styles,
 images, and other files fail to load. The Browse tab runs the whole document,
@@ -71,9 +76,20 @@ Host and TLS certificate verification.
 The host-provided canvas URL contains a private UI capability in its fragment.
 The renderer uses it for API calls and events; do not share that URL. Sandboxed
 pages receive a separate, revocable resource-only capability and cannot select
-origins or invoke session/issue actions. Public errors omit exception details.
-The browse frame continues to run scripts without `allow-same-origin`; module
-import rewriting is a preview transform, not an HTML sanitizer.
+origins or invoke session/issue actions. That capability is bound to the
+document's own origin: only a document served from the selected local origin can
+reach it, and a page reached by a link or redirect gets a public-only
+capability. Public errors omit exception details.
+
+The browse frame runs scripts without `allow-same-origin`, under a content
+security policy (from the canvas page, which the `srcdoc` frame inherits, plus a
+per-document policy) that only allows requests to its own proxy path and blocks
+form submissions. The injected bridge routes the page's `fetch`/XHR calls and
+GET forms through the proxy, and each document carries a nonce so navigation
+messages from a replaced document are ignored. Scripts, stylesheets, media,
+import maps, and inline module imports are rewritten against the document's
+effective `<base>`; `integrity` values are verified against the upstream bytes
+before rewriting. This is a preview transform, not an HTML sanitizer.
 
 Run the dependency-free regression suite with Node.js 24:
 
@@ -87,9 +103,10 @@ node --test extensions/og-preview/tests/*.test.mjs
   canvas in the side panel, optionally loading a URL immediately. Lets the agent
   bring up the preview on command (e.g. "open the OG preview for github.com").
 - **`preview_url`** `{ url }` *(canvas action)* — load a URL into the open canvas
-  and return its resolved preview fields.
+  and return its resolved preview fields. `truncated` is `true` when the page was
+  cut at the 6 MiB cap, so missing tags may lie past the cutoff.
 - **`get_metadata`** `{ url }` *(canvas action)* — fetch + parse a URL and return
-  all raw metadata as JSON, without opening the canvas.
+  all raw metadata as JSON (with `truncated`), without opening the canvas.
 - **`get_prompt`** `{ url, modules?, instructions?, includeAgentReadiness? }`
   *(canvas action)* — build the composed prompt and its JSON payload for a URL,
   without loading the page into the canvas. It returns the `prompt`, the JSON
@@ -174,8 +191,11 @@ always works, but **Open in Copilot** and **Create issue** requests are limited 
 ```
 og-preview/
   extension.mjs        wiring: server, routes, canvas declaration + actions
-  lib/http-fetch.mjs   dependency-free http/https fetch (redirects, timeout)
-  lib/parse-og.mjs     meta-tag parser -> resolved fields, groups, diagnostics
+  lib/http-fetch.mjs   dependency-free http/https fetch (redirects, deadline, charset decoding)
+  lib/parse-og.mjs     linear HTML tokenizer + meta-tag parser -> resolved fields, diagnostics
+  lib/html-entities.mjs  HTML named character references (generated from the WHATWG list)
+  lib/agent-readiness.mjs  agent-readiness probes (origin-level results cached briefly)
+  lib/request-access.mjs   UI and scope-bound browse capabilities
   lib/build-prompt.mjs JSON payload + composable prompt (server and canvas UI)
   ui/index.html        renderer markup
   ui/styles.css        platform-styled cards + app-theme chrome

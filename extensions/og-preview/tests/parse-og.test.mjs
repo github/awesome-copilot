@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMetadata } from "../lib/parse-og.mjs";
+import { detectRepository, parseMetadata } from "../lib/parse-og.mjs";
 
 const BASE = "https://example.com/docs/";
 
@@ -140,4 +140,60 @@ test("tolerates unclosed headings and scripts", () => {
     );
     assert.deepEqual(data.h1, []);
     assert.deepEqual(data.structuredData, []);
+});
+
+test("parsing stays linear on unterminated tags", () => {
+    for (const html of ["<meta ".repeat(200000), "<link rel=x ".repeat(200000), "<title>".repeat(200000)]) {
+        const started = performance.now();
+        parseMetadata(html, BASE);
+        assert.ok(performance.now() - started < 1500, "parser rescanned the document");
+    }
+});
+
+test("respects quoted '>' values, comments, and raw text", () => {
+    const data = parseMetadata(
+        `<head><!-- <meta property="og:title" content="commented"> -->
+<script>document.write('<meta property="og:title" content="scripted">')</script>
+<meta property="og:title" content="A > B">
+<meta property="og:description" content="It&rsquo;s fast &mdash; r&eacute;sum&eacute; &amp;lt; &unknown;"></head>`,
+        BASE,
+    );
+    assert.equal(data.resolved.title, "A > B");
+    assert.equal(data.resolved.description, "It’s fast — résumé &lt; &unknown;");
+    assert.equal(data.raw.filter((m) => m.key === "og:title").length, 1);
+});
+
+test("X preview fields prefer twitter tags over OpenGraph", () => {
+    const { resolved } = parseMetadata(
+        `<meta property="og:title" content="OG"><meta property="og:image" content="https://x.test/og.png">
+<meta name="twitter:title" content="TW"><meta name="twitter:description" content="TWD">
+<meta name="twitter:image" content="/tw.png">`,
+        BASE,
+    );
+    assert.equal(resolved.title, "OG");
+    assert.equal(resolved.image, "https://x.test/og.png");
+    assert.equal(resolved.twitter.title, "TW");
+    assert.equal(resolved.twitter.description, "TWD");
+    assert.equal(resolved.twitter.image, "https://example.com/tw.png");
+});
+
+test("canonical and og:url accept only HTTP(S) and resolve against the page", () => {
+    let data = parseMetadata(`<link rel="canonical" href="javascript:alert(1)"><meta property="og:url" content="data:text/html,x">`, BASE);
+    assert.equal(data.canonical, "");
+    assert.equal(data.resolved.url, BASE);
+    data = parseMetadata(`<link rel="canonical" href="/c">`, BASE);
+    assert.equal(data.resolved.url, "https://example.com/c");
+});
+
+test("absolute og:image check uses the declared value", () => {
+    const check = (html) =>
+        parseMetadata(html, BASE).diagnostics.find((d) => d.id === "Absolute og:image URL").ok;
+    assert.equal(check(`<meta property="og:image" content="/preview.png">`), false);
+    assert.equal(check(`<meta name="twitter:image" content="https://x.test/a.png">`), false);
+    assert.equal(check(`<meta property="og:image" content="https://x.test/a.png">`), true);
+});
+
+test("repositories owned by the github organization are detected", () => {
+    const repo = detectRepository(`<a href="https://github.com/github/awesome-copilot/edit/main/README.md">Edit</a>`);
+    assert.equal(repo?.slug, "github/awesome-copilot");
 });

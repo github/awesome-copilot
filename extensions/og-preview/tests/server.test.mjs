@@ -3,6 +3,7 @@ import { test, before, after } from "node:test";
 import { registerHooks } from "node:module";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { registration, messages } from "./fixtures/sdk.mjs";
 
 const hooks = registerHooks({
@@ -367,4 +368,113 @@ test("get_prompt rejects bad input before fetching anything", async () => {
         /Unknown prompt module\(s\): nope\. Valid modules: audit,/,
     );
     assert.equal(hits, beforeHits);
+});
+
+async function withTarget(handler, run) {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+        const selection = await fetch(api("/api/fetch?select=1&silent=1&u=" + encodeURIComponent(origin)));
+        await selection.json();
+        await run(origin);
+    } finally {
+        await (await fetch(api("/api/fetch?select=1&silent=1&u=" + encodeURIComponent(targetUrl)))).json();
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+test("browse rewriting honors the document base, decoded attributes, and exact head tags", async () => {
+    const page = `<!doctype html><html><header><base href="/app/">
+<script src="main.js?a=1&amp;b=2"></script>
+<img src="logo.png" srcset="small.png 1x, big.png 2x" style="background:url(bg.png)">
+<script type="module">import "./inline.js";</script>
+<script type="importmap">{"imports":{"lib":"./vendor/lib.js"},"integrity":{"./vendor/lib.js":"sha256-AAAA"}}</script>
+<meta http-equiv="refresh" content="0;url=http://127.0.0.1:1/"></header></html>`;
+    await withTarget((req, res) => res.end(page), async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/page")))).text();
+        const proxied = (path) => new RegExp(`/browse/[a-f0-9]{64}/api/proxy/http/127\\.0\\.0\\.1:\\d+${path.replace(/[?.]/g, "\\$&")}`);
+        assert.ok(html.startsWith("<!doctype html>"), "the doctype stays first");
+        assert.match(html, /<html><head><meta http-equiv="Content-Security-Policy"/, "injected into a new head, not <header>");
+        assert.match(html, /<base href="http:\/\/127\.0\.0\.1:\d+\/app\/">/);
+        assert.match(html, proxied("/app/main.js?a=1&amp;b=2"), "references are decoded once and escaped once");
+        assert.doesNotMatch(html, /amp;amp;|amp%3B/);
+        assert.match(html, proxied("/app/logo.png"));
+        assert.match(html, proxied("/app/big.png"));
+        assert.match(html, proxied("/app/bg.png"));
+        assert.match(html, proxied("/app/inline.js"), "inline module relative imports are proxied");
+        assert.match(html, /"lib":"http:\/\/127\.0\.0\.1:\d+\/browse\/[a-f0-9]{64}\/api\/proxy\/http\/127\.0\.0\.1:\d+\/app\/vendor\/lib\.js"/, "import map targets are proxied");
+        assert.doesNotMatch(html, /"integrity"/);
+        assert.doesNotMatch(html, /http-equiv="refresh"/);
+        assert.match(html, /form-action 'none'/);
+    });
+});
+
+test("subresource integrity is verified upstream and dropped from rewritten tags", async () => {
+    const script = "console.log('ok');";
+    const good = `sha256-${createHash("sha256").update(script).digest("base64")}`;
+    const page = `<script src="/good.js" integrity="${good}"></script><script src="/bad.js" integrity="sha256-AAAA"></script>`;
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", req.url.endsWith(".js") ? "text/javascript" : "text/html");
+        res.end(req.url.endsWith(".js") ? script : page);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.doesNotMatch(html, /integrity=/);
+        const url = (name) => new URL(html.match(new RegExp(`http://[^"]+/${name}`))[0]);
+        assert.equal((await fetch(url("good.js"))).status, 200);
+        assert.equal((await fetch(url("bad.js"))).status, 502, "a mismatched resource is rejected");
+    });
+});
+
+test("non-HTML documents are wrapped in a viewer, and proxied responses stay inert", async () => {
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", req.url === "/" ? "text/html" : "image/svg+xml");
+        res.end(req.url === "/" ? "<title>x</title>" : "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
+    }, async (origin) => {
+        const doc = await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/a.svg")));
+        assert.match(doc.headers.get("content-type"), /text\/html/);
+        assert.match(doc.headers.get("x-og-browse-nonce"), /^[a-f0-9]{32}$/);
+        assert.match(await doc.text(), /<img src="[^"]+\/a\.svg"/);
+        const img = await fetch(api("/api/img?u=" + encodeURIComponent(origin + "/a.svg")));
+        assert.equal(img.headers.get("x-content-type-options"), "nosniff");
+        assert.match(img.headers.get("content-security-policy"), /^sandbox/);
+    });
+    const ui = await fetch(new URL("/", canvasUrl));
+    const csp = ui.headers.get("content-security-policy");
+    assert.match(csp, /img-src http:\/\/127\.0\.0\.1:\d+ data: blob:/);
+    assert.match(csp, /connect-src http:\/\/127\.0\.0\.1:\d+(;|$)/);
+    assert.match(csp, /form-action 'none'/);
+});
+
+test("an overlapping older load is reported as superseded", async () => {
+    const held = Promise.withResolvers();
+    let release;
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        if (req.url === "/slow") {
+            release = () => res.end("<title>Slow</title>");
+            held.resolve();
+            return;
+        }
+        res.end("<title>Fast</title>");
+    }, async (origin) => {
+        const slow = fetch(api("/api/fetch?silent=1&u=" + encodeURIComponent(origin + "/slow"))).then((r) => r.json());
+        await held.promise;
+        const fast = await (await fetch(api("/api/fetch?silent=1&u=" + encodeURIComponent(origin + "/fast")))).json();
+        assert.equal(fast.resolved.title, "Fast");
+        release();
+        assert.equal((await slow).superseded, true);
+    });
+});
+
+test("session actions send a prompt object and metadata actions report truncation", async () => {
+    const before = messages.length;
+    await fetch(api("/api/open-session"), { method: "POST", body: '{"repo":"octo/repo","prompt":"fix it"}' });
+    assert.equal(messages.length, before + 1);
+    assert.equal(typeof messages.at(-1).prompt, "string");
+    assert.match(messages.at(-1).prompt, /fix it/);
+    const action = canvas.actions.find((a) => a.name === "get_metadata");
+    assert.equal((await action.handler({ input: { url: targetUrl } })).truncated, false);
 });

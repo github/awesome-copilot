@@ -98,24 +98,22 @@ async function dnsAid(host) {
     return { ok: false };
 }
 
-export async function checkAgentReadiness(rawUrl, policy = {}) {
-    const u = new URL(rawUrl);
-    const origin = u.origin;
-    const host = u.hostname;
-    const W = (p) => origin + p;
-    const check = (url, opts) => probe(url, { ...policy, ...opts });
+// Origin-level probes (well-known paths and DNS) do not depend on the page, so
+// they are shared across navigations within an origin for a short time.
+const ORIGIN_TTL_MS = 5 * 60 * 1000;
+const MAX_ORIGIN_CACHE = 32;
+const originCache = new Map();
 
-    const [
-        robots, sitemapXml, llms, llmsFull, mdNeg, page,
-        mcp1, mcp2, a2a1, a2a2, aiPlugin, skills1, skills2,
-        oauthPr, oauthAs, apiCatalog, aid,
-    ] = await Promise.all([
+function originProbes(origin, host, check) {
+    const key = `${origin}|${check.policyKey}`;
+    const cached = originCache.get(key);
+    if (cached && Date.now() - cached.at < ORIGIN_TTL_MS) return cached.promise;
+    const W = (p) => origin + p;
+    const promise = Promise.all([
         check(W("/robots.txt"), { accept: "text/plain,*/*;q=0.8" }),
         check(W("/sitemap.xml"), { accept: "application/xml,text/xml,*/*;q=0.8" }),
         check(W("/llms.txt"), { accept: "text/markdown,text/plain,*/*;q=0.8" }),
         check(W("/llms-full.txt"), { accept: "text/markdown,text/plain,*/*;q=0.8" }),
-        check(rawUrl, { accept: "text/markdown; q=1.0, text/x-markdown; q=0.9, text/plain; q=0.5" }),
-        check(rawUrl, { accept: "text/html,application/xhtml+xml" }),
         check(W("/.well-known/mcp"), { accept: "application/json,*/*;q=0.8" }),
         check(W("/.well-known/mcp.json"), { accept: "application/json,*/*;q=0.8" }),
         check(W("/.well-known/agent.json"), { accept: "application/json,*/*;q=0.8" }),
@@ -128,10 +126,43 @@ export async function checkAgentReadiness(rawUrl, policy = {}) {
         check(W("/.well-known/api-catalog"), { accept: "application/linkset+json,application/json,*/*;q=0.8" }),
         dnsAid(host),
     ]);
+    originCache.delete(key);
+    originCache.set(key, { at: Date.now(), promise });
+    while (originCache.size > MAX_ORIGIN_CACHE) originCache.delete(originCache.keys().next().value);
+    return promise;
+}
+
+/** Test hook: forget cached origin-level probe results. */
+export function clearAgentReadinessCache() {
+    originCache.clear();
+}
+
+export async function checkAgentReadiness(rawUrl, policy = {}) {
+    const u = new URL(rawUrl);
+    const origin = u.origin;
+    const host = u.hostname;
+    const check = (url, opts) => probe(url, { ...policy, ...opts });
+    check.policyKey = `${policy.authorizedOrigin || ""}|${policy.allowPrivateNetwork ? 1 : 0}`;
+
+    const [
+        [
+            robots, sitemapXml, llms, llmsFull,
+            mcp1, mcp2, a2a1, a2a2, aiPlugin, skills1, skills2,
+            oauthPr, oauthAs, apiCatalog, aid,
+        ],
+        mdNeg,
+        page,
+    ] = await Promise.all([
+        originProbes(origin, host, check),
+        check(rawUrl, { accept: "text/markdown; q=1.0, text/x-markdown; q=0.9, text/plain; q=0.5" }),
+        check(rawUrl, { accept: "text/html,application/xhtml+xml" }),
+    ]);
 
     // --- robots.txt driven signals ---
-    const robotsText = robots.ok && robots.status < 400 ? robots.body.toString("utf8") : "";
-    const hasRobots = robots.ok && robots.status === 200 && robotsText.trim().length > 0;
+    // SPA hosts often answer missing paths with their HTML shell and HTTP 200.
+    const robotsText =
+        robots.ok && robots.status === 200 && !looksLikeHtml(robots) ? robots.body.toString("utf8") : "";
+    const hasRobots = robotsText.trim().length > 0;
     const sitemapInRobots = /^\s*sitemap:\s*\S+/im.test(robotsText);
     const sitemapFileOk =
         sitemapXml.status === 200 && !looksLikeHtml(sitemapXml) &&
@@ -162,7 +193,8 @@ export async function checkAgentReadiness(rawUrl, policy = {}) {
     const hasSkills = isJsonish(skills1) || isJsonish(skills2);
     const hasOauthPr = isJsonish(oauthPr);
     const hasOauthAs = isJsonish(oauthAs);
-    const hasApiCatalog = apiCatalog.status === 200 && (isJsonish(apiCatalog) || apiCatalogLink);
+    const apiCatalogFile = apiCatalog.status === 200 && isJsonish(apiCatalog);
+    const hasApiCatalog = apiCatalogFile || apiCatalogLink;
 
     const scored = (ok, warnIfMissing) => (ok ? "pass" : warnIfMissing ? "warn" : "info");
 
@@ -297,7 +329,11 @@ export async function checkAgentReadiness(rawUrl, policy = {}) {
                     id: "api-catalog",
                     label: "API Catalog",
                     status: scored(hasApiCatalog, false),
-                    detail: hasApiCatalog ? "Found (RFC 9727)" : missDetail(apiCatalog),
+                    detail: apiCatalogFile
+                        ? "Found (RFC 9727)"
+                        : apiCatalogLink
+                          ? "Advertised via Link rel=\"api-catalog\" (RFC 9727)"
+                          : missDetail(apiCatalog),
                 },
             ],
         },

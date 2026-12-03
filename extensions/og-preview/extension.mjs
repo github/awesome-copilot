@@ -10,15 +10,16 @@
 // `get_prompt` (a composed AI prompt with a full JSON payload for a URL).
 
 import { createServer } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 
-import { fetchUrl, normalizeUrl, authorizePreview } from "./lib/http-fetch.mjs";
-import { createAccess, requestAccess } from "./lib/request-access.mjs";
-import { parseMetadata } from "./lib/parse-og.mjs";
+import { decodeBody, fetchUrl, normalizeUrl, authorizePreview } from "./lib/http-fetch.mjs";
+import { capabilityFor, createAccess, createCapabilities, requestAccess } from "./lib/request-access.mjs";
+import { parseMetadata, tokenize } from "./lib/parse-og.mjs";
 import { checkAgentReadiness } from "./lib/agent-readiness.mjs";
 import {
     DEFAULT_MODULE_IDS,
@@ -83,10 +84,11 @@ function log(message, level = "info") {
     }
 }
 
-async function serveAsset(res, name, dir = UI_DIR) {
+async function serveAsset(res, name, dir = UI_DIR, headers = {}) {
     try {
         const buf = await readFile(fileURLToPath(new URL(name, dir)));
         res.setHeader("Content-Type", CONTENT_TYPES[extname(name)] || "application/octet-stream");
+        for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
         res.end(buf);
     } catch {
         res.statusCode = 404;
@@ -105,7 +107,7 @@ async function loadMetadata(rawUrl, policy) {
     if (result.contentType && !/html|xml|text\/plain/i.test(result.contentType)) {
         throw new Error(`Target is not an HTML page (Content-Type: ${result.contentType}).`);
     }
-    const html = result.body.toString("utf8");
+    const html = decodeBody(result.body, result.contentType);
     const data = parseMetadata(html, result.url);
     data.requestedUrl = result.url;
     data.httpStatus = result.status;
@@ -124,13 +126,39 @@ async function loadMetadata(rawUrl, policy) {
     return data;
 }
 
+class SupersededError extends Error {}
+
+// Selections can overlap; only the most recent one may change the policy.
 async function selectPreview(entry, url) {
+    const gen = (entry.selectGen = (entry.selectGen || 0) + 1);
     const policy = await authorizePreview(url);
+    if (gen !== entry.selectGen) throw new SupersededError("A newer selection replaced this one.");
     entry.policy = policy;
     // Previously rendered content must not inherit a later local selection.
-    entry.browseToken = createAccess().browseToken;
-    return policy;
+    entry.capabilities = createCapabilities(policy);
+    return { policy, gen };
 }
+
+// Canvas UI policy. The browse frame is an about:srcdoc document, so it
+// inherits this policy too: page-controlled requests can only reach this server.
+function uiCsp(origin) {
+    return [
+        `default-src ${origin}`,
+        `script-src ${origin} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:`,
+        `style-src ${origin} 'unsafe-inline' data: blob:`,
+        `img-src ${origin} data: blob:`,
+        `font-src ${origin} data:`,
+        `media-src ${origin} data: blob:`,
+        `connect-src ${origin}`,
+        `worker-src ${origin} blob:`,
+        `frame-src ${origin} blob: data:`,
+        "object-src 'none'",
+        "form-action 'none'",
+    ].join("; ");
+}
+
+// Applied to proxied responses so a URL opened directly as a document stays inert.
+const DIRECT_OPEN_CSP = "sandbox allow-scripts; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
 
 function sendJson(res, status, obj) {
     res.statusCode = status;
@@ -226,12 +254,14 @@ function escapeHtmlAttr(s) {
 // postMessage navigation events to the parent. It also keeps link clicks and
 // SPA history changes flowing back through /api/proxy so the browse frame stays
 // embeddable and the parent can mirror the live route into the preview.
-function browseBridgeScript(finalUrl, proxyBase) {
+function browseBridgeScript(finalUrl, proxyBase, nonce) {
     const real = JSON.stringify(finalUrl).replace(/</g, "\\u003c");
     const base = JSON.stringify(proxyBase).replace(/</g, "\\u003c");
+    const id = JSON.stringify(nonce || "").replace(/</g, "\\u003c");
     return `<script>(function(){
 var REAL=${real};
 var PROXY=${base};
+var NONCE=${id};
 /* This frame is sandboxed without allow-same-origin (so it can't escape to the
    host canvas), which gives it an opaque origin. On an opaque origin, touching
    localStorage / sessionStorage / document.cookie throws SecurityError, which
@@ -241,7 +271,13 @@ function memStore(){var m={};var api={getItem:function(k){return Object.prototyp
 function shimStore(name){try{window[name].getItem("__og_probe__");return;}catch(e){}try{Object.defineProperty(window,name,{value:memStore(),configurable:true});}catch(_){}}
 shimStore("localStorage");shimStore("sessionStorage");
 try{document.cookie;}catch(ce){var _ck="";try{Object.defineProperty(document,"cookie",{configurable:true,get:function(){return _ck;},set:function(v){var p=String(v).split(";")[0];if(p)_ck=_ck?_ck+"; "+p:p;}});}catch(_){}}
-function post(u,mode){try{parent.postMessage({source:"og-browse",type:"nav",url:u,mode:mode||"hard"},"*");}catch(e){}}
+function post(u,mode){try{parent.postMessage({source:"og-browse",type:"nav",url:u,mode:mode||"hard",nonce:NONCE},"*");}catch(e){}}
+/* Route the page's own requests through the policy-checked proxy; the frame's
+   network policy blocks direct requests. */
+var POrigin;try{POrigin=new URL(PROXY).origin;}catch(_){}
+function toProxy(u){var x;try{x=new URL(String(u),document.baseURI);}catch(_){return u;}if(!/^https?:$/.test(x.protocol)||x.origin===POrigin)return u;return PROXY+"/"+x.protocol.slice(0,-1)+"/"+x.host+x.pathname+x.search;}
+if(typeof window.fetch==="function"){var of=window.fetch;window.fetch=function(input,init){try{if(typeof input==="string"||input instanceof URL)input=toProxy(input);else if(input&&input.url)input=new Request(toProxy(input.url),input);}catch(_){}return of.call(this,input,init);};}
+if(window.XMLHttpRequest){var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);try{a[1]=toProxy(u);}catch(_){}return oo.apply(this,a);};}
 function px(a){return PROXY+"?u="+encodeURIComponent(a);}
 /* Map a navigation target to a real http(s) URL. SPAs often build URLs from
    window.location (which is about:srcdoc in this frame), yielding values like
@@ -266,22 +302,44 @@ document.addEventListener("click",function(e){
 },true);
 function wrap(n){var o=history[n];if(typeof o!=="function")return;history[n]=function(){var r=o.apply(this,arguments);try{var u=arguments[2];if(u!=null){var nav=resolveNav(u);if(nav)post(nav,"soft");}}catch(_){}return r;};}
 wrap("pushState");wrap("replaceState");
+/* Forms cannot submit directly (form-action 'none'); unhandled GET forms become
+   proxied navigations. */
+document.addEventListener("submit",function(e){
+ if(e.defaultPrevented)return;
+ var f=e.target;if(!f||f.tagName!=="FORM")return;
+ e.preventDefault();
+ if(String(f.getAttribute("method")||"get").toLowerCase()!=="get")return;
+ try{var u=new URL(f.getAttribute("action")||REAL,document.baseURI);u.search=new URLSearchParams(new FormData(f)).toString();var abs=resolveNav(u.toString());if(abs)post(abs,"hard");}catch(_){}
+});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",function(){post(REAL,"init");});else post(REAL,"init");
 })();<\/script>`;
 }
 
 // --- Browse proxy URL rewriting --------------------------------------------
 // To make a framed page interactive, its scripts/styles must load from OUR
-// loopback origin (same-origin-secure: we add Access-Control-Allow-Origin so the
-// sandboxed opaque-origin frame can fetch them — no allow-same-origin needed, so
-// the page still can't reach the host canvas). We use a PATH-style proxy URL,
-// /api/proxy/<scheme>/<host>/<path>, instead of ?u=<encoded>, specifically so a
-// bundled module's RELATIVE imports (./chunk.js) resolve against the proxied URL
-// and transparently route back through us — no JS import rewriting required for
-// the common case.
+// loopback origin (we add Access-Control-Allow-Origin so the sandboxed
+// opaque-origin frame can fetch them — no allow-same-origin needed, so the page
+// still can't reach the host canvas). We use a PATH-style proxy URL,
+// <prefix>/api/proxy/<scheme>/<host>/<path>, so a bundled module's RELATIVE
+// imports (./chunk.js) resolve against the proxied URL and route back through us.
+// <prefix> carries the document's scope-bound browse capability.
+
+/** Absolute http(s) URL (without fragment) for a spec, or null. */
+function resolveHttp(spec, baseUrl) {
+    const s = String(spec || "").trim();
+    if (!s || s.charAt(0) === "#") return null;
+    try {
+        const u = new URL(s, baseUrl);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+        u.hash = "";
+        return u.toString();
+    } catch {
+        return null;
+    }
+}
 
 /** Build a path-style proxy URL for an absolute http(s) URL (others pass through). */
-function proxyEncode(absUrl, appOrigin) {
+function proxyEncode(absUrl, prefix) {
     let u;
     try {
         u = new URL(absUrl);
@@ -290,22 +348,16 @@ function proxyEncode(absUrl, appOrigin) {
     }
     if (!/^https?:$/i.test(u.protocol)) return absUrl; // data:, mailto:, blob: …
     const scheme = u.protocol.replace(/:$/, "");
-    return `${appOrigin}/api/proxy/${scheme}/${u.host}${u.pathname}${u.search}${u.hash}`;
+    return `${prefix}/api/proxy/${scheme}/${u.host}${u.pathname}${u.search}${u.hash}`;
 }
 
 /** Resolve a (possibly relative) spec against baseUrl and proxy it, or null. */
-function proxyResolve(spec, baseUrl, appOrigin) {
+function proxyResolve(spec, baseUrl, prefix) {
     const s = String(spec || "").trim();
-    if (!s || s.charAt(0) === "#") return null;
-    if (/^(data:|blob:|mailto:|tel:|javascript:|about:|#)/i.test(s)) return null;
-    let abs;
-    try {
-        abs = new URL(s, baseUrl).toString();
-    } catch {
-        return null;
-    }
-    if (!/^https?:/i.test(abs)) return null;
-    return proxyEncode(abs, appOrigin);
+    const abs = resolveHttp(s, baseUrl);
+    if (!abs) return null;
+    const hash = s.indexOf("#");
+    return proxyEncode(abs, prefix) + (hash >= 0 ? s.slice(hash) : "");
 }
 
 /** Decode a path-style proxy path back to the real target URL (or null). */
@@ -323,97 +375,278 @@ function proxyDecodePath(pathname, search) {
     return `${scheme}://${host}${realPath}${search || ""}`;
 }
 
-/** Rewrite root-relative / absolute ES-module import specifiers in JS to proxied
- *  URLs. Relative (./, ../) specifiers are left alone — they resolve correctly
- *  against the proxied module URL on their own. Conservative by design. */
-function rewriteJs(code, baseUrl, appOrigin) {
-    let out = code.replace(
-        /(\bfrom\s*|\bimport\s*|\bexport\s*(?:\*|\{[^}]*\})\s*from\s*)(["'])((?:\/|https?:\/\/)[^"']+)\2/g,
-        (m, pre, q, spec) => {
-            const px = proxyResolve(spec, baseUrl, appOrigin);
+/** Rewrite ES-module import specifiers in JS to proxied URLs. Root-relative and
+ *  absolute specifiers are always rewritten. Relative (./, ../) specifiers are
+ *  rewritten only for inline modules (`relative: true`); in proxied module files
+ *  they already resolve against the proxied module URL. Every quantifier is
+ *  bounded so hostile input cannot trigger quadratic scans. */
+function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
+    const spec = relative ? "(?:\\/|https?:\\/\\/|\\.\\.?\\/)" : "(?:\\/|https?:\\/\\/)";
+    const staticRe = new RegExp(
+        `(\\bfrom\\s{0,20}|\\bimport\\s{0,20}|\\bexport\\s{0,20}(?:\\*|\\{[^}]{0,2000}\\})\\s{0,20}from\\s{0,20})(["'])(${spec}[^"'\\n]{0,2000})\\2`,
+        "g",
+    );
+    const dynamicRe = new RegExp(`\\bimport\\(\\s{0,20}(["'])(${spec}[^"'\\n]{0,2000})\\1\\s{0,20}\\)`, "g");
+    return code
+        .replace(staticRe, (m, pre, q, s) => {
+            const px = proxyResolve(s, baseUrl, prefix);
             return px ? `${pre}${q}${px}${q}` : m;
-        }
-    );
-    out = out.replace(
-        /\bimport\(\s*(["'])((?:\/|https?:\/\/)[^"']+)\1\s*\)/g,
-        (m, q, spec) => {
-            const px = proxyResolve(spec, baseUrl, appOrigin);
+        })
+        .replace(dynamicRe, (m, q, s) => {
+            const px = proxyResolve(s, baseUrl, prefix);
             return px ? `import(${q}${px}${q})` : m;
-        }
-    );
-    return out;
+        });
 }
 
 /** Rewrite url(...) and @import targets in CSS to proxied URLs (fixes web fonts,
  *  which are CORS-fetched and otherwise blocked from the opaque-origin frame). */
-function rewriteCss(css, baseUrl, appOrigin) {
-    let out = css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (m, q, spec) => {
-        if (/^data:/i.test(spec)) return m;
-        const px = proxyResolve(spec, baseUrl, appOrigin);
-        return px ? `url(${q}${px}${q})` : m;
-    });
-    out = out.replace(/@import\s+(["'])([^"']+)\1/gi, (m, q, spec) => {
-        const px = proxyResolve(spec, baseUrl, appOrigin);
-        return px ? `@import ${q}${px}${q}` : m;
-    });
-    return out;
-}
-
-// Rewrite a fetched HTML document so it renders AND runs inside the browse frame:
-// drop the page's own <base>/CSP, route scripts + stylesheets + fonts through our
-// ACAO proxy, rewrite inline module imports and inline-style urls, then inject our
-// <base href> (for un-rewritten relative links/images) and the nav bridge.
-function rewriteBrowseDoc(html, finalUrl, appOrigin) {
-    let out = html
-        .replace(/<base\b[^>]*>/gi, "")
-        .replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "");
-
-    // <script src="…"> (classic + module) → proxied
-    out = out.replace(
-        /<script\b([^>]*?)\ssrc\s*=\s*("([^"]*)"|'([^']*)')([^>]*)>/gi,
-        (m, pre, _raw, dq, sq, post) => {
-            const spec = dq !== undefined ? dq : sq;
-            const px = proxyResolve(spec, finalUrl, appOrigin);
-            return px ? `<script${pre} src="${escapeHtmlAttr(px)}"${post}>` : m;
-        }
-    );
-
-    // <link rel="stylesheet|preload|modulepreload" href="…"> → proxied
-    out = out.replace(/<link\b[^>]*>/gi, (tag) => {
-        if (!/\brel\s*=\s*["']?\s*(?:stylesheet|preload|modulepreload)/i.test(tag)) return tag;
-        return tag.replace(/\shref\s*=\s*("([^"]*)"|'([^']*)')/i, (hm, _raw, dq, sq) => {
-            const spec = dq !== undefined ? dq : sq;
-            const px = proxyResolve(spec, finalUrl, appOrigin);
-            return px ? ` href="${escapeHtmlAttr(px)}"` : hm;
+function rewriteCss(css, baseUrl, prefix) {
+    return css
+        .replace(/url\(\s{0,20}(["']?)([^"')\n]{1,2048})\1\s{0,20}\)/gi, (m, q, s) => {
+            if (/^data:/i.test(s)) return m;
+            const px = proxyResolve(s, baseUrl, prefix);
+            return px ? `url(${q}${px}${q})` : m;
+        })
+        .replace(/@import\s{1,20}(["'])([^"'\n]{1,2048})\1/gi, (m, q, s) => {
+            const px = proxyResolve(s, baseUrl, prefix);
+            return px ? `@import ${q}${px}${q}` : m;
         });
-    });
-
-    // Inline <style>…</style> → rewrite url()/@import (web fonts)
-    out = out.replace(
-        /<style\b([^>]*)>([\s\S]*?)<\/style>/gi,
-        (m, attrs, body) => `<style${attrs}>${rewriteCss(body, finalUrl, appOrigin)}</style>`
-    );
-
-    // Inline <script type="module">…</script> (no src) → rewrite import specifiers
-    out = out.replace(/<script(?=[\t\n\f\r />])((?:[^"'<>]|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (m, attrs, body) => {
-        if (/\ssrc\s*=/i.test(attrs)) return m; // external handled above
-        if (!/type\s*=\s*["']?module/i.test(attrs)) return m; // classic scripts unaffected
-        return `<script${attrs}>${rewriteJs(body, finalUrl, appOrigin)}</script>`;
-    });
-
-    const inject =
-        `<base href="${escapeHtmlAttr(finalUrl)}">` +
-        browseBridgeScript(finalUrl, appOrigin + "/api/proxy");
-    if (/<head[^>]*>/i.test(out)) {
-        out = out.replace(/<head[^>]*>/i, (m) => m + inject);
-    } else if (/<html[^>]*>/i.test(out)) {
-        out = out.replace(/<html[^>]*>/i, (m) => m + "<head>" + inject + "</head>");
-    } else {
-        out = "<head>" + inject + "</head>" + out;
-    }
-    return out;
 }
 
+function rewriteSrcset(value, baseUrl, prefix) {
+    if (/\bdata:/i.test(value)) return value;
+    return value
+        .split(",")
+        .map((candidate) => {
+            const [url, ...descriptors] = candidate.trim().split(/\s+/);
+            if (!url) return candidate;
+            const px = proxyResolve(url, baseUrl, prefix);
+            return [px || url, ...descriptors].join(" ");
+        })
+        .join(", ");
+}
+
+// Import maps resolve bare specifiers to URLs, so their targets (and URL-like
+// keys) must point into the proxy as well. Integrity entries are verified by the
+// proxy against upstream bytes and dropped, since the frame receives rewritten code.
+function rewriteImportMap(text, baseUrl, prefix, integrity) {
+    let map;
+    try {
+        map = JSON.parse(text);
+    } catch {
+        return text;
+    }
+    if (!map || typeof map !== "object") return text;
+    const urlLike = (s) => /^(?:\/|\.\.?\/|https?:\/\/)/i.test(s);
+    const mapUrl = (s) => (typeof s === "string" && urlLike(s) && proxyResolve(s, baseUrl, prefix)) || s;
+    const mapSpecifierMap = (m) =>
+        m && typeof m === "object"
+            ? Object.fromEntries(Object.entries(m).map(([k, v]) => [mapUrl(k), mapUrl(v)]))
+            : m;
+    if (map.imports) map.imports = mapSpecifierMap(map.imports);
+    if (map.scopes && typeof map.scopes === "object") {
+        map.scopes = Object.fromEntries(
+            Object.entries(map.scopes).map(([scope, m]) => [mapUrl(scope), mapSpecifierMap(m)]),
+        );
+    }
+    if (map.integrity && typeof map.integrity === "object") {
+        for (const [url, value] of Object.entries(map.integrity)) {
+            const abs = resolveHttp(url, baseUrl);
+            if (abs && typeof value === "string" && integrity.size < MAX_INTEGRITY_ENTRIES) integrity.set(abs, value);
+        }
+        delete map.integrity;
+    }
+    return JSON.stringify(map).replace(/</g, "\\u003c");
+}
+
+const SRI_ORDER = { sha256: 1, sha384: 2, sha512: 3 };
+
+/** Check upstream bytes against an SRI value the way browsers do. */
+function integrityMatches(body, integrity) {
+    const items = String(integrity || "")
+        .trim()
+        .split(/\s+/)
+        .map((t) => /^(sha256|sha384|sha512)-([A-Za-z0-9+/_=-]+)(?:\?\S*)?$/i.exec(t))
+        .filter(Boolean)
+        .map((m) => ({ alg: m[1].toLowerCase(), digest: m[2].replace(/-/g, "+").replace(/_/g, "/") }));
+    if (!items.length) return true;
+    const strongest = Math.max(...items.map((i) => SRI_ORDER[i.alg]));
+    return items
+        .filter((i) => SRI_ORDER[i.alg] === strongest)
+        .some((i) => createHash(i.alg).update(body).digest("base64") === i.digest);
+}
+
+const MAX_INTEGRITY_ENTRIES = 2000;
+const STRIPPED_META = /^\s*(?:content-security-policy|refresh)\s*$/i;
+const PROXIED_LINK_RELS = /(?:^|\s)(?:stylesheet|preload|modulepreload|prefetch|icon|apple-touch-icon|manifest)(?:\s|$)/i;
+const RESOURCE_ATTRS = {
+    img: ["src", "srcset"],
+    source: ["src", "srcset"],
+    video: ["src", "poster"],
+    audio: ["src"],
+    track: ["src"],
+    input: ["src"],
+    embed: ["src"],
+    object: ["data"],
+    iframe: ["src"],
+};
+
+function serializeTag(name, attrs, selfClosing) {
+    let s = `<${name}`;
+    for (const [key, value] of Object.entries(attrs)) {
+        s += value === "" ? ` ${key}` : ` ${key}="${escapeHtmlAttr(value)}"`;
+    }
+    return s + (selfClosing ? " />" : ">");
+}
+
+/** Network policy for a browse document: everything goes through its proxy prefix. */
+function browseCsp(prefix) {
+    const p = `${prefix}/api/proxy/`;
+    return [
+        "default-src 'none'",
+        `script-src ${p} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:`,
+        `style-src ${p} 'unsafe-inline' data: blob:`,
+        `img-src ${p} data: blob:`,
+        `font-src ${p} data:`,
+        `media-src ${p} data: blob:`,
+        `connect-src ${p}`,
+        `worker-src ${p} blob:`,
+        `frame-src ${p} blob: data:`,
+        `manifest-src ${p}`,
+        "form-action 'none'",
+    ].join("; ");
+}
+
+function browseHead({ baseUrl, prefix, nonce }) {
+    return (
+        `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(browseCsp(prefix))}">` +
+        `<base href="${escapeHtmlAttr(baseUrl)}">` +
+        browseBridgeScript(baseUrl, prefix + "/api/proxy", nonce)
+    );
+}
+
+// Rewrite a fetched HTML document so it renders AND runs inside the browse frame,
+// in one linear pass over its tokens: drop the page's own <base>/CSP/refresh,
+// route scripts, stylesheets, media, and inline-style urls through the proxy
+// (resolved against the document's effective base, with HTML references decoded
+// once), rewrite inline module imports, then inject a network policy, the
+// effective <base>, and the nav bridge.
+function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
+    const tokens = [...tokenize(html)];
+    const baseTag = tokens.find((t) => t.type === "start" && t.name === "base" && t.attrs.href);
+    const baseUrl = (baseTag && resolveHttp(baseTag.attrs.href, finalUrl)) || finalUrl;
+
+    const out = [];
+    let cursor = 0;
+    let fallbackAt = 0;
+    const doctype = /^\uFEFF?\s*<!doctype\b/i.exec(html);
+    if (doctype) {
+        const end = html.indexOf(">", doctype[0].length);
+        if (end !== -1) {
+            out.push(html.slice(0, end + 1));
+            cursor = end + 1;
+            fallbackAt = out.length;
+        }
+    }
+    let headAt = -1;
+    let htmlAt = -1;
+    const proxied = (spec, record) => {
+        const abs = resolveHttp(spec, baseUrl);
+        if (!abs) return null;
+        if (record && integrity.size < MAX_INTEGRITY_ENTRIES) integrity.set(abs, record);
+        return proxyResolve(spec, baseUrl, prefix);
+    };
+
+    for (const token of tokens) {
+        if (token.start < cursor) continue;
+        out.push(html.slice(cursor, token.start));
+        cursor = token.end;
+        if (token.type === "end") {
+            out.push(html.slice(token.start, token.end));
+            continue;
+        }
+        const { name } = token;
+        const attrs = { ...token.attrs };
+        let changed = false;
+        let drop = false;
+        if (name === "base") {
+            drop = true;
+        } else if (name === "meta" && STRIPPED_META.test(attrs["http-equiv"] || "")) {
+            drop = true;
+        } else if ((name === "script" && attrs.src) || (name === "link" && attrs.href && PROXIED_LINK_RELS.test(attrs.rel || ""))) {
+            const key = name === "script" ? "src" : "href";
+            // The proxy verifies upstream integrity before transforming the bytes,
+            // so the attribute no longer describes what the frame receives.
+            const px = proxied(attrs[key], attrs.integrity || null);
+            if (px) {
+                attrs[key] = px;
+                delete attrs.integrity;
+                changed = true;
+            }
+        } else if (RESOURCE_ATTRS[name]) {
+            for (const key of RESOURCE_ATTRS[name]) {
+                if (!attrs[key]) continue;
+                const next = key === "srcset" ? rewriteSrcset(attrs[key], baseUrl, prefix) : proxied(attrs[key]);
+                if (next && next !== attrs[key]) {
+                    attrs[key] = next;
+                    changed = true;
+                }
+            }
+        }
+        if (attrs.style) {
+            const style = rewriteCss(attrs.style, baseUrl, prefix);
+            if (style !== attrs.style) {
+                attrs.style = style;
+                changed = true;
+            }
+        }
+        if (!drop) {
+            const selfClosing = html.charAt(token.end - 2) === "/";
+            out.push(changed ? serializeTag(name, attrs, selfClosing) : html.slice(token.start, token.end));
+        }
+        if (token.text !== undefined) {
+            let text = token.text;
+            if (name === "style") text = rewriteCss(text, baseUrl, prefix);
+            else if (name === "script" && !attrs.src && /^\s*module\s*$/i.test(attrs.type || "")) {
+                text = rewriteJs(text, baseUrl, prefix, { relative: true });
+            } else if (name === "script" && !attrs.src && /^\s*importmap\s*$/i.test(attrs.type || "")) {
+                text = rewriteImportMap(text, baseUrl, prefix, integrity);
+            }
+            out.push(text);
+            cursor = token.end + token.text.length;
+        }
+        if (name === "head" && headAt === -1) headAt = out.length;
+        if (name === "html" && htmlAt === -1) htmlAt = out.length;
+    }
+    out.push(html.slice(cursor));
+
+    const inject = browseHead({ baseUrl, prefix, nonce });
+    if (headAt !== -1) out.splice(headAt, 0, inject);
+    else if (htmlAt !== -1) out.splice(htmlAt, 0, `<head>${inject}</head>`);
+    else out.splice(fallbackAt, 0, `<head>${inject}</head>`);
+    return out.join("");
+}
+
+/** HTML viewer for a non-HTML main document (image, media, text, or other). */
+function browseViewerDoc(r, { prefix, nonce }) {
+    const ct = (r.contentType || "").split(";")[0].trim().toLowerCase();
+    const src = escapeHtmlAttr(proxyEncode(r.url, prefix));
+    let body;
+    if (ct.startsWith("image/")) body = `<img src="${src}" alt="">`;
+    else if (ct.startsWith("video/")) body = `<video controls src="${src}"></video>`;
+    else if (ct.startsWith("audio/")) body = `<audio controls src="${src}"></audio>`;
+    else if (/^text\/|json|xml/.test(ct) && !r.truncated) {
+        body = `<pre>${escapeHtmlAttr(decodeBody(r.body, r.contentType))}</pre>`;
+    } else {
+        body = `<p>This ${escapeHtmlAttr(ct || "binary")} resource can't be shown in the browse view.</p>`;
+    }
+    return (
+        `<!doctype html><html><head>${browseHead({ baseUrl: r.url, prefix, nonce })}<meta charset="utf-8">` +
+        `<style>body{margin:0;padding:16px;font:14px/1.5 system-ui;color:#1f2328;background:#fff}` +
+        `img,video{max-width:100%;height:auto}pre{white-space:pre-wrap;word-break:break-word;font:12px/1.5 ui-monospace,monospace}</style>` +
+        `</head><body>${body}</body></html>`
+    );
+}
 function browseErrorPage(rawUrl, message) {
     return (
         `<!doctype html><html><head><meta charset="utf-8"><style>` +
@@ -484,8 +717,9 @@ async function handleRequest(entry, req, res) {
     let path = reqUrl.pathname;
     res.setHeader("Referrer-Policy", "no-referrer");
 
+    const appOrigin = new URL(entry.url).origin;
     if (path === "/" || path === "/index.html") {
-        return serveAsset(res, "index.html");
+        return serveAsset(res, "index.html", UI_DIR, { "Content-Security-Policy": uiCsp(appOrigin) });
     }
     if (path === "/styles.css" || path === "/app.js") {
         return serveAsset(res, path.slice(1));
@@ -501,9 +735,11 @@ async function handleRequest(entry, req, res) {
         return sendJson(res, 405, { error: "Use GET." });
     }
     // A request keeps its authorization snapshot even when another selection
-    // replaces the active origin while a fetch/redirect is in flight.
-    let policy = entry.policy;
-    const proxyOrigin = new URL(entry.url).origin + `/browse/${entry.browseToken}`;
+    // replaces the active origin while a fetch/redirect is in flight. Browse
+    // requests use their document's scope-bound capability, never the selection.
+    let policy = access.privileged ? entry.policy : access.capability.policy;
+    const capabilities = access.privileged ? entry.capabilities : access.capabilities;
+    const prefixFor = (capability) => `${appOrigin}/browse/${capability.token}`;
 
     if (path === "/events") {
         res.writeHead(200, {
@@ -525,18 +761,25 @@ async function handleRequest(entry, req, res) {
         // focuses the panel and reloads the whole iframe, which would yank the
         // user out of the Browse tab on every in-page navigation.
         const silent = reqUrl.searchParams.get("silent") === "1";
+        const seq = (entry.loadSeq = (entry.loadSeq || 0) + 1);
+        let gen = entry.selectGen || 0;
         try {
             if (reqUrl.searchParams.get("select") === "1") {
-                policy = await selectPreview(entry, u);
+                ({ policy, gen } = await selectPreview(entry, u));
             }
             const data = await loadMetadata(u, policy);
+            // A later load or selection owns the canvas state now.
+            if (gen !== (entry.selectGen || 0) || seq !== entry.loadSeq) {
+                return sendJson(res, 200, { error: "superseded", superseded: true });
+            }
             entry.currentUrl = data.requestedUrl;
             sendJson(res, 200, data);
             // Refresh the host panel title to the resolved URL (fire-and-forget;
             // guarded against loops by syncTitle).
             if (!silent) syncTitle(entry, data.requestedUrl).catch(() => {});
             return;
-        } catch {
+        } catch (err) {
+            if (err instanceof SupersededError) return sendJson(res, 200, { error: "superseded", superseded: true });
             log("OG Viewer: metadata request failed.", "warning");
             return sendJson(res, 200, { error: "Couldn't load metadata. Check the URL and selected-origin access." });
         }
@@ -566,6 +809,9 @@ async function handleRequest(entry, req, res) {
             res.statusCode = img.status >= 400 ? img.status : 200;
             res.setHeader("Content-Type", img.contentType || "application/octet-stream");
             res.setHeader("Cache-Control", "public, max-age=300");
+            // Untrusted bytes: never sniffed, and inert if opened as a document.
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
             return res.end(img.body);
         } catch {
             res.statusCode = 502;
@@ -589,7 +835,7 @@ async function handleRequest(entry, req, res) {
                 return sendJson(res, 200, { error: `Not a text file (Content-Type: ${ct}).` });
             }
             const MAX_CHARS = 200000;
-            let text = r.body.toString("utf8");
+            let text = decodeBody(r.body, ct);
             // Surface upstream errors and HTML fallback/error pages instead of
             // dumping a rendered web page into the code preview. A code/markdown
             // value (e.g. a .mdx path) that resolves to an HTML document is almost
@@ -633,11 +879,11 @@ async function handleRequest(entry, req, res) {
         }
     }
 
-    // Path-style proxy for browse subresources: /api/proxy/<scheme>/<host>/<path>.
-    // Used for scripts, stylesheets, fonts, images referenced by a proxied page.
-    // Serves with Access-Control-Allow-Origin so the opaque-origin frame can load
-    // them, and rewrites JS imports / CSS urls so the dependency graph stays inside
-    // the proxy. The path layout makes relative module imports resolve correctly.
+    // Path-style proxy for browse subresources: <prefix>/api/proxy/<scheme>/<host>/<path>.
+    // Used for scripts, stylesheets, fonts, media, and requests made by a proxied
+    // page. Serves with Access-Control-Allow-Origin so the opaque-origin frame can
+    // load them, and rewrites JS imports / CSS urls so the dependency graph stays
+    // inside the proxy. The path layout makes relative module imports resolve.
     if (path.startsWith("/api/proxy/")) {
         const search = new URLSearchParams(reqUrl.search);
         if (access.privileged) search.delete("key");
@@ -646,12 +892,18 @@ async function handleRequest(entry, req, res) {
             res.statusCode = 400;
             return res.end("Bad proxy path");
         }
-        const appOrigin = proxyOrigin;
+        const capability = access.privileged ? capabilityFor(capabilities, target) : access.capability;
+        const prefix = prefixFor(capability);
         try {
-            const r = await fetchUrl(target, { ...policy, accept: "*/*", timeoutMs: 15000 });
+            const r = await fetchUrl(target, { ...capability.policy, accept: "*/*", timeoutMs: 15000 });
+            const expected = capabilities.integrity.get(resolveHttp(target));
+            if (expected && !integrityMatches(r.body, expected)) {
+                throw new Error("Subresource integrity mismatch.");
+            }
             const ct = r.contentType || "";
             res.setHeader("Access-Control-Allow-Origin", "*");
             res.setHeader("Cache-Control", "no-store");
+            res.setHeader("X-Content-Type-Options", "nosniff");
             const realPath = (() => {
                 try {
                     return new URL(r.url).pathname;
@@ -664,24 +916,35 @@ async function handleRequest(entry, req, res) {
             const isCss = /text\/css/i.test(ct) || /\.css($|\?)/i.test(realPath);
             const isHtml =
                 /text\/html|application\/xhtml\+xml/i.test(ct) ||
-                (!ct && /<!doctype|<html/i.test(r.body.slice(0, 256).toString("utf8")));
+                (!ct && /<!doctype|<html/i.test(r.body.subarray(0, 256).toString("latin1")));
             if (isJs) {
                 res.statusCode = r.status >= 400 ? r.status : 200;
                 res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-                return res.end(rewriteJs(r.body.toString("utf8"), r.url, appOrigin));
+                return res.end(rewriteJs(decodeBody(r.body, ct), r.url, prefix));
             }
             if (isCss) {
                 res.statusCode = r.status >= 400 ? r.status : 200;
                 res.setHeader("Content-Type", "text/css; charset=utf-8");
-                return res.end(rewriteCss(r.body.toString("utf8"), r.url, appOrigin));
+                return res.end(rewriteCss(decodeBody(r.body, ct), r.url, prefix));
             }
             if (isHtml) {
+                // A framed document gets the capability of its own origin, which
+                // can only narrow the requesting document's capability.
+                const docCapability = capability.policy.authorizedOrigin ? capabilityFor(capabilities, r.url) : capability;
                 res.statusCode = 200;
+                res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
                 res.setHeader("Content-Type", "text/html; charset=utf-8");
-                return res.end(rewriteBrowseDoc(r.body.toString("utf8"), r.url, appOrigin));
+                return res.end(
+                    rewriteBrowseDoc(decodeBody(r.body, ct), r.url, {
+                        prefix: prefixFor(docCapability),
+                        nonce: randomBytes(16).toString("hex"),
+                        integrity: capabilities.integrity,
+                    }),
+                );
             }
             res.statusCode = r.status >= 400 ? r.status : 200;
             res.setHeader("Content-Type", ct || "application/octet-stream");
+            res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
             return res.end(r.body);
         } catch {
             log("OG Viewer: proxy resource request failed.", "warning");
@@ -692,6 +955,9 @@ async function handleRequest(entry, req, res) {
     }
 
     if (path === "/api/proxy") {
+        if (!access.privileged) {
+            return sendJson(res, 403, { error: "Preview access denied." });
+        }
         const u = reqUrl.searchParams.get("u");
         if (!u) {
             res.statusCode = 400;
@@ -706,24 +972,29 @@ async function handleRequest(entry, req, res) {
                 onLimit: "truncate",
             });
             const ct = r.contentType || "";
-            const isHtml = !ct || /text\/html|application\/xhtml\+xml|\/xml|text\/plain/i.test(ct);
+            const isHtml =
+                /text\/html|application\/xhtml\+xml/i.test(ct) ||
+                (!ct && /<!doctype|<html|<head/i.test(r.body.subarray(0, 1024).toString("latin1")));
+            // Local authority stays with documents from the selected origin; a
+            // link or redirect elsewhere gets the public-only capability.
+            const capability = capabilityFor(capabilities, r.url);
+            const nonce = randomBytes(16).toString("hex");
+            const options = { prefix: prefixFor(capability), nonce, integrity: capabilities.integrity };
             res.setHeader("Cache-Control", "no-store");
-            res.setHeader("Access-Control-Allow-Origin", "*");
-            const appOrigin = proxyOrigin;
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
+            res.setHeader("X-OG-Browse-Nonce", nonce);
+            res.setHeader("Content-Type", "text/html; charset=utf-8");
+            res.statusCode = 200;
             if (!isHtml) {
                 // A cut-off image or PDF would be corrupt; only documents may be partial.
-                if (r.truncated) throw new Error("Response exceeded the size limit.");
-                // Serve non-HTML targets (images, PDFs, …) verbatim so links to
-                // them still render inside the browse frame.
-                res.statusCode = r.status >= 400 ? r.status : 200;
-                res.setHeader("Content-Type", ct || "application/octet-stream");
-                return res.end(r.body);
+                if (r.truncated && !/^text\//i.test(ct)) throw new Error("Response exceeded the size limit.");
+                // The client renders this response as HTML, so wrap other content.
+                return res.end(browseViewerDoc(r, options));
             }
             // Build our own response and intentionally DO NOT forward
             // X-Frame-Options / CSP, so the page is embeddable in the canvas.
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "text/html; charset=utf-8");
-            return res.end(rewriteBrowseDoc(r.body.toString("utf8"), r.url, appOrigin));
+            return res.end(rewriteBrowseDoc(decodeBody(r.body, ct), r.url, options));
         } catch {
             log("OG Viewer: browse request failed.", "warning");
             res.statusCode = 200;
@@ -732,7 +1003,6 @@ async function handleRequest(entry, req, res) {
             return res.end(browseErrorPage(u, "Check the URL and selected-origin access."));
         }
     }
-
     if (path === "/api/open-session" || path === "/api/create-issue") {
         if (req.method !== "POST") {
             return sendJson(res, 405, { error: "Use POST." });
@@ -763,7 +1033,7 @@ async function handleRequest(entry, req, res) {
                 return sendJson(res, 200, { ok: false, error: "Session bridge unavailable." });
             }
             // Fire the request into the host chat session; the agent acts on it.
-            await sessionRef.send(message);
+            await sessionRef.send({ prompt: message });
             log(`OG Viewer: requested ${kind} for ${repo}.`);
             return sendJson(res, 200, { ok: true });
         } catch {
@@ -789,7 +1059,10 @@ async function startServer(instanceId, currentUrl) {
         titleKey: currentUrl ? titleKey(currentUrl) : "",
         clients: new Set(),
     };
-    if (currentUrl) entry.policy = await authorizePreview(currentUrl);
+    if (currentUrl) {
+        entry.policy = await authorizePreview(currentUrl);
+        entry.capabilities = createCapabilities(entry.policy);
+    }
     const server = createServer((req, res) => {
         Promise.resolve(handleRequest(entry, req, res)).catch(() => {
             log("OG Viewer: request failed.", "warning");
@@ -845,12 +1118,23 @@ const ogCanvas = createCanvas({
                 }
                 const url = ctx.input?.url;
                 if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
-                const policy = await selectPreview(entry, url);
-                const data = await loadMetadata(url, policy);
+                let selection;
+                try {
+                    selection = await selectPreview(entry, url);
+                } catch (err) {
+                    if (err instanceof SupersededError) {
+                        throw new CanvasError("superseded", "A newer selection replaced this preview.");
+                    }
+                    throw err;
+                }
+                const data = await loadMetadata(url, selection.policy);
+                if (selection.gen !== entry.selectGen) {
+                    throw new CanvasError("superseded", "A newer selection replaced this preview.");
+                }
                 entry.currentUrl = data.requestedUrl;
                 broadcast(entry, { type: "load", url: data.requestedUrl });
                 syncTitle(entry, data.requestedUrl).catch(() => {});
-                return { requestedUrl: data.requestedUrl, resolved: data.resolved };
+                return { requestedUrl: data.requestedUrl, resolved: data.resolved, truncated: data.truncated };
             },
         },
         {
@@ -869,6 +1153,7 @@ const ogCanvas = createCanvas({
                 const data = await loadMetadata(url, await authorizePreview(url));
                 return {
                     requestedUrl: data.requestedUrl,
+                    truncated: data.truncated,
                     resolved: data.resolved,
                     raw: data.raw,
                     diagnostics: data.diagnostics,

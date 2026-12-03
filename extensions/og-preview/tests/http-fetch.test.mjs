@@ -5,7 +5,7 @@ import http from "node:http";
 import https from "node:https";
 import dns from "node:dns/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { authorizePreview, fetchUrl, normalizeUrl } from "../lib/http-fetch.mjs";
+import { authorizePreview, decodeBody, fetchUrl, normalizeUrl } from "../lib/http-fetch.mjs";
 
 function transport(t, library = http, responses = [{}]) {
     const requests = [];
@@ -19,6 +19,7 @@ function transport(t, library = http, responses = [{}]) {
             res.statusCode = next.status || 200;
             res.headers = next.headers || {};
             res.resume = () => {};
+            res.destroy = () => {};
             receive(res);
             queueMicrotask(() => {
                 res.emit("data", Buffer.from("ok"));
@@ -155,8 +156,7 @@ test("a public resource cannot redirect back to an otherwise authorized local or
     assert.equal(requests.length, 1);
 });
 
-// The size-cap tests use a real loopback server: the mocked transport above has
-// no `destroy`, which is exactly what a capped response needs.
+// The size-cap tests use a real loopback server so connection teardown is real.
 async function withServer(handler, run) {
     const server = http.createServer(handler);
     server.listen(0, "127.0.0.1");
@@ -249,4 +249,48 @@ test("truncate mode closes the connection instead of draining the rest of the bo
         assert.equal(result.body.length, 4096);
         await within(closed.promise, "The upstream connection stayed open.");
     });
+});
+
+test("the timeout is a wall-clock deadline, not an inactivity timer", async () => {
+    const trickle = (req, res) => {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        const timer = setInterval(() => res.write("a"), 20);
+        res.on("close", () => clearInterval(timer));
+    };
+    await withServer(trickle, async (url, policy) => {
+        const started = Date.now();
+        await within(
+            assert.rejects(fetchUrl(url, { ...policy, timeoutMs: 300 }), /timed out after 300ms/),
+            "A trickling body outlived the deadline.",
+        );
+        assert.ok(Date.now() - started < 2000);
+    });
+});
+
+test("a streaming redirect body is cancelled before the next hop", async () => {
+    const closed = Promise.withResolvers();
+    const handler = (req, res) => {
+        if (req.url === "/final") return res.end("done");
+        res.writeHead(302, { Location: "/final" });
+        const timer = setInterval(() => res.write(Buffer.alloc(1024, "r")), 1);
+        res.on("close", () => {
+            clearInterval(timer);
+            closed.resolve();
+        });
+    };
+    await withServer(handler, async (url, policy) => {
+        const result = await within(fetchUrl(url, policy), "The redirect never completed.");
+        assert.equal(result.body.toString(), "done");
+        await within(closed.promise, "The redirect connection stayed open.");
+    });
+});
+
+test("decodeBody honors BOMs, HTTP charsets, and meta charsets", () => {
+    const latin = Buffer.from([0x43, 0x61, 0x66, 0xe9]); // "Café" in windows-1252
+    assert.equal(decodeBody(latin, "text/html; charset=windows-1252"), "Café");
+    const meta = Buffer.concat([Buffer.from('<meta charset="windows-1252"><title>'), latin]);
+    assert.ok(decodeBody(meta, "text/html").endsWith("Café"));
+    assert.equal(decodeBody(Buffer.from("Café"), "text/html"), "Café");
+    assert.equal(decodeBody(Buffer.from([0xef, 0xbb, 0xbf, 0x41]), "text/html; charset=windows-1252"), "A");
+    assert.equal(decodeBody(Buffer.from("ok"), "text/html; charset=bogus-label"), "ok");
 });

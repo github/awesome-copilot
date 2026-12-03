@@ -51,3 +51,41 @@ test("probe responses over the size cap are still detected, not reported missing
         await new Promise((resolve) => server.close(resolve));
     }
 });
+
+test("SPA HTML fallbacks are not robots.txt, Link-advertised catalogs count, and origin probes are reused", async (t) => {
+    t.mock.method(dns, "resolveTxt", async () => {
+        throw new Error("ENOTFOUND");
+    });
+    const hits = new Map();
+    const server = createServer((req, res) => {
+        hits.set(req.url, (hits.get(req.url) || 0) + 1);
+        const headers = { "Content-Type": "text/html" };
+        if (req.url === "/" || req.url === "/other") headers.Link = '</catalog>; rel="api-catalog"';
+        if (req.url === "/.well-known/api-catalog") {
+            res.writeHead(404, headers);
+            return res.end("missing");
+        }
+        // Every path answers with the same HTML shell, like an SPA host.
+        res.writeHead(200, headers);
+        res.end("<!doctype html><html><head><title>App</title></head><body>User-agent: GPTBot</body></html>");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    try {
+        const policy = await authorizePreview(url, false);
+        const report = await checkAgentReadiness(url, policy);
+        const checks = Object.fromEntries(report.categories.flatMap((c) => c.checks).map((c) => [c.id, c]));
+        assert.equal(checks.robots.status, "warn");
+        assert.equal(checks["ai-bots"].status, "warn");
+        assert.equal(checks["api-catalog"].status, "pass");
+        assert.match(checks["api-catalog"].detail, /Link/);
+
+        await checkAgentReadiness(`${url}other`, policy);
+        assert.equal(hits.get("/robots.txt"), 1, "origin-level probes were repeated");
+        assert.equal(hits.get("/other"), 2, "page-level probes run for each page");
+    } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});

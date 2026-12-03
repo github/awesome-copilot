@@ -293,19 +293,20 @@ function copyButton(text, label) {
     return btn;
 }
 
-/** Image element with direct -> proxy -> placeholder fallback chain. */
+/** Page-controlled image loaded only through the policy-checked proxy. */
+function proxiedImageUrl(url) {
+    const real = String(url || "").startsWith("//") ? "https:" + url : String(url || "");
+    if (/^data:image\//i.test(real)) return real;
+    if (!/^https?:\/\//i.test(real)) return "";
+    return apiUrl("/api/img?u=" + encodeURIComponent(real));
+}
+
 function makeImage(url, className) {
-    if (!url) return el("div", { class: className });
-    const img = el("img", { class: className, src: url, alt: "", referrerpolicy: "no-referrer" });
-    img.dataset.stage = "direct";
+    const src = proxiedImageUrl(url);
+    if (!src) return el("div", { class: className });
+    const img = el("img", { class: className, src, alt: "", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => {
-        if (img.dataset.stage === "direct") {
-            img.dataset.stage = "proxy";
-            img.src = apiUrl("/api/img?u=" + encodeURIComponent(url));
-        } else if (img.dataset.stage === "proxy") {
-            img.dataset.stage = "placeholder";
-            img.src = TRANSPARENT;
-        }
+        if (img.src !== TRANSPARENT) img.src = TRANSPARENT;
     });
     return img;
 }
@@ -342,23 +343,17 @@ function positionImgTip(x, y) {
 }
 
 function showImgTip(url, x, y) {
-    const real = url.startsWith("//") ? "https:" + url : url;
+    const src = proxiedImageUrl(url);
     const tip = ensureImgTip();
-    imgTipMeta.textContent = "Loading…";
-    imgTipImg.dataset.stage = "direct";
+    imgTipMeta.textContent = src ? "Loading…" : "Preview unavailable";
     imgTipImg.onload = () => {
         const { naturalWidth: nw, naturalHeight: nh } = imgTipImg;
         imgTipMeta.textContent = nw && nh ? `${nw} × ${nh}` : "";
     };
     imgTipImg.onerror = () => {
-        if (imgTipImg.dataset.stage === "direct") {
-            imgTipImg.dataset.stage = "proxy";
-            imgTipImg.src = apiUrl("/api/img?u=" + encodeURIComponent(real));
-        } else {
-            imgTipMeta.textContent = "Preview unavailable";
-        }
+        imgTipMeta.textContent = "Preview unavailable";
     };
-    imgTipImg.src = real;
+    imgTipImg.src = src || TRANSPARENT;
     tip.hidden = false;
     positionImgTip(x, y);
     requestAnimationFrame(() => tip.classList.add("visible"));
@@ -576,7 +571,8 @@ function hlMarkup(text) {
             i = j; continue;
         }
         if (ch === "\n") { push(null, "\n"); i++; continue; }
-        let j = i;
+        // A "<" that doesn't open a tag is plain text; always consume it.
+        let j = i + 1;
         while (j < n && text[j] !== "<" && text[j] !== "\n") j++;
         push(null, text.slice(i, j)); i = j;
     }
@@ -989,7 +985,9 @@ function facebookCard(d, domain) {
     ]);
 }
 
-function twitterCard(d, domain) {
+function twitterCard(resolved, domain) {
+    // X reads twitter:* tags first and falls back to OpenGraph.
+    const d = { ...resolved, ...(resolved.twitter || {}) };
     const isSmall = (d.twitterCard || "").toLowerCase() === "summary";
     // Without an image X always falls back to the small (square-thumb) summary card.
     if (isSmall || !d.image) {
@@ -1798,6 +1796,25 @@ function renderDiagnostics(data) {
         el("div", { id: "ar-body", class: "ar-body" }, [arLoading()]),
     ]);
     host.replaceChildren(ogSection, arSection);
+    readinessData = data;
+    readinessStartedFor = null;
+    ensureAgentReadiness();
+}
+
+// Agent-readiness probes cost ~17 requests, so they run only once the
+// Diagnostics or Prompt tab is shown, and results are reused per URL.
+let readinessData = null;
+let readinessStartedFor = null;
+const readinessCache = new Map();
+const READINESS_CACHE_SIZE = 20;
+
+function ensureAgentReadiness() {
+    const data = readinessData;
+    if (!data || readinessStartedFor === data) return;
+    const active = document.querySelector(".tab.active");
+    const name = active && active.dataset.tab;
+    if (name !== "diagnostics" && name !== "prompt") return;
+    readinessStartedFor = data;
     refreshAgentReadiness(data);
 }
 
@@ -2022,10 +2039,16 @@ async function refreshAgentReadiness(data) {
     }
     let report = null;
     try {
-        const res = await fetch(apiUrl("/api/agent-readiness?u=" + encodeURIComponent(targetUrl)));
-        const ar = await res.json();
-        if (seq !== arSeq) return; // a newer load superseded this probe
-        if (!res.ok || ar.error) throw new Error(ar.error || `Request failed (${res.status})`);
+        let ar = readinessCache.get(targetUrl);
+        if (!ar) {
+            const res = await fetch(apiUrl("/api/agent-readiness?u=" + encodeURIComponent(targetUrl)));
+            ar = await res.json();
+            if (seq !== arSeq) return; // a newer load superseded this probe
+            if (!res.ok || ar.error) throw new Error(ar.error || `Request failed (${res.status})`);
+            readinessCache.delete(targetUrl);
+            readinessCache.set(targetUrl, ar);
+            while (readinessCache.size > READINESS_CACHE_SIZE) readinessCache.delete(readinessCache.keys().next().value);
+        }
         renderAgentReadiness(body, ar, data.repository);
         report = ar;
     } catch (err) {
@@ -2363,13 +2386,16 @@ function renderFooter(data) {
         rows.push(
             el("div", { class: "footer-line" }, [
                 el("span", { class: "footer-line-label", text: "Canonical" }),
-                el("a", {
-                    class: "footer-line-val",
-                    href: canon,
-                    target: "_blank",
-                    rel: "noreferrer",
-                    text: canon,
-                }),
+                // Page-controlled: only HTTP(S) values become links.
+                /^https?:\/\//i.test(canon)
+                    ? el("a", {
+                          class: "footer-line-val",
+                          href: canon,
+                          target: "_blank",
+                          rel: "noreferrer",
+                          text: canon,
+                      })
+                    : el("span", { class: "footer-line-val", text: canon }),
                 copyButton(canon, "Copy canonical URL"),
             ]),
         );
@@ -2455,10 +2481,16 @@ function finishProgress() {
     progressResetTimer = setTimeout(resetProgressWidth, 450);
 }
 
+// Each load gets a generation; continuations from an older load are dropped so
+// a slow response can't overwrite the latest selection.
+let loadGen = 0;
+
 async function load(rawUrl, opts) {
     const url = withScheme(rawUrl);
     if (!url) return;
+    const gen = ++loadGen;
     const silent = !!(opts && opts.silent);
+    if (opts && opts.select) tearDownBrowseFrame();
     hideImgTip();
     hideCodeCard();
     input.value = url;
@@ -2473,6 +2505,7 @@ async function load(rawUrl, opts) {
                 (silent ? "&silent=1" : "") + (opts && opts.select ? "&select=1" : "")),
         );
         const data = await res.json();
+        if (gen !== loadGen || data.superseded) return;
         if (!res.ok || data.error) {
             throw new Error(data.error || `Request failed (${res.status})`);
         }
@@ -2481,14 +2514,15 @@ async function load(rawUrl, opts) {
             input.value = data.requestedUrl || url;
         }
         pendingBrowseUrl = data.requestedUrl || url;
-        if (opts && opts.select) browseFrameUrl = "";
         if (!(opts && opts.skipBrowse)) syncBrowseFrame(pendingBrowseUrl);
         document.title = data.requestedUrl
             ? `OG · ${(data.resolved && data.resolved.hostname) || data.requestedUrl}`
             : "OpenGraph Preview";
         const builder = await loadPromptBuilder().catch(() => null);
+        if (gen !== loadGen) return;
         // Cross-fade skeletons -> content with a View Transition.
         withTransition(() => {
+            if (gen !== loadGen) return;
             renderPreviews(data);
             renderRaw(data);
             // Before the diagnostics: that starts the agent-readiness probe the
@@ -2499,11 +2533,14 @@ async function load(rawUrl, opts) {
         });
         setStatus(null);
     } catch (err) {
+        if (gen !== loadGen) return;
         setStatus("error", failureMessage("Couldn't load metadata", err));
         $("#footer-summary").textContent = `Failed to load ${url}`;
     } finally {
-        finishProgress();
-        document.body.classList.remove("is-busy");
+        if (gen === loadGen) {
+            finishProgress();
+            document.body.classList.remove("is-busy");
+        }
     }
 }
 
@@ -2629,6 +2666,7 @@ function activateTab(name) {
         /* storage unavailable */
     }
     if (name === "browse") syncBrowseFrame(pendingBrowseUrl || input.value);
+    if (name === "diagnostics" || name === "prompt") ensureAgentReadiness();
 }
 
 const TAB_ORDER = ["browse", "previews", "raw", "diagnostics", "prompt"];
@@ -2719,14 +2757,28 @@ let browseFrameUrl = ""; // canonical URL the frame currently points at
 let pendingBrowseUrl = ""; // latest loaded URL the frame should show
 let browseLoadTimer = null;
 let browseNavToken = 0; // guards against out-of-order srcdoc fetches
+// Nonce of the document currently in the frame; navigation messages from any
+// other (stale) document are ignored.
+let browseNonce = null;
 
+// Path and query are case- and slash-sensitive; URL already normalizes the
+// scheme and host. Only the fragment is ignored.
 function canonUrl(u) {
     try {
         const x = new URL(withScheme(u));
-        return (x.protocol + "//" + x.host + x.pathname.replace(/\/+$/, "") + x.search).toLowerCase();
+        return x.protocol + "//" + x.host + x.pathname + x.search;
     } catch {
-        return String(u || "").trim().toLowerCase();
+        return String(u || "").trim();
     }
+}
+
+// Before a new origin is selected, remove the old scripted document and stop
+// accepting its messages until the replacement document is active.
+function tearDownBrowseFrame() {
+    browseNavToken += 1;
+    browseNonce = null;
+    browseFrameUrl = "";
+    browseFrame.srcdoc = "<!doctype html><title></title>";
 }
 
 function browseActive() {
@@ -2745,10 +2797,12 @@ async function navBrowseFrame(rawUrl) {
     browseFrameUrl = canonUrl(u);
     browsePanel.classList.add("has-browse");
     const token = ++browseNavToken;
+    browseNonce = null;
     try {
         const res = await fetch(apiUrl("/api/proxy?u=" + encodeURIComponent(u)));
         const html = await res.text();
         if (token !== browseNavToken) return; // a newer navigation superseded us
+        browseNonce = res.headers.get("X-OG-Browse-Nonce");
         browseFrame.srcdoc = html;
     } catch {
         if (token !== browseNavToken) return;
@@ -2803,6 +2857,8 @@ window.addEventListener("message", (e) => {
     if (e.origin !== "null" || e.source !== browseFrame.contentWindow) return;
     const m = e && e.data;
     if (!m || m.source !== "og-browse" || m.type !== "nav" || !m.url) return;
+    // The frame's WindowProxy survives srcdoc swaps, so match the document itself.
+    if (!browseNonce || m.nonce !== browseNonce) return;
     if (!/^https?:\/\//i.test(m.url)) return; // ignore non-http targets (e.g. about:srcdoc)
     if (canonUrl(m.url) === browseFrameUrl) return; // echo from our own render
     browseFrameUrl = canonUrl(m.url); // genuine in-frame route change
@@ -2872,7 +2928,7 @@ try {
             const msg = JSON.parse(e.data);
             if (msg && msg.type === "load" && msg.url) {
                 input.value = msg.url;
-                browseFrameUrl = "";
+                tearDownBrowseFrame();
                 load(msg.url);
             }
         } catch {

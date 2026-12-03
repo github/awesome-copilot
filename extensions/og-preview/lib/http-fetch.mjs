@@ -127,11 +127,33 @@ export function fetchUrl(rawUrl, options = {}) {
         authorizedOrigin = null,
     } = options;
 
-    return new Promise((resolve, reject) => {
+    return new Promise((resolvePromise, rejectPromise) => {
         let redirects = 0;
         let localOrigin = authorizedOrigin;
+        let settled = false;
+        let currentReq = null;
+        // One wall-clock deadline covers DNS, every redirect hop, and the body.
+        const deadline = setTimeout(() => {
+            reject(new Error(`Request timed out after ${timeoutMs}ms.`));
+        }, timeoutMs);
+        const cleanup = () => {
+            settled = true;
+            clearTimeout(deadline);
+            if (currentReq) currentReq.destroy();
+        };
+        const resolve = (value) => {
+            if (settled) return;
+            cleanup();
+            resolvePromise(value);
+        };
+        const reject = (err) => {
+            if (settled) return;
+            cleanup();
+            rejectPromise(err);
+        };
 
         const visit = async (urlStr) => {
+            if (settled) return;
             let parsed;
             try {
                 parsed = parseTarget(urlStr);
@@ -153,6 +175,7 @@ export function fetchUrl(rawUrl, options = {}) {
             } catch (err) {
                 return reject(err);
             }
+            if (settled) return;
 
             const lib = parsed.protocol === "https:" ? https : http;
             // CodeQL [SM04580] Safe use per threat model: local developer tool fetching user-selected URLs; private ranges blocked, DNS pinned, redirects revalidated
@@ -182,7 +205,11 @@ export function fetchUrl(rawUrl, options = {}) {
                     const location = res.headers.location;
 
                     if (status >= 300 && status < 400 && location) {
-                        res.resume();
+                        // Cancel the redirect response instead of draining it so a
+                        // streaming body cannot outlive this hop.
+                        res.on("error", () => {});
+                        res.destroy();
+                        req.destroy();
                         if (redirects >= maxRedirects) {
                             return reject(new Error("Too many redirects."));
                         }
@@ -193,6 +220,7 @@ export function fetchUrl(rawUrl, options = {}) {
                         } catch {
                             return reject(new Error(`Bad redirect target: ${location}`));
                         }
+                        currentReq = null;
                         visit(next).catch(reject);
                         return;
                     }
@@ -235,13 +263,54 @@ export function fetchUrl(rawUrl, options = {}) {
                 },
             );
 
-            req.setTimeout(timeoutMs, () => {
-                req.destroy(new Error(`Request timed out after ${timeoutMs}ms.`));
+            currentReq = req;
+            req.on("error", (err) => {
+                if (req === currentReq) reject(err);
             });
-            req.on("error", (err) => reject(err));
             req.end();
         };
 
         visit(rawUrl).catch(reject);
     });
+}
+
+function charsetFromContentType(contentType) {
+    const m = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(String(contentType || ""));
+    return m ? m[1] : null;
+}
+
+function charsetFromMeta(buffer) {
+    // HTML encoding sniffing only looks at the first 1024 bytes.
+    const head = buffer.subarray(0, 1024).toString("latin1");
+    const m = /<meta\s[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head);
+    // A meta-declared UTF-16 is impossible in an ASCII-compatible prescan.
+    if (m && /^utf-?16/i.test(m[1])) return "utf-8";
+    return m ? m[1] : null;
+}
+
+/**
+ * Decode a response body using its BOM, HTTP charset, or (for HTML) a
+ * `<meta charset>` declaration, falling back to UTF-8.
+ */
+export function decodeBody(buffer, contentType = "") {
+    if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+        return new TextDecoder("utf-8").decode(buffer);
+    }
+    if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+        return new TextDecoder("utf-16le").decode(buffer);
+    }
+    if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+        return new TextDecoder("utf-16be").decode(buffer);
+    }
+    const isHtml = !contentType || /html|xml/i.test(contentType);
+    const label =
+        charsetFromContentType(contentType) || (isHtml ? charsetFromMeta(buffer) : null);
+    if (label) {
+        try {
+            return new TextDecoder(label).decode(buffer);
+        } catch {
+            // Unknown label: fall through to UTF-8.
+        }
+    }
+    return new TextDecoder("utf-8").decode(buffer);
 }
