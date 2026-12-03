@@ -35,6 +35,7 @@ steps:
         set -uo pipefail
         helper=.github/scripts/content-sync/copilot-jetbrains-workshop-sync.mjs
         tests=.github/scripts/content-sync/copilot-jetbrains-workshop-sync.test.mjs
+        lib=.github/scripts/lib/markdown.mjs
         docs=website/src/content/docs/learning-hub/copilot-jetbrains-workshop
         images=website/public/images/learning-hub/copilot-jetbrains-workshop
         out=/tmp/gh-aw/agent/copilot-jetbrains-workshop-sync
@@ -94,7 +95,10 @@ steps:
             console.log(JSON.stringify(result, null, 2));
             process.exitCode = result.status === "stopped" ? 1 : 0;
           '
-          exit $?
+          local code=$?
+          # The agent can read this folder, so leave only the summary in it. Stop if that fails.
+          find "$out" -mindepth 1 ! -name summary.json -delete || code=1
+          exit "$code"
         }
 
         # Run one check, record its result, and stop on failure.
@@ -115,12 +119,15 @@ steps:
         check "Baseline check at ${BASELINE:0:7}" baseline.log node "$helper" --check --sha "$BASELINE"
 
         # 2. Find this workflow's own open sync PR. Stop if there's more than one, if another
-        #    open PR changes the copy, or if there are too many open PRs to check them all.
+        #    open PR changes the copy, or if the list can't show every open PR and file.
         gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 1000 \
-          --json number,url,title,author,labels,headRefName,isCrossRepository,files > "$out/prs.json" \
+          --json number,url,title,author,labels,headRefName,isCrossRepository,files,changedFiles > "$out/prs.json" \
           || finish stopped "Couldn't list the open PRs." "$(tail -c 3000 "$out/prs.json")"
         [ "$(node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).length" < "$out/prs.json")" -lt 1000 ] \
           || finish stopped "There are too many open PRs to check them all."
+        # gh lists at most 100 files for each PR.
+        [ "$(node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).some((pr) => pr.files.length < pr.changedFiles)" < "$out/prs.json")" = "false" ] \
+          || finish stopped "An open PR changes more files than the PR list shows."
         read -r PR_COUNT PR_NUMBER PR_URL BRANCH OTHER_PRS <<< "$(node -e '
           const prs = JSON.parse(require("fs").readFileSync(0, "utf8"));
           const inCopy = (path) => path.startsWith(`${process.argv[1]}/`) || path.startsWith(`${process.argv[2]}/`);
@@ -140,8 +147,8 @@ steps:
         fi
         if [ -n "$BRANCH" ]; then
           git switch --quiet -C "$BRANCH" "origin/$BRANCH" || finish stopped "Couldn't check out the sync PR's branch, $BRANCH."
-          # The helper and tests come from the checkout, so they must match main's.
-          git diff --quiet origin/main -- "$helper" "$tests" \
+          # The helper, its tests and the Markdown library come from the checkout, so they must match main's.
+          git diff --quiet origin/main -- "$helper" "$tests" "$lib" \
             || finish stopped "The sync PR's branch has an older helper. Close the PR, and the next run opens a new one."
         fi
 

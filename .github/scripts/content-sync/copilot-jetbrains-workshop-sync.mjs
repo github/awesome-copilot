@@ -50,9 +50,18 @@ async function listFiles(directory, prefix = '') {
   return files;
 }
 
-async function fetchBytes(url) {
+// Unauthenticated API calls share a small limit per IP address, so use the workflow's token when there is one.
+export function requestHeaders(url, env = process.env) {
   const headers = { 'User-Agent': 'awesome-copilot-content-sync' };
-  if (url.startsWith('https://api.github.com/')) headers.Accept = 'application/vnd.github+json';
+  if (!url.startsWith('https://api.github.com/')) return headers;
+  headers.Accept = 'application/vnd.github+json';
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function fetchBytes(url) {
+  const headers = requestHeaders(url);
   for (let attempt = 1; ; attempt++) {
     let response;
     try {
@@ -93,9 +102,10 @@ function stripTags(text) {
   return text;
 }
 
-// An image reference such as ![alt][label] uses a link definition, so a definition that
-// points at an image is handled as an image: copied if it's a screenshot, an error if not.
+// A link definition is handled as an image when an image reference, such as ![alt][label], uses
+// it, or when it points at an image file. Images are copied if they're screenshots, or stop the import.
 const isImagePath = (url) => /\.(?:png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(url.replace(/[?#].*$/, ''));
+const normalizeLabel = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
 
 // Lines outside fenced code blocks, with their indexes.
 function proseLines(markdown) {
@@ -179,7 +189,11 @@ export function lessonsFrom(readme, paths) {
     }
     if (!paths.has(readme)) throw new Error(`Missing lesson: ${readme}`);
     if (lessons.some((lesson) => lesson.folder === folder)) throw new Error(`Duplicate lesson: ${folder}`);
-    const solution = link(row[columns.solution]);
+    const solutionCell = row[columns.solution] ?? '';
+    const solution = link(solutionCell);
+    if (!solution && solutionCell) {
+      throw new Error(`The Solution cell must be empty or a plain [text](${folder}/SOLUTION.md) link: ${solutionCell}`);
+    }
     const solutionSource = solution ? path.posix.normalize(solution[2]) : undefined;
     if (solutionSource && solutionSource !== `${folder}/SOLUTION.md`) {
       throw new Error(`Unexpected solution link: ${solution[2]}`);
@@ -291,9 +305,24 @@ export function adaptMarkdown(markdown, page, { pages, paths, anchors = new Map(
     return `${before}[${match[2]}](${REPO_URL})${line.slice(index + match[2].length)}`;
   }
 
+  // Labels that image references use: ![alt][label], ![label][] and ![label].
+  const imageLabels = new Set();
+  mapMarkdownProse(content, (line) => {
+    for (const match of line.matchAll(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g)) {
+      imageLabels.add(normalizeLabel(match[2] || match[1]));
+    }
+    return line;
+  });
+
   let body = mapMarkdownProse(content, (line) => {
+    // An <img> tag must be on one line, with a quoted src, so its image is found and copied.
+    if (/<img\b(?![^>]*>)/i.test(line)
+      || (line.match(/<img\b[^>]*>/gi) ?? []).some((tag) => !/\bsrc=(["'])[^"']*\1/i.test(tag))) {
+      throw new Error(`Unsupported <img> tag, write it on one line with src="...": ${source}`);
+    }
     const result = rewriteLinks(line)
-      .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (_, start, url) => start + destination(url, isImagePath(url)))
+      .replace(/^(\s*\[([^\]]+)\]:\s*)(\S+)/, (_, start, label, url) =>
+        start + destination(url, isImagePath(url) || imageLabels.has(normalizeLabel(label))))
       .replace(/(<img\b[^>]*\bsrc=)(["'])(.*?)\2/gi,
         (_, start, quote, url) => start + quote + destination(url, true) + quote)
       .replace(/(<a\b[^>]*\bhref=)(["'])(.*?)\2/gi,

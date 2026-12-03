@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  DOCS_DIR, IMAGES_DIR, adaptMarkdown, approvedPages, lessonsFrom, planImport, slugify,
+  DOCS_DIR, IMAGES_DIR, adaptMarkdown, approvedPages, lessonsFrom, planImport, requestHeaders, slugify,
 } from './copilot-jetbrains-workshop-sync.mjs';
 
 const sha = 'a'.repeat(40);
@@ -373,6 +373,17 @@ test('bad commits, missing links and anchors, unsafe images and unsafe deletions
     /Image names may use only/, [['screenshots/my shot.png', png(6)]]);
   await broken(solution, '# Lesson 2 solution\n\n![Diagram][diagram]\n\n[diagram]: ../screenshots/diagram.svg\n',
     /Unsupported or out-of-scope image/, [['screenshots/diagram.svg', '<svg/>']]);
+  await broken(solution, '# Lesson 2 solution\n\n![shot]\n\n[shot]: ../screenshots/diagram.tiff\n',
+    /Unsupported or out-of-scope image/, [['screenshots/diagram.tiff', 'II*']]);
+  await broken(solution, '# Lesson 2 solution\n\n<img src=../screenshots/landing.png alt="Landing">\n',
+    /Unsupported <img> tag/);
+  await broken(solution, '# Lesson 2 solution\n\n<img alt="Landing"\n  src="../screenshots/landing.png">\n',
+    /Unsupported <img> tag/);
+  const titledSolution = '[Solution](01-fundamentals/SOLUTION.md "Solution")';
+  await broken('README.md', readme([
+    lessonRow(1, '01-fundamentals', 'Parallel sessions, next edit suggestions', 'Two features at once', titledSolution),
+    lessonRow(2, '02-tooling', 'Built-in MCP server', "Free jackets: Bob's sale"),
+  ]), /Solution cell must be empty or a plain/);
   await broken('screenshots/landing.png', '<svg/>', /does not match its file type/);
   await broken(solution, 'No heading\n', /level-1 heading/);
   await broken(solution, '# One\n\n# Two\n', /more than one level-1 heading/);
@@ -390,4 +401,14 @@ test('heading anchors match the ones GitHub makes', () => {
   assert.equal(slugify('Run `mvnw` with **care**', seen), 'run-mvnw-with-care');
   assert.equal(slugify('The code', seen), 'the-code');
   assert.equal(slugify('The code', seen), 'the-code-1');
+});
+
+test('API requests use the workflow token, and other downloads never get it', () => {
+  const env = { GH_TOKEN: 'test-token' };
+  assert.equal(requestHeaders('https://api.github.com/repos/github/copilot-jetbrains-workshop/commits/main', env).Authorization,
+    'Bearer test-token');
+  assert.equal(requestHeaders('https://raw.githubusercontent.com/github/copilot-jetbrains-workshop/main/README.md', env).Authorization,
+    undefined);
+  assert.equal(requestHeaders('https://api.github.com.example.org/repos', env).Authorization, undefined);
+  assert.equal(requestHeaders('https://api.github.com/repos', {}).Authorization, undefined);
 });
