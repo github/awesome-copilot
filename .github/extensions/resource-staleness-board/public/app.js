@@ -203,7 +203,7 @@ function renderDetail() {
     const scrolled = detail.querySelector("[data-scroll-key]");
     const scroll = scrolled ? { key: scrolled.getAttribute("data-scroll-key"), top: scrolled.scrollTop } : null;
     const focusKey = document.activeElement?.getAttribute?.("data-focus-key");
-    renderDetailContent(detail);
+    withReviewFocus(detail, selected, () => renderDetailContent(detail));
     const restored = scroll && [...detail.querySelectorAll("[data-scroll-key]")].find((node) => node.getAttribute("data-scroll-key") === scroll.key);
     if (restored) restored.scrollTop = scroll.top;
     if (focusKey && !detail.contains(document.activeElement)) {

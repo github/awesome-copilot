@@ -239,6 +239,10 @@ async function move(item, column) {
     }));
 }
 function renderLive() {
+    return withReviewFocus($("review"), JSON.stringify([board.selected, current()?.id]), renderLiveContent);
+}
+
+function renderLiveContent() {
     const item = current();
     if (!item) return;
     const review = $("review");

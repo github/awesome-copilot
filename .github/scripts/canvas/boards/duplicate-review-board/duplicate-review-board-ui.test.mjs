@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("../../../../extensions/duplicate-review-board/public/app.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8") + "\n" +
+    await readFile(new URL("../../../../extensions/duplicate-review-board/public/app.js", import.meta.url), "utf8");
 
 class FakeElement {
     constructor(tag = "div", document) {

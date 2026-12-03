@@ -666,6 +666,10 @@ function checksTab(item) {
 }
 
 function renderDrawerBody() {
+    return withReviewFocus(el.drawerBody, currentItem()?.number, renderDrawerBodyContent);
+}
+
+function renderDrawerBodyContent() {
     const item = currentItem();
     if (!item) return;
 

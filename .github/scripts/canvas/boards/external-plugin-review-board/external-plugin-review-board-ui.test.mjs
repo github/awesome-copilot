@@ -8,6 +8,7 @@ const appSource = await readFile(
     new URL("../../../../extensions/external-plugin-review-board/public/app.js", import.meta.url),
     "utf8",
 );
+const focusSource = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8");
 
 function button() {
     return {
@@ -36,6 +37,7 @@ function createContext(item, { bulkBusy = false } = {}) {
         preview: {},
     };
     const context = vm.createContext({
+        document: { activeElement: null },
         board: { columns: [] },
         bulkBusy,
         decisionBusy: false,
@@ -52,6 +54,7 @@ function createContext(item, { bulkBusy = false } = {}) {
         selected: item.number,
         ui,
     });
+    vm.runInContext(focusSource, context);
     evaluateFunction(context, appSource, "function commentBody(kind)", "function resetConfirm(");
     return { context, ui };
 }
@@ -98,7 +101,7 @@ test("an automatic detail failure renders its error and allows the drawer to be 
     const item = { number: 42, author: "contributor", labels: [], reviewEligible: true };
     const { context, ui } = createContext(item);
     ui.tabs = [{ dataset: { tab: "comments" }, setAttribute() {} }];
-    ui.drawerBody = { replaceChildren(...children) { this.children = children; } };
+    ui.drawerBody = { querySelectorAll: () => [], replaceChildren(...children) { this.children = children; } };
     context.activeTab = "comments";
     context.h = element;
     context.details.set(42, { error: "GitHub unavailable" });

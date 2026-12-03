@@ -789,6 +789,7 @@ async function rendererFixture(items = [{
             return { ok: true, json: async () => state };
         },
     });
+    vm.runInContext(await readFile(path.join(extensionDir, "..", "shared", "review-focus.js"), "utf8"), context);
     vm.runInContext(await readFile(path.join(extensionDir, "public", "app.js"), "utf8"), context);
     await new Promise((resolve) => setImmediate(resolve));
     return {

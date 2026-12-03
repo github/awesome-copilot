@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { test } from "node:test";
 
-const source = await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/app.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8") + "\n" +
+    await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/app.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/index.html", import.meta.url), "utf8");
 const item = (id, changes = {}) => ({
     id, name: `plugin-${id}`, repo: `owner/plugin-${id}`, version: "1.0.0", closedDate: "2026-05-19", days: 0,

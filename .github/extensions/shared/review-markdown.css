@@ -13,4 +13,4 @@
 .review-markdown blockquote { margin: 0.5em 0; padding-left: 0.8em; color: var(--muted, #57606a); }
 .review-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 .review-markdown th, .review-markdown td { padding: 4px 8px; border: 1px solid var(--border, #8c959f); }
-.review-markdown a { color: var(--blue, #0969da); }
+.review-markdown a { color: var(--blue, var(--true-color-blue, #0969da)); }

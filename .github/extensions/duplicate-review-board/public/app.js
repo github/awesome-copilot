@@ -251,6 +251,10 @@ async function move(item, column) {
 }
 
 function refreshReview(item) {
+    return withReviewFocus($("review-result"), JSON.stringify([board.selected, item?.id]), () => refreshReviewContent(item));
+}
+
+function refreshReviewContent(item) {
     const suspended = !item;
     $("editor-suspended").hidden = !suspended;
     for (const id of ["review", "cancel-review", "column", "note", "draft-title", "draft-body", "preview", "reconcile", "save", "side-by-side"]) {

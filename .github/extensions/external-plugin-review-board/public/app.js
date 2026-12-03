@@ -451,6 +451,10 @@ function renderDrawer() {
 }
 
 function renderTab(item) {
+    return withReviewFocus(ui.drawerBody, item.number, () => renderTabContent(item));
+}
+
+function renderTabContent(item) {
     if (activeTab === "review") {
         ui.drawerBody.replaceChildren(renderReview(item));
         return;
