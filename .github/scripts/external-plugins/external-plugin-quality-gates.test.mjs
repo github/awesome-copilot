@@ -122,6 +122,9 @@ for (const [name, update, expectedOutput] of [
     name: "Invalid Name",
     skills: ["./skills"],
   })), /manifest errors/],
+  ["legacy .mcp.json", (root) => fs.writeFileSync(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: {} })),
+    /MCP configuration must live at mcp\.json in the plugin root, not \.mcp\.json/],
+  ["invalid mcp.json", (root) => fs.writeFileSync(path.join(root, "mcp.json"), "{"), /failed to parse mcp\.json/],
 ]) {
   test(`manifest compliance blocks ${name} instead of warning`, () => {
     const pluginRoot = createPluginFixture();
