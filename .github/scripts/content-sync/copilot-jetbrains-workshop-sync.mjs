@@ -75,13 +75,22 @@ async function fetchBytes(url) {
 
 // Plain text for titles, descriptions and heading slugs.
 function plain(markdown) {
-  return markdown
+  return stripTags(markdown
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<[^>]+>/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'))
     .replace(/\*\*|__|`/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Removes HTML tags until none are left, so removing one can't form another.
+function stripTags(text) {
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<[^>]+>/g, '');
+  } while (text !== previous);
+  return text;
 }
 
 // Lines outside fenced code blocks, with their indexes.
