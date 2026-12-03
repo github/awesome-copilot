@@ -233,6 +233,27 @@ test('rewrites links and images without changing prose, code or details blocks',
   ]);
 });
 
+test('a screenshot used through a reference definition is copied like an inline one', () => {
+  const source = fixture();
+  const paths = new Set(source.keys());
+  const pages = approvedPages(source.get('README.md'), paths);
+  const { body, assets } = adaptMarkdown([
+    '# Lesson 1: Fundamentals',
+    '',
+    '![The Apply button][apply]',
+    '',
+    '[apply]: ../screenshots/01-fundamentals/apply.png',
+    '',
+  ].join('\n'), pages[1], { pages, paths });
+  assert.equal(body, [
+    '![The Apply button][apply]',
+    '',
+    '[apply]: /images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/apply.png',
+    '',
+  ].join('\n'));
+  assert.deepEqual([...assets], [['01-fundamentals/apply.png', 'screenshots/01-fundamentals/apply.png']]);
+});
+
 test('links the first "this repo" on a page, but not in link text, alt text or tags', () => {
   const source = fixture();
   const paths = new Set(source.keys());
@@ -348,6 +369,10 @@ test('bad commits, missing links and anchors, unsafe images and unsafe deletions
     /Unsupported or out-of-scope image/, [['screenshots/diagram.svg', '<svg/>']]);
   await broken(solution, '# Lesson 2 solution\n\n![Logo](../docs/logo.png)\n',
     /Unsupported or out-of-scope image/, [['docs/logo.png', png(5)]]);
+  await broken(solution, '# Lesson 2 solution\n\n![Shot](../screenshots/my%20shot.png)\n',
+    /Image names may use only/, [['screenshots/my shot.png', png(6)]]);
+  await broken(solution, '# Lesson 2 solution\n\n![Diagram][diagram]\n\n[diagram]: ../screenshots/diagram.svg\n',
+    /Unsupported or out-of-scope image/, [['screenshots/diagram.svg', '<svg/>']]);
   await broken('screenshots/landing.png', '<svg/>', /does not match its file type/);
   await broken(solution, 'No heading\n', /level-1 heading/);
   await broken(solution, '# One\n\n# Two\n', /more than one level-1 heading/);

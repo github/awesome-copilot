@@ -93,6 +93,10 @@ function stripTags(text) {
   return text;
 }
 
+// An image reference such as ![alt][label] uses a link definition, so a definition that
+// points at an image is handled as an image: copied if it's a screenshot, an error if not.
+const isImagePath = (url) => /\.(?:png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(url.replace(/[?#].*$/, ''));
+
 // Lines outside fenced code blocks, with their indexes.
 function proseLines(markdown) {
   const lines = [];
@@ -250,6 +254,9 @@ export function adaptMarkdown(markdown, page, { pages, paths, anchors = new Map(
         throw new Error(`Unsupported or out-of-scope image: ${source} -> ${url}`);
       }
       const local = resolved.slice('screenshots/'.length);
+      if (!/^[A-Za-z0-9._\/-]+$/.test(local)) {
+        throw new Error(`Image names may use only letters, digits, ".", "_", "-" and "/": ${source} -> ${url}`);
+      }
       assets.set(local, resolved);
       return `${PUBLIC_IMAGES}${local}${suffix}`;
     }
@@ -286,7 +293,7 @@ export function adaptMarkdown(markdown, page, { pages, paths, anchors = new Map(
 
   let body = mapMarkdownProse(content, (line) => {
     const result = rewriteLinks(line)
-      .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (_, start, url) => start + destination(url))
+      .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (_, start, url) => start + destination(url, isImagePath(url)))
       .replace(/(<img\b[^>]*\bsrc=)(["'])(.*?)\2/gi,
         (_, start, quote, url) => start + quote + destination(url, true) + quote)
       .replace(/(<a\b[^>]*\bhref=)(["'])(.*?)\2/gi,

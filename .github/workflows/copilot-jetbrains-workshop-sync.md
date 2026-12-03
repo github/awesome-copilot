@@ -44,6 +44,7 @@ steps:
 
         # Write the summary the agent reads, then end this step. The agent acts only on it.
         # Free-form output, such as a log tail, goes to this step's log for people, never to the agent.
+        # A stop fails this step, so the run fails and its failure handler opens an issue for maintainers.
         finish() {
           [ -z "${3:-}" ] || printf '%s\n' "Details, kept from the agent:" "$3"
           STATUS="$1" REASON="${2:-}" node -e '
@@ -91,8 +92,9 @@ steps:
               : summary;
             fs.writeFileSync(`${env.SYNC_OUT}/summary.json`, JSON.stringify(result, null, 2) + "\n");
             console.log(JSON.stringify(result, null, 2));
+            process.exitCode = result.status === "stopped" ? 1 : 0;
           '
-          exit 0
+          exit $?
         }
 
         # Run one check, record its result, and stop on failure.
@@ -112,11 +114,13 @@ steps:
         [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]] || finish stopped "source.json on main has no valid sourceCommit."
         check "Baseline check at ${BASELINE:0:7}" baseline.log node "$helper" --check --sha "$BASELINE"
 
-        # 2. Find this workflow's own open sync PR. Stop if there's more than one, or if
-        #    another open PR changes the copy.
-        gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 100 \
+        # 2. Find this workflow's own open sync PR. Stop if there's more than one, if another
+        #    open PR changes the copy, or if there are too many open PRs to check them all.
+        gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 1000 \
           --json number,url,title,author,labels,headRefName,isCrossRepository,files > "$out/prs.json" \
           || finish stopped "Couldn't list the open PRs." "$(tail -c 3000 "$out/prs.json")"
+        [ "$(node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).length" < "$out/prs.json")" -lt 1000 ] \
+          || finish stopped "There are too many open PRs to check them all."
         read -r PR_COUNT PR_NUMBER PR_URL BRANCH OTHER_PRS <<< "$(node -e '
           const prs = JSON.parse(require("fs").readFileSync(0, "utf8"));
           const inCopy = (path) => path.startsWith(`${process.argv[1]}/`) || path.startsWith(`${process.argv[2]}/`);
@@ -136,6 +140,9 @@ steps:
         fi
         if [ -n "$BRANCH" ]; then
           git switch --quiet -C "$BRANCH" "origin/$BRANCH" || finish stopped "Couldn't check out the sync PR's branch, $BRANCH."
+          # The helper and tests come from the checkout, so they must match main's.
+          git diff --quiet origin/main -- "$helper" "$tests" \
+            || finish stopped "The sync PR's branch has an older helper. Close the PR, and the next run opens a new one."
         fi
 
         # 3. Compare the checkout with the workshop's main. Exit 0: no differences. 1: differences.
