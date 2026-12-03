@@ -176,3 +176,13 @@ test("review link styles prefer board blue then the host theme token", async () 
         assert.match(styles, /--true-color-blue/);
     }
 });
+
+test("review quotes fall back to the host muted token", async () => {
+    const css = await readFile(extension("shared/review-markdown.css"), "utf8");
+    assert.match(css, /\.review-markdown blockquote\s*\{[^}]*color:\s*var\(--muted,\s*var\(--text-color-muted,\s*#57606a\)\);/);
+});
+
+test("duplicate review errors keep plain-text line breaks", async () => {
+    const html = await readFile(extension("duplicate-review-board/public/index.html"), "utf8");
+    assert.match(html, /<div id="review-result" class="prewrap"><\/div>/);
+});
