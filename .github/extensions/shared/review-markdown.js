@@ -1,6 +1,10 @@
 function renderReviewMarkdown(value) {
     const root = document.createElement("div");
     root.className = "review-markdown";
+    const ESCAPABLE = /[!-/:-@[-`{-~]/;
+    const MAX_LINK_PART = 2048;
+    const MAX_TABLE_CELLS = 2000;
+    let tableCells = 0;
 
     function safeUrl(value) {
         try {
@@ -17,11 +21,28 @@ function renderReviewMarkdown(value) {
 
     function linkToken(text, image) {
         const start = image ? 2 : 1;
-        const labelEnd = text.indexOf("](", start);
-        if (labelEnd < 0 || text.slice(start, labelEnd).includes("\n")) return null;
+        let labelEnd = -1;
+        let brackets = 0;
+        for (let n = start; n < text.length && n - start < MAX_LINK_PART; n++) {
+            const char = text[n];
+            if (char === "\n") return null;
+            if (char === "\\") {
+                n++;
+            } else if (char === "[") {
+                brackets++;
+            } else if (char === "]") {
+                if (!brackets) {
+                    labelEnd = n;
+                    break;
+                }
+                brackets--;
+            }
+        }
+        if (labelEnd < 0 || text[labelEnd + 1] !== "(") return null;
         let depth = 1;
         let end = labelEnd + 2;
         for (; end < text.length && depth; end++) {
+            if (text[end] === "\n" || end - labelEnd > MAX_LINK_PART) return null;
             if (text[end] === "\\" && end + 1 < text.length) {
                 end++;
             } else if (text[end] === "(") {
@@ -32,7 +53,8 @@ function renderReviewMarkdown(value) {
         }
         if (depth) return null;
         const destination = text.slice(labelEnd + 2, end - 1).trim();
-        const url = destination.match(/^<?(\S+?)>?(?:\s+["'][^"']*["'])?$/)?.[1];
+        const url = destination.match(/^<?(\S+?)>?(?:\s+["'][^"']*["'])?$/)?.[1]
+            ?.replace(/\\([!-/:-@[-`{-~])/g, "$1");
         return { label: text.slice(start, labelEnd), url, length: end };
     }
 
@@ -48,16 +70,16 @@ function renderReviewMarkdown(value) {
         };
         for (let i = 0; i < text.length;) {
             const rest = text.slice(i);
-            if (rest[0] === "\\" && rest.length > 1) {
+            if (rest[0] === "\\" && ESCAPABLE.test(rest[1] ?? "")) {
                 pending += rest[1];
                 i += 2;
                 continue;
             }
-            if (rest[0] === "<" && !/^<https?:\/\//i.test(rest)) {
-                const end = rest.indexOf(">");
-                if (end >= 0) {
-                    pending += rest.slice(0, end + 1);
-                    i += end + 1;
+            if (rest[0] === "<") {
+                const html = rest.match(/^(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>\n]*)?\/?>|<!--[^\n]*?-->)/)?.[0];
+                if (html) {
+                    pending += html;
+                    i += html.length;
                     continue;
                 }
             }
@@ -75,7 +97,7 @@ function renderReviewMarkdown(value) {
                         inline(token.label, link, depth + 1, false);
                         parent.append(link);
                     } else {
-                        appendText(parent, token.label);
+                        appendText(parent, image ? token.label : rest.slice(0, token.length));
                     }
                     i += token.length;
                     continue;
@@ -89,9 +111,12 @@ function renderReviewMarkdown(value) {
                     raw = raw.slice(1, -1);
                 } else {
                     let excessClosing = (raw.match(/\)/g)?.length ?? 0) - (raw.match(/\(/g)?.length ?? 0);
-                    while (raw && (/[.,;:!?]/.test(raw.at(-1)) || (raw.endsWith(")") && excessClosing > 0))) {
+                    let quote = /["']/.test(text[i - 1] ?? "") ? text[i - 1] : "";
+                    while (raw && (/[.,;:!?]/.test(raw.at(-1)) || (raw.endsWith(")") && excessClosing > 0) ||
+                        (quote && raw.endsWith(quote)))) {
                         const last = raw.at(-1);
                         if (last === ")") excessClosing--;
+                        if (last === quote) quote = "";
                         trailing = last + trailing;
                         raw = raw.slice(0, -1);
                     }
@@ -119,7 +144,10 @@ function renderReviewMarkdown(value) {
                 i += code[0].length;
                 continue;
             }
-            const formatted = rest.match(/^(\*\*|__|~~|\*|_)(?=\S)([\s\S]*?\S)\1/);
+            const formatted = rest.match(/^(\*\*|~~|\*)(?=\S)([\s\S]*?\S)\1/) ??
+                (/[\p{L}\p{N}_]/u.test(text[i - 1] ?? "")
+                    ? null
+                    : rest.match(/^(__|_)(?=\S)([\s\S]*?\S)\1(?![\p{L}\p{N}_])/u));
             if (formatted) {
                 flush();
                 const marker = formatted[1];
@@ -166,9 +194,16 @@ function renderReviewMarkdown(value) {
         return result;
     }
 
+    function isSeparator(line) {
+        let text = line.trim();
+        if (text.startsWith("|")) text = text.slice(1);
+        if (text.endsWith("|")) text = text.slice(0, -1);
+        const parts = text.split("|");
+        return parts.length >= 2 && parts.every((part) => /^:?-{3,}:?$/.test(part.trim()));
+    }
+
     function isTable(lines, index) {
-        return lines[index]?.includes("|") &&
-            /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1] ?? "");
+        return lines[index]?.includes("|") && isSeparator(lines[index + 1] ?? "");
     }
 
     function blockStart(lines, index) {
@@ -204,10 +239,18 @@ function renderReviewMarkdown(value) {
                 parent.append(pre);
                 continue;
             }
-            const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+            const heading = line.match(/^\s{0,3}(#{1,6})\s+(\S.*)$/);
             if (heading) {
+                let content = heading[2].trimEnd();
+                let end = content.length;
+                while (end && content[end - 1] === "#") end--;
+                if (!end) {
+                    content = "";
+                } else if (/\s/.test(content[end - 1])) {
+                    content = content.slice(0, end).trimEnd();
+                }
                 const node = document.createElement(`h${heading[1].length}`);
-                inline(heading[2], node);
+                inline(content, node);
                 parent.append(node);
                 i++;
                 continue;
@@ -218,10 +261,27 @@ function renderReviewMarkdown(value) {
                 continue;
             }
             if (isTable(lines, i)) {
+                const headers = cells(line);
+                const overflow = [];
+                const appendOverflow = () => {
+                    while (i < lines.length && lines[i].trim() && lines[i].includes("|")) overflow.push(lines[i++]);
+                    const node = document.createElement("p");
+                    overflow.forEach((text, n) => {
+                        if (n) node.append(document.createElement("br"));
+                        appendText(node, text);
+                    });
+                    parent.append(node);
+                };
+                if (tableCells + headers.length > MAX_TABLE_CELLS) {
+                    overflow.push(lines[i], lines[i + 1]);
+                    i += 2;
+                    appendOverflow();
+                    continue;
+                }
+                tableCells += headers.length;
                 const table = document.createElement("table");
                 const head = document.createElement("thead");
                 const header = document.createElement("tr");
-                const headers = cells(line);
                 for (const text of headers) {
                     const cell = document.createElement("th");
                     inline(text, cell);
@@ -232,6 +292,8 @@ function renderReviewMarkdown(value) {
                 const body = document.createElement("tbody");
                 i += 2;
                 while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+                    if (tableCells + headers.length > MAX_TABLE_CELLS) break;
+                    tableCells += headers.length;
                     const row = document.createElement("tr");
                     const values = cells(lines[i++]);
                     for (let n = 0; n < headers.length; n++) {
@@ -243,6 +305,7 @@ function renderReviewMarkdown(value) {
                 }
                 table.append(body);
                 parent.append(table);
+                if (i < lines.length && lines[i].trim() && lines[i].includes("|")) appendOverflow();
                 continue;
             }
             if (/^\s{0,3}>/.test(line)) {
@@ -264,13 +327,15 @@ function renderReviewMarkdown(value) {
                     node.start = Number.parseInt(list[2], 10);
                 }
                 while (i < lines.length) {
-                    const item = lines[i].match(/^(\s{0,3})([-+*]|\d+[.)])\s+(.*)$/);
+                    const item = lines[i].match(/^(\s{0,3})([-+*]|\d+[.)])(\s+)(.*)$/);
                     if (!item || item[1].length !== indent || /^\d/.test(item[2]) !== ordered) break;
-                    const content = [item[3]];
+                    const gap = item[3].length > 4 ? 1 : item[3].length;
+                    const contentIndent = indent + item[2].length + gap;
+                    const content = [item[4]];
                     i++;
-                    while (i < lines.length && lines[i].trim() && /^\s{2,}/.test(lines[i])) {
-                        const continuation = lines[i++];
-                        content.push(continuation.slice(Math.min(continuation.match(/^\s*/)[0].length, indent + 2)));
+                    while (i < lines.length && lines[i].trim() &&
+                        lines[i].match(/^\s*/)[0].length >= contentIndent) {
+                        content.push(lines[i++].slice(contentIndent));
                     }
                     const li = document.createElement("li");
                     const task = content[0].match(/^\[([ xX])\]\s+(.*)$/);

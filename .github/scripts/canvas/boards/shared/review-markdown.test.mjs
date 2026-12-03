@@ -91,11 +91,73 @@ test("untrusted review content cannot inject HTML, unsafe links, images or neste
     assert.equal(find(node, "script").length, 0);
     assert.equal(find(node, "img").length, 0);
     assert.match(node.textContent, /<script>alert\(1\)<\/script>/);
-    assert.match(node.textContent, /bad tracking/);
+    assert.match(node.textContent, /\[bad\]\(javascript:alert\(1\)\) tracking/);
+    assert.match(node.textContent, /\[relative\]\(\/local\)/);
     const links = find(node, "a");
     assert.equal(links.length, 1, "only the explicit HTTPS link is active");
     assert.ok(links.every((link) => /^https?:/.test(link.href)));
     assert.ok(links.every((link) => find(link, "a").length === 1), "links do not nest");
+});
+
+test("links match their own label, unescape destinations and keep quoted autolinks clean", () => {
+    const node = render([
+        "[MIT] license; [source](https://example.com)",
+        "[escaped](https://example.com/a\\(b\\))",
+        'See "https://example.com/repo".',
+        "[path](../skills/example/SKILL.md)",
+        "Node < 20; see [docs](https://example.com/docs); upgrade to >= 22",
+    ].join("\n"));
+    const links = find(node, "a");
+    assert.deepEqual(links.map((link) => link.href), [
+        "https://example.com/",
+        "https://example.com/a(b)",
+        "https://example.com/repo",
+        "https://example.com/docs",
+    ]);
+    assert.deepEqual(links.map((link) => link.textContent), ["source", "escaped", "https://example.com/repo", "docs"]);
+    assert.match(node.textContent, /^\[MIT\] license; source/);
+    assert.match(node.textContent, /See "https:\/\/example\.com\/repo"\./);
+    assert.match(node.textContent, /\[path\]\(\.\.\/skills\/example\/SKILL\.md\)/);
+});
+
+test("literal backslashes, snake_case identifiers and heading hashes are preserved", () => {
+    const node = render([
+        "# C#",
+        "## Title ##",
+        "",
+        "Path C:\\temp\\plugin uses send_session_message and \\*literal\\* with _emphasis_.",
+    ].join("\n"));
+    assert.equal(find(node, "h1")[0].textContent, "C#");
+    assert.equal(find(node, "h2")[0].textContent, "Title");
+    const paragraph = find(node, "p")[0];
+    assert.equal(paragraph.textContent, "Path C:\\temp\\plugin uses send_session_message and *literal* with emphasis.");
+    assert.deepEqual(find(paragraph, "em").map((em) => em.textContent), ["emphasis"]);
+});
+
+test("list items use content indentation for siblings and nesting", () => {
+    const siblings = render("  - A\n  - B");
+    assert.equal(find(siblings, "ul").length, 1);
+    assert.deepEqual(find(siblings, "li").map((li) => li.textContent), ["A", "B"]);
+
+    const nested = render("- A\n    - B\n    - C\n- D");
+    const lists = find(nested, "ul");
+    assert.equal(lists.length, 2);
+    assert.deepEqual(lists[1].children.map((li) => li.textContent), ["B", "C"]);
+    assert.equal(lists[0].children.length, 2);
+});
+
+test("tables reject malformed separators quickly and bound rendered cells", () => {
+    const malformed = `| a | b |\n|${" ".repeat(50_000)}x`;
+    const started = performance.now();
+    assert.equal(find(render(malformed), "table").length, 0);
+    assert.ok(performance.now() - started < 1000, "separator check is linear");
+
+    const wide = `|${"h|".repeat(100)}\n|${"---|".repeat(100)}\n${"|x\n".repeat(100)}`;
+    const node = render(wide);
+    const rendered = find(node, "th").length + find(node, "td").length;
+    assert.ok(rendered <= 2000, `rendered ${rendered} cells`);
+    assert.equal(find(node, "tr").length, 20);
+    assert.match(node.textContent, /\|x/, "excess rows remain visible as text");
 });
 
 for (const [board, startServer] of [
