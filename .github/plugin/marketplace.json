@@ -3177,6 +3177,28 @@
       }
     },
     {
+      "name": "rootly",
+      "description": "Investigate incidents, triage alerts, assess deploy readiness, and look up on-call coverage with seven Rootly skills and a hosted read-only Rootly MCP connection. Rootly access uses per-user OAuth.",
+      "version": "3.0.0",
+      "author": {
+        "name": "Rootly",
+        "url": "https://rootly.com"
+      },
+      "repository": "https://github.com/rootlyhq/agent-skills",
+      "license": "Apache-2.0",
+      "keywords": [
+        "rootly",
+        "incident-response",
+        "on-call",
+        "read-only"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "rootlyhq/agent-skills",
+        "sha": "2cb000d774887a5761d7953bfd6a3947cdc91baa"
+      }
+    },
+    {
       "name": "roundup",
       "source": "plugins/roundup",
       "description": "Self-configuring status briefing generator. Learns your communication style from examples, discovers your data sources, and produces draft updates for any audience on demand.",
