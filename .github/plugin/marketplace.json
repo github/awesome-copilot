@@ -3031,7 +3031,7 @@
     {
       "name": "radius",
       "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
-      "version": "0.6.1",
+      "version": "0.7.0",
       "author": {
         "name": "Radius",
         "url": "https://radapp.io"
@@ -3052,8 +3052,8 @@
         "source": "github",
         "repo": "radius-project/ai-extensions",
         "path": "plugins/radius",
-        "ref": "radius@0.6.1",
-        "sha": "dc137fd5f16cc8996f691fed329d49731df44ddf"
+        "ref": "radius@0.7.0",
+        "sha": "a25cd8c907e594852efefdcc5467d81ebb2dae86"
       }
     },
     {
