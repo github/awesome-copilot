@@ -1610,6 +1610,31 @@
     }
   },
   {
+    "name": "frontier-tuning",
+    "description": "Create and improve AI agents tailored to your business. Frontier Tuning helps you turn domain expertise into evaluation criteria, measure quality, optimize agent performance, and deploy with confidence.",
+    "version": "1.2.24",
+    "author": {
+      "name": "Microsoft",
+      "url": "https://www.microsoft.com"
+    },
+    "repository": "https://github.com/microsoft/frontier-tuning-ghcp-plugin",
+    "license": "MIT",
+    "keywords": [
+      "frontier-tuning",
+      "skill-tuning",
+      "agent-tuning",
+      "tuning-environment",
+      "evaluation",
+      "fine-tuning",
+      "microsoft-365-copilot"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "microsoft/frontier-tuning-ghcp-plugin",
+      "sha": "efbe27478978763b490014166dc95aec033fb1b6"
+    }
+  },
+  {
     "name": "frugal",
     "description": "Before your agent signs up for a paid API, LLM model, cloud service, SaaS plan, domain or anything else that costs money, it checks free tiers, right-sized plans and billing periods, startup, student, open-source and nonprofit programs, verified promo codes and cheaper alternatives, sized to the amount at stake. It never pays by itself.",
     "version": "1.0.2",
@@ -2888,31 +2913,6 @@
     }
   },
   {
-    "name": "tesseract",
-    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
-    "version": "1.0.0",
-    "author": {
-      "name": "Eightcell Labs, Inc.",
-      "url": "https://tesseract.dev"
-    },
-    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
-    "homepage": "https://tesseract.dev/mcp/",
-    "license": "MIT",
-    "keywords": [
-      "video",
-      "effects",
-      "images",
-      "media",
-      "mcp"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "opentech-dev/tesseract-claude-plugin",
-      "ref": "v1.0.0",
-      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
-    }
-  },
-  {
     "name": "telegram-bot-ui",
     "description": "UI/UX skill that makes Telegram bots look and feel like real products: messages, keyboards, buttons, navigation, streaming AI replies with Stop, HTML widgets, premium emoji, channel publishing and agent-operated bots. Updated with every new Bot API release.",
     "version": "2.0.0",
@@ -2937,6 +2937,31 @@
       "repo": "hlibsuslov/telegram-bot-ui",
       "ref": "v2.0.0",
       "sha": "e5e53e23f11e57a76f34ac0e6341a75187ccb296"
+    }
+  },
+  {
+    "name": "tesseract",
+    "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
+    "version": "1.0.0",
+    "author": {
+      "name": "Eightcell Labs, Inc.",
+      "url": "https://tesseract.dev"
+    },
+    "repository": "https://github.com/opentech-dev/tesseract-claude-plugin",
+    "homepage": "https://tesseract.dev/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "video",
+      "effects",
+      "images",
+      "media",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "opentech-dev/tesseract-claude-plugin",
+      "ref": "v1.0.0",
+      "sha": "e7a5417d1b6e61be609f375937f5ef70f9532eaa"
     }
   },
   {
