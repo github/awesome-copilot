@@ -1772,6 +1772,32 @@
     }
   },
   {
+    "name": "investboard",
+    "description": "Helps self-directed investors use Copilot to check proposed decisions against written investment rules, compare alternatives, review investment theses, and analyze portfolio exposure from their own files or an authorized Investboard account. The plugin bundles four skills and the hosted Investboard MCP server.",
+    "version": "2.1.4",
+    "author": {
+      "name": "Investboard",
+      "url": "https://investboard.com"
+    },
+    "repository": "https://github.com/Investboard/ai-toolkit",
+    "homepage": "https://investboard.com/product/ai-toolkit",
+    "license": "Proprietary",
+    "keywords": [
+      "investing",
+      "investment-strategy",
+      "investment-decision-making",
+      "investment-thesis",
+      "portfolio-intelligence",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Investboard/ai-toolkit",
+      "path": "plugins/investboard",
+      "sha": "edd05c660a8d29d2fabf6cacb9adb9d372cd12ee"
+    }
+  },
+  {
     "name": "jira-workbench",
     "description": "A Copilot app canvas that shows any Jira project's full hierarchy (epics, issues and subtasks) and traces each item to its Copilot sessions and GitHub pull requests. The canvas only reads Jira; it can start a scoped Copilot session from any issue.",
     "version": "2.4.2",
