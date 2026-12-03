@@ -7,6 +7,7 @@ import { BoardStore } from "../../../../extensions/external-plugin-review-board/
 import {
     buildReviewPrompt,
     buildRereviewPrompt,
+    REVIEW_FIELDS_SCHEMA,
 } from "../../../../extensions/external-plugin-review-board/lib/review-prompt.mjs";
 
 const guidancePath = fileURLToPath(
@@ -30,6 +31,9 @@ async function assertPluginReviewGuidance(prompt) {
     assert.match(prompt, /existing result fields/);
     assert.match(prompt, /An `accept` result requires non-empty/);
     assert.match(prompt, /`undetermined`.*`needs-review`/);
+    assert.match(prompt, /non-standard license alone is not a blocker/);
+    assert.match(prompt, /source evidence, decision outcomes and who can resolve them/);
+    assert.match(prompt, /accept result may omit it and does not require an approval reason/);
 
     const skill = await readFile(skillUrl, "utf8");
     assert.match(skill, /\(references\/calibration\.md\)/);
@@ -144,14 +148,14 @@ test("untrusted prompt data is bounded and stripped of hidden characters", async
 test("external-plugin reviews load modality and quality criteria from the dedicated skill", async () => {
     const prompts = [
         buildReviewPrompt({ items: [], instanceId: "board-1", canvasId: "external-plugin-review-board", guidancePath: "guidance.md", history: [] }),
-        buildRereviewPrompt({
+        rereviewRequest(buildRereviewPrompt({
             item: { number: 1, title: "Example", author: "someone", queueId: "q-1" },
             instanceId: "board-1",
             canvasId: "external-plugin-review-board",
             guidancePath: "guidance.md",
             history: [],
             repo: "github/awesome-copilot",
-        }),
+        })).kickoff.prompt,
     ];
     for (const prompt of prompts) {
         const skillPath = fileURLToPath(skillUrl);
@@ -178,6 +182,11 @@ test("external-plugin reviews load modality and quality criteria from the dedica
     const generalReview = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
     assert.match(generalReview, /skills\/awesome-copilot-plugin-review\/SKILL\.md/);
     assert.match(generalReview, /vendor affiliation alone is not a\s+funnel/);
+});
+
+test("accept review schema does not require an approval rationale", () => {
+    assert.ok(!REVIEW_FIELDS_SCHEMA.required.includes("rationale"));
+    assert.match(REVIEW_FIELDS_SCHEMA.properties.rationale.description, /optional for accept/);
 });
 
 test("external-plugin-review-board excludes items with pending decisions from AI review", () => {

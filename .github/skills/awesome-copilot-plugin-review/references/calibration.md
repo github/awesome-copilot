@@ -108,3 +108,64 @@ earlier AI approval does not substitute for inspecting the relevant source.
 
 **Avoid:** Calling the uplift none, inventing positive evidence, bypassing access
 restrictions, or asking the author to repair a reviewer-side access failure.
+
+## 8. A vendor workflow can add practical value
+
+**Evidence:** A vendor's connector is accompanied by accessible skills that
+select and sequence tools, handle failures, and confirm consequential or
+paid actions. Some surrounding guidance is generic; the account and remote
+service are disclosed.
+
+**Expected reasoning:** Credit the concrete workflow and its useful core over
+the bare connection and a one-line prompt. Partial uplift can support inclusion
+with disclosed service dependencies and non-blocking follow-ups. The
+[approval of #6524](https://github.com/github/awesome-copilot/issues/6524)
+followed an earlier rejection of a connector-only offering.
+
+**Avoid:** Treating the vendor's name, API access or every workflow instruction
+as sufficient on its own, or holding solely because the backend can change.
+
+## 9. A source-supported method need not have an independent benchmark
+
+**Evidence:** A skills-only or local-tool package contains a specific,
+well-supported procedure or deterministic check. The publisher reports tests,
+but the reviewer has not independently run Copilot or measured a benchmark.
+
+**Expected reasoning:** Compare the actual procedure with both baselines and
+record the validation as a publisher claim, not an observed result. A credible
+source-supported inclusion case may be accepted without a universal live run
+or benchmark. The maintainer's
+[approval of #6296](https://github.com/github/awesome-copilot/issues/6296)
+identified measured checks as the differentiator.
+
+**Avoid:** Inventing validation, treating a merely generic method as distinct,
+or overlooking a concrete question on which the inclusion decision depends.
+
+## 10. Separate execution-boundary evidence from speculation
+
+**Evidence:** A pinned plugin starts a separately distributed MCP package.
+An exporter in that package runs only when a user requests an export; some
+downstream code or dependencies have not been independently inspected.
+
+**Expected reasoning:** Record what starts automatically, what requires a
+separate request, the relevant data and execution boundary, and the inspection
+limit. Follow a concrete concern as far as needed to judge its consequences;
+an uninspected component or a hypothetical defect alone does not force a hold.
+
+**Avoid:** Calling uninspected code safe, ignoring a demonstrated destructive
+operation or data flow, or treating every separately distributed component as
+an automatic blocker.
+
+## 11. Non-standard license and spec failure have different outcomes
+
+**Evidence:** One otherwise suitable plugin declares a non-standard license.
+Another declares Agent Plugins 1.0 but puts its MCP configuration in a legacy
+`.mcp.json`, so the required spec validation fails.
+
+**Expected reasoning:** Highlight the first plugin's license and known terms
+for the maintainer without holding it merely because the license is non-standard.
+The second has a concrete validation failure to fix before approval, even if its
+skills have value.
+
+**Avoid:** Equating an unfamiliar license with an established distribution
+conflict, or downgrading an MCP loading failure to a non-blocking metadata nit.

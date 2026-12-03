@@ -87,6 +87,19 @@ test("a batch can record an undetermined hold without inventing evidence for an 
   assert.equal(effectiveColumn(store.getItem(2)), "needs-review");
 });
 
+test("a complete accept can be recorded without an approval rationale", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  const result = await store.recordReviews([{
+    number: 1, queueId: store.getItem(1).queueId, recommendation: "accept", ...acceptanceEvidence,
+  }]);
+
+  assert.deepEqual(result, { recorded: [1], skipped: [] });
+  assert.equal(effectiveColumn(store.getItem(1)), "accept");
+  assert.equal(store.getItem(1).review.rationale, undefined);
+});
+
 test("loading legacy acceptance and explicit manual choices does not apply the new AI evidence gate", async (t) => {
   const store = await createStore(t);
   await store.syncIssues([issue(1), issue(2)]);

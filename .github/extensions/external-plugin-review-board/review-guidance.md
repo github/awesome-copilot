@@ -46,11 +46,13 @@ reason and subsequent decisions. A duplicate closure is not a security rejection
 
 - `straight-reject` — the shared rubric establishes that the current offering does not belong.
 - `probably-reject` — evidence points toward declining, but one named maintainer check could change the decision.
-- `needs-review` — a bounded fit, author-fix or execution/provenance question keeps approval on hold; state which.
+- `needs-review` — a concrete, decision-changing fit, author-fix or execution/provenance question keeps
+  the recommendation on hold; explain the evidence and what answer changes the decision.
   Use this neutral hold for `undetermined` uplift when material evidence is unavailable, not a rejection
   for no value or a request for the author to repair a reviewer access failure.
 - `accept` — the shared skill's positive inclusion and trust criteria are satisfied. This is still a local
-  recommendation, not a maintainer approval or permission to merge.
+  recommendation, not a maintainer approval or permission to merge. Non-blocking follow-ups and disclosed
+  residual risks can accompany it; a failed required spec or quality gate cannot.
 
 ## Recording results
 
@@ -61,10 +63,17 @@ Map the skill's evidence into the existing schema:
 | `repoFacts` | Inspected repository, source path/version/pin, publisher provenance and relevant decision history |
 | `contents` | Shipped outcome, baselines, uplift and execution/data boundary |
 | `commercial` | Service, account, payment and data dependencies |
-| `signals` | Observed validation, publisher claims, automated signals and inspection limits |
-| `rationale` | Deciding evidence and counterevidence |
-| `checkNext` | One bounded unresolved check, kept separate from public feedback |
+| `signals` | Observed validation, publisher claims, automated signals, inspection limits and any non-standard license |
+| `rationale` | Deciding evidence and counterevidence for a hold or decline; optional for `accept` |
+| `checkNext` | Actionable decision-changing checks and explicitly non-blocking follow-ups, kept separate from public feedback |
 | `suggestedComment` | Focused maintainer-voice feedback following the skill's comment rules |
+
+For a `needs-review` check, include the decision question, why it matters,
+source evidence, what answers would change the recommendation, and whether the
+maintainer or submitter can resolve it. If the submitter must answer, suggest a
+concise question rather than a broad repair plan. Label optional follow-ups as
+non-blocking. A hypothetical issue that cannot change the recommendation is
+not a reason to hold the item.
 
 New AI `accept` results require non-empty `repoFacts`, `contents`, `signals` and
 `commercial` fields. Incomplete results are skipped with an explicit reason;
@@ -74,7 +83,8 @@ material gaps rather than inventing evidence or padding fields. Completeness
 does not prove correctness or safety. This gate does not reclassify saved
 reviews, explicit manual choices or synthetic first-party fast-tracking.
 
-Use `/approve` only for `accept`, `/reject <reason>` for a decline, and a plain
+Use a bare `/approve` for `accept` (no approval reason is required),
+`/reject <reason>` for a decline, and a plain
 clarification for `needs-review`; omit a suggestion when no new comment is needed.
 Copy `queueId` exactly. Do not fetch a newer token to force a stale result into a
 different assignment. Recording stores a complete local review, not a GitHub
