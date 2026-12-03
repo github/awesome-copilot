@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "og-preview",
+  "description": "Preview how any URL, including localhost, unfurls on Facebook, X, LinkedIn, Slack, Discord, and more, with raw OpenGraph metadata, diagnostics, and an SEO prompt composer in a Copilot canvas.",
+  "version": "1.0.0",
+  "author": {
+    "name": "David Pine",
+    "url": "https://github.com/IEvangelist"
+  },
+  "repository": "https://github.com/github/awesome-copilot",
+  "license": "MIT",
+  "keywords": [
+    "canvas",
+    "copilot-canvas",
+    "link-preview",
+    "metadata",
+    "opengraph",
+    "seo",
+    "social-cards",
+    "twitter-cards"
+  ],
+  "extensions": {
+    "com.github.copilot": {
+      "logo": "assets/preview.png"
+    },
+    "com.github.awesome-copilot": {
+      "extensions": [
+        "./extensions/og-preview"
+      ]
+    }
+  }
+}

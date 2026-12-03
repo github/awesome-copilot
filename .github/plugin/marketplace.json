@@ -2717,6 +2717,12 @@
       "version": "1.0.0"
     },
     {
+      "name": "og-preview",
+      "source": "plugins/og-preview",
+      "description": "Preview how any URL, including localhost, unfurls on Facebook, X, LinkedIn, Slack, Discord, and more, with raw OpenGraph metadata, diagnostics, and an SEO prompt composer in a Copilot canvas.",
+      "version": "1.0.0"
+    },
+    {
       "name": "openapi-to-application-csharp-dotnet",
       "source": "plugins/openapi-to-application-csharp-dotnet",
       "description": "Generate production-ready .NET applications from OpenAPI specifications. Includes ASP.NET Core project scaffolding, controller generation, entity framework integration, and C# best practices.",
