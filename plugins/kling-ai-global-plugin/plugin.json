@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kling-ai-global-plugin",
+  "description": "Connect GitHub Copilot to the official Kling AI Global MCP server for image and video creation. OAuth is required, and generations use credits from the authorized Global Kling account.",
+  "version": "1.4.0",
+  "keywords": [
+    "kling",
+    "kling-ai",
+    "mcp",
+    "plugin",
+    "image-generation",
+    "video-generation",
+    "copilot",
+    "global"
+  ],
+  "author": {
+    "name": "KLING AI Pte Ltd",
+    "url": "https://kling.ai/"
+  },
+  "homepage": "https://kling.ai/",
+  "license": "MIT",
+  "extensions": {
+    "com.github.awesome-copilot": {
+      "skills": [
+        "./skills/kling-ai-global-plugin/"
+      ]
+    }
+  }
+}

@@ -2160,6 +2160,18 @@
       "version": "1.0.0"
     },
     {
+      "name": "kling-ai-china-plugin",
+      "source": "plugins/kling-ai-china-plugin",
+      "description": "Connect GitHub Copilot to the official Kling AI China MCP server for image and video creation. OAuth is required, and generations use credits from the authorized China Kling account.",
+      "version": "1.3.3"
+    },
+    {
+      "name": "kling-ai-global-plugin",
+      "source": "plugins/kling-ai-global-plugin",
+      "description": "Connect GitHub Copilot to the official Kling AI Global MCP server for image and video creation. OAuth is required, and generations use credits from the authorized Global Kling account.",
+      "version": "1.4.0"
+    },
+    {
       "name": "kody",
       "description": "Your agents' cloud for individuals and teams. Search, execute, packages, jobs, credentials, and durable memory through MCP.",
       "version": "1.0.7",
