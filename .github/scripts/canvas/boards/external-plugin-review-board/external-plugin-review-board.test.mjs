@@ -136,7 +136,10 @@ test("external-plugin reviews load modality and quality criteria from the dedica
         }),
     ];
     for (const prompt of prompts) {
-        assert.ok(prompt.includes(fileURLToPath(skillUrl)));
+        const skillPath = fileURLToPath(skillUrl);
+        assert.ok(prompt.includes(skillPath) || prompt.includes(JSON.stringify(skillPath).slice(1, -1)));
+        assert.match(prompt, /`needs-review` hold/);
+        assert.match(prompt, /Do not stop after reporting the skip/);
     }
 
     const guidance = await readFile(
@@ -150,11 +153,13 @@ test("external-plugin reviews load modality and quality criteria from the dedica
     assert.match(skill, /Hosted, proprietary, paid, creative and non-coding workflows can qualify/);
     assert.match(skill, /Assess responsible use for the workflow/);
     assert.match(skill, /native Copilot\s+capabilities/);
+    assert.match(skill, /Decline an\s+offering that substantially duplicates a native Copilot feature/);
     assert.match(skill, /Validation must suit the workflow/);
     assert.match(skill, /Do not recommend acceptance when uplift is none/);
     assert.match(skill, /\*\*undetermined:\*\*/);
     const generalReview = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
     assert.match(generalReview, /skills\/awesome-copilot-plugin-review\/SKILL\.md/);
+    assert.match(generalReview, /vendor affiliation alone is not a\s+funnel/);
 });
 
 test("external-plugin-review-board excludes items with pending decisions from AI review", () => {

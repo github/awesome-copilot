@@ -241,7 +241,7 @@ for (const id of ["open-pr-board", "external-plugin-review-board"]) {
             await board.action("move_item", { number: 2, column: id === "open-pr-board" ? "close" : "probably-reject" });
             await board.action("record_review", { reviews: [{
                 number: 3, queueId: "current-token",
-                recommendation: id === "open-pr-board" ? "approve" : "accept",
+                recommendation: id === "open-pr-board" ? "approve" : "needs-review",
                 rationale: "Finished while fetching.",
                 ...(id === "open-pr-board" ? { suggestedComment: "Thanks for the contribution." } : {}),
             }] });

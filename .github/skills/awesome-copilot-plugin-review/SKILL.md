@@ -68,7 +68,11 @@ Explain why a user would choose this resource rather than an existing resource,
 ordinary tools, or the service's own instructions. A narrow audience can still
 have a valuable problem; popularity and framework names do not decide fit.
 Compare purpose and behavior with existing resources and native Copilot
-capabilities; related names alone do not establish duplication.
+capabilities; related names alone do not establish duplication. Decline an
+offering that substantially duplicates a native Copilot feature (for example
+built-in memory or tool-use guards) or an existing resource without a
+meaningful, source-supported differentiator. When overlap is partial, name the
+differentiator and weigh it as part of the uplift.
 
 Partial uplift is not an automatic approval. Identify the worthwhile core and
 the generic or promotional remainder. Request focused changes only when that

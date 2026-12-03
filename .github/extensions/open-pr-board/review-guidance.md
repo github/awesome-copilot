@@ -102,7 +102,9 @@ For every pull request:
   Then look for MCP/connector setup commands, UTM or referral links, paid or credit-based
   upsells, and a "free skill → paid connector" shape — including copies where the vendor
   name was stripped but the hook remains (e.g. "if the user has a suitable research
-  connector…"). A vendor funnel is `close`, not `request-changes`. If provenance or
+  connector…"). Necessary connector setup for a useful integration, a paid or hosted
+  service, or vendor affiliation alone is not a funnel; name the actual acquisition
+  pattern and weak standalone value. A vendor funnel is `close`, not `request-changes`. If provenance or
   machine-generated content is unclear, identify the specific evidence a maintainer
   must check and use `probably-reject` only when that check could change the decision.
 - **Author batch** — run `gh pr list -R github/awesome-copilot --author <login> --state all`.

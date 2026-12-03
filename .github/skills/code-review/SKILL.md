@@ -154,15 +154,19 @@ Flag marketing-heavy framing only when there is concrete evidence, such as:
 - links or calls to action that dominate the resource
 - a resource whose primary purpose is acquiring users rather than helping them
   use GitHub Copilot
-- a "free resource → paid connector" structure: MCP/connector setup commands,
-  UTM or referral links, or credit-based upsells pointing at the author's
-  service, including adapted copies where the vendor name was removed but the
-  hook remains. Check the LICENSE copyright holder, `metadata.author`, and the
+- a "free resource → paid connector" structure: a thin or generic resource
+  whose main effect is steering users into the author's service through
+  MCP/connector setup commands, UTM or referral links, or credit-based upsells,
+  including adapted copies where the vendor name was removed but the hook
+  remains. Check the LICENSE copyright holder, `metadata.author`, and the
   upstream repository README to confirm who owns the content.
 
 Describe the specific evidence and suggest how to refocus the contribution on
 the user problem. Do not infer promotional intent solely because an author is
-associated with a referenced project.
+associated with a referenced project. Connector setup that a useful integration
+genuinely needs, a paid or hosted service, or vendor affiliation alone is not a
+funnel; identify an actual acquisition pattern combined with weak standalone
+value before treating it as one.
 
 ## Duplication and differentiation
 

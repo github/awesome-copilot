@@ -1070,6 +1070,7 @@ test("review prompts assess Copilot workflows across modalities and retain indep
     assert.match(prompt, /repos\/<owner>\/<repo>\/readme/);
     assert.match(prompt, /UTM or referral links/);
     assert.match(prompt, /vendor funnel is `close`, not `request-changes`/);
+    assert.match(prompt, /vendor affiliation alone is not a funnel/);
     assert.match(prompt, /Do not limit repository fit to coding or text-based developer tasks/);
     assert.match(prompt, /image, video, audio, other media generation, and creative work/);
     assert.match(prompt, /Modality or non-coding use alone is not a rejection reason/);
