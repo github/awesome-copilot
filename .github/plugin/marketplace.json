@@ -2080,6 +2080,35 @@
       "version": "1.0.0"
     },
     {
+      "name": "here-location-reasoning-plugin",
+      "description": "Give your agent HERE location awareness (geocoding, place discovery, multimodal routing, traffic, interactive maps) through the HERE Location Reasoning MCP, plus access to its documentation.",
+      "version": "1.1.0",
+      "author": {
+        "name": "HERE Technologies",
+        "url": "https://www.here.com"
+      },
+      "repository": "https://github.com/heremaps/here-location-reasoning-plugin",
+      "homepage": "https://www.here.com/solutions/here-location-reasoning",
+      "license": "Apache-2.0",
+      "keywords": [
+        "here-maps",
+        "location-reasoning",
+        "geocoding",
+        "routing",
+        "ev-routing",
+        "public-transit",
+        "isoline",
+        "traffic-flow",
+        "poi-discovery",
+        "map-visualization"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "heremaps/here-location-reasoning-plugin",
+        "sha": "dbc650494c3fe77e9e959d80bb1bddb2433fb190"
+      }
+    },
+    {
       "name": "incident-io",
       "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
       "version": "1.20261126.418",
