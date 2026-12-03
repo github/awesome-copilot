@@ -21,13 +21,14 @@ import { useMemo, useState } from "react";
 import { PageShell } from "./PageShell";
 import { AgentsIcon } from "./AgentsIcon";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
+import { CatalogSearch } from "./CatalogSearch";
 import {
   CatalogResourceSizeControl,
   CATALOG_RESOURCE_SIZE_OPTIONS,
   DEFAULT_CATALOG_RESOURCE_SIZE,
   type CatalogResourceSize,
 } from "./CatalogResourceSizeControl";
-import { daysSince, toggleValue, updatedBuckets, updatedBucketOf } from "./catalogFilters";
+import { daysSince, matchesCatalogSearch, toggleValue, updatedBuckets, updatedBucketOf } from "./catalogFilters";
 import { pageHref } from "./pageHref";
 import { downloadFile } from "./resourceActions";
 import { useCatalogPageFocus } from "./useCatalogPageFocus";
@@ -124,6 +125,7 @@ export function AgentsCatalog({
 }) {
   const { colorMode } = useTheme();
   const [sortMode, setSortMode] = useState<SortMode>("az");
+  const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<CatalogResourceSize>(
     DEFAULT_CATALOG_RESOURCE_SIZE,
   );
@@ -171,7 +173,9 @@ export function AgentsCatalog({
       const updatedOk =
         filters.updated.length === 0 ||
         filters.updated.includes(updatedBucketOf(daysSince(agent.lastUpdated)));
-      return modelOk && toolsOk && updatedOk;
+      return modelOk && toolsOk && updatedOk && matchesCatalogSearch(query, [
+        agent.title, agent.id, agent.description, ...modelsOf(agent), ...(agent.tools ?? []),
+      ]);
     });
     if (sortMode === "newest") {
       copy.sort((a, b) => daysSince(a.lastUpdated) - daysSince(b.lastUpdated));
@@ -179,7 +183,7 @@ export function AgentsCatalog({
       copy.sort((a, b) => a.title.localeCompare(b.title));
     }
     return copy;
-  }, [agents, filters, sortMode]);
+  }, [agents, filters, sortMode, query]);
 
   const toggleFilter = (groupId: FilterGroupId, option: string) => {
     setFilters((prev) => ({
@@ -312,6 +316,15 @@ export function AgentsCatalog({
 
           <Box className={styles.catalogMain}>
             <Box className={styles.toolbar}>
+              <CatalogSearch
+                category="agents"
+                value={query}
+                count={sortedAgents.length}
+                onChange={(value) => {
+                  setQuery(value);
+                  setCurrentPage(1);
+                }}
+              />
               <CatalogSortControl
                 ariaLabel="Sort agents"
                 value={sortMode}
@@ -414,7 +427,7 @@ export function AgentsCatalog({
             {sortedAgents.length === 0 ? (
               <Box className={styles.emptyState}>
                 <Text as="p" variant="muted">
-                  No agents match the selected filters.
+                  No agents match your search and filters.
                 </Text>
               </Box>
             ) : null}

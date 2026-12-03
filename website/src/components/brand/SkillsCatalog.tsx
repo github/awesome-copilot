@@ -20,6 +20,7 @@ import React, { useMemo, useState } from "react";
 import { PageShell } from "./PageShell";
 import { useCatalogPageFocus } from "./useCatalogPageFocus";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
+import { CatalogSearch } from "./CatalogSearch";
 import {
   CatalogResourceSizeControl,
   CATALOG_RESOURCE_SIZE_OPTIONS,
@@ -31,6 +32,7 @@ import {
   daysSince,
   fileBuckets,
   fileBucketOf,
+  matchesCatalogSearch,
   toggleValue,
   updatedBuckets,
   updatedBucketOf,
@@ -107,6 +109,7 @@ export function SkillsCatalog({
 }) {
   const { colorMode } = useTheme();
   const [sortMode, setSortMode] = useState<SortMode>("az");
+  const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<CatalogResourceSize>(
     DEFAULT_CATALOG_RESOURCE_SIZE,
   );
@@ -153,7 +156,9 @@ export function SkillsCatalog({
       const updatedOk =
         filters.updated.length === 0 ||
         filters.updated.includes(updatedBucketOf(daysSince(skill.lastUpdated)));
-      return resourcesOk && filesOk && updatedOk;
+      return resourcesOk && filesOk && updatedOk && matchesCatalogSearch(query, [
+        skill.title, skill.id, skill.description, ...skill.files.map((file) => file.name),
+      ]);
     });
     if (sortMode === "newest") {
       filtered.sort((a, b) => daysSince(a.lastUpdated) - daysSince(b.lastUpdated));
@@ -161,7 +166,7 @@ export function SkillsCatalog({
       filtered.sort((a, b) => a.title.localeCompare(b.title));
     }
     return filtered;
-  }, [skills, filters, sortMode]);
+  }, [skills, filters, sortMode, query]);
 
   const toggleFilter = (groupId: FilterGroupId, option: string) => {
     setFilters((prev) => ({
@@ -288,6 +293,15 @@ export function SkillsCatalog({
 
           <Box className={styles.catalogMain}>
             <Box className={styles.toolbar}>
+              <CatalogSearch
+                category="skills"
+                value={query}
+                count={sortedSkills.length}
+                onChange={(value) => {
+                  setQuery(value);
+                  setCurrentPage(1);
+                }}
+              />
               <CatalogSortControl
                 ariaLabel="Sort skills"
                 value={sortMode}
@@ -379,7 +393,7 @@ export function SkillsCatalog({
             {sortedSkills.length === 0 ? (
               <Box className={styles.emptyState}>
                 <Text as="p" variant="muted">
-                  No skills match the selected filters.
+                  No skills match your search and filters.
                 </Text>
               </Box>
             ) : null}

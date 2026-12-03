@@ -185,6 +185,12 @@ for desktop/mobile locale and search interaction coverage.
 The browser suite also verifies translated workshop routes and the absence of
 locale-prefixed English fallback pages.
 
+For the in-page catalog search, run `npm run website:build` followed by
+`node --test website/scripts/catalog-search-browser.test.mjs` from the
+repository root. This separately tests catalog filtering, pagination, and
+responsive layouts. The browser test requires Playwright Chromium; if it is
+not installed, run `npx playwright install chromium` from `website/` first.
+
 ## Embedded markdown images
 
 Standalone documentation images receive 24px of vertical margin through a

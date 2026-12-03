@@ -1,0 +1,76 @@
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  flex: 1 1 15rem;
+  max-inline-size: 20rem;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  margin-inline-end: auto;
+  padding-inline: var(--base-size-12);
+  border: var(--brand-borderWidth-thin) solid var(--brand-color-border-muted);
+  border-radius: var(--brand-borderRadius-medium);
+  background: var(--brand-color-canvas-default);
+  color: var(--brand-color-text-muted);
+}
+
+.search:focus-within {
+  outline: var(--brand-borderWidth-thin) solid var(--brand-color-focus);
+  outline-offset: var(--base-size-2);
+}
+
+.search input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--brand-color-text-default);
+  font: inherit;
+  outline: 0;
+}
+
+.search input::placeholder {
+  color: var(--brand-color-text-muted);
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  border: 0;
+  border-radius: var(--brand-borderRadius-small);
+  background: transparent;
+  color: var(--brand-color-text-muted);
+  cursor: pointer;
+}
+
+.search button:hover {
+  color: var(--brand-color-text-default);
+}
+
+.search button:focus-visible {
+  outline: var(--brand-borderWidth-thin) solid var(--brand-color-focus);
+}
+
+.srOnly {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media screen and (max-width: 47.99rem) {
+  .search {
+    flex-basis: 100%;
+    max-inline-size: none;
+  }
+}

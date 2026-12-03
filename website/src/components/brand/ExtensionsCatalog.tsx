@@ -25,6 +25,7 @@ import {
 import { ExtensionsIcon } from "./ExtensionsIcon";
 import { PageShell } from "./PageShell";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
+import { CatalogSearch } from "./CatalogSearch";
 import {
   CatalogResourceSizeControl,
   CATALOG_RESOURCE_SIZE_OPTIONS,
@@ -35,6 +36,7 @@ import { TypingText } from "./TypingText";
 import { httpUrl } from "./resourceActions";
 import {
   daysSince,
+  matchesCatalogSearch,
   toggleValue,
   updatedBuckets,
   updatedBucketOf,
@@ -153,6 +155,7 @@ export function ExtensionsCatalog({
 }) {
   const { colorMode } = useTheme();
   const [sortMode, setSortMode] = useState<SortMode>("az");
+  const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<CatalogResourceSize>(
     DEFAULT_CATALOG_RESOURCE_SIZE,
   );
@@ -216,7 +219,9 @@ export function ExtensionsCatalog({
         filters.keyword.every((keyword) =>
           (ext.keywords ?? []).includes(keyword),
         );
-      return authorOk && updatedOk && keywordOk;
+      return authorOk && updatedOk && keywordOk && matchesCatalogSearch(query, [
+        ext.name, ext.id, ext.description, ...(ext.keywords ?? []), ext.author?.name,
+      ]);
     });
     if (sortMode === "newest") {
       copy.sort((a, b) => daysSince(a.lastUpdated) - daysSince(b.lastUpdated));
@@ -224,7 +229,7 @@ export function ExtensionsCatalog({
       copy.sort((a, b) => a.name.localeCompare(b.name));
     }
     return copy;
-  }, [extensions, filters, sortMode]);
+  }, [extensions, filters, sortMode, query]);
 
   const toggleFilter = (groupId: FilterGroupId, option: string) => {
     setFilters((prev) => ({
@@ -361,6 +366,15 @@ export function ExtensionsCatalog({
 
           <Box className={styles.catalogMain}>
             <Box className={styles.toolbar}>
+              <CatalogSearch
+                category="extensions"
+                value={query}
+                count={sortedExtensions.length}
+                onChange={(value) => {
+                  setQuery(value);
+                  setCurrentPage(1);
+                }}
+              />
               <CatalogSortControl
                 ariaLabel="Sort extensions"
                 value={sortMode}
@@ -498,7 +512,7 @@ export function ExtensionsCatalog({
             {sortedExtensions.length === 0 ? (
               <Box className={styles.emptyState}>
                 <Text as="p" variant="muted">
-                  No extensions match the selected filters.
+                  No extensions match your search and filters.
                 </Text>
               </Box>
             ) : null}

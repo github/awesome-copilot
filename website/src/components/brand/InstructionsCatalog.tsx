@@ -22,6 +22,7 @@ import { PageShell } from "./PageShell";
 import { InstructionsIcon } from "./InstructionsIcon";
 import { useCatalogPageFocus } from "./useCatalogPageFocus";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
+import { CatalogSearch } from "./CatalogSearch";
 import {
   CatalogResourceSizeControl,
   CATALOG_RESOURCE_SIZE_OPTIONS,
@@ -30,6 +31,7 @@ import {
 } from "./CatalogResourceSizeControl";
 import {
   daysSince,
+  matchesCatalogSearch,
   toggleValue,
   updatedBuckets,
   updatedBucketOf,
@@ -120,6 +122,7 @@ export function InstructionsCatalog({
 }) {
   const { colorMode } = useTheme();
   const [sortMode, setSortMode] = useState<SortMode>("az");
+  const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<CatalogResourceSize>(
     DEFAULT_CATALOG_RESOURCE_SIZE,
   );
@@ -172,7 +175,9 @@ export function InstructionsCatalog({
       const updatedOk =
         filters.updated.length === 0 ||
         filters.updated.includes(updatedBucketOf(daysSince(item.lastUpdated)));
-      return patternOk && extensionOk && updatedOk;
+      return patternOk && extensionOk && updatedOk && matchesCatalogSearch(query, [
+        item.title, item.id, item.description, ...item.applyToPatterns, ...item.extensions,
+      ]);
     });
     if (sortMode === "newest") {
       copy.sort((a, b) => daysSince(a.lastUpdated) - daysSince(b.lastUpdated));
@@ -180,7 +185,7 @@ export function InstructionsCatalog({
       copy.sort((a, b) => a.title.localeCompare(b.title));
     }
     return copy;
-  }, [instructions, sortMode, filters]);
+  }, [instructions, sortMode, filters, query]);
 
   const toggleFilter = (groupId: FilterGroupId, option: string) => {
     setFilters((prev) => ({
@@ -313,6 +318,15 @@ export function InstructionsCatalog({
 
           <Box className={styles.catalogMain}>
             <Box className={styles.toolbar}>
+              <CatalogSearch
+                category="instructions"
+                value={query}
+                count={sortedInstructions.length}
+                onChange={(value) => {
+                  setQuery(value);
+                  setCurrentPage(1);
+                }}
+              />
               <CatalogSortControl
                 ariaLabel="Sort instructions"
                 value={sortMode}
@@ -421,7 +435,7 @@ export function InstructionsCatalog({
             {sortedInstructions.length === 0 ? (
               <Box className={styles.emptyState}>
                 <Text as="p" variant="muted">
-                  No instructions match the selected filters.
+                  No instructions match your search and filters.
                 </Text>
               </Box>
             ) : null}
