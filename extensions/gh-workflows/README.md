@@ -24,6 +24,8 @@ For a manual install, copy this folder to `~/.copilot/extensions/gh-workflows/` 
 - Generate dispatch forms from `workflow_dispatch` input definitions in workflow YAML.
 - Dispatch runs on the current branch, default branch, or another repository branch.
 - Monitor recent runs and inspect jobs, steps, logs, and available reports.
+- Read report artifacts from bounded ZIP metadata without extracting arbitrary
+  artifact contents to disk.
 - Cancel active runs, re-run completed runs, and re-run only failed jobs.
 - Send failed runs to Copilot chat for diagnosis.
 - Remember the most recently used dispatch inputs for each repository and workflow.
@@ -34,9 +36,14 @@ The extension uses the authenticated `gh` and `git` command-line tools. GitHub a
 
 - [extension.mjs](extension.mjs) - Copilot SDK registration, local canvas server, durable preferences, and run actions.
 - [lib/gh.mjs](lib/gh.mjs) - repository-aware wrappers around `gh` and `git`.
+- [lib/artifact-zip.mjs](lib/artifact-zip.mjs) - bounded ZIP indexing and report reads.
 - [lib/yaml-dispatch.mjs](lib/yaml-dispatch.mjs) - dependency-free extraction of `workflow_dispatch` inputs.
 - [ui/index.html](ui/index.html) - canvas UI.
 - [assets/preview.png](assets/preview.png) - gallery preview.
+- [lib/artifact-zip.test.mjs](lib/artifact-zip.test.mjs),
+  [lib/gh.test.mjs](lib/gh.test.mjs), and
+  [lib/yaml-dispatch.test.mjs](lib/yaml-dispatch.test.mjs) - archive-safety,
+  dispatch attribution, and workflow-definition parser tests.
 
 ## Canvas actions
 
@@ -62,7 +69,9 @@ Last-used dispatch inputs and canvas server bindings are stored below `~/.copilo
 ```bash
 node --check extensions/gh-workflows/extension.mjs
 node --check extensions/gh-workflows/lib/gh.mjs
+node --check extensions/gh-workflows/lib/artifact-zip.mjs
 node --check extensions/gh-workflows/lib/yaml-dispatch.mjs
+node --test extensions/gh-workflows/lib/*.test.mjs
 npm run plugin:validate
 npm run build
 npm run website:data

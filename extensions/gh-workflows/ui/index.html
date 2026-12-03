@@ -141,9 +141,10 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 .seg button { border: 0; background: none; padding: 3px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .seg button.on { background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--border); font-weight: 600; }
 .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-.switch input { display: none; }
+.switch input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .switch .track { width: 34px; height: 20px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); position: relative; transition: background .15s; }
 .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+.switch input:focus-visible + .track { outline: 2px solid var(--focus); outline-offset: 2px; }
 .switch input:checked + .track { background: var(--green); border-color: transparent; }
 .switch input:checked + .track::after { left: 16px; }
 .cli { margin-top: 14px; display: flex; gap: 8px; align-items: flex-start; background: var(--surface); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; }
@@ -195,7 +196,7 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 .drawer-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .drawer-body { overflow: auto; flex: 1; padding: 12px 16px 24px; }
 .job { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
-.job-h { display: flex; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; background: var(--surface); }
+.job-h { display: flex; gap: 8px; align-items: center; width: 100%; padding: 8px 10px; cursor: pointer; background: var(--surface); border: 0; color: inherit; text-align: left; font: inherit; }
 .job-h .n { flex: 1; font-weight: 600; }
 .job-h .dur { color: var(--muted); font-size: 12px; }
 .steps { padding: 4px 0; }
@@ -243,8 +244,9 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 .err-panel pre { text-align: left; background: var(--red-m); color: var(--red); padding: 10px; border-radius: 8px; white-space: pre-wrap; }
 
 @media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; }
-  aside { display: none; }
+  .layout { grid-template-columns: 1fr; grid-template-rows: minmax(150px, 34vh) minmax(0, 1fr); }
+  aside { display: flex; border-right: 0; border-bottom: 1px solid var(--border); min-height: 0; }
+  .wf-list { padding-bottom: 8px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
 .html-report tr:first-child td{font-weight:600;background:var(--background-color-muted, rgba(127,127,127,.08))}
@@ -294,7 +296,8 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const state = {
   ctx: null, workflows: [], branches: [], runs: [], latestByWf: {},
   selected: null, filter: "all", mineOnly: false, showDispatch: false, form: {}, ref: "",
-  drawerRun: null, drawerData: null, logs: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {},
+  drawerRun: null, drawerData: null, logs: null, pendingRerun: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {},
+  runsGeneration: 0, prefsGeneration: 0, workflowSchemaGeneration: 0,
 };
 
 async function api(path, opts = {}) {
@@ -363,9 +366,11 @@ async function loadAll(refreshCtx = false) {
   try {
     state.ctx = await api("context" + (refreshCtx ? "?refresh=1" : ""));
     renderHeader();
-    const [wfs, branches] = await Promise.all([api("workflows"), api("branches").catch(() => [])]);
-    state.workflows = wfs; state.branches = branches;
+    const branches = await api("branches").catch(() => []);
+    state.branches = branches;
     if (!state.ref) state.ref = state.ctx.currentBranch && branches.includes(state.ctx.currentBranch) ? state.ctx.currentBranch : state.ctx.defaultBranch;
+    state.workflows = await api("workflows?ref=" + encodeURIComponent(state.ref));
+    if (state.selected) state.selected = state.workflows.find((wf) => String(wf.id) === String(state.selected.id)) || null;
     await loadLatest();
     renderSidebar();
     await loadRuns();
@@ -381,10 +386,18 @@ async function loadLatest() {
   if (!state.selected) state.allRuns = all;
 }
 async function loadRuns() {
+  const generation = ++state.runsGeneration;
+  const requested = {
+    workflowId: state.selected ? String(state.selected.id) : "",
+    branch: state.mineOnly ? state.ctx?.currentBranch || "" : "",
+  };
   const q = new URLSearchParams({ limit: "40" });
-  if (state.selected) q.set("workflowId", state.selected.id);
-  if (state.mineOnly && state.ctx?.currentBranch) q.set("branch", state.ctx.currentBranch);
+  if (requested.workflowId) q.set("workflowId", requested.workflowId);
+  if (requested.branch) q.set("branch", requested.branch);
   const runs = await api("runs?" + q);
+  if (generation !== state.runsGeneration ||
+      requested.workflowId !== (state.selected ? String(state.selected.id) : "") ||
+      requested.branch !== (state.mineOnly ? state.ctx?.currentBranch || "" : "")) return;
   const prev = new Set(state.runs.map((r) => r.databaseId));
   if (state.runs.length) runs.forEach((r) => { if (!prev.has(r.databaseId)) state.fresh.add(r.databaseId); });
   state.runs = runs;
@@ -441,17 +454,53 @@ $("#wfList").addEventListener("click", (e) => {
 $("#search").addEventListener("input", renderSidebar);
 
 async function selectWorkflow(wf) {
+  const prefsGeneration = ++state.prefsGeneration;
+  ++state.workflowSchemaGeneration;
   state.selected = wf; state.runs = []; state.fresh.clear(); state.filter = "all";
   state.showDispatch = false; state.form = {};
   if (wf?.dispatchable) {
     const prefs = await api("prefs?workflowId=" + wf.id).catch(() => null);
+    if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id)) return;
     state.form = Object.fromEntries(wf.inputs.map((i) => [i.name, prefs?.inputs?.[i.name] ?? i.default ?? (i.type === "boolean" ? false : "")]));
     state.lastUsed = !!prefs;
-    if (prefs?.ref) state.ref = prefs.ref;
+    if (prefs?.ref && prefs.ref !== state.ref) {
+      state.ref = prefs.ref;
+      await refreshWorkflowSchema();
+      if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id)) return;
+    }
   }
   renderSidebar();
   $("#content").innerHTML = skeleton();
   await loadRuns();
+}
+
+async function refreshWorkflowSchema() {
+  if (!state.ref) return;
+  const generation = ++state.workflowSchemaGeneration;
+  const ref = state.ref;
+  const selectedId = state.selected?.id;
+  const oldForm = { ...state.form };
+  try {
+    const workflows = await api("workflows?ref=" + encodeURIComponent(ref));
+    if (generation !== state.workflowSchemaGeneration || ref !== state.ref ||
+        String(selectedId) !== String(state.selected?.id)) return;
+    state.workflows = workflows;
+    const selected = workflows.find((wf) => String(wf.id) === String(selectedId));
+    state.selected = selected || null;
+    if (selected?.dispatchable) {
+      state.form = Object.fromEntries(selected.inputs.map((input) => [
+        input.name,
+        oldForm[input.name] ?? input.default ?? (input.type === "boolean" ? false : ""),
+      ]));
+    } else {
+      state.form = {};
+      state.showDispatch = false;
+    }
+    renderSidebar();
+    if ($("#content")) renderMain();
+  } catch (e) {
+    if (generation === state.workflowSchemaGeneration && ref === state.ref) toast(e.message, true);
+  }
 }
 
 // ---------- render: main ----------
@@ -546,9 +595,10 @@ function renderDispatch(wf) {
     if (i.type === "boolean") {
       ctrl = `<label class="switch"><input type="checkbox" id="${esc(id)}" data-input="${esc(i.name)}" ${v === true || v === "true" ? "checked" : ""}/><span class="track"></span><span class="hint">${v === true || v === "true" ? "Enabled" : "Disabled"}</span></label>`;
     } else if (i.type === "choice" && i.options.length <= 4 && i.options.join("").length < 60) {
-      ctrl = `<div class="seg" role="radiogroup">${i.options.map((o) => `<button type="button" class="${String(v) === o ? "on" : ""}" data-seg="${esc(i.name)}" data-val="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+      ctrl = `<div class="seg" role="radiogroup">${i.options.map((o) => `<button type="button" role="radio" aria-checked="${String(v) === o}" class="${String(v) === o ? "on" : ""}" data-seg="${esc(i.name)}" data-val="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
     } else if (i.type === "choice") {
-      ctrl = `<select id="${esc(id)}" data-input="${esc(i.name)}">${i.required ? "" : '<option value=""></option>'}${i.options.map((o) => `<option ${String(v) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      const hasSelection = i.options.some((option) => String(v) === option);
+      ctrl = `<select id="${esc(id)}" data-input="${esc(i.name)}">${hasSelection ? "" : `<option value="" ${i.required ? "disabled" : ""} selected>Choose an option</option>`}${i.options.map((o) => `<option ${String(v) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
     } else {
       ctrl = `<input type="${i.type === "number" ? "number" : "text"}" id="${esc(id)}" data-input="${esc(i.name)}" value="${esc(v)}" placeholder="${esc(i.default ?? "")}" />`;
     }
@@ -584,7 +634,7 @@ function cliCommand(wf) {
   for (const i of wf.inputs) {
     const v = state.form[i.name];
     if (v === "" || v === undefined || v === null) continue;
-    cmd += ` \\\n  -f ${i.name}=${q(String(v))}`;
+    cmd += ` \\\n  -f ${q(`${i.name}=${String(v)}`)}`;
   }
   return cmd;
 }
@@ -592,7 +642,10 @@ function cliCommand(wf) {
 function updateCli() { const el = $("#cliCmd"); if (el && state.selected) el.textContent = cliCommand(state.selected); }
 
 async function submitDispatch() {
+  if (state.dispatching) return;
   const wf = state.selected;
+  const submittedWorkflow = String(wf.id);
+  const submittedRef = state.ref;
   let bad = null;
   for (const i of wf.inputs) {
     const v = state.form[i.name];
@@ -601,15 +654,18 @@ async function submitDispatch() {
     el?.classList.toggle("invalid", missing);
     if (missing && !bad) bad = i.name;
   }
-  if (!state.ref) { toast("Choose a branch or tag", true); $("#refInput")?.focus(); return; }
+  if (!submittedRef) { toast("Choose a branch or tag", true); $("#refInput")?.focus(); return; }
   if (bad) { toast(`“${bad}” is required`, true); $(`[data-input="${CSS.escape(bad)}"]`)?.focus(); return; }
   state.dispatching = true; renderMain();
   try {
-    const res = await api("dispatch", { method: "POST", body: JSON.stringify({ workflowId: wf.id, ref: state.ref, inputs: state.form }) });
-    toast(res.run ? `Run #${res.run.number} started on ${state.ref}` : `Dispatched on ${state.ref} — waiting for the run to appear`);
-    state.showDispatch = false; state.lastUsed = true;
-    await loadRuns();
-    if (res.run) openDrawer(res.run.databaseId);
+    const inputs = { ...state.form };
+    const res = await api("dispatch", { method: "POST", body: JSON.stringify({ workflowId: wf.id, ref: submittedRef, inputs }) });
+    toast(res.run ? `Run #${res.run.number} started on ${submittedRef}` : `Dispatched on ${submittedRef} — waiting for the run to appear`);
+    if (String(state.selected?.id) === submittedWorkflow && state.ref === submittedRef) {
+      state.showDispatch = false; state.lastUsed = true;
+      await loadRuns();
+      if (res.run) openDrawer(res.run.databaseId);
+    }
   } catch (e) { toast(e.message, true); }
   finally { state.dispatching = false; renderMain(); }
 }
@@ -626,7 +682,15 @@ $("#content").addEventListener("click", (e) => {
   }
   if (t.closest("#copyCli")) { navigator.clipboard?.writeText(cliCommand(state.selected)).then(() => toast("Command copied")); return; }
   const seg = t.closest("[data-seg]");
-  if (seg) { state.form[seg.dataset.seg] = seg.dataset.val; seg.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === seg)); updateCli(); return; }
+  if (seg) {
+    state.form[seg.dataset.seg] = seg.dataset.val;
+    seg.parentElement.querySelectorAll("button").forEach((button) => {
+      const selected = button === seg;
+      button.classList.toggle("on", selected);
+      button.setAttribute("aria-checked", String(selected));
+    });
+    updateCli(); return;
+  }
   const chip = t.closest("[data-filter]");
   if (chip) { state.filter = chip.dataset.filter; $("#runsArea").innerHTML = renderRunsArea(); return; }
   const run = t.closest("[data-run]");
@@ -644,6 +708,7 @@ $("#content").addEventListener("input", (e) => {
 });
 $("#content").addEventListener("change", (e) => {
   if (e.target.id === "mineOnly") { state.mineOnly = e.target.checked; loadRuns(); }
+  else if (e.target.id === "refInput") refreshWorkflowSchema();
   else if (e.target.tagName === "SELECT" && e.target.dataset.input) { state.form[e.target.dataset.input] = e.target.value; updateCli(); }
 });
 $("#content").addEventListener("keydown", (e) => {
@@ -700,13 +765,15 @@ function renderMarkdown(src) {
   return html;
 }
 const fmtBytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
+const summaryKey = (run) => `${run.databaseId}#${run.attempt}`;
 
-async function loadSummary(id) {
-  if (state.summary[id]) return;
-  state.summary[id] = { loading: true };
-  try { state.summary[id] = await api(`run/${id}/summary`); }
-  catch (e) { state.summary[id] = { error: e.message }; }
-  if (state.drawerRun === id) renderDrawer();
+async function loadSummary(run) {
+  const key = summaryKey(run);
+  if (state.summary[key]) return;
+  state.summary[key] = { loading: true };
+  try { state.summary[key] = await api(`run/${run.databaseId}/summary`); }
+  catch (e) { state.summary[key] = { error: e.message }; }
+  if (state.drawerRun === run.databaseId && state.drawerData?.attempt === run.attempt) renderDrawer();
 }
 
 // Allowlist sanitizer: reports are untrusted artifact content, so only plain formatting markup survives.
@@ -740,7 +807,7 @@ function sanitizeHtml(html) {
   return wrap.innerHTML;
 }
 function renderSummaryTab(r) {
-  const s = state.summary[r.databaseId];
+  const s = state.summary[summaryKey(r)];
   const gh = `<div class="callout">${ICON.sparkle}<div style="flex:1">GitHub doesn't expose job summaries via its API. Reports saved as Markdown artifacts are rendered below.</div><a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">View job summary ↗</a></div>`;
   if (active(r)) return gh + `<div class="empty">Artifacts and reports appear when the run completes.</div>`;
   if (!s || s.loading) return gh + '<div class="skel" style="height:120px;margin-bottom:8px"></div><div class="hint">Downloading artifacts…</div>';
@@ -754,14 +821,14 @@ function renderSummaryTab(r) {
 // ---------- run drawer ----------
 let drawerTimer;
 async function openDrawer(id) {
-  state.drawerRun = id; state.logs = null; state.expandedJobs.clear(); state.drawerTab = null;
+  state.drawerRun = id; state.logs = null; state.pendingRerun = null; state.expandedJobs.clear(); state.drawerTab = null;
   $("#drawer").classList.add("open"); $("#scrim").classList.add("open");
   document.querySelectorAll(".run").forEach((el) => el.classList.toggle("sel", Number(el.dataset.run) === id));
   $("#drawer").innerHTML = `<div class="drawer-head"><div class="skel" style="height:22px;width:70%"></div></div><div class="drawer-body">${'<div class="skel" style="height:40px;margin-bottom:8px"></div>'.repeat(4)}</div>`;
   await refreshDrawer();
 }
 function closeDrawer() {
-  state.drawerRun = null; clearTimeout(drawerTimer);
+  state.drawerRun = null; state.pendingRerun = null; clearTimeout(drawerTimer);
   $("#drawer").classList.remove("open"); $("#scrim").classList.remove("open");
   document.querySelectorAll(".run.sel").forEach((el) => el.classList.remove("sel"));
 }
@@ -772,11 +839,12 @@ async function refreshDrawer() {
     const run = await api("run/" + id);
     if (state.drawerRun !== id) return;
     state.drawerData = run;
-    if (!active(run)) loadSummary(id);
+    if (state.pendingRerun?.id === id && run.attempt !== state.pendingRerun.attempt) state.pendingRerun = null;
+    if (!active(run)) loadSummary(run);
     if (!state.drawerTab) state.drawerTab = active(run) || ["failure", "timed_out", "startup_failure"].includes(run.conclusion) ? "jobs" : "summary";
     if (!state.expandedJobs.size) run.jobs.filter((j) => j.conclusion === "failure" || j.status === "in_progress").forEach((j) => state.expandedJobs.add(j.databaseId));
     renderDrawer();
-    if (active(run)) drawerTimer = setTimeout(refreshDrawer, 4000);
+    if (active(run) || state.pendingRerun?.id === id) drawerTimer = setTimeout(refreshDrawer, 2000);
   } catch (e) { toast(e.message, true); }
 }
 function renderDrawer() {
@@ -802,14 +870,14 @@ function renderDrawer() {
       ${!active(r) && failed ? `<button class="btn" data-act="rerun-failed">Re-run failed</button><button class="btn" data-act="logs">View failed logs</button><button class="btn" data-act="diagnose">${ICON.sparkle} Diagnose with Copilot</button>` : ""}
     </div>
     <div class="tabs">
-      <button data-tab="summary" class="${state.drawerTab === "summary" ? "on" : ""}">Summary${state.summary[r.databaseId]?.reports?.length ? `<span class="count">${state.summary[r.databaseId].reports.length}</span>` : ""}</button>
+      <button data-tab="summary" class="${state.drawerTab === "summary" ? "on" : ""}">Summary${state.summary[summaryKey(r)]?.reports?.length ? `<span class="count">${state.summary[summaryKey(r)].reports.length}</span>` : ""}</button>
       <button data-tab="jobs" class="${state.drawerTab === "jobs" ? "on" : ""}">Jobs<span class="count">${r.jobs.length}</span></button>
     </div>
     <div class="drawer-body">
       ${state.drawerTab === "summary" ? renderSummaryTab(r) : (r.jobs.length ? r.jobs.map((j) => `
         <div class="job">
-          <div class="job-h" data-job="${j.databaseId}">${statusIcon(j, 14)}<span class="n">${esc(j.name)}</span><span class="dur">${dur(j.startedAt, j.status === "completed" ? j.completedAt : null)}</span>
-            <span class="hint">${state.expandedJobs.has(j.databaseId) ? "▾" : "▸"}</span></div>
+          <button type="button" class="job-h" data-job="${j.databaseId}" aria-expanded="${state.expandedJobs.has(j.databaseId)}">${statusIcon(j, 14)}<span class="n">${esc(j.name)}</span><span class="dur">${dur(j.startedAt, j.status === "completed" ? j.completedAt : null)}</span>
+            <span class="hint">${state.expandedJobs.has(j.databaseId) ? "▾" : "▸"}</span></button>
           ${state.expandedJobs.has(j.databaseId) ? `<div class="steps">${(j.steps || []).map((s) => `<div class="step">${statusIcon(s, 12)}<span class="n">${esc(s.name)}</span><span class="dur">${dur(s.startedAt, s.status === "completed" ? s.completedAt : null)}</span></div>`).join("")}</div>` : ""}
         </div>`).join("") : `<div class="empty">Waiting for jobs to start…</div>`)}
       ${state.logs != null && state.drawerTab === "jobs" ? `<div class="log">${state.logs === "" ? "Loading logs…" : highlightLog(state.logs)}</div>` : ""}
@@ -827,7 +895,11 @@ $("#drawer").addEventListener("click", async (e) => {
   const tab = e.target.closest("[data-tab]");
   if (tab) { state.drawerTab = tab.dataset.tab; return renderDrawer(); }
   const cp = e.target.closest("[data-copy-report]");
-  if (cp) { const rep = state.summary[state.drawerRun]?.reports?.find((x) => x.artifact + "/" + x.file === cp.dataset.copyReport); navigator.clipboard?.writeText(rep?.content || "").then(() => toast("Report source copied")); return; }
+  if (cp) {
+    const runSummary = state.drawerData ? state.summary[summaryKey(state.drawerData)] : null;
+    const rep = runSummary?.reports?.find((x) => x.artifact + "/" + x.file === cp.dataset.copyReport);
+    navigator.clipboard?.writeText(rep?.content || "").then(() => toast("Report source copied")); return;
+  }
   const job = e.target.closest("[data-job]");
   if (job) { const id = Number(job.dataset.job); state.expandedJobs.has(id) ? state.expandedJobs.delete(id) : state.expandedJobs.add(id); return renderDrawer(); }
   const a = e.target.closest("[data-act]"); if (!a) return;
@@ -835,16 +907,21 @@ $("#drawer").addEventListener("click", async (e) => {
   a.disabled = true;
   try {
     if (a.dataset.act === "cancel") { await api(`run/${id}/cancel`, { method: "POST" }); toast("Cancellation requested"); }
-    if (a.dataset.act === "rerun") { await api(`run/${id}/rerun`, { method: "POST" }); toast("Re-run started"); }
-    if (a.dataset.act === "rerun-failed") { await api(`run/${id}/rerun?failed=1`, { method: "POST" }); toast("Re-running failed jobs"); }
+    if (a.dataset.act === "rerun" || a.dataset.act === "rerun-failed") {
+      state.pendingRerun = { id, attempt: state.drawerData.attempt };
+      await api(`run/${id}/rerun${a.dataset.act === "rerun-failed" ? "?failed=1" : ""}`, { method: "POST" });
+      toast(a.dataset.act === "rerun-failed" ? "Re-running failed jobs" : "Re-run started");
+    }
     if (a.dataset.act === "diagnose") { await api(`run/${id}/diagnose`, { method: "POST" }); toast("Sent to Copilot chat"); }
     if (a.dataset.act === "logs") {
       state.logs = ""; state.drawerTab = "jobs"; renderDrawer();
-      state.logs = (await api(`run/${id}/failed-log`)).log || "(no failed-step logs available)";
+      const response = await api(`run/${id}/failed-log`);
+      if (state.drawerRun !== id) return;
+      state.logs = response.log || "(no failed-step logs available)";
       renderDrawer(); const l = $("#drawer .log"); if (l) l.scrollTop = l.scrollHeight; return;
     }
     setTimeout(() => { refreshDrawer(); loadRuns(); }, 1500);
-  } catch (err) { toast(err.message, true); a.disabled = false; }
+  } catch (err) { if (state.pendingRerun?.id === id) state.pendingRerun = null; toast(err.message, true); a.disabled = false; }
 });
 $("#scrim").addEventListener("click", closeDrawer);
 

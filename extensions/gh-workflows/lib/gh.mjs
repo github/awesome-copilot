@@ -1,8 +1,8 @@
 // Thin, repo-agnostic wrappers around the `gh` and `git` CLIs.
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseDispatch } from "./yaml-dispatch.mjs";
+import { readArtifactReports } from "./artifact-zip.mjs";
 
 const MAX_BUFFER = 32 * 1024 * 1024;
 
@@ -54,21 +54,18 @@ export async function resolveRepo({ cwd, repo }) {
     };
 }
 
-export async function listWorkflows(ctx) {
+export async function listWorkflows(ctx, { ref = ctx.currentBranch || ctx.defaultBranch } = {}) {
     const wfs = await json("gh", ["workflow", "list", "--all", "-R", ctx.nameWithOwner, "--json", "id,name,path,state", "-L", "200"], ctx.root || process.cwd());
     const enriched = await Promise.all(wfs.map(async (wf) => {
         let dispatch = null;
-        try { dispatch = parseDispatch(await readWorkflowFile(ctx, wf.path)); } catch { /* unreadable */ }
+        try { dispatch = parseDispatch(await readWorkflowFile(ctx, wf.path, ref)); } catch { /* unreadable */ }
         return { ...wf, dispatchable: !!dispatch, inputs: dispatch?.inputs || [] };
     }));
     return enriched.sort((a, b) => Number(b.dispatchable) - Number(a.dispatchable) || a.name.localeCompare(b.name));
 }
 
-async function readWorkflowFile(ctx, path) {
-    if (ctx.root) {
-        try { return await readFile(join(ctx.root, path), "utf8"); } catch { /* fall back to API */ }
-    }
-    const out = await json("gh", ["api", `repos/${ctx.nameWithOwner}/contents/${path}?ref=${encodeURIComponent(ctx.defaultBranch)}`], process.cwd());
+async function readWorkflowFile(ctx, path, ref) {
+    const out = await json("gh", ["api", `repos/${ctx.nameWithOwner}/contents/${path}?ref=${encodeURIComponent(ref)}`], process.cwd());
     return Buffer.from(out.content, "base64").toString("utf8");
 }
 
@@ -87,6 +84,18 @@ export async function listRuns(ctx, { workflowId, branch, limit = 25 } = {}) {
     if (workflowId) args.push("-w", String(workflowId));
     if (branch) args.push("-b", branch);
     return json("gh", args, ctx.root || process.cwd());
+}
+
+export function selectDispatchedRun(runs, { before, ref, since }) {
+    const candidates = runs.filter((run) =>
+        !before.has(String(run.databaseId)) &&
+        run.event === "workflow_dispatch" &&
+        run.headBranch === ref &&
+        Date.parse(run.createdAt) >= since - 1_000
+    );
+    return candidates.length === 1
+        ? { run: candidates[0], ambiguous: false }
+        : { run: null, ambiguous: candidates.length > 1 };
 }
 
 export async function getRun(ctx, runId) {
@@ -124,7 +133,14 @@ export async function listArtifacts(ctx, runId) {
 
 const reportCache = new Map();
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
+const MAX_ARTIFACT_EXPANDED_BYTES = 50 * 1024 * 1024;
+const MAX_ARTIFACT_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_REPORT_CHARS = 200_000;
+const MAX_REPORT_TOTAL_BYTES = 2 * 1024 * 1024;
+const MAX_REPORT_TOTAL_COUNT = 25;
+const MAX_REPORT_CACHE_BYTES = 2 * 1024 * 1024;
+const MAX_REPORT_CACHE_ENTRIES = 8;
+let reportCacheBytes = 0;
 
 /** Download small artifacts and return Markdown reports they contain. */
 const MAX_REPORT_FILES = 25;
@@ -134,29 +150,60 @@ function isReportFile(f) {
 }
 
 export async function runReports(ctx, runId) {
-    const key = `${ctx.nameWithOwner}#${runId}`;
-    if (reportCache.has(key)) return reportCache.get(key);
-    const { mkdtemp, readdir, readFile: rf, rm } = await import("node:fs/promises");
+    const run = await getRun(ctx, runId);
+    const key = `${ctx.nameWithOwner}#${runId}#${run.attempt}`;
+    if (reportCache.has(key)) {
+        const cached = reportCache.get(key);
+        reportCache.delete(key);
+        reportCache.set(key, cached);
+        return cached.result;
+    }
+    if (run.status !== "completed") return { artifacts: [], reports: [] };
+
+    const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const artifacts = await listArtifacts(ctx, runId);
     const reports = [];
+    let downloadedBytes = 0;
+    let reportBytes = 0;
     for (const a of artifacts.filter((x) => !x.expired && x.size <= MAX_ARTIFACT_BYTES)) {
+        if (downloadedBytes + a.size > MAX_ARTIFACT_DOWNLOAD_BYTES || reports.length >= MAX_REPORT_TOTAL_COUNT) break;
+        downloadedBytes += a.size;
         const dir = await mkdtemp(join(tmpdir(), "ghwf-"));
         try {
-            await run("gh", ["run", "download", String(runId), "-R", ctx.nameWithOwner, "-n", a.name, "-D", dir], ctx.root || process.cwd(), { timeout: 120_000 });
-            const all = await readdir(dir, { recursive: true });
-            // Artifacts with many files are bundles (repo snapshots, build outputs), not reports.
-            if (all.length > MAX_REPORT_FILES) continue;
-            const files = all.filter(isReportFile).sort();
-            for (const f of files) {
-                const content = await rf(join(dir, f), "utf8");
-                const format = /\.html?$/i.test(f) ? "html" : "md";
-                reports.push({ artifact: a.name, file: f, format, content: content.slice(0, MAX_REPORT_CHARS) });
+            const archive = join(dir, "artifact.zip");
+            await run("gh", ["api", `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive],
+                ctx.root || process.cwd(), { timeout: 120_000 });
+            const found = await readArtifactReports(archive, isReportFile, {
+                maxEntries: MAX_REPORT_FILES,
+                maxExpandedBytes: MAX_ARTIFACT_EXPANDED_BYTES,
+            });
+            for (const report of found.sort((left, right) => left.file.localeCompare(right.file))) {
+                const content = report.content.slice(0, MAX_REPORT_CHARS);
+                const contentBytes = Buffer.byteLength(content);
+                if (reports.length >= MAX_REPORT_TOTAL_COUNT ||
+                    reportBytes + contentBytes > MAX_REPORT_TOTAL_BYTES) break;
+                reports.push({
+                    artifact: a.name,
+                    file: report.file,
+                    format: /\.html?$/i.test(report.file) ? "html" : "md",
+                    content,
+                });
+                reportBytes += contentBytes;
             }
         } catch { /* skip unreadable artifact */ }
         finally { await rm(dir, { recursive: true, force: true }); }
     }
     const result = { artifacts, reports };
-    reportCache.set(key, result);
+    const bytes = Buffer.byteLength(JSON.stringify(result));
+    if (bytes <= MAX_REPORT_CACHE_BYTES) {
+        while (reportCache.size && (reportCache.size >= MAX_REPORT_CACHE_ENTRIES || reportCacheBytes + bytes > MAX_REPORT_CACHE_BYTES)) {
+            const [oldestKey, oldest] = reportCache.entries().next().value;
+            reportCache.delete(oldestKey);
+            reportCacheBytes -= oldest.bytes;
+        }
+        reportCache.set(key, { result, bytes });
+        reportCacheBytes += bytes;
+    }
     return result;
 }

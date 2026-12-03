@@ -3,7 +3,7 @@
 // workflows for whichever repository the current session is working in.
 
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, chmod } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -20,13 +20,29 @@ const instances = new Map(); // instanceId -> { server, url, token, target, ctx 
 
 // ---------- durable per-user prefs (last-used inputs per repo/workflow) ----------
 async function loadPrefs() {
-    try { return JSON.parse(await readFile(PREFS_FILE, "utf8")); } catch { return {}; }
+    return loadPrivateJson(PREFS_FILE);
 }
 async function savePrefs(update) {
     const prefs = { ...(await loadPrefs()), ...update };
-    await mkdir(dirname(PREFS_FILE), { recursive: true });
-    await writeFile(PREFS_FILE, JSON.stringify(prefs, null, 2));
+    await writePrivateJson(PREFS_FILE, prefs);
     return prefs;
+}
+
+async function writePrivateJson(path, value) {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    try { await chmod(path, 0o600); }
+    catch (err) { if (err.code !== "ENOENT") throw err; }
+    await writeFile(path, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await chmod(path, 0o600);
+}
+
+async function loadPrivateJson(path) {
+    try {
+        await chmod(path, 0o600);
+        return JSON.parse(await readFile(path, "utf8"));
+    } catch {
+        return {};
+    }
 }
 
 // ---------- repo context ----------
@@ -36,13 +52,19 @@ async function contextFor(entry, force = false) {
 }
 
 async function dispatchAndLocate(ctx, { workflowId, ref, inputs }) {
-    const since = Date.now() - 5_000;
+    let before = null;
+    try {
+        before = new Set((await gh.listRuns(ctx, { workflowId, limit: 20 })).map((run) => String(run.databaseId)));
+    } catch { /* Attribution is intentionally unavailable when the snapshot fails. */ }
+    const since = Date.now();
     await gh.dispatch(ctx, { workflowId, ref, inputs });
+    if (!before) return null;
     for (let i = 0; i < 8; i++) {
         await new Promise((r) => setTimeout(r, 1500));
-        const runs = await gh.listRuns(ctx, { workflowId, limit: 5 }).catch(() => []);
-        const hit = runs.find((r) => r.event === "workflow_dispatch" && Date.parse(r.createdAt) >= since);
-        if (hit) return hit;
+        const runs = await gh.listRuns(ctx, { workflowId, limit: 20 }).catch(() => []);
+        const match = gh.selectDispatchedRun(runs, { before, ref, since });
+        if (match.run) return match.run;
+        if (match.ambiguous) return null;
     }
     return null;
 }
@@ -61,8 +83,8 @@ async function readBody(req) {
 
 function makeHandler(entry, session) {
     return async (req, res) => {
-        const url = new URL(req.url, "http://127.0.0.1");
         try {
+            const url = new URL(req.url, "http://127.0.0.1");
             if (req.method === "GET" && url.pathname === "/") {
                 if (url.searchParams.get("t") !== entry.token) return send(res, 403, "Forbidden", "text/plain");
                 const html = await readFile(join(HERE, "ui", "index.html"), "utf8");
@@ -77,7 +99,9 @@ function makeHandler(entry, session) {
             const pk = (wf) => `${ctx.nameWithOwner}#${wf}`;
 
             if (req.method === "GET" && p[0] === "context") return send(res, 200, ctx);
-            if (req.method === "GET" && p[0] === "workflows") return send(res, 200, await gh.listWorkflows(ctx));
+            if (req.method === "GET" && p[0] === "workflows") {
+                return send(res, 200, await gh.listWorkflows(ctx, { ref: url.searchParams.get("ref") || undefined }));
+            }
             if (req.method === "GET" && p[0] === "branches") return send(res, 200, await gh.listBranches(ctx));
             if (req.method === "GET" && p[0] === "runs") {
                 return send(res, 200, await gh.listRuns(ctx, {
@@ -125,13 +149,12 @@ function makeHandler(entry, session) {
 // Panels keep the URL they were opened with, so reuse each instance's port and token across extension reloads.
 const BINDINGS_FILE = join(dirname(PREFS_FILE), "bindings.json");
 async function loadBindings() {
-    try { return JSON.parse(await readFile(BINDINGS_FILE, "utf8")); } catch { return {}; }
+    return loadPrivateJson(BINDINGS_FILE);
 }
 async function saveBinding(key, value) {
     const all = await loadBindings();
     if (value) all[key] = value; else delete all[key];
-    await mkdir(dirname(BINDINGS_FILE), { recursive: true });
-    await writeFile(BINDINGS_FILE, JSON.stringify(all, null, 2));
+    await writePrivateJson(BINDINGS_FILE, all);
 }
 
 function listenOn(server, port) {
@@ -154,6 +177,7 @@ async function startServer(entry, session, preferredPort = 0) {
     const { port } = server.address();
     entry.server = server;
     entry.url = `http://127.0.0.1:${port}/`;
+    return !preferredPort || port === preferredPort;
 }
 
 function targetFrom(ctx) {
@@ -174,7 +198,7 @@ const runIdSchema = { type: "object", properties: { runId: { type: ["integer", "
 
 let session;
 session = await joinSession({
-    canvases: { definitions: [
+    canvases: [
         createCanvas({
             id: "gh-workflows",
             displayName: "GitHub Workflows",
@@ -194,7 +218,8 @@ session = await joinSession({
                     handler: async (ctx) => {
                         const entry = entryFor(ctx.instanceId);
                         const c = await contextFor(entry);
-                        return { repo: c.nameWithOwner, defaultBranch: c.defaultBranch, currentBranch: c.currentBranch, workflows: await gh.listWorkflows(c) };
+                        const ref = c.currentBranch || c.defaultBranch;
+                        return { repo: c.nameWithOwner, defaultBranch: c.defaultBranch, currentBranch: c.currentBranch, workflows: await gh.listWorkflows(c, { ref }) };
                     },
                 },
                 {
@@ -222,13 +247,14 @@ session = await joinSession({
                     handler: async (ctx) => {
                         const c = await contextFor(entryFor(ctx.instanceId));
                         const { workflow, ref, inputs } = ctx.input;
-                        const wfs = await gh.listWorkflows(c);
+                        const targetRef = ref || c.currentBranch || c.defaultBranch;
+                        const wfs = await gh.listWorkflows(c, { ref: targetRef });
                         const wf = wfs.find((w) => String(w.id) === String(workflow) || w.name === workflow || w.path.endsWith(`/${workflow}`));
                         if (!wf) throw new CanvasError("workflow_not_found", `No workflow matches ${workflow}`);
                         if (!wf.dispatchable) throw new CanvasError("not_dispatchable", `${wf.name} has no workflow_dispatch trigger`);
                         const missing = wf.inputs.filter((i) => i.required && (inputs?.[i.name] ?? i.default) === undefined).map((i) => i.name);
                         if (missing.length) throw new CanvasError("missing_inputs", `Missing required inputs: ${missing.join(", ")}`);
-                        const run = await dispatchAndLocate(c, { workflowId: wf.id, ref: ref || c.currentBranch || c.defaultBranch, inputs: inputs || {} });
+                        const run = await dispatchAndLocate(c, { workflowId: wf.id, ref: targetRef, inputs: inputs || {} });
                         return { dispatched: true, workflow: wf.name, run };
                     },
                 },
@@ -277,7 +303,8 @@ session = await joinSession({
                     const key = `${ctx.sessionId}:${ctx.instanceId}`;
                     const saved = (await loadBindings())[key];
                     entry = { token: saved?.token || randomBytes(16).toString("hex"), target, ctx: null };
-                    await startServer(entry, session, saved?.port || 0);
+                    const reclaimedPort = await startServer(entry, session, saved?.port || 0);
+                    if (saved?.port && !reclaimedPort) entry.token = randomBytes(16).toString("hex");
                     instances.set(ctx.instanceId, entry);
                     await saveBinding(key, { port: Number(new URL(entry.url).port), token: entry.token });
                 }
@@ -294,5 +321,5 @@ session = await joinSession({
                 }
             },
         }),
-    ] },
+    ],
 });
