@@ -456,7 +456,7 @@ function hlGeneric(text, cfg) {
     const push = (c, v) => { if (v) out.push({ c, v }); };
     const n = text.length;
     const kw = cfg.keywords || null;
-    const lits = cfg.literals || HL_LITERALS;
+    const literals = cfg.literals || HL_LITERALS;
     const lineC = cfg.line || [];
     const block = cfg.block || null;
     const quotes = cfg.quotes || ['"', "'"];
@@ -503,7 +503,7 @@ function hlGeneric(text, cfg) {
             while (j < n && HL_ID_CHAR.test(text[j])) j++;
             const word = text.slice(i, j);
             let cls = null;
-            if (lits.has(word)) cls = "hl-lit";
+            if (literals.has(word)) cls = "hl-lit";
             else if (kw && kw.has(word)) cls = "hl-kw";
             else if (text[j] === "(") cls = "hl-fn";
             push(cls, word); i = j; continue;
@@ -1158,12 +1158,12 @@ function githubRepoNwo() {
     const groups = d.groups || {};
     const metas = [...(groups.other || []), ...(groups.openGraph || []), ...(groups.twitter || [])];
     const nwoMeta = metas.find(
-        (m) => /repository[_-]nwo|github:repo/i.test(m.key) && /^[\w.-]+\/[\w.-]+$/.test(m.value),
+        (m) => /repository_nwo|repository-nwo|github:repo/i.test(m.key) && /^[\w.-]+\/[\w.-]+$/.test(m.value),
     );
     if (nwoMeta) return nwoMeta.value;
     for (const u of [d.resolved && d.resolved.url, d.requestedUrl, d.resolved && d.resolved.hostname]) {
-        const nwo = nwoFromUrl(u);
-        if (nwo) return nwo;
+        const repoNwo = nwoFromUrl(u);
+        if (repoNwo) return repoNwo;
     }
     return null;
 }
@@ -1231,17 +1231,17 @@ function formatValue(key, value) {
     // Git commit SHAs -> link to the GitHub commit when a repo is resolvable.
     if (/^[0-9a-f]{7,40}$/i.test(v)) {
         const shaKey = /(commit|sha|revision|changeset|\bgit\b|\brev\b)/i.test(lk);
-        const nwo = shaKey || v.length >= 20 ? githubRepoNwo() : null;
-        if (shaKey || nwo) {
+        const repoNwo = shaKey || v.length >= 20 ? githubRepoNwo() : null;
+        if (shaKey || repoNwo) {
             const short = v.length > 12 ? v.slice(0, 10) : v;
-            if (nwo) {
+            if (repoNwo) {
                 return vtext([
                     el("a", {
                         class: "vt-commit",
-                        href: `https://github.com/${nwo}/commit/${v}`,
+                        href: `https://github.com/${repoNwo}/commit/${v}`,
                         target: "_blank",
                         rel: "noreferrer",
-                        title: `${nwo}@${v}`,
+                        title: `${repoNwo}@${v}`,
                         text: short,
                     }),
                 ]);
@@ -2753,7 +2753,7 @@ async function navBrowseFrame(rawUrl) {
     } catch {
         if (token !== browseNavToken) return;
         browseFrame.srcdoc =
-            '<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px/1.5 system-ui;padding:28px;color:#8b949e">Couldn\u2019t load this page in the browse view.</body>';
+            '<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px/1.5 system-ui;padding:28px;color:#8b949e">Could not load this page in the browse view.</body>';
     }
 }
 
