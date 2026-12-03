@@ -26,6 +26,34 @@
     }
   },
   {
+    "name": "actera",
+    "description": "Checks each GitHub Copilot tool call against policies in Actera before it runs: the call is allowed, blocked, or held until a reviewer approves, and its outcome is recorded. Runs as hooks. Needs an Actera account.",
+    "version": "0.1.2",
+    "author": {
+      "name": "Actera",
+      "url": "https://actera.dev"
+    },
+    "repository": "https://github.com/Actera-AI/actera-copilot",
+    "homepage": "https://docs.actera.dev/integrations/copilot/",
+    "license": "Apache-2.0",
+    "keywords": [
+      "policy",
+      "approvals",
+      "guardrails",
+      "governance",
+      "security",
+      "human-in-the-loop",
+      "hooks"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Actera-AI/actera-copilot",
+      "path": "plugins/actera",
+      "ref": "v0.1.2",
+      "sha": "577f30035782abe486c56ca6e61b8a39ef26a766"
+    }
+  },
+  {
     "name": "agent-council",
     "description": "A runtime-portable 5-agent quality gate that adjudicates text artifacts before they ship. Five role-conditioned LLM deliberators run a 2-round async protocol with cross-read rebuttal and return one verdict — SHIP, REVISE, or HOLD — plus a structured revision brief and a full audit transcript.",
     "version": "0.1.3",

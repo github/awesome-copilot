@@ -48,6 +48,34 @@
       "version": "1.0.0"
     },
     {
+      "name": "actera",
+      "description": "Checks each GitHub Copilot tool call against policies in Actera before it runs: the call is allowed, blocked, or held until a reviewer approves, and its outcome is recorded. Runs as hooks. Needs an Actera account.",
+      "version": "0.1.2",
+      "author": {
+        "name": "Actera",
+        "url": "https://actera.dev"
+      },
+      "repository": "https://github.com/Actera-AI/actera-copilot",
+      "homepage": "https://docs.actera.dev/integrations/copilot/",
+      "license": "Apache-2.0",
+      "keywords": [
+        "policy",
+        "approvals",
+        "guardrails",
+        "governance",
+        "security",
+        "human-in-the-loop",
+        "hooks"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Actera-AI/actera-copilot",
+        "path": "plugins/actera",
+        "ref": "v0.1.2",
+        "sha": "577f30035782abe486c56ca6e61b8a39ef26a766"
+      }
+    },
+    {
       "name": "adobe-illustrator",
       "source": "plugins/adobe-illustrator",
       "description": "Adobe Illustrator scripting, extension and plug-in development, MCP and command-line automation, and Creative Cloud asset management, led by an expert technical artist agent for Adobe Creative Cloud.",
