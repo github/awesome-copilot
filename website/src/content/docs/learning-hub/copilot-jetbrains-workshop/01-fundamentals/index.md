@@ -3,7 +3,7 @@ title: 'Lesson 1: Fundamentals'
 description: 'Parallel sessions and worktrees, next edit suggestions'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-03
 tags:
   - workshop
   - jetbrains
@@ -50,7 +50,7 @@ Some changes come in a chain: add a field to a record, and every place that crea
 
 ## Get started
 
-Open [this repo](https://github.com/github/copilot-jetbrains-workshop) in IntelliJ IDEA with the GitHub Copilot plugin, and run the tests:
+Open your clone of [github/copilot-jetbrains-workshop](https://github.com/github/copilot-jetbrains-workshop) in IntelliJ IDEA with the GitHub Copilot plugin, and run the tests:
 
 ```bash
 cd 01-fundamentals

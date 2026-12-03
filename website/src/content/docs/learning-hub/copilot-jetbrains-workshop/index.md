@@ -3,7 +3,7 @@ title: 'GitHub Copilot in IntelliJ IDEA: workshop'
 description: 'Hands-on challenges for GitHub Copilot in IntelliJ IDEA, each with a step-by-step solution.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-03
 tags:
   - workshop
   - jetbrains
@@ -52,7 +52,7 @@ These are optional, and only for one part of a lesson:
 
 ## Get started
 
-Fork [this repo](https://github.com/github/copilot-jetbrains-workshop), clone your fork, and open the folder in IntelliJ IDEA. If IntelliJ opens a **What's New** tab when it starts, close it: it's the GitHub Copilot plugin's release notes. Then start with [lesson 1](/learning-hub/copilot-jetbrains-workshop/01-fundamentals/).
+Fork [github/copilot-jetbrains-workshop](https://github.com/github/copilot-jetbrains-workshop), clone your fork, and open the folder in IntelliJ IDEA. If IntelliJ opens a **What's New** tab when it starts, close it: it's the GitHub Copilot plugin's release notes. Then start with [lesson 1](/learning-hub/copilot-jetbrains-workshop/01-fundamentals/).
 
 Each lesson's folder has the challenge in `README.md` and the solution in `SOLUTION.md`. [.github/copilot-instructions.md](https://github.com/github/copilot-jetbrains-workshop/blob/main/.github/copilot-instructions.md) asks Copilot to stay inside the lesson's folder: it's a request, not a restriction. Lessons 1, 2, 4 and 5 are copies of Trail Store, a small Spring Boot application. In lessons 1, 2 and 4, failing tests show what to fix. Lesson 5's copy is an old one, for Copilot to upgrade. The lessons don't depend on each other.
 

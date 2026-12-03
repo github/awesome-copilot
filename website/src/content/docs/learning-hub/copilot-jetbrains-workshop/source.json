@@ -1,18 +1,18 @@
 {
   "repository": "github/copilot-jetbrains-workshop",
-  "sourceCommit": "405cbe8b01d6e12769212ea72d2312cc4be9e52d",
-  "sourceCommitDate": "2026-11-30",
+  "sourceCommit": "7f05f36311c8fd937f5f698b0c41bb9092f9f605",
+  "sourceCommitDate": "2026-12-03",
   "scope": "The README, and each lesson README and SOLUTION, with the screenshots they use. Code, slides and cost reports stay upstream.",
   "files": [
     {
       "source": "README.md",
       "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/index.md",
-      "sha256": "dec07e77f6f33e2953f7c66f6054c8e71e4237c48f4ca612a86a8fdad8f8e0b6"
+      "sha256": "bc5c786b9f603d9ed8cdc8afb9bd19538971cbcfe35d3345141af8d640ecdf2f"
     },
     {
       "source": "01-fundamentals/README.md",
       "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/01-fundamentals/index.md",
-      "sha256": "72d57b03d80b874678f0ed3dc00888afb96b790393ca5290d1e8099137c99698"
+      "sha256": "b0e259c3d19a669c35eba98e5d81f3057ff6772811f0e3ecab16c09a9dcf586e"
     },
     {
       "source": "01-fundamentals/SOLUTION.md",
