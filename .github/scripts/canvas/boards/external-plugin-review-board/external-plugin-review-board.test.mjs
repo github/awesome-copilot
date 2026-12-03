@@ -230,17 +230,17 @@ test("review schema enforces non-blank rationales for holds and declines", () =>
 
     for (const recommendation of ["needs-review", "probably-reject", "straight-reject"]) {
         for (const [label, fields] of invalidRationales) {
-            assert.equal(validate({ number: 1, recommendation, ...fields }), false, `${recommendation}: ${label}`);
+            assert.equal(validate({ number: 1, queueId: "q-1", recommendation, ...fields }), false, `${recommendation}: ${label}`);
         }
         assert.equal(
-            validate({ number: 1, recommendation, rationale: "  Source evidence supports this decision.  " }),
+            validate({ number: 1, queueId: "q-1", recommendation, rationale: "  Source evidence supports this decision.  " }),
             true,
             JSON.stringify(validate.errors),
         );
     }
 
-    assert.equal(validate({ number: 1, recommendation: "accept" }), true, JSON.stringify(validate.errors));
-    assert.equal(validate({ number: 1, recommendation: "accept", rationale: "" }), true, JSON.stringify(validate.errors));
+    assert.equal(validate({ number: 1, queueId: "q-1", recommendation: "accept" }), true, JSON.stringify(validate.errors));
+    assert.equal(validate({ number: 1, queueId: "q-1", recommendation: "accept", rationale: "" }), true, JSON.stringify(validate.errors));
 });
 
 test("external-plugin-review-board excludes items with pending decisions from AI review", () => {

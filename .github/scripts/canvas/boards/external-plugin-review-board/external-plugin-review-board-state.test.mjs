@@ -213,6 +213,7 @@ test("re-review merges new checks without overwriting live completion or accepti
   await store.markQueued([1]);
   await store.recordReviews([{
     number: 1, queueId: store.getItem(1).queueId, recommendation: "needs-review",
+    rationale: "The checklist needs maintainer review.",
     checkNext: ["First question", "Second question"],
   }]);
   const [first, second] = structuredClone(store.getItem(1).checklist);
@@ -284,7 +285,8 @@ test("invalid checklist suggestions leave the queued review and previous checks 
   await store.markQueued([1]);
   const before = structuredClone(store.getItem(1));
   const result = await store.recordReviews([{
-    number: 1, queueId: before.queueId, recommendation: "needs-review", checkNext: ["Valid", " "],
+    number: 1, queueId: before.queueId, recommendation: "needs-review",
+    rationale: "The checklist needs maintainer review.", checkNext: ["Valid", " "],
   }]);
   assert.match(result.skipped[0].reason, /non-empty checklist items/);
   assert.deepEqual(store.getItem(1), before);
