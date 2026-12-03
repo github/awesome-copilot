@@ -295,6 +295,12 @@ export class BoardStore {
                     });
                     continue;
                 }
+            } else if (typeof review.rationale !== "string" || !review.rationale.trim()) {
+                skipped.push({
+                    number: review.number,
+                    reason: `${review.recommendation} requires a non-empty rationale`,
+                });
+                continue;
             }
             const { number, ...rest } = review;
             item.review = { ...rest, reviewedAt: new Date().toISOString() };

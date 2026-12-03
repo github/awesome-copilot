@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { test } from "node:test";
+import Ajv from "ajv";
 import { BoardStore } from "../../../../extensions/external-plugin-review-board/lib/state.mjs";
 import {
     buildReviewPrompt,
@@ -161,7 +162,9 @@ test("external-plugin reviews load modality and quality criteria from the dedica
         const skillPath = fileURLToPath(skillUrl);
         assert.ok(prompt.includes(skillPath) || prompt.includes(JSON.stringify(skillPath).slice(1, -1)));
         assert.match(prompt, /`needs-review` hold/);
-        assert.match(prompt, /Do not stop after reporting the skip/);
+        assert.match(prompt, /Do not stop after reporting the error/);
+        assert.match(prompt, /holds or declines without a non-empty rationale/);
+        assert.match(prompt, /same original assignment token/);
     }
 
     const guidance = await readFile(
@@ -187,6 +190,33 @@ test("external-plugin reviews load modality and quality criteria from the dedica
 test("accept review schema does not require an approval rationale", () => {
     assert.ok(!REVIEW_FIELDS_SCHEMA.required.includes("rationale"));
     assert.match(REVIEW_FIELDS_SCHEMA.properties.rationale.description, /optional for accept/);
+});
+
+test("review schema enforces non-blank rationales for holds and declines", () => {
+    const validate = new Ajv({ allErrors: true }).compile(REVIEW_FIELDS_SCHEMA);
+    const invalidRationales = [
+        ["omitted", {}],
+        ["undefined", { rationale: undefined }],
+        ["empty", { rationale: "" }],
+        ["whitespace", { rationale: " \t\n\r" }],
+        ["unicode whitespace", { rationale: "\u00a0\u2003" }],
+        ["null", { rationale: null }],
+        ["number", { rationale: 42 }],
+    ];
+
+    for (const recommendation of ["needs-review", "probably-reject", "straight-reject"]) {
+        for (const [label, fields] of invalidRationales) {
+            assert.equal(validate({ number: 1, recommendation, ...fields }), false, `${recommendation}: ${label}`);
+        }
+        assert.equal(
+            validate({ number: 1, recommendation, rationale: "  Source evidence supports this decision.  " }),
+            true,
+            JSON.stringify(validate.errors),
+        );
+    }
+
+    assert.equal(validate({ number: 1, recommendation: "accept" }), true, JSON.stringify(validate.errors));
+    assert.equal(validate({ number: 1, recommendation: "accept", rationale: "" }), true, JSON.stringify(validate.errors));
 });
 
 test("external-plugin-review-board excludes items with pending decisions from AI review", () => {

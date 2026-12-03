@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -98,6 +98,88 @@ test("a complete accept can be recorded without an approval rationale", async (t
   assert.deepEqual(result, { recorded: [1], skipped: [] });
   assert.equal(effectiveColumn(store.getItem(1)), "accept");
   assert.equal(store.getItem(1).review.rationale, undefined);
+  assert.equal(store.getItem(1).queueId, undefined);
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(reloaded.getItem(1).review.recommendation, "accept");
+  assert.equal(reloaded.getItem(1).review.rationale, undefined);
+  assert.equal(reloaded.getItem(1).queueId, undefined);
+});
+
+test("non-accept rationale preserves the prior review and queue until corrected", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  store.getItem(1).review = {
+    recommendation: "needs-review",
+    rationale: "Previous assessment.",
+    reviewedAt: "2026-01-01T00:00:00.000Z",
+  };
+  store.getItem(1).manualColumn = "probably-reject";
+  const invalidRationales = [
+    ["omitted", {}],
+    ["undefined", { rationale: undefined }],
+    ["empty", { rationale: "" }],
+    ["whitespace", { rationale: " \t\n\r" }],
+    ["unicode whitespace", { rationale: "\u00a0\u2003" }],
+    ["null", { rationale: null }],
+    ["number", { rationale: 42 }],
+  ];
+
+  for (const recommendation of ["needs-review", "probably-reject", "straight-reject"]) {
+    await store.markQueued([1], { rereviewGuidance: "Recheck the source." });
+    const before = structuredClone(store.state);
+    const persistedBefore = await readFile(store.filePath, "utf8");
+    const queueId = store.getItem(1).queueId;
+
+    for (const [label, fields] of invalidRationales) {
+      const result = await store.recordReviews([{
+        number: 1, queueId, recommendation, ...fields,
+      }]);
+
+      assert.deepEqual(result.recorded, [], `${recommendation}, ${label}`);
+      assert.equal(result.skipped.length, 1);
+      assert.equal(result.skipped[0].number, 1);
+      assert.match(result.skipped[0].reason, /non-empty rationale/);
+      assert.deepEqual(store.state, before);
+      assert.equal(await readFile(store.filePath, "utf8"), persistedBefore);
+      const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+      assert.deepEqual(reloaded.state, before);
+    }
+
+    const rationale = "The inspected source explains this recommendation.";
+    assert.deepEqual(await store.recordReviews([{
+      number: 1, queueId, recommendation, rationale,
+    }]), { recorded: [1], skipped: [] });
+    const corrected = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+    assert.equal(corrected.getItem(1).review.recommendation, recommendation);
+    assert.equal(corrected.getItem(1).review.rationale, rationale);
+    assert.equal(corrected.getItem(1).reviewStatus, "reviewed");
+    assert.equal(corrected.getItem(1).queueId, undefined);
+  }
+});
+
+test("non-accept rationale skips only invalid reviews in a mixed batch", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  store.getItem(1).review = { recommendation: "accept", rationale: "Previous assessment." };
+  await store.markQueued([1, 2]);
+  const before = structuredClone(store.getItem(1));
+
+  const result = await store.recordReviews([
+    { number: 1, queueId: before.queueId, recommendation: "needs-review", rationale: " \t" },
+    {
+      number: 2, queueId: store.getItem(2).queueId, recommendation: "straight-reject",
+      rationale: "The submitted source does not contain the claimed plugin.",
+    },
+  ]);
+
+  assert.deepEqual(result.recorded, [2]);
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].number, 1);
+  assert.deepEqual(store.getItem(1), before);
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.deepEqual(reloaded.getItem(1), before);
+  assert.equal(reloaded.getItem(2).review.recommendation, "straight-reject");
+  assert.equal(reloaded.getItem(2).queueId, undefined);
 });
 
 test("loading legacy acceptance and explicit manual choices does not apply the new AI evidence gate", async (t) => {

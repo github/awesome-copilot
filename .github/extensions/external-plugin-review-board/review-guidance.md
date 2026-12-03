@@ -64,7 +64,7 @@ Map the skill's evidence into the existing schema:
 | `contents` | Shipped outcome, baselines, uplift and execution/data boundary |
 | `commercial` | Service, account, payment and data dependencies |
 | `signals` | Observed validation, publisher claims, automated signals, inspection limits and any non-standard license |
-| `rationale` | Deciding evidence and counterevidence for a hold or decline; optional for `accept` |
+| `rationale` | Non-empty deciding evidence and counterevidence for a hold or decline; optional for `accept` |
 | `checkNext` | Actionable decision-changing checks and explicitly non-blocking follow-ups, kept separate from public feedback |
 | `suggestedComment` | Focused maintainer-voice feedback following the skill's comment rules |
 
@@ -76,8 +76,10 @@ non-blocking. A hypothetical issue that cannot change the recommendation is
 not a reason to hold the item.
 
 New AI `accept` results require non-empty `repoFacts`, `contents`, `signals` and
-`commercial` fields. Incomplete results are skipped with an explicit reason;
-the previous review and queue token remain unchanged for a corrected result.
+`commercial` fields. Holds and declines require a non-empty `rationale`.
+Incomplete accept results are skipped; holds or declines without a non-empty
+rationale are rejected or skipped with an explicit reason. The previous review
+and queue token remain unchanged for a corrected result.
 Do not claim a bucket change until recording succeeds. Use `needs-review` for
 material gaps rather than inventing evidence or padding fields. Completeness
 does not prove correctness or safety. This gate does not reclassify saved
