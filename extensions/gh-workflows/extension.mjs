@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { joinSession, createCanvas, CanvasError } from "@microsoft/copilot-sdk/extension";
+import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import * as gh from "./lib/gh.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
