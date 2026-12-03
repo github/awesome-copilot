@@ -70,6 +70,17 @@ test("review Markdown renders headings, lists, emphasis, links, tables and code"
     assert.equal(find(node, "pre")[0].textContent, "<not-html>");
 });
 
+test("bare links exclude surrounding punctuation but retain balanced URL parentheses", () => {
+    const node = render("See (https://example.com/source), https://example.com/a_(b)), and <https://example.com/a.)>.");
+    const links = find(node, "a");
+    assert.deepEqual(links.map((link) => link.href), [
+        "https://example.com/source",
+        "https://example.com/a_(b)",
+        "https://example.com/a.)",
+    ]);
+    assert.equal(node.textContent, "See (https://example.com/source), https://example.com/a_(b)), and https://example.com/a.).");
+});
+
 test("untrusted review content cannot inject HTML, unsafe links, images or nested links", () => {
     const node = render([
         '<script>alert(1)</script><img src="https://tracker.test/pixel">',

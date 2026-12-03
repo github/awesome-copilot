@@ -84,9 +84,18 @@ function renderReviewMarkdown(value) {
             const autolink = rest.match(/^<?https?:\/\/[^\s<>]+>?/i)?.[0];
             if (allowLinks && autolink) {
                 let raw = autolink;
-                if (raw.startsWith("<") && raw.endsWith(">")) raw = raw.slice(1, -1);
-                const trailing = raw.match(/[.,;:!?]+$/)?.[0] ?? "";
-                if (trailing) raw = raw.slice(0, -trailing.length);
+                let trailing = "";
+                if (raw.startsWith("<") && raw.endsWith(">")) {
+                    raw = raw.slice(1, -1);
+                } else {
+                    let excessClosing = (raw.match(/\)/g)?.length ?? 0) - (raw.match(/\(/g)?.length ?? 0);
+                    while (raw && (/[.,;:!?]/.test(raw.at(-1)) || (raw.endsWith(")") && excessClosing > 0))) {
+                        const last = raw.at(-1);
+                        if (last === ")") excessClosing--;
+                        trailing = last + trailing;
+                        raw = raw.slice(0, -1);
+                    }
+                }
                 const href = safeUrl(raw);
                 if (href) {
                     flush();
