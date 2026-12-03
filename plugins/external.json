@@ -2534,6 +2534,32 @@
     }
   },
   {
+    "name": "qodo",
+    "description": "Qodo setup, code intelligence, and review workflows.",
+    "version": "2.4.2",
+    "author": {
+      "name": "Qodo",
+      "url": "https://www.qodo.ai"
+    },
+    "repository": "https://github.com/qodo-ai/qodo-skills",
+    "homepage": "https://www.qodo.ai",
+    "license": "MIT",
+    "keywords": [
+      "qodo",
+      "code-review",
+      "code-intelligence",
+      "standards",
+      "coding-agents"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "qodo-ai/qodo-skills",
+      "path": "copilot-plugins/qodo",
+      "ref": "v2.4.2",
+      "sha": "f3b3e0906d3bfd3834cc73853a106eae6ac3a651"
+    }
+  },
+  {
     "name": "radius",
     "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
     "version": "0.6.1",
