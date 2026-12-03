@@ -62,6 +62,8 @@ Open it by asking Copilot to "open the plugin review board" (canvas id `external
   cache, so an older poll cannot overwrite comments loaded after posting feedback.
   Clicking outside the panel or successfully submitting an item action closes it;
   failed actions leave it open so you can correct or retry them.
+- **Check next** items are saved locally as a checklist. Checked and unchecked items
+  are included in re-reviews, but never block approval or moves between columns.
 - **Quick actions** post `/approve` (with an optional note) or `/reject <reason>` straight to the issue
   after a confirm click. The reject reason is prefilled from the AI's suggested comment.
 - **Comment** (footer, next to Approve and Reject) posts the shared comment box as a free-form

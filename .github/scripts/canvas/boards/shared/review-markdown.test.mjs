@@ -192,5 +192,12 @@ for (const [board, startServer] of [
         const stylesheet = await fetch(`${server.url}review-markdown.css`);
         assert.equal(stylesheet.status, 200);
         assert.match(await stylesheet.text(), /\.review-markdown/);
+        if (board === "external-plugin-review-board" || board === "external-plugin-rereview-board") {
+            assert.ok(html.indexOf('src="/review-markdown.js"') < html.indexOf('src="/review-checklist.js"'));
+            assert.ok(html.indexOf('src="/review-checklist.js"') < html.indexOf('src="/app.js"'));
+            const checklist = await fetch(`${server.url}review-checklist.js`);
+            assert.equal(checklist.status, 200);
+            assert.match(await checklist.text(), /function renderReviewChecklist/);
+        }
     });
 }

@@ -114,7 +114,7 @@ test("runtime serves authenticated UI and only exposes read/import/background ac
 });
 
 test("background worker is dispatched natively and records only matching queue results without changing decisions", async (t) => {
-    const { act, starts, ui } = await load(t);
+    const { act, starts, ui, canvas } = await load(t);
     const queued = await act("start_review", { number: 12, id: 8, guidance: "Compatibility" });
     assert.equal(starts.length, 1);
     assert.equal(queued.agentId, "native-worker");
@@ -125,12 +125,22 @@ test("background worker is dispatched natively and records only matching queue r
     assert.equal((await act("get_board")).items[0].queueId, queued.queueId, "a mistyped token must leave the assignment available for correction");
     await act("record_review", {
         number: 12, id: 8, queueId: queued.queueId, recommendation: "keep", rationale: "Pinned README provides evidence.",
+        checkNext: ["Inspect the next release"],
     });
-    const item = (await act("get_board")).items[0];
+    let item = (await act("get_board")).items[0];
     assert.equal(item.review.recommendation, "keep");
     assert.equal(item.column, "unreviewed");
     assert.equal(item.reviewError, null);
+    const check = item.checklist[0];
+    const updated = await ui("checklist", {
+        number: 12, id: 8, checkId: check.id, expectedRevision: check.revision, checked: true,
+    });
+    assert.equal(updated.status, 200);
+    item = (await act("get_board")).items[0];
+    assert.equal(item.checklist[0].checked, true);
+    assert.ok(!canvas.actions.some((action) => action.name === "checklist"));
     const retry = await act("start_review", { number: 12, id: 8 });
+    assert.match(starts.at(-1).prompt, /"checked": true/);
     assert.equal((await ui("cancel", { number: 12, id: 8 })).status, 200);
     await assert.rejects(act("fail_review", { number: 12, id: 8, queueId: retry.queueId, error: "Late failure" }), /Stale/);
 });

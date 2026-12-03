@@ -182,6 +182,80 @@ test("non-accept rationale skips only invalid reviews in a mixed batch", async (
   assert.equal(reloaded.getItem(2).queueId, undefined);
 });
 
+test("legacy Check next text becomes one persistent checklist item without gating moves", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  const item = store.getItem(1);
+  item.review = { recommendation: "needs-review", checkNext: "Check the source.\nKeep this as one item." };
+  item.reviewStatus = "reviewed";
+  delete item.checklist;
+  await store.commit();
+
+  const loaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  const [check] = loaded.getItem(1).checklist;
+  assert.equal(loaded.getItem(1).checklist.length, 1);
+  assert.equal(check.text, "Check the source.\nKeep this as one item.");
+  assert.equal(check.checked, false);
+  await loaded.updateChecklist(1, { checkId: check.id, expectedRevision: check.revision, checked: true });
+
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(reloaded.getItem(1).checklist[0].checked, true);
+  await reloaded.moveItem(1, "accept");
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  await reloaded.moveItem(1, "unreviewed");
+  assert.equal(reloaded.getItem(1).review, null);
+  assert.equal(reloaded.getItem(1).checklist[0].checked, true);
+});
+
+test("re-review merges new checks without overwriting live completion or accepting stale results", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  await store.recordReviews([{
+    number: 1, queueId: store.getItem(1).queueId, recommendation: "needs-review",
+    checkNext: ["First question", "Second question"],
+  }]);
+  const [first, second] = structuredClone(store.getItem(1).checklist);
+  await store.updateChecklist(1, { checkId: first.id, expectedRevision: first.revision, checked: true });
+  await store.markQueued([1]);
+  const token = store.getItem(1).queueId;
+  await store.updateChecklist(1, { checkId: second.id, expectedRevision: second.revision, checked: true });
+  assert.deepEqual(await store.recordReviews([{
+    number: 1, queueId: token, recommendation: "accept", ...acceptanceEvidence,
+    checkNext: ["First question", "New non-blocking follow-up"],
+  }]), { recorded: [1], skipped: [] });
+  const checks = store.getItem(1).checklist;
+  assert.deepEqual(checks.map(({ id, checked }) => [id, checked]), [
+    [first.id, true], [second.id, true], [checks[2].id, false],
+  ]);
+  assert.equal(effectiveColumn(store.getItem(1)), "accept");
+  await assert.rejects(store.updateChecklist(1, {
+    checkId: first.id, expectedRevision: first.revision, checked: false,
+  }), /changed or no longer exists/);
+
+  await store.markQueued([1]);
+  const staleToken = store.getItem(1).queueId;
+  await store.moveItem(1, "unreviewed");
+  const before = structuredClone(store.getItem(1));
+  const stale = await store.recordReviews([{
+    number: 1, queueId: staleToken, recommendation: "needs-review", checkNext: ["Stale check"],
+  }]);
+  assert.match(stale.skipped[0].reason, /stale review result/);
+  assert.deepEqual(store.getItem(1), before);
+});
+
+test("invalid checklist suggestions leave the queued review and previous checks intact", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  const before = structuredClone(store.getItem(1));
+  const result = await store.recordReviews([{
+    number: 1, queueId: before.queueId, recommendation: "needs-review", checkNext: ["Valid", " "],
+  }]);
+  assert.match(result.skipped[0].reason, /non-empty checklist items/);
+  assert.deepEqual(store.getItem(1), before);
+});
+
 test("loading legacy acceptance and explicit manual choices does not apply the new AI evidence gate", async (t) => {
   const store = await createStore(t);
   await store.syncIssues([issue(1), issue(2)]);

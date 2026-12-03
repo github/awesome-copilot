@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { ACCEPT_EVIDENCE_FIELDS } from "./state.mjs";
-import { untrustedPromptJson } from "../../shared/untrusted-prompt-data.mjs";
+import { REVIEW_CHECKS_SCHEMA } from "../../shared/review-checklist.mjs";
+import { checklistPromptData, untrustedPromptJson } from "../../shared/untrusted-prompt-data.mjs";
 
 const REVIEW_SKILL_ROOT = new URL("../../../skills/awesome-copilot-plugin-review/", import.meta.url);
 const REVIEW_SKILL_PATH = fileURLToPath(new URL("SKILL.md", REVIEW_SKILL_ROOT));
@@ -25,7 +26,10 @@ export const REVIEW_FIELDS_SCHEMA = {
         contents: { type: "string", description: "Shipped user outcome, model-only and one-line-prompt baselines, high/partial/none/undetermined uplift with evidence, and the source-to-execution boundary. Undetermined is a hold, not evidence of no value." },
         commercial: { type: "string", description: "Service, account, payment and data dependencies; distinguish substantive workflow value from an acquisition path." },
         rationale: { type: "string", description: "Deciding fit or trust evidence and the strongest counterevidence, not merely technical eligibility. Include for holds and declines; optional for accept. Markdown is allowed." },
-        checkNext: { type: "string", description: "Decision-changing checks: question, why it matters, source evidence, outcomes and maintainer or submitter owner. Label optional follow-ups non-blocking; avoid broad repair or testing roadmaps. Markdown is allowed." },
+        checkNext: {
+            ...REVIEW_CHECKS_SCHEMA,
+            description: "An array of new Markdown checklist items. For decision-changing checks include the question, why it matters, source evidence, outcomes and maintainer or submitter owner. Label optional follow-ups non-blocking. Do not repeat existing checks or set their completion state.",
+        },
         rereviewGuidance: { type: "string", description: "Maintainer guidance that prompted this re-review, if any." },
         suggestedComment: {
             type: "string",
@@ -43,7 +47,7 @@ export const REVIEW_FIELDS_SCHEMA = {
 };
 
 const REVIEW_FIELD_LIST =
-    "number, queueId (copy the reviewToken exactly), recommendation (straight-reject | probably-reject | needs-review | accept), pluginName, repository, repoFacts, signals, contents, commercial, rationale (optional for accept), checkNext (optional), suggestedComment (bare \"/approve\" for accept, \"/reject <reason>\" for a decline, plain clarification for needs-review; omit if no new comment is needed)";
+    "number, queueId (copy the reviewToken exactly), recommendation (straight-reject | probably-reject | needs-review | accept), pluginName, repository, repoFacts, signals, contents, commercial, rationale (optional for accept), checkNext (optional array of new Markdown checklist-item strings), suggestedComment (bare \"/approve\" for accept, \"/reject <reason>\" for a decline, plain clarification for needs-review; omit if no new comment is needed)";
 
 function reviewGuidance(guidancePath) {
     return `Read these three review guidance files with the view tool before deciding:
@@ -62,6 +66,7 @@ Map the skill's evidence record into the existing result fields:
 
 Distinguish decision-changing blockers from disclosed residual risk and non-blocking follow-ups. A non-standard license alone is not a blocker. An accept recommendation may include non-blocking follow-ups; it does not waive a failed required spec or quality gate.
 Include a non-empty rationale for a hold or decline; an accept result may omit it and does not require an approval reason.
+Return checkNext as an array of item text without Markdown task-list markers; the board renders the checkboxes. For a re-review, consider every existing checklist item, checked and unchecked, against current evidence and report relevant findings in the review. Return only new checks; existing items and their completion state are preserved and controlled by the maintainer. An unchecked item does not itself prevent acceptance or a manual move.
 
 An \`accept\` result requires non-empty ${ACCEPT_EVIDENCE_FIELDS.join(", ")} evidence fields. Include the inspected source locator/pin and source-supported outcome and execution/data boundary. Field completeness is not proof of correctness or safety; do not invent evidence or pad fields to pass this check.
 Use \`undetermined\` uplift and \`needs-review\` when material evidence is unavailable, unless independent evidence already warrants declining. State the bounded gap; missing access alone is not an author-fix request or evidence of no value.
@@ -88,6 +93,7 @@ export function buildRereviewPrompt({ item, guidance, instanceId, canvasId, guid
         previousReview: item.review
             ? Object.fromEntries(Object.entries(item.review).filter(([key, value]) => value && key !== "rereviewGuidance"))
             : null,
+        previousChecklist: checklistPromptData(item.checklist),
         recentDecisions: historyData(history),
     };
     const childPrompt = `Re-review external plugin submission #${item.number} in ${repo}.
@@ -126,7 +132,10 @@ ${JSON.stringify(request, null, 2)}`;
 
 export function buildReviewPrompt({ items, instanceId, canvasId, guidancePath, history }) {
     const assignments = items.map(({ number, queueId }) => ({ number, reviewToken: queueId }));
-    const list = items.map(({ number, title, author, labels }) => ({ number, title, author, labels }));
+    const list = items.map(({ number, title, author, labels, checklist }) => ({
+        number, title, author, labels,
+        ...(checklist?.length ? { previousChecklist: checklistPromptData(checklist) } : {}),
+    }));
 
     return `Perform an AI review of ${items.length} external plugin submission(s) on the External Plugin Review Board canvas.
 

@@ -36,3 +36,8 @@ export function untrustedPromptData(value, depth = 0) {
 export function untrustedPromptJson(value, space) {
     return JSON.stringify(untrustedPromptData(value), null, space);
 }
+
+// Reviewers only need each check's text and state; ids and revisions are board-mutation handles.
+export function checklistPromptData(checklist) {
+    return Array.isArray(checklist) ? checklist.map(({ text, checked }) => ({ text, checked })) : [];
+}

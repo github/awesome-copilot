@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { expectedNotice } from "../../open-pr-board/lib/errors.mjs";
+import { addReviewChecks, ensureChecklist, updateReviewCheck } from "../../shared/review-checklist.mjs";
 
 export const RECOMMENDATIONS = ["straight-reject", "probably-reject", "needs-review", "accept"];
 export const ACCEPT_EVIDENCE_FIELDS = ["repoFacts", "contents", "signals", "commercial"];
@@ -112,6 +113,7 @@ export class BoardStore {
             const raw = await readFile(this.filePath, "utf8");
             const parsed = JSON.parse(raw);
             this.state = { ...emptyState(this.repo), ...parsed, repo: parsed.repo ?? this.repo };
+            for (const item of Object.values(this.state.items)) ensureChecklist(item);
         } catch (error) {
             if (error.code !== "ENOENT") throw error;
         }
@@ -191,6 +193,7 @@ export class BoardStore {
                     ...issue,
                     reviewStatus: "unreviewed",
                     review: null,
+                    checklist: [],
                     manualColumn: null,
                     decision: null,
                     addedAt: new Date().toISOString(),
@@ -280,7 +283,7 @@ export class BoardStore {
                 skipped.push({ number: review.number, reason: `invalid recommendation ${review.recommendation}` });
                 continue;
             }
-            if (item.queueId && review.queueId !== item.queueId) {
+            if ((item.queueId != null || review.queueId != null) && review.queueId !== item.queueId) {
                 skipped.push({ number: review.number, reason: "stale review result" });
                 continue;
             }
@@ -302,7 +305,13 @@ export class BoardStore {
                 });
                 continue;
             }
-            const { number, ...rest } = review;
+            try {
+                addReviewChecks(item, review.checkNext);
+            } catch (error) {
+                skipped.push({ number: review.number, reason: error.message });
+                continue;
+            }
+            const { number, checkNext, ...rest } = review;
             item.review = { ...rest, reviewedAt: new Date().toISOString() };
             item.reviewStatus = "reviewed";
             item.manualColumn = null;
@@ -313,6 +322,12 @@ export class BoardStore {
         }
         await this.commit();
         return { recorded, skipped };
+    }
+
+    async updateChecklist(number, changes) {
+        const check = updateReviewCheck(this.getItem(number), changes);
+        await this.commit();
+        return { check };
     }
 
     async moveItem(number, column) {
