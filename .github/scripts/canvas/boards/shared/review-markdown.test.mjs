@@ -120,6 +120,14 @@ test("links match their own label, unescape destinations and keep quoted autolin
     assert.match(node.textContent, /\[path\]\(\.\.\/skills\/example\/SKILL\.md\)/);
 });
 
+test("escaped newlines cannot extend links across lines", () => {
+    for (const text of ["[label\\\n](https://example.com)", "[label](https://example.com/a\\\nb)"]) {
+        const node = render(text);
+        assert.ok(find(node, "a").every((link) => !link.textContent.includes("label")), JSON.stringify(text));
+        assert.match(node.textContent, /\[label/);
+    }
+});
+
 test("literal backslashes, snake_case identifiers and heading hashes are preserved", () => {
     const node = render([
         "# C#",

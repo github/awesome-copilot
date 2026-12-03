@@ -26,7 +26,7 @@ function renderReviewMarkdown(value) {
         for (let n = start; n < text.length && n - start < MAX_LINK_PART; n++) {
             const char = text[n];
             if (char === "\n") return null;
-            if (char === "\\") {
+            if (char === "\\" && ESCAPABLE.test(text[n + 1] ?? "")) {
                 n++;
             } else if (char === "[") {
                 brackets++;
@@ -43,7 +43,7 @@ function renderReviewMarkdown(value) {
         let end = labelEnd + 2;
         for (; end < text.length && depth; end++) {
             if (text[end] === "\n" || end - labelEnd > MAX_LINK_PART) return null;
-            if (text[end] === "\\" && end + 1 < text.length) {
+            if (text[end] === "\\" && ESCAPABLE.test(text[end + 1] ?? "")) {
                 end++;
             } else if (text[end] === "(") {
                 depth++;
