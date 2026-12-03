@@ -194,8 +194,8 @@ function reviewItems(ids) {
     });
 }
 
-function section(title, text) {
-    $("detail").append(element("h3", title), element("p", text, "evidence"));
+function section(title, text, markdown = false) {
+    $("detail").append(element("h3", title), markdown ? renderReviewMarkdown(text) : element("p", text, "evidence"));
 }
 
 function renderDetail() {
@@ -233,10 +233,10 @@ function renderDetailContent(detail) {
     if (item.pending) detail.append(element("p", `Waiting for child: ${item.pending.kind}. Queued ${item.pending.at}.`, "badge"));
     if (item.childSessionId) section("Retained child session", item.childSessionId);
     if (item.review) {
-        section(`Recommendation: ${item.review.recommendation}`, item.review.rationale);
-        if (item.review.stalenessAssessment) section("Staleness assessment", item.review.stalenessAssessment);
-        section("Concrete ways to freshen it", item.review.improvements);
-        section("Native capability comparison and uncertainty", item.review.capabilityEvidence);
+        section(`Recommendation: ${item.review.recommendation}`, item.review.rationale, true);
+        if (item.review.stalenessAssessment) section("Staleness assessment", item.review.stalenessAssessment, true);
+        section("Concrete ways to freshen it", item.review.improvements, true);
+        section("Native capability comparison and uncertainty", item.review.capabilityEvidence, true);
     } else {
         section("Not reviewed", "Old does not mean obsolete. Review the content before deciding whether to refresh or remove it.");
     }

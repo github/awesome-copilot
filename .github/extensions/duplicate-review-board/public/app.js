@@ -259,8 +259,12 @@ function refreshReview(item) {
     if (suspended) return;
     if (item.reviewError && item.reviewError !== "Review cancelled locally. Late results will be rejected.") $("review-result").setAttribute("data-agent-error", "");
     else $("review-result").removeAttribute("data-agent-error");
-    $("review-result").textContent = item.queueId ? "Queued for a background agent. You can keep triaging." :
-        item.reviewError || (item.review ? `${item.review.recommendation}\n\n${item.review.rationale}` : "No comparison yet.");
+    if (item.queueId || item.reviewError || !item.review) {
+        $("review-result").textContent = item.queueId ? "Queued for a background agent. You can keep triaging." :
+            item.reviewError || "No comparison yet.";
+    } else {
+        $("review-result").replaceChildren(renderReviewMarkdown(`${item.review.recommendation}\n\n${item.review.rationale}`));
+    }
     $("review").disabled = Boolean(item.queueId || item.publication);
     $("cancel-review").disabled = !item.queueId;
     $("receipt").replaceChildren();

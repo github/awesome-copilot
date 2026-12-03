@@ -84,7 +84,10 @@ function createUI(board = snapshot()) {
         querySelectorAll: (selector) => selector === ".tab" ? tabs :
             [...nodes.values()].flatMap((node) => node.querySelectorAll(selector)),
     };
-    const context = vm.createContext({ document, setTimeout() {} });
+    const context = vm.createContext({
+        document, setTimeout() {},
+        renderReviewMarkdown: (text) => { const node = document.createElement("div"); node.textContent = text; return node; },
+    });
     vm.runInContext(source.slice(0, source.indexOf("const events = new EventSource")), context);
     context.adopt(structuredClone(board));
     return { context, nodes, tabs, document };

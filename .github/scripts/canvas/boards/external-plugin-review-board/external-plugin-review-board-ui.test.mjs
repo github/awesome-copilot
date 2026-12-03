@@ -47,6 +47,7 @@ function createContext(item, { bulkBusy = false } = {}) {
         itemName: () => "Submission",
         pendingConfirm: { timer: null, kind: null },
         relativeTime: () => "now",
+        renderReviewMarkdown: (value) => element("div", {}, value),
         renderTab() {},
         selected: item.number,
         ui,

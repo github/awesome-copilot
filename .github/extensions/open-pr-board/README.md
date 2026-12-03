@@ -57,6 +57,8 @@ authenticated `gh` CLI.
 - **Labels** — GitHub labels render on every card in their own colours, blended toward
   the app theme so they stay readable in both light and dark mode.
 - **Detail drawer** — AI review, description, conversation, changed files, and checks.
+  AI review fields render Markdown, including links, lists, tables and code. Raw HTML is
+  displayed as text, and images are not loaded.
   Keyboard focus stays inside the modal drawer and returns to its card on close.
   Use Left/Right arrows or Home/End to switch detail tabs.
   Clicking outside the drawer or successfully submitting an item action closes it;

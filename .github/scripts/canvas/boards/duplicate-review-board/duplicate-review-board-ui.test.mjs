@@ -141,6 +141,7 @@ async function harness(fetchOverride = async () => response({})) {
     }
     const context = vm.createContext({
         document, fetch, EventSource, URL, JSON, Map, Promise, encodeURIComponent,
+        renderReviewMarkdown: (text) => { const node = document.createElement("div"); node.textContent = text; return node; },
         window: { confirm: () => true }, console,
     });
     vm.runInContext(source, context);

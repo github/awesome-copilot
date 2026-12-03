@@ -40,6 +40,8 @@ through the host-local `icon` path on `createCanvas`.
    saved decisions take precedence. Failed or cancelled reviews return to their
    saved bucket (or an existing recommendation). Grouping is not a saved decision:
    choose a bucket and **Save locally** before previewing a GitHub command.
+   The AI review renders Markdown, including links, lists, tables and code. Raw HTML
+   is displayed as text, and images are not loaded.
    This column cannot be selected as a decision or used as a drop target.
    Import/refresh also collects read-only upstream GitHub API evidence: the latest
    published stable release and bounded release notes, plugin manifests at the

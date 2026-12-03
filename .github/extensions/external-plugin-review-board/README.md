@@ -54,6 +54,8 @@ Open it by asking Copilot to "open the plugin review board" (canvas id `external
   Fast-track never overrides an existing review or a bucket you chose; drag a card to *Unreviewed* to opt it
   out and have it reviewed normally. Cards show *First party* / *Third party* pills from the intake labels.
 - **Details panel** shows the AI review, the rendered issue body, and all comments.
+  AI review fields render Markdown, including links, lists, tables and code. Raw HTML is
+  displayed as text, and images are not loaded.
   Successful refreshes invalidate cached issue details and reload the selected body/comments
   tab without changing staged feedback.
   When detail requests overlap, only the latest request for each issue can update its

@@ -529,11 +529,13 @@ function renderReview(item) {
         ["Commercial", review.commercial],
         ["Rationale", review.rationale],
         ["Check next", review.checkNext],
-        ["Suggested", review.suggestedComment ? h("code", {}, review.suggestedComment) : null],
+        ["Suggested", review.suggestedComment],
         ["Re-review focus", review.rereviewGuidance],
         ["Reviewed", relativeTime(review.reviewedAt)],
     ].filter(([, value]) => value);
-    wrapper.append(h("dl", { class: "review-grid" }, rows.flatMap(([label, value]) => [h("dt", {}, label), h("dd", {}, value)])));
+    wrapper.append(h("dl", { class: "review-grid" }, rows.flatMap(([label, value]) => [
+        h("dt", {}, label), h("dd", {}, typeof value === "string" ? renderReviewMarkdown(value) : value),
+    ])));
     return wrapper;
 }
 

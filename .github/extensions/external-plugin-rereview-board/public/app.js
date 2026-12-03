@@ -254,7 +254,7 @@ function renderLive() {
     if (item.review) {
         const heading = element("div", undefined, "review-heading pills");
         heading.append(pill(labels[item.review.recommendation], "ai"));
-        review.append(heading, element("div", item.review.rationale, "prose"));
+        review.append(heading, renderReviewMarkdown(item.review.rationale));
     }
     $("drawer-labels").replaceChildren(...statusPills(item));
     $("receipt").textContent = item.publication
