@@ -250,6 +250,8 @@ For entries committed to `plugins/external.json`, the current marketplace valida
 
 Validation also emits non-fatal warnings to catch mistakes early: unknown/misspelled top-level, `author`, or `source` fields; `license` values that are not recognized SPDX identifiers (non-SPDX/proprietary licenses are permitted, not rejected); and marketplace entries whose `source` omits an immutable `ref`/`sha` locator. The same `license` validation is shared with local plugin `plugin.json` manifests so both are checked consistently.
 
+The intake comment's **Reviewer signals** table shows the license from the pinned plugin manifest, the submission, and GitHub's repository detection. License mismatches and non-OSI or unrecognised SPDX licenses are prominent, non-blocking notices for human review, not failing quality gates. Recognition uses a curated SPDX list, not an exhaustive OSI database; unavailable license metadata is shown explicitly.
+
 The public-submission policy builds on those rules and also requires `license` plus at least one immutable source locator: `source.ref`, `source.sha`, or both.
 
 ##### Review workflow
@@ -258,7 +260,7 @@ The public-submission policy builds on those rules and also requires `license` p
 2. **Automated intake validation** checks that the required fields are present and correctly formatted for a GitHub-hosted plugin. Invalid submissions are labeled `requires-submitter-fixes` with a comment explaining what must be fixed before maintainer review.
    Intake also checks the repository owner's type using the GitHub API. Organization-owned repositories receive `first party` for the `Microsoft`, `GitHub`, `Azure`, `dotnet`, `MicrosoftDocs`, or `microsoftgraph` organizations (case-insensitive), or `third party` for any other organization. User-owned repositories receive neither label. On the triage board, `first party` skips AI review and creates an `Accept` recommendation with `/approve`; this is only a triage recommendation. Submissions must still pass automated validation and quality gates, and a human maintainer must review and approve them before listing. Ownership labels are updated on each intake pass.
 3. **Automated quality gates** run after metadata validation:
-   - Agent Plugins v1.0.0 manifest compliance, including a root `plugin.json` with the required schema and supported fields. When legacy manifests coexist, the root manifest is authoritative; legacy files do not override it or provide a fallback for an invalid root manifest.
+   - Agent Plugins v1.0.0 manifest compliance, including a root `plugin.json` with the required schema and supported fields. When legacy manifests coexist, the root manifest is authoritative; legacy files do not override it or provide a fallback for an invalid root manifest. MCP servers must be declared in a valid `mcp.json` at the plugin root; a legacy `.mcp.json` fails this gate because Copilot does not load it.
    - `vally lint` against the submitted plugin path/ref/sha, including Agent Skills spec compliance and valid file references for bundled skills
    - install smoke test via Copilot CLI against an ephemeral marketplace entry generated from the submission
    - version matching against the source manifest, ref/SHA consistency when both locators are provided, and the required extension structure for plugins tagged `canvas`

@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { test } from "node:test";
 
-const source = await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/app.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8") + "\n" +
+    await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/app.js", import.meta.url), "utf8");
+const checklistSource = await readFile(new URL("../../../../extensions/shared/review-checklist.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../../../../extensions/external-plugin-rereview-board/public/index.html", import.meta.url), "utf8");
 const item = (id, changes = {}) => ({
     id, name: `plugin-${id}`, repo: `owner/plugin-${id}`, version: "1.0.0", closedDate: "2026-05-19", days: 0,
@@ -59,7 +61,8 @@ function createUI(board = snapshot()) {
         }
         querySelectorAll(selector) {
             const children = this.children.flatMap((node) => [node, ...node.querySelectorAll(selector)]);
-            return children.filter((node) => selector === "[data-focus]" ? node.dataset.focus : node.classList.contains(selector.slice(1)));
+            return children.filter((node) => selector === "[data-focus]" ? node.dataset.focus :
+                selector === "[data-check-id]" ? node.dataset.checkId : node.classList.contains(selector.slice(1)));
         }
         focus() { document.activeElement = this; }
         showModal() { this.open = true; }
@@ -84,11 +87,45 @@ function createUI(board = snapshot()) {
         querySelectorAll: (selector) => selector === ".tab" ? tabs :
             [...nodes.values()].flatMap((node) => node.querySelectorAll(selector)),
     };
-    const context = vm.createContext({ document, setTimeout() {} });
+    const context = vm.createContext({
+        document, setTimeout() {},
+        renderReviewMarkdown: (text) => { const node = document.createElement("div"); node.textContent = text; return node; },
+    });
+    vm.runInContext(checklistSource, context);
     vm.runInContext(source.slice(0, source.indexOf("const events = new EventSource")), context);
     context.adopt(structuredClone(board));
     return { context, nodes, tabs, document };
 }
+
+test("Check next toggles independently of the saved decision and retains keyboard focus", async () => {
+    const board = snapshot();
+    board.items[0].column = "keep";
+    board.items[0].review = { recommendation: "keep", rationale: "Evidence" };
+    board.items[0].checklist = [{ id: "check-a", revision: "rev-a", text: "Inspect the pin", checked: false }];
+    const { context, nodes, document } = createUI(board);
+    context.show(board.items[0]);
+    assert.equal(nodes.get("preview").disabled, false, "an unchecked item does not gate preview");
+    let request;
+    context.api = async (name, body) => {
+        assert.equal(name, "checklist");
+        request = body;
+        const next = structuredClone(board);
+        next.snapshotSequence++;
+        next.items[0].checklist[0].checked = true;
+        next.items[0].checklist[0].revision = "rev-b";
+        return next;
+    };
+    const input = nodes.get("review").querySelectorAll("[data-check-id]")[0];
+    input.focus();
+    input.checked = true;
+    await input.fire("change");
+    assert.equal(request.checkId, "check-a");
+    assert.equal(request.expectedRevision, "rev-a");
+    assert.equal(request.checked, true);
+    assert.equal(nodes.get("preview").disabled, false);
+    assert.equal(document.activeElement.dataset.checkId, "check-a");
+    assert.equal(document.activeElement.checked, true);
+});
 
 test("cards use board patterns and keyboard activation opens the right-side detail workflow", async () => {
     const { context, nodes } = createUI();

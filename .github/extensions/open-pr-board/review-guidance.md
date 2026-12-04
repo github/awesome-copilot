@@ -8,7 +8,10 @@ replace them.
 
 1. `.github/skills/code-review/SKILL.md` — the canonical review criteria for this repo
    (repository fit, meaningful value, trustworthy provenance, differentiation,
-   maintainability).
+   maintainability). For Awesome Copilot plugin additions or updates, also use the
+   [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
+   and its [calibration cases](../../skills/awesome-copilot-plugin-review/references/calibration.md).
+   That skill owns plugin admission criteria; ordinary PR checks still apply.
 2. `.github/copilot-instructions.md` — the deterministic file-format checks for
    `*.prompt.md`, `*.instructions.md`, `*.agent.md`, `skills/*/SKILL.md`, and
    `plugins/*/plugin.json`.
@@ -26,12 +29,14 @@ recommendations and must retain their reason on the card.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `approve`         | The change is correct, in scope, meets the format rules, and a maintainer could merge it as-is. Minor nits belong in the comment, not in a lower bucket.          |
 | `request-changes` | The contribution belongs in the repo but something concrete must be fixed first: missing frontmatter, bad file name, stale generated output, failing checks.      |
-| `needs-insight`   | The call is genuinely a neutral maintainer policy or product-direction judgement the reviewer cannot settle.                                                       |
+| `needs-insight`   | A neutral maintainer judgement or material evidence gap prevents a decision.                                                                                      |
 | `probably-reject` | Evidence suggests a fit, standalone-value, or knowledge-uplift rejection, but one named maintainer check could change the decision.                               |
 | `close`           | The PR does not belong in this repository at all: spam, off-topic, vendor funnel, duplicate of a merged PR, abandoned, or generated files only. |
 
-Use `needs-insight` only for a neutral policy call, not as a proxy for rejection or
-an author-fixable request. A wrong `approve` or `close` costs a
+Use `needs-insight` for a neutral judgement or `undetermined` uplift when material
+source/comparison evidence is unavailable, not as a proxy for rejection or an
+author-fixable request. Identify the bounded gap in `checkNext`; reviewer access
+failures are not evidence of no value or work for the author. A wrong `approve` or `close` costs a
 maintainer more than an honest escalation. But when the evidence shows the PR cannot be
 fixed into something that belongs here (vendor funnel, off-domain), say `close`;
 `request-changes` implies a revision would make it mergeable.
@@ -97,7 +102,9 @@ For every pull request:
   Then look for MCP/connector setup commands, UTM or referral links, paid or credit-based
   upsells, and a "free skill → paid connector" shape — including copies where the vendor
   name was stripped but the hook remains (e.g. "if the user has a suitable research
-  connector…"). A vendor funnel is `close`, not `request-changes`. If provenance or
+  connector…"). Necessary connector setup for a useful integration, a paid or hosted
+  service, or vendor affiliation alone is not a funnel; name the actual acquisition
+  pattern and weak standalone value. A vendor funnel is `close`, not `request-changes`. If provenance or
   machine-generated content is unclear, identify the specific evidence a maintainer
   must check and use `probably-reject` only when that check could change the decision.
 - **Author batch** — run `gh pr list -R github/awesome-copilot --author <login> --state all`.

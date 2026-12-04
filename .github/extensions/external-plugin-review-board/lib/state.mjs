@@ -2,8 +2,10 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { expectedNotice } from "../../open-pr-board/lib/errors.mjs";
+import { addReviewChecks, ensureChecklist, updateReviewCheck } from "../../shared/review-checklist.mjs";
 
 export const RECOMMENDATIONS = ["straight-reject", "probably-reject", "needs-review", "accept"];
+export const ACCEPT_EVIDENCE_FIELDS = ["repoFacts", "contents", "signals", "commercial"];
 
 export const COLUMNS = [
     { id: "unreviewed", title: "Unreviewed", droppable: true },
@@ -111,6 +113,7 @@ export class BoardStore {
             const raw = await readFile(this.filePath, "utf8");
             const parsed = JSON.parse(raw);
             this.state = { ...emptyState(this.repo), ...parsed, repo: parsed.repo ?? this.repo };
+            for (const item of Object.values(this.state.items)) ensureChecklist(item);
         } catch (error) {
             if (error.code !== "ENOENT") throw error;
         }
@@ -190,6 +193,7 @@ export class BoardStore {
                     ...issue,
                     reviewStatus: "unreviewed",
                     review: null,
+                    checklist: [],
                     manualColumn: null,
                     decision: null,
                     addedAt: new Date().toISOString(),
@@ -279,11 +283,40 @@ export class BoardStore {
                 skipped.push({ number: review.number, reason: `invalid recommendation ${review.recommendation}` });
                 continue;
             }
-            if (item.queueId && review.queueId !== item.queueId) {
+            if (
+                item.reviewStatus !== "queued" ||
+                typeof item.queueId !== "string" ||
+                !item.queueId ||
+                review.queueId !== item.queueId
+            ) {
                 skipped.push({ number: review.number, reason: "stale review result" });
                 continue;
             }
-            const { number, ...rest } = review;
+            if (review.recommendation === "accept") {
+                const missing = ACCEPT_EVIDENCE_FIELDS.filter(
+                    (field) => typeof review[field] !== "string" || !review[field].trim(),
+                );
+                if (missing.length) {
+                    skipped.push({
+                        number: review.number,
+                        reason: `accept requires non-empty evidence fields: ${missing.join(", ")}; use needs-review when evidence is unavailable`,
+                    });
+                    continue;
+                }
+            } else if (typeof review.rationale !== "string" || !review.rationale.trim()) {
+                skipped.push({
+                    number: review.number,
+                    reason: `${review.recommendation} requires a non-empty rationale`,
+                });
+                continue;
+            }
+            try {
+                addReviewChecks(item, review.checkNext);
+            } catch (error) {
+                skipped.push({ number: review.number, reason: error.message });
+                continue;
+            }
+            const { number, checkNext, ...rest } = review;
             item.review = { ...rest, reviewedAt: new Date().toISOString() };
             item.reviewStatus = "reviewed";
             item.manualColumn = null;
@@ -294,6 +327,12 @@ export class BoardStore {
         }
         await this.commit();
         return { recorded, skipped };
+    }
+
+    async updateChecklist(number, changes) {
+        const check = updateReviewCheck(this.getItem(number), changes);
+        await this.commit();
+        return { check };
     }
 
     async moveItem(number, column) {
