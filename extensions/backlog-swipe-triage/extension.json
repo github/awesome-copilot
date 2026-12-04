@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "backlog-swipe-triage",
+      "displayName": "Backlog Swipe Triage",
+      "description": "Tinder-style backlog triage with swipe directions for assign, needs info, not now, close, and ignore.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "syncFromRepo": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "timeWindow": {
+                "type": "string",
+                "enum": ["any", "1d", "3d", "7d", "14d", "30d", "90d"]
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "assignees": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "query": {
+                "type": "string"
+              },
+              "sortBy": {
+                "type": "string",
+                "enum": [
+                  "updated-desc",
+                  "updated-asc",
+                  "created-desc",
+                  "created-asc",
+                  "title-asc",
+                  "random"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": ["title"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "sync_from_repo",
+          "description": "Load open issues from the current repository into the triage board.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "boardId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string",
+                "minLength": 1
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "timeWindow": {
+                    "type": "string",
+                    "enum": ["any", "1d", "3d", "7d", "14d", "30d", "90d"]
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "assignees": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "sortBy": {
+                    "type": "string",
+                    "enum": [
+                      "updated-desc",
+                      "updated-asc",
+                      "created-desc",
+                      "created-asc",
+                      "title-asc",
+                      "random"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": ["boardId"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "seed_backlog",
+          "description": "Seed or update backlog items for a triage board.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "boardId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "replace": {
+                "type": "boolean"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "string"
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["title"],
+                  "additionalProperties": true
+                }
+              }
+            },
+            "required": ["boardId", "items"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "apply_decision",
+          "description": "Apply a triage decision to a backlog item.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "boardId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "itemId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "decision": {
+                "type": "string",
+                "enum": ["assign_agent", "needs_info", "not_now", "close", "ignore"]
+              },
+              "agent": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "commentOnIssue": {
+                "type": "boolean"
+              }
+            },
+            "required": ["boardId", "itemId", "decision"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "get_board",
+          "description": "Get pending and triaged items for a triage board.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "boardId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["boardId"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

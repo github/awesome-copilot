@@ -1,4 +1,5 @@
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -573,105 +574,39 @@ function getPort() {
 
 // ─── Canvas declaration ───
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+  async get_state(ctx) {
+    captureCwd(ctx);
+    return refreshIssuesSafe();
+  },
+  move_issue(ctx) {
+    captureCwd(ctx);
+    const { issue } = moveIssue(ctx.input.issue_number, ctx.input.column);
+    return { issue, state: currentState() };
+  },
+  refresh_issues(ctx) {
+    captureCwd(ctx);
+    return replaceIssues(ctx.input.issues);
+  },
+  set_filters(ctx) {
+    captureCwd(ctx);
+    return setSelectedLabels(ctx.input.labels);
+  },
+  async reset_state(ctx) {
+    captureCwd(ctx);
+    resetBoard();
+    return refreshIssuesSafe();
+  },
+};
+
 const canvas = createCanvas({
-  id: "accessibility-kanban",
-  displayName: "Repository Issues Kanban",
-  description: "Kanban board for triaging open issues from the current repository into backlog, plan, ready, implement, and done lanes.",
-  actions: [
-    {
-      name: "get_state",
-      description: "Get the current board state including open repository issues and selected label filters.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      async handler(ctx) {
-        captureCwd(ctx);
-        return refreshIssuesSafe();
-      },
-    },
-    {
-      name: "move_issue",
-      description: "Move an issue to a different column on the kanban board.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          issue_number: { type: "number", description: "GitHub issue number" },
-          column: { type: "string", enum: COLUMNS, description: "Target column" },
-        },
-        required: ["issue_number", "column"],
-        additionalProperties: false,
-      },
-      handler(ctx) {
-        captureCwd(ctx);
-        const { issue } = moveIssue(ctx.input.issue_number, ctx.input.column);
-        return { issue, state: currentState() };
-      },
-    },
-    {
-      name: "refresh_issues",
-      description: "Replace the board with issue data supplied by the agent.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          issues: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                number: { type: "number" },
-                title: { type: "string" },
-                url: { type: "string" },
-                labels: {
-                  type: "array",
-                  items: {
-                    oneOf: [
-                      { type: "string" },
-                      { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-                    ],
-                  },
-                },
-                column: { type: "string", enum: COLUMNS },
-                priority: { type: "string" },
-                order: { type: "number" },
-              },
-              required: ["number", "title"],
-              additionalProperties: true,
-            },
-          },
-        },
-        required: ["issues"],
-        additionalProperties: false,
-      },
-      handler(ctx) {
-        captureCwd(ctx);
-        return replaceIssues(ctx.input.issues);
-      },
-    },
-    {
-      name: "set_filters",
-      description: "Set selected label filters (OR semantics).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          labels: { type: "array", items: { type: "string" } },
-        },
-        required: ["labels"],
-        additionalProperties: false,
-      },
-      handler(ctx) {
-        captureCwd(ctx);
-        return setSelectedLabels(ctx.input.labels);
-      },
-    },
-    {
-      name: "reset_state",
-      description: "Reset all cards to backlog and clear label filters, then refresh from live repo issues.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      async handler(ctx) {
-        captureCwd(ctx);
-        resetBoard();
-        return refreshIssuesSafe();
-      },
-    },
-  ],
+  ...canvasDeclaration,
+  actions: canvasDeclaration.actions.map((action) => ({
+    ...action,
+    handler: actionHandlers[action.name],
+  })),
   async open(ctx) {
     captureCwd(ctx);
     const state = await refreshIssuesSafe();
@@ -686,43 +621,22 @@ const canvas = createCanvas({
 
 // ─── Join session (tools + canvas) ───
 
+const toolHandlers = {
+  kanban_move_issue: async (args) => {
+    const { issue } = moveIssue(args.issue_number, args.column);
+    return JSON.stringify({ moved: true, issue, state: currentState() });
+  },
+  kanban_update_status: async (args) => {
+    const issue = updateIssueStatus(args.issue_number, args.status, args.log);
+    if (args.done) clearAgentStatus(args.issue_number);
+    return JSON.stringify({ updated: true, issue });
+  },
+};
+
 const session = await joinSession({
   canvases: [canvas],
-  tools: [
-    {
-      name: "kanban_move_issue",
-      description: "Move an issue on the repository issues kanban board to a new column (backlog, plan, ready, implement, done).",
-      parameters: {
-        type: "object",
-        properties: {
-          issue_number: { type: "number", description: "GitHub issue number" },
-          column: { type: "string", enum: COLUMNS, description: "Target column to move the issue to" },
-        },
-        required: ["issue_number", "column"],
-      },
-      handler: async (args) => {
-        const { issue } = moveIssue(args.issue_number, args.column);
-        return JSON.stringify({ moved: true, issue, state: currentState() });
-      },
-    },
-    {
-      name: "kanban_update_status",
-      description: "Update the agent status line and log on a kanban card while planning or implementing an issue.",
-      parameters: {
-        type: "object",
-        properties: {
-          issue_number: { type: "number", description: "GitHub issue number" },
-          status: { type: "string", description: "Short status text shown on the card." },
-          log: { type: "string", description: "Detailed log entry appended to the issue's agent log." },
-          done: { type: "boolean", description: "Set true to stop the active glow." },
-        },
-        required: ["issue_number", "status"],
-      },
-      handler: async (args) => {
-        const issue = updateIssueStatus(args.issue_number, args.status, args.log);
-        if (args.done) clearAgentStatus(args.issue_number);
-        return JSON.stringify({ updated: true, issue });
-      },
-    },
-  ],
+  tools: manifest.tools.map((tool) => ({
+    ...tool,
+    handler: toolHandlers[tool.name],
+  })),
 });

@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { joinSession, createCanvas } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,17 +20,6 @@ const defaultFilters = {
     assignees: [],
     query: "",
     sortBy: "updated-desc",
-};
-const filterSchema = {
-    type: "object",
-    properties: {
-        timeWindow: { type: "string", enum: ["any", "1d", "3d", "7d", "14d", "30d", "90d"] },
-        labels: { type: "array", items: { type: "string" } },
-        assignees: { type: "array", items: { type: "string" } },
-        query: { type: "string" },
-        sortBy: { type: "string", enum: ["updated-desc", "updated-asc", "created-desc", "created-asc", "title-asc", "random"] },
-    },
-    additionalProperties: false,
 };
 let activeSession = null;
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
@@ -1959,178 +1949,82 @@ async function startServer(instanceId, cwd) {
     return { server, url: `http://127.0.0.1:${port}/`, cwd };
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    sync_from_repo: async (ctx) => {
+        const cwd = cwdForContext(ctx);
+        await ensureStorageLoaded();
+        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
+        const title = normalizeText(ctx.input?.title);
+        if (title) {
+            board.title = title;
+        }
+        const repo = normalizeText(ctx.input?.repo);
+        if (repo) {
+            board.repo = repo;
+        }
+        await syncBoardFromRepo(board, ctx.input?.filters, cwd);
+        await persistStorage();
+        return buildBoardState(board);
+    },
+    seed_backlog: async (ctx) => {
+        await ensureStorageLoaded();
+        const boardId = normalizeText(ctx.input?.boardId, "default");
+        const board = getOrCreateBoard(boardId);
+        const title = normalizeText(ctx.input?.title);
+        if (title) {
+            board.title = title;
+        }
+        setBoardItems(board, ctx.input?.items, ctx.input?.replace !== false);
+        await persistStorage();
+        return buildBoardState(board);
+    },
+    apply_decision: async (ctx) => {
+        const cwd = cwdForContext(ctx);
+        await ensureStorageLoaded();
+        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
+        const itemId = normalizeText(ctx.input?.itemId);
+        const item = board.items.find((candidate) => candidate.id === itemId);
+        const decision = normalizeText(ctx.input?.decision);
+        if (!item) {
+            throw new Error(`Item "${itemId}" not found`);
+        }
+        if (decision === "close") {
+            await closeGithubIssue(board, item, ctx.input?.note, cwd || process.cwd());
+        }
+        if (ctx.input?.commentOnIssue === true && decision !== "close" && normalizeText(ctx.input?.note)) {
+            await commentGithubIssue(board, item, ctx.input?.note, cwd || process.cwd());
+        }
+        if (decision === "assign_agent") {
+            const sessionStatus = await startImplementationSession(board, item, ctx.input?.agent, ctx.input?.note);
+            board.workStatus[itemId] = {
+                ...sessionStatus,
+                agent: normalizeText(ctx.input?.agent),
+            };
+        }
+        applyBoardDecision(board, itemId, decision, {
+            agent: ctx.input?.agent,
+            note: ctx.input?.note,
+        });
+        await persistStorage();
+        return buildBoardState(board);
+    },
+    get_board: async (ctx) => {
+        await ensureStorageLoaded();
+        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
+        return buildBoardState(board);
+    },
+};
+
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "backlog-swipe-triage",
-            displayName: "Backlog Swipe Triage",
-            description: "Tinder-style backlog triage with swipe directions for assign, needs info, not now, close, and ignore.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    boardId: { type: "string", minLength: 1 },
-                    title: { type: "string", minLength: 1 },
-                    syncFromRepo: { type: "boolean" },
-                    repo: { type: "string", minLength: 1 },
-                    filters: filterSchema,
-                    items: {
-                        type: "array",
-                        items: {
-                            type: "object",
-                            properties: {
-                                id: { type: "string" },
-                                title: { type: "string" },
-                                details: { type: "string" },
-                                repo: { type: "string" },
-                                number: { type: "string" },
-                                url: { type: "string" },
-                            },
-                            required: ["title"],
-                            additionalProperties: true,
-                        },
-                    },
-                },
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "sync_from_repo",
-                    description: "Load open issues from the current repository into the triage board.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            boardId: { type: "string", minLength: 1 },
-                            title: { type: "string" },
-                            repo: { type: "string", minLength: 1 },
-                            filters: filterSchema,
-                        },
-                        required: ["boardId"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const cwd = cwdForContext(ctx);
-                        await ensureStorageLoaded();
-                        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
-                        const title = normalizeText(ctx.input?.title);
-                        if (title) {
-                            board.title = title;
-                        }
-                        const repo = normalizeText(ctx.input?.repo);
-                        if (repo) {
-                            board.repo = repo;
-                        }
-                        await syncBoardFromRepo(board, ctx.input?.filters, cwd);
-                        await persistStorage();
-                        return buildBoardState(board);
-                    },
-                },
-                {
-                    name: "seed_backlog",
-                    description: "Seed or update backlog items for a triage board.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            boardId: { type: "string", minLength: 1 },
-                            title: { type: "string" },
-                            replace: { type: "boolean" },
-                            items: {
-                                type: "array",
-                                items: {
-                                    type: "object",
-                                    properties: {
-                                        id: { type: "string" },
-                                        title: { type: "string" },
-                                        details: { type: "string" },
-                                        repo: { type: "string" },
-                                        number: { type: "string" },
-                                        url: { type: "string" },
-                                    },
-                                    required: ["title"],
-                                    additionalProperties: true,
-                                },
-                            },
-                        },
-                        required: ["boardId", "items"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        await ensureStorageLoaded();
-                        const boardId = normalizeText(ctx.input?.boardId, "default");
-                        const board = getOrCreateBoard(boardId);
-                        const title = normalizeText(ctx.input?.title);
-                        if (title) {
-                            board.title = title;
-                        }
-                        setBoardItems(board, ctx.input?.items, ctx.input?.replace !== false);
-                        await persistStorage();
-                        return buildBoardState(board);
-                    },
-                },
-                {
-                    name: "apply_decision",
-                    description: "Apply a triage decision to a backlog item.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            boardId: { type: "string", minLength: 1 },
-                            itemId: { type: "string", minLength: 1 },
-                            decision: { type: "string", enum: decisions },
-                            agent: { type: "string" },
-                            note: { type: "string" },
-                            commentOnIssue: { type: "boolean" },
-                        },
-                        required: ["boardId", "itemId", "decision"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const cwd = cwdForContext(ctx);
-                        await ensureStorageLoaded();
-                        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
-                        const itemId = normalizeText(ctx.input?.itemId);
-                        const item = board.items.find((candidate) => candidate.id === itemId);
-                        const decision = normalizeText(ctx.input?.decision);
-                        if (!item) {
-                            throw new Error(`Item "${itemId}" not found`);
-                        }
-                        if (decision === "close") {
-                            await closeGithubIssue(board, item, ctx.input?.note, cwd || process.cwd());
-                        }
-                        if (ctx.input?.commentOnIssue === true && decision !== "close" && normalizeText(ctx.input?.note)) {
-                            await commentGithubIssue(board, item, ctx.input?.note, cwd || process.cwd());
-                        }
-                        if (decision === "assign_agent") {
-                            const sessionStatus = await startImplementationSession(board, item, ctx.input?.agent, ctx.input?.note);
-                            board.workStatus[itemId] = {
-                                ...sessionStatus,
-                                agent: normalizeText(ctx.input?.agent),
-                            };
-                        }
-                        applyBoardDecision(board, itemId, decision, {
-                            agent: ctx.input?.agent,
-                            note: ctx.input?.note,
-                        });
-                        await persistStorage();
-                        return buildBoardState(board);
-                    },
-                },
-                {
-                    name: "get_board",
-                    description: "Get pending and triaged items for a triage board.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            boardId: { type: "string", minLength: 1 },
-                        },
-                        required: ["boardId"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        await ensureStorageLoaded();
-                        const board = getOrCreateBoard(normalizeText(ctx.input?.boardId, "default"));
-                        return buildBoardState(board);
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 let entry = servers.get(ctx.instanceId);
                 const cwd = cwdForContext(ctx);

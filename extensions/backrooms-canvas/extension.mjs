@@ -27,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const gameRoot = path.join(__dirname, "game");
@@ -339,111 +340,43 @@ function getOpenEntry(instanceId) {
     return entry;
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    report_job: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        entry.job = normalizeJob(ctx.input);
+        broadcast(entry, "jobStatus", { job: entry.job });
+        return { job: entry.job };
+    },
+    ghost_write: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        entry.session = normalizeSession(ctx.input);
+        broadcast(entry, "chatSession", { session: entry.session });
+        return { working: entry.session.working, tokens: entry.session.tokens };
+    },
+    relocate: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        const seed = randomSeed();
+        // The walls are wiped on relocate, so drop the job and
+        // session snapshots too or a reload would replay them
+        // onto the fresh maze.
+        entry.job = { ...IDLE_JOB };
+        entry.session = null;
+        broadcast(entry, "jobStatus", { job: entry.job });
+        broadcast(entry, "relocate", { seed });
+        return { seed };
+    },
+};
+
 await joinSession({
     canvases: [
         createCanvas({
-            id: "backrooms-canvas",
-            displayName: "BackRooms",
-            description:
-                "An endless first-person backrooms to wander while agents work. The agent's status ghost-writes on the walls.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    seed: {
-                        type: "number",
-                        description: "Maze seed. The same seed always rebuilds the same halls. 0 rolls a random seed.",
-                    },
-                    materialPreset: {
-                        type: "string",
-                        enum: MATERIAL_PRESETS,
-                        description: "Wall material set to start with.",
-                    },
-                    monsterEnabled: {
-                        type: "boolean",
-                        description: "Whether something else walks the halls.",
-                    },
-                },
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "report_job",
-                    description:
-                        "Report your current job status to the backrooms. Call it when you start a chat request, again on each new step, and once more with done=true when finished. The status text is scrawled on the walls and the token count drives a camcorder-style HUD counter.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            status: {
-                                type: "string",
-                                description:
-                                    "Short status text to scrawl on the walls (e.g. 'reading the codebase', 'rewriting the parser').",
-                            },
-                            tokens: {
-                                type: "number",
-                                description: "Approximate tokens consumed by the current job so far.",
-                            },
-                            done: {
-                                type: "boolean",
-                                description: "Set true when the job is finished; the walls stop updating and the counter fades out.",
-                            },
-                        },
-                        required: ["status"],
-                        additionalProperties: false,
-                    },
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        entry.job = normalizeJob(ctx.input);
-                        broadcast(entry, "jobStatus", { job: entry.job });
-                        return { job: entry.job };
-                    },
-                },
-                {
-                    name: "ghost_write",
-                    description:
-                        "Ghost-write a block of text onto the walls ahead, character by character as it grows, like a streaming chat response. Call repeatedly with the full text so far, then once with done=true to settle it in place.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            text: {
-                                type: "string",
-                                description: "The full response text so far. Send the growing text on each call; the walls reveal the new characters.",
-                            },
-                            tokens: {
-                                type: "number",
-                                description: "Approximate tokens of the response so far. Defaults to text length / 4.",
-                            },
-                            done: {
-                                type: "boolean",
-                                description: "Set true when the response is complete; the writing settles onto the wall and the counter stops.",
-                            },
-                        },
-                        required: ["text"],
-                        additionalProperties: false,
-                    },
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        entry.session = normalizeSession(ctx.input);
-                        broadcast(entry, "chatSession", { session: entry.session });
-                        return { working: entry.session.working, tokens: entry.session.tokens };
-                    },
-                },
-                {
-                    name: "relocate",
-                    description: "Drop the wanderer into a fresh random seed, wiping any writing already on the walls.",
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        const seed = randomSeed();
-                        // The walls are wiped on relocate, so drop the job and
-                        // session snapshots too or a reload would replay them
-                        // onto the fresh maze.
-                        entry.job = { ...IDLE_JOB };
-                        entry.session = null;
-                        broadcast(entry, "jobStatus", { job: entry.job });
-                        broadcast(entry, "relocate", { seed });
-                        return { seed };
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 const overrides = normalizeOverrides(ctx.input);
                 let entry = servers.get(ctx.instanceId);
