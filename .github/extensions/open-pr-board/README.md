@@ -154,7 +154,10 @@ touching GitHub.
 
 The agent reads [`review-guidance.md`](./review-guidance.md), which layers PR-specific
 procedure on top of `.github/skills/code-review/SKILL.md` and
-`.github/copilot-instructions.md`. AI evidence gathering is read-only: the agent never
+`.github/copilot-instructions.md`. Awesome Copilot plugin additions and updates also
+use the [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
+and its calibration cases; its admission assessment does not replace ordinary PR checks.
+AI evidence gathering is read-only: the agent never
 edits files or runs write commands against the PR. Only an explicitly confirmed drawer or column
 action writes to GitHub.
 
