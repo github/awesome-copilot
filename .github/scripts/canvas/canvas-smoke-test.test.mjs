@@ -898,3 +898,52 @@ test("runCanvasSmokeTest validates valid and invalid extension.json manifests al
   assert.match(errors, /reserved prefix "canvas\."/);
   assert.match(errors, /extension\.json \$\.canvases\[0\]\.icon: unsafe parent-directory/);
 });
+
+test("runtime load scanning ignores private #require/#import members while catching real non-literal calls", () => {
+  const safeClass = [
+    "class Store {",
+    "  #require(id) { return id; }",
+    "  #import(data) { return data; }",
+    "  get(id) { return this.#require(id); }",
+    "  load(data) { return this.#import(data); }",
+    "  literalCall() { return [this.#require('ignored'), this.#import('./ignored.mjs'), obj.import('./ignored2.mjs')]; }",
+    "}",
+    "export default Store;",
+  ].join("\n");
+  assert.deepEqual(findNonLiteralRuntimeLoads(safeClass), []);
+  assert.deepEqual(findRequireSpecifiers(safeClass), []);
+  assert.deepEqual(findDynamicImportSpecifiers(safeClass), []);
+
+  const mixed = `${safeClass}\nconst a = require(modName);\nconst b = import(modPath);\n`;
+  assert.deepEqual(findNonLiteralRuntimeLoads(mixed), ["dynamic import", "require"]);
+
+  const root = makeRepo({
+    "extensions/priv/extension.mjs": safeClass,
+    "extensions/real/extension.mjs": "export const load = (x) => require(x);\n",
+  });
+  assert.deepEqual(checkExtensionModules(path.join(root, "extensions", "priv")).errors, []);
+  assert.match(
+    checkExtensionModules(path.join(root, "extensions", "real")).errors.join("\n"),
+    /extension\.mjs: non-literal require cannot be analyzed safely/,
+  );
+});
+
+test("classifySpecifier and checkExtensionModules recognize scheme-only node: builtins and reject unknown ones", () => {
+  assert.deepEqual(classifySpecifier("node:sqlite", {}), { kind: "builtin", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("node:test", {}), { kind: "builtin", name: "test" });
+  assert.deepEqual(classifySpecifier("node:sea", {}), { kind: "builtin", name: "sea" });
+  assert.deepEqual(classifySpecifier("sqlite", {}), { kind: "undeclared", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("sqlite", { dependencies: { sqlite: "^5.0.0" } }), { kind: "dependency", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("node:not-a-builtin", {}), { kind: "undeclared", name: "node:not-a-builtin" });
+
+  const root = makeRepo({
+    "extensions/db/extension.mjs": 'import { DatabaseSync } from "node:sqlite";\nexport default DatabaseSync;\n',
+    "extensions/bad-node/extension.mjs": 'import nope from "node:not-a-builtin";\nexport default nope;\n',
+  });
+  const ok = checkExtensionModules(path.join(root, "extensions", "db"));
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.builtins, ["sqlite"]);
+
+  const bad = checkExtensionModules(path.join(root, "extensions", "bad-node"));
+  assert.match(bad.errors.join("\n"), /"node:not-a-builtin" is not a Node\.js builtin/);
+});

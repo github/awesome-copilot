@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import zlib from "node:zlib";
-import { builtinModules } from "node:module";
+import { builtinModules, isBuiltin } from "node:module";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -73,6 +73,8 @@ const SOURCE_CAPABILITIES = [
 ];
 
 const NODE_BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
+// Builtins that Node.js only exposes under the `node:` scheme (omitted from `builtinModules`).
+const SCHEME_ONLY_NODE_BUILTINS = new Set(["sea", "sqlite", "test", "test/reporters"]);
 
 function toPosix(value) {
   return value.split(path.sep).join("/");
@@ -587,11 +589,11 @@ function literalCallSpecifiers(source, pattern) {
 }
 
 export function findDynamicImportSpecifiers(source) {
-  return literalCallSpecifiers(source, /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
+  return literalCallSpecifiers(source, /(?<![.#\w$])import\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
 }
 
 export function findRequireSpecifiers(source) {
-  return literalCallSpecifiers(source, /(?<![.\w$])require\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
+  return literalCallSpecifiers(source, /(?<![.#\w$])require\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
 }
 
 export function findNonLiteralRuntimeLoads(source) {
@@ -600,12 +602,12 @@ export function findNonLiteralRuntimeLoads(source) {
   const patterns = [
     {
       label: "dynamic import",
-      call: /\bimport\s*\(/g,
+      call: /(?<![.#\w$])import\s*\(/g,
       literal: /^import\s*\(\s*(['"])\s*\1\s*\)/,
     },
     {
       label: "require",
-      call: /(?<![.\w$])require\s*\(/g,
+      call: /(?<![.#\w$])require\s*\(/g,
       literal: /^require\s*\(\s*(['"])\s*\1\s*\)/,
     },
   ];
@@ -637,14 +639,16 @@ export function classifySpecifier(specifier, packageJson = {}) {
   if (/^data:/i.test(specifier)) return { kind: "data" };
   if (specifier.startsWith("node:")) {
     const name = specifier.slice(5);
-    return NODE_BUILTINS.has(name) ? { kind: "builtin", name } : { kind: "undeclared", name: specifier };
+    return isBuiltin(specifier) || NODE_BUILTINS.has(name) || SCHEME_ONLY_NODE_BUILTINS.has(name)
+      ? { kind: "builtin", name }
+      : { kind: "undeclared", name: specifier };
   }
   if (specifier.startsWith("#")) {
     return packageJson.imports && Object.hasOwn(packageJson.imports, specifier)
       ? { kind: "internal" }
       : { kind: "undeclared", name: specifier };
   }
-  if (NODE_BUILTINS.has(specifier)) return { kind: "builtin", name: specifier };
+  if (isBuiltin(specifier) || NODE_BUILTINS.has(specifier)) return { kind: "builtin", name: specifier };
   const name = packageNameFromSpecifier(specifier);
   if (HOST_PROVIDED_PACKAGES.includes(name)) return { kind: "host", name };
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
