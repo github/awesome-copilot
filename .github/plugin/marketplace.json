@@ -1991,6 +1991,12 @@
       }
     },
     {
+      "name": "gh-workflows",
+      "source": "plugins/gh-workflows",
+      "description": "Browse, dispatch, monitor, cancel, and re-run GitHub Actions workflows from a repository-aware Copilot canvas.",
+      "version": "1.0.0"
+    },
+    {
       "name": "git-ape",
       "description": "Intelligent agent system for deploying any Azure workload through GitHub Copilot. Provides guided, safe, and validated deployments using ARM templates, with built-in security analysis, cost estimation, and CI/CD pipeline integration.",
       "version": "0.4.1",
