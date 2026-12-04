@@ -6,7 +6,9 @@ import { fileURLToPath } from "url";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
 import { readExternalPlugins } from "../external-plugins/external-plugin-validation.mjs";
 import { validateLicenseField } from "../lib/license.mjs";
-import { AGENT_PLUGIN_SCHEMA_URL, validateAgentPluginManifest, validateAgentPluginMcpConfig } from "../lib/agent-plugin-schema.mjs";
+import { AGENT_PLUGIN_SCHEMA_URL, validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
+
+export { validateMcpConfig };
 
 const PLUGINS_DIR = path.join(ROOT_FOLDER, "plugins");
 const EXTENSIONS_DIR = path.join(ROOT_FOLDER, "extensions");
@@ -208,74 +210,6 @@ function validateExtensionReferences(plugin, pluginDir) {
       errors.push(`extensions["${AWESOME_COPILOT_NAMESPACE}"].extensions[${index}] source not found: extensions/${name}`);
     }
   }
-
-  return errors;
-}
-
-export function validateMcpConfig(pluginDir) {
-  const errors = [];
-  const legacyPath = path.join(pluginDir, ".mcp.json");
-  if (fs.existsSync(legacyPath)) {
-    errors.push("MCP configuration must live at mcp.json in the plugin root, not .mcp.json");
-  }
-
-  const mcpJsonPath = path.join(pluginDir, "mcp.json");
-  let mcpStat;
-  try {
-    mcpStat = fs.lstatSync(mcpJsonPath);
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      try {
-        fs.readlinkSync(mcpJsonPath);
-        errors.push("mcp.json is a dangling symbolic link");
-      } catch (readlinkError) {
-        if (readlinkError.code !== "EINVAL" && readlinkError.code !== "ENOENT") {
-          errors.push(`mcp.json could not be inspected: ${readlinkError.message}`);
-        }
-      }
-      return errors;
-    }
-    errors.push(`mcp.json could not be inspected: ${error.message}`);
-    return errors;
-  }
-
-  let pluginRoot;
-  let resolvedMcpJsonPath;
-  try {
-    pluginRoot = fs.realpathSync.native(pluginDir);
-    resolvedMcpJsonPath = fs.realpathSync.native(mcpJsonPath);
-  } catch (error) {
-    if (mcpStat.isSymbolicLink() && error.code === "ENOENT") {
-      errors.push("mcp.json is a dangling symbolic link");
-    } else {
-      errors.push(`mcp.json could not be resolved: ${error.message}`);
-    }
-    return errors;
-  }
-
-  const relativeMcpPath = path.relative(pluginRoot, resolvedMcpJsonPath);
-  if (relativeMcpPath === ".." ||
-      relativeMcpPath.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relativeMcpPath)) {
-    errors.push("mcp.json must resolve to a file inside the plugin root");
-    return errors;
-  }
-
-  if (!fs.statSync(resolvedMcpJsonPath).isFile()) {
-    errors.push("mcp.json must be a regular file");
-    return errors;
-  }
-
-  const parsed = parseJsonFile(resolvedMcpJsonPath);
-  if (parsed.parseError) {
-    errors.push(`failed to parse mcp.json: ${parsed.parseError}`);
-    return errors;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    errors.push("mcp.json must contain a top-level object");
-    return errors;
-  }
-  errors.push(...validateAgentPluginMcpConfig(parsed, pluginDir).map((message) => `mcp.json ${message}`));
 
   return errors;
 }

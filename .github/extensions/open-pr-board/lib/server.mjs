@@ -6,6 +6,10 @@ import path from "node:path";
 const STATIC_FILES = {
     "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
     "/styles.css": { file: "styles.css", type: "text/css; charset=utf-8" },
+    "/review-markdown.js": { file: new URL("../../shared/review-markdown.js", import.meta.url), type: "text/javascript; charset=utf-8" },
+    "/review-focus.js": { file: new URL("../../shared/review-focus.js", import.meta.url), type: "text/javascript; charset=utf-8" },
+    "/review-markdown.css": { file: new URL("../../shared/review-markdown.css", import.meta.url), type: "text/css; charset=utf-8" },
+    "/review-checklist.js": { file: new URL("../../shared/review-checklist.js", import.meta.url), type: "text/javascript; charset=utf-8" },
 };
 
 const CSP = [
@@ -110,7 +114,7 @@ export async function startBoardServer({ publicDir, api, serverFactory = createS
 
             const asset = req.method === "GET" && STATIC_FILES[url.pathname];
             if (asset) {
-                const body = await readFile(path.join(publicDir, asset.file));
+                const body = await readFile(asset.file instanceof URL ? asset.file : path.join(publicDir, asset.file));
                 res.writeHead(200, { "Content-Type": asset.type, "Cache-Control": "no-store" });
                 res.end(body);
                 return;

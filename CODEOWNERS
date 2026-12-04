@@ -22,6 +22,7 @@
 # Copilot workshops
 /website/**/cli-for-beginners/ @github/awesome-copilot-workshop-reviewers
 /website/**/app-for-beginners/ @github/awesome-copilot-workshop-reviewers
+/website/**/copilot-jetbrains-workshop/ @github/awesome-copilot-workshop-reviewers
 /website/**/copilot-workshops/ @github/awesome-copilot-workshop-reviewers
 
 # Specific allocations

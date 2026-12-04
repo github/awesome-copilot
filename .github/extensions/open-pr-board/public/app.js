@@ -548,7 +548,7 @@ function reviewTab(item) {
                 ? "The PR head changed, but this recommendation is parked. Use a guided re-review with new evidence or maintainer direction to revisit it."
                 : "The PR head commit changed after this review. A new review is eligible.")
             : null,
-        h("dl", { class: "review-grid" }, rows.map(([term, value]) => [h("dt", {}, term), h("dd", {}, value)])),
+        h("dl", { class: "review-grid" }, rows.map(([term, value]) => [h("dt", {}, term), h("dd", {}, renderReviewMarkdown(value))])),
         review.reviewedAt ? h("p", { class: "meta", style: "margin-top:12px" }, `Reviewed ${relativeTime(review.reviewedAt)}`) : null,
     );
 }
@@ -666,6 +666,10 @@ function checksTab(item) {
 }
 
 function renderDrawerBody() {
+    return withReviewFocus(el.drawerBody, currentItem()?.number, renderDrawerBodyContent);
+}
+
+function renderDrawerBodyContent() {
     const item = currentItem();
     if (!item) return;
 
