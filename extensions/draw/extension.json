@@ -1,0 +1,817 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "draw",
+      "displayName": "Draw",
+      "description": "Draw simple diagrams: boxes, ellipses, diamonds and databases joined by arrows that stay attached, plus text and a freehand pen. The user draws by hand and you can read and change the same drawing with actions. Drawings are saved in this session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drawing": {
+            "type": "string",
+            "description": "Name or id of the drawing to show. It is created if nothing matches. If a name could mean more than one drawing, nothing opens and the error lists their ids; an id always picks one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "get_drawing",
+          "description": "Read the drawing shown in this canvas: an outline of its elements with their ids, labels, positions, sizes and styles (a style that is not listed is the default), plus the ids the user has selected right now. Coordinates are pixels, x grows right and y grows down. A big drawing comes in parts: when the result has nextStart, call again with start set to it to read the next part.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Where to continue a long outline: the nextStart of the previous result."
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5000,
+                "description": "Only list these elements."
+              },
+              "selectedOnly": {
+                "type": "boolean",
+                "description": "Only list the elements the user has selected."
+              },
+              "includeElements": {
+                "type": "boolean",
+                "description": "Also return the raw element JSON of the listed elements, with long labels in full. Usually the outline is enough."
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_diagram",
+          "description": "Replace the whole drawing with a new diagram. List nodes (labeled shapes) and edges (arrows between node ids or labels), and the layout is done for you unless you give x and y. Best for drawing something from scratch. The user can undo it in the canvas.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Short id that edges can refer to, like \"api\". Defaults to one made from the label."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Text inside the shape. Use \\n for a line break."
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "rect",
+                        "ellipse",
+                        "diamond",
+                        "cylinder"
+                      ],
+                      "description": "rect (the default: a step or component), ellipse (start or end), diamond (a decision) or cylinder (a database or storage)."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "fill": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "soft",
+                        "solid"
+                      ],
+                      "description": "none (outline only), soft (light tint, the default) or solid (strong color)."
+                    },
+                    "dashed": {
+                      "type": "boolean",
+                      "description": "Draw a dashed line."
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "m",
+                        "l",
+                        "xl"
+                      ],
+                      "description": "Text size: s, m, l or xl. Shapes default to m, arrows to s and text to l."
+                    },
+                    "x": {
+                      "type": "number",
+                      "description": "Left edge in pixels. Give x and y together, or leave both out for automatic layout."
+                    },
+                    "y": {
+                      "type": "number",
+                      "description": "Top edge in pixels. y grows downward."
+                    },
+                    "w": {
+                      "type": "number",
+                      "description": "Width in pixels. Defaults to fit the label."
+                    },
+                    "h": {
+                      "type": "number",
+                      "description": "Height in pixels. Defaults to fit the label."
+                    }
+                  }
+                },
+                "maxItems": 500,
+                "description": "Shapes with labels."
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "from",
+                    "to"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "string",
+                      "description": "Id or exact label of the shape the arrow starts at."
+                    },
+                    "to": {
+                      "type": "string",
+                      "description": "Id or exact label of the shape the arrow points to."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Optional text on the arrow."
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "Optional arrow id."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "dashed": {
+                      "type": "boolean",
+                      "description": "Draw a dashed line."
+                    },
+                    "head": {
+                      "type": "string",
+                      "enum": [
+                        "end",
+                        "start",
+                        "both",
+                        "none"
+                      ],
+                      "description": "Arrowheads: end (the default), start, both or none."
+                    },
+                    "route": {
+                      "type": "string",
+                      "enum": [
+                        "straight",
+                        "elbow",
+                        "curve"
+                      ],
+                      "description": "Arrow path: straight (the default), elbow (right angles) or curve."
+                    }
+                  }
+                },
+                "maxItems": 1000,
+                "description": "Arrows between shapes. They stay attached when shapes move."
+              },
+              "texts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "The text. Use \\n for a line break."
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "Optional id."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "m",
+                        "l",
+                        "xl"
+                      ],
+                      "description": "Text size: s, m, l or xl. Shapes default to m, arrows to s and text to l."
+                    },
+                    "x": {
+                      "type": "number",
+                      "description": "Left edge in pixels. Leave out x and y to put it above the diagram, like a title."
+                    },
+                    "y": {
+                      "type": "number",
+                      "description": "Top edge in pixels."
+                    }
+                  }
+                },
+                "maxItems": 200,
+                "description": "Free text, like a title or a note."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "right",
+                  "down",
+                  "left",
+                  "up"
+                ],
+                "description": "Which way the diagram flows. right is the default."
+              },
+              "name": {
+                "type": "string",
+                "description": "Optional new name for the drawing."
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [
+              "nodes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "add_elements",
+          "description": "Add nodes, edges and text to the drawing without touching what is already there. Edges can connect to existing shapes by id or by exact label, and new nodes are placed next to the shapes they connect to.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Short id that edges can refer to, like \"api\". Defaults to one made from the label."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Text inside the shape. Use \\n for a line break."
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "rect",
+                        "ellipse",
+                        "diamond",
+                        "cylinder"
+                      ],
+                      "description": "rect (the default: a step or component), ellipse (start or end), diamond (a decision) or cylinder (a database or storage)."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "fill": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "soft",
+                        "solid"
+                      ],
+                      "description": "none (outline only), soft (light tint, the default) or solid (strong color)."
+                    },
+                    "dashed": {
+                      "type": "boolean",
+                      "description": "Draw a dashed line."
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "m",
+                        "l",
+                        "xl"
+                      ],
+                      "description": "Text size: s, m, l or xl. Shapes default to m, arrows to s and text to l."
+                    },
+                    "x": {
+                      "type": "number",
+                      "description": "Left edge in pixels. Give x and y together, or leave both out for automatic layout."
+                    },
+                    "y": {
+                      "type": "number",
+                      "description": "Top edge in pixels. y grows downward."
+                    },
+                    "w": {
+                      "type": "number",
+                      "description": "Width in pixels. Defaults to fit the label."
+                    },
+                    "h": {
+                      "type": "number",
+                      "description": "Height in pixels. Defaults to fit the label."
+                    }
+                  }
+                },
+                "maxItems": 500,
+                "description": "Shapes with labels."
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "from",
+                    "to"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "string",
+                      "description": "Id or exact label of the shape the arrow starts at."
+                    },
+                    "to": {
+                      "type": "string",
+                      "description": "Id or exact label of the shape the arrow points to."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Optional text on the arrow."
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "Optional arrow id."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "dashed": {
+                      "type": "boolean",
+                      "description": "Draw a dashed line."
+                    },
+                    "head": {
+                      "type": "string",
+                      "enum": [
+                        "end",
+                        "start",
+                        "both",
+                        "none"
+                      ],
+                      "description": "Arrowheads: end (the default), start, both or none."
+                    },
+                    "route": {
+                      "type": "string",
+                      "enum": [
+                        "straight",
+                        "elbow",
+                        "curve"
+                      ],
+                      "description": "Arrow path: straight (the default), elbow (right angles) or curve."
+                    }
+                  }
+                },
+                "maxItems": 1000,
+                "description": "Arrows between shapes. They stay attached when shapes move."
+              },
+              "texts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "The text. Use \\n for a line break."
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "Optional id."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "m",
+                        "l",
+                        "xl"
+                      ],
+                      "description": "Text size: s, m, l or xl. Shapes default to m, arrows to s and text to l."
+                    },
+                    "x": {
+                      "type": "number",
+                      "description": "Left edge in pixels. Leave out x and y to put it above the diagram, like a title."
+                    },
+                    "y": {
+                      "type": "number",
+                      "description": "Top edge in pixels."
+                    }
+                  }
+                },
+                "maxItems": 200,
+                "description": "Free text, like a title or a note."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "right",
+                  "down",
+                  "left",
+                  "up"
+                ],
+                "description": "Which way the diagram flows. right is the default."
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "update_elements",
+          "description": "Change existing elements by id: label, shape, color, fill, dashed, text size, position (x, y), box size (w, h), or for arrows their ends (from, to), head and route. Shapes grow taller to fit a longer label.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "updates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Id of the element to change."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "New label or text. An empty string clears it."
+                    },
+                    "shape": {
+                      "type": "string",
+                      "enum": [
+                        "rect",
+                        "ellipse",
+                        "diamond",
+                        "cylinder"
+                      ],
+                      "description": "rect (the default: a step or component), ellipse (start or end), diamond (a decision) or cylinder (a database or storage)."
+                    },
+                    "color": {
+                      "type": "string",
+                      "enum": [
+                        "gray",
+                        "blue",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "purple",
+                        "pink"
+                      ],
+                      "description": "Color. gray is the default."
+                    },
+                    "fill": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "soft",
+                        "solid"
+                      ],
+                      "description": "none (outline only), soft (light tint, the default) or solid (strong color)."
+                    },
+                    "dashed": {
+                      "type": "boolean",
+                      "description": "Draw a dashed line."
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "m",
+                        "l",
+                        "xl"
+                      ],
+                      "description": "Text size: s, m, l or xl. Shapes default to m, arrows to s and text to l."
+                    },
+                    "head": {
+                      "type": "string",
+                      "enum": [
+                        "end",
+                        "start",
+                        "both",
+                        "none"
+                      ],
+                      "description": "Arrowheads: end (the default), start, both or none."
+                    },
+                    "route": {
+                      "type": "string",
+                      "enum": [
+                        "straight",
+                        "elbow",
+                        "curve"
+                      ],
+                      "description": "Arrow path: straight (the default), elbow (right angles) or curve."
+                    },
+                    "x": {
+                      "type": "number",
+                      "description": "New left edge (shapes and text)."
+                    },
+                    "y": {
+                      "type": "number",
+                      "description": "New top edge (shapes and text)."
+                    },
+                    "w": {
+                      "type": "number",
+                      "description": "New width (shapes)."
+                    },
+                    "h": {
+                      "type": "number",
+                      "description": "New height (shapes)."
+                    },
+                    "from": {
+                      "type": "string",
+                      "description": "Arrows only: id of the shape the arrow should start at."
+                    },
+                    "to": {
+                      "type": "string",
+                      "description": "Arrows only: id of the shape the arrow should point to."
+                    }
+                  }
+                },
+                "minItems": 1,
+                "maxItems": 1000
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [
+              "updates"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "delete_elements",
+          "description": "Delete elements by id. Arrows attached to a deleted shape are deleted too.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 5000
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "layout",
+          "description": "Tidy up the drawing by re-arranging all shapes into neat layers that follow the arrows. Text and pen strokes stay where they are.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "right",
+                  "down",
+                  "left",
+                  "up"
+                ],
+                "description": "Which way the diagram flows. right is the default."
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "clear",
+          "description": "Remove everything from the drawing. The user can undo this in the canvas.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "export_image",
+          "description": "Save the drawing as a PNG or SVG file and return the file path. The image uses the canvas's current theme (light or dark). To look at the drawing yourself, export a PNG and open the path with the view tool.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "png",
+                  "svg"
+                ],
+                "description": "png (the default) or svg."
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "list_drawings",
+          "description": "List the drawings saved in this session, newest first.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "open_drawing",
+          "description": "Show another drawing in this canvas, found by name or id. Creates a new empty drawing with that name if none matches. If a name could mean more than one drawing, nothing opens and the error lists their ids; pass one of those instead, since an id always picks one. If the canvas has changes it cannot save yet, it stays on its drawing and the error says so.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name or id of the drawing."
+              },
+              "create": {
+                "type": "boolean",
+                "description": "Create the drawing when none matches. Defaults to true."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "select_elements",
+          "description": "Select elements in the canvas to point them out to the user. Pass an empty list to clear the selection.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5000
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "Optional. The id of the drawing you mean. If the canvas shows a different drawing now, nothing is done and the error says which one it shows."
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_theme",
+          "description": "Switch the canvas between light and dark. \"app\" follows the Copilot app's theme, which is the default. Only do this when the user asks. The choice is remembered for every session.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "theme": {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "light",
+                  "dark"
+                ],
+                "description": "app (match the Copilot app), light or dark."
+              }
+            },
+            "required": [
+              "theme"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}
