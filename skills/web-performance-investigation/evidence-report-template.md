@@ -29,7 +29,7 @@ content into the report.
 
 - Proposed critical prerequisite:
 - Single proposed intervention:
-- Expected timeline change:
+- Expected timeline change (earlier gate finish and prerequisite times assumed fixed):
 - Falsifying observation:
 
 ## Per-run evidence
@@ -109,6 +109,7 @@ and LCP or the target paint. Use finish times at the same dependency join.
 ## Exact validation plan
 
 - Focused tests:
+- Required visible and functional state at readiness, primary metric, and checks for each:
 - OFF/ON/ineligible tests:
 - Affected build/lint/type/dependency checks:
 - Import/circular edge-set comparison:

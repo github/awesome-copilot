@@ -67,7 +67,7 @@ Follow callers and consumers to distinguish direct awaits from fallback work. Tr
 
 Rank candidates by gate recurrence, conditional headroom, evidence strength and risk. Test one small intervention at a time: lift an unnecessary wait, advance a correctly keyed necessary request, or reduce measured JS/layout work on the gate. Predict which event should move and what would falsify the prediction. Reuse production request helpers and caches, preserving URL/key construction, options, date/timezone/filter behavior, retry rules, error semantics and deduplication. Do not create a parallel transport or cache.
 
-For an isolated change, the smaller of removable delay and slack is a conditional ceiling at that join, assuming other prerequisites stay fixed. Downstream scheduling can reduce the endpoint gain. Do not add overlapping gains or weaken the readiness contract to reach an estimate. Re-measure the gate and readiness coverage after each intervention.
+Show the slack calculation for each representative trace, separately from any predicted gain. If the gate finishes `X` earlier and the other prerequisites finish at the same times, the join can advance by at most `min(X, slack)`. An earlier request start does not imply the same advance in its finish. Verify both times and measure the endpoint separately: downstream scheduling need not move by the same amount. Do not add overlapping gains or weaken readiness to reach an estimate.
 
 ### 5. Reason precisely about scheduling
 
@@ -156,6 +156,13 @@ Reject:
 Use [evidence-report-template.md](evidence-report-template.md). The report must include provenance, hypothesis, chronological timeline, critical-path conclusion, per-run metrics, tradeoffs, scenario matrix, ranked interventions and ownership, recommendation, risk/rollback, exact validation plan, and claims/limitations.
 
 Label every material claim by evidence source and coverage. State the comparison type, scoring status, what remains unverified, and which observation would falsify the recommendation.
+
+For a short recommendation, use **Decision**, **Evidence**, and **Next test**. Make the applicable lines below explicit rather than repeating the observations or relying on implications.
+
+- **Attribution:** For an invalid comparison, state the mismatches and both repair options if applicable: verify a same-build toggle, or build the exact merge base as control and that base plus only the candidate as treatment. Do not substitute an older release.
+- **Raw evidence:** State which existing runs stay in raw rows and with what status: "[mismatched run], unscored; [failed or not-ready run], failure." Name both when both occurred. A rerun does not replace these rows.
+- **Timing:** "Typical slack: [gate finish] minus [next unaffected finish] = [gap]; slow slack: [same calculation]. If [gate] finishes [X] earlier **and [unaffected prerequisite] still finishes at the same time**, the conditional ceilings are [typical] and [slow]." State both slack and ceiling; a forecast is not a measured gain.
+- **Next test:** Change one thing. Name the trace observation that would falsify the mechanism (for example, optional work still starts before the target paint). At readiness, check each required visible state and working behavior by name, plus the primary metric and any affected cancellation or stale-navigation path.
 
 ## Synthetic worked example
 
