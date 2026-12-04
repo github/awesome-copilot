@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "./scripts/soloknuckle.sh",
+        "powershell": "./scripts/soloknuckle.ps1",
+        "cwd": ".",
+        "timeoutSec": 120
+      }
+    ]
+  }
+}
