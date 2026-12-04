@@ -27,7 +27,7 @@ In those sections, do not reword, simplify, or reorder anything for plain langua
 
 - Putting a one-line pointer to the developer section from a plain-language section is fine ("Developers: see For Developers below").
 - The rule holds even when the user says to write for non-technical readers. Write the plain-language material elsewhere and mention that the developer section kept its technical voice.
-- If the user asks for a plain-language version of a developer section, say that developers rely on it as written, and offer to put the plain version in a user-facing section instead.
+- If the user asks you to explain a developer section in plain language, do it in your reply, as in "Explaining in conversation"; the section itself stays as it is. If they ask you to rewrite the section in plain language, say that developers rely on it as written, and offer to put the plain version in a user-facing section instead.
 
 ## Deciding the repo serves both audiences
 
