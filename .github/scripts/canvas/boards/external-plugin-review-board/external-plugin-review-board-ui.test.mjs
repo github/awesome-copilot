@@ -8,6 +8,7 @@ const appSource = await readFile(
     new URL("../../../../extensions/external-plugin-review-board/public/app.js", import.meta.url),
     "utf8",
 );
+const focusSource = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8");
 
 function button() {
     return {
@@ -36,6 +37,7 @@ function createContext(item, { bulkBusy = false } = {}) {
         preview: {},
     };
     const context = vm.createContext({
+        document: { activeElement: null },
         board: { columns: [] },
         bulkBusy,
         decisionBusy: false,
@@ -47,10 +49,12 @@ function createContext(item, { bulkBusy = false } = {}) {
         itemName: () => "Submission",
         pendingConfirm: { timer: null, kind: null },
         relativeTime: () => "now",
+        renderReviewMarkdown: (value) => element("div", {}, value),
         renderTab() {},
         selected: item.number,
         ui,
     });
+    vm.runInContext(focusSource, context);
     evaluateFunction(context, appSource, "function commentBody(kind)", "function resetConfirm(");
     return { context, ui };
 }
@@ -97,7 +101,7 @@ test("an automatic detail failure renders its error and allows the drawer to be 
     const item = { number: 42, author: "contributor", labels: [], reviewEligible: true };
     const { context, ui } = createContext(item);
     ui.tabs = [{ dataset: { tab: "comments" }, setAttribute() {} }];
-    ui.drawerBody = { replaceChildren(...children) { this.children = children; } };
+    ui.drawerBody = { querySelectorAll: () => [], replaceChildren(...children) { this.children = children; } };
     context.activeTab = "comments";
     context.h = element;
     context.details.set(42, { error: "GitHub unavailable" });
@@ -109,8 +113,27 @@ test("an automatic detail failure renders its error and allows the drawer to be 
     assert.doesNotThrow(() => context.renderDrawer());
 });
 
+test("review panel renders the locally persisted Check next list", () => {
+    const item = {
+        number: 42, reviewEligible: true,
+        review: { recommendation: "needs-review", rationale: "Evidence" },
+        checklist: [{ id: "a", text: "Inspect the pin", checked: false, revision: "r1" }],
+    };
+    const { context } = createContext(item);
+    context.h = element;
+    context.RECOMMENDATION_LABELS = { "needs-review": "Needs review" };
+    context.renderReviewChecklist = (checks) => element("ul", {}, ...checks.map((check) => check.text));
+    evaluateFunction(context, appSource, "function renderReview(", "function markdownBlock(");
+    assert.match(text(context.renderReview(item)), /Check next.*Inspect the pin/);
+    item.review = null;
+    assert.match(text(context.renderReview(item)), /Check next.*Inspect the pin/);
+});
+
 test("Approve retains its existing eligible, pending-decision, and bulk-busy states", () => {
-    const eligible = { number: 42, author: "contributor", labels: [], reviewEligible: true };
+    const eligible = {
+        number: 42, author: "contributor", labels: [], reviewEligible: true,
+        checklist: [{ id: "a", text: "Optional follow-up", checked: false, revision: "r1" }],
+    };
 
     const available = createContext(eligible);
     evaluateFunction(available.context, appSource, "function renderDrawer()", "function renderTab(");

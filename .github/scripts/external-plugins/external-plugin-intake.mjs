@@ -8,6 +8,8 @@ import https from "node:https";
 import { fileURLToPath } from "url";
 import { isIP } from "node:net";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
+import { isRecognizedOsiSpdxExpression } from "../lib/license.mjs";
+import { inlineCode } from "../lib/markdown.mjs";
 import { readExternalPlugins, validateExternalPlugin } from "./external-plugin-validation.mjs";
 import { evaluateRefShaConsistency, normalizeCommitSha } from "./lib/external-plugin-source-ref-sha.mjs";
 
@@ -555,6 +557,9 @@ function buildRepositorySignals(repository) {
     watchers: repository.subscribers_count,
     forks: repository.forks_count,
     open_issues: repository.open_issues_count,
+    license: repository.license?.spdx_id === "NOASSERTION"
+      ? repository.license.name || "NOASSERTION"
+      : repository.license?.spdx_id || repository.license?.name,
     signals,
     output: signals.length ? `Detected repository signals: ${signals.join(", ")}.` : "No configured repository signals detected.",
   };
@@ -1225,7 +1230,65 @@ function buildQualityGatesCommentSection(qualityResult) {
   return sections.join("\n");
 }
 
-function buildReviewSignalsCommentSection(reviewSignals) {
+async function inspectPluginLicense(plugin, token) {
+  const repo = plugin?.source?.repo;
+  const locator = plugin?.source?.sha || plugin?.source?.ref;
+  if (!repo || !locator) {
+    return { output: "Manifest license unavailable (no release locator)." };
+  }
+
+  const pluginRoot = normalizeRepoRelativePath(plugin.source.path);
+  const manifestPaths = ["plugin.json", ...EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS.filter((candidate) => candidate !== "plugin.json")];
+  for (const relativePath of manifestPaths) {
+    const manifestPath = joinRepoPath(pluginRoot, relativePath);
+    const response = await fetchGitHubFile(repo, manifestPath, locator, token);
+    if (response.kind === "notFound" || (response.kind === "found" && response.data?.type !== "file")) {
+      continue;
+    }
+    if (response.kind === "apiError") {
+      return { output: `Manifest license unavailable (${response.status ? `HTTP ${response.status}` : "network error"}).` };
+    }
+    const decoded = decodeGitHubFileContent(response);
+    if (!decoded) {
+      return { output: "Manifest license unavailable (could not decode manifest)." };
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(decoded);
+    } catch {
+      return { output: "Manifest license unavailable (invalid manifest JSON)." };
+    }
+    return typeof manifest?.license === "string" && manifest.license.trim()
+      ? { manifest: manifest.license.trim() }
+      : { output: "Manifest license not specified." };
+  }
+  return { output: "Manifest license unavailable (manifest not found)." };
+}
+
+function buildLicenseSignal(plugin, reviewSignals) {
+  const values = [
+    ["Manifest", reviewSignals?.license?.manifest],
+    ["Submission", plugin?.license],
+    ["GitHub repository", reviewSignals?.repository?.license],
+  ].filter(([, value]) => typeof value === "string" && value.trim());
+  const notices = [];
+  const licenses = values.map(([source, value]) => {
+    const formatted = inlineCode(value).replaceAll("|", "&#124;");
+    return `${source}: ${formatted}${isRecognizedOsiSpdxExpression(value) ? "" : " **⚠️ Non-OSI or unrecognised SPDX license (non-blocking)**"}`;
+  });
+  if (new Set(values.map(([, value]) => value.trim())).size > 1) {
+    notices.push("**⚠️ License mismatch (non-blocking)**");
+  }
+  if (reviewSignals?.license?.output) {
+    notices.push(reviewSignals.license.output);
+  }
+  if (!reviewSignals?.repository?.license) {
+    notices.push("GitHub repository license not detected or unavailable.");
+  }
+  return [...licenses, ...notices].join("; ");
+}
+
+function buildReviewSignalsCommentSection(reviewSignals, plugin) {
   const repository = reviewSignals?.repository;
   const homepage = reviewSignals?.homepage;
   if (!repository && !homepage) {
@@ -1239,6 +1302,7 @@ function buildReviewSignalsCommentSection(reviewSignals) {
     "",
     "| Signal | Result |",
     "|---|---|",
+    `| License | ${buildLicenseSignal(plugin, reviewSignals)} |`,
   ];
   if (repository?.status === "pass") {
     const ownershipNote = {
@@ -1321,7 +1385,7 @@ function buildMergedIntakeComment(baseResult, qualityResult, runId, owner, repo,
     baseResult.plugin?.source?.ref ? `- **Ref:** [\`${baseResult.plugin.source.ref.replaceAll('\`', '\\\`')}\`](https://github.com/${encodeRepoPath(baseResult.plugin.source.repo)}/tree/${encodeURIComponent(baseResult.plugin.source.ref).replaceAll("%2F", "/")})` : undefined,
     baseResult.plugin?.source?.sha ? `- **SHA:** [\`${baseResult.plugin.source.sha.replaceAll('\`', '\\\`')}\`](https://github.com/${encodeRepoPath(baseResult.plugin.source.repo)}/tree/${encodeURIComponent(baseResult.plugin.source.sha).replaceAll("%2F", "/")})` : undefined,
     "",
-    buildReviewSignalsCommentSection(baseResult.reviewSignals),
+    buildReviewSignalsCommentSection(baseResult.reviewSignals, baseResult.plugin),
     "",
     qualitySection,
     "",
@@ -1385,7 +1449,10 @@ export async function evaluateExternalPluginIssue({ issue, token, runId, owner, 
     repositorySignals = await validateRemoteRepository(parsed.plugin.source.repo, parsed.plugin.source, errors, warnings, token);
   }
   const homepageSignals = await inspectHomepage(parsed.plugin?.homepage);
-  const reviewSignals = { repository: repositorySignals, homepage: homepageSignals };
+  const licenseSignals = errors.length === 0
+    ? await inspectPluginLicense(parsed.plugin, token)
+    : { output: "Manifest license inspection skipped (submission validation errors)." };
+  const reviewSignals = { repository: repositorySignals, homepage: homepageSignals, license: licenseSignals };
 
   if (isCanvasPlugin) {
     await validateCanvasPluginMetadata(parsed.plugin, errors, warnings, token);
@@ -1420,7 +1487,7 @@ export async function evaluateExternalPluginIssue({ issue, token, runId, owner, 
         parsed.plugin.source.sha ? `- **SHA:** [\`${parsed.plugin.source.sha.replaceAll('\`', '\\\`')}\`](https://github.com/${encodeRepoPath(parsed.plugin.source.repo)}/tree/${encodeURIComponent(parsed.plugin.source.sha).replaceAll("%2F", "/")})` : undefined,
         `- **Keywords:** ${normalizedKeywords}`,
         "",
-        buildReviewSignalsCommentSection(reviewSignals),
+        buildReviewSignalsCommentSection(reviewSignals, parsed.plugin),
         "",
         "",
         "### Canonical external.json payload",
@@ -1447,7 +1514,7 @@ export async function evaluateExternalPluginIssue({ issue, token, runId, owner, 
         "### Required fixes",
         "",
         ...dedupedErrors.map((error) => `- ${error}`),
-        buildReviewSignalsCommentSection(reviewSignals),
+        buildReviewSignalsCommentSection(reviewSignals, parsed.plugin),
         dedupedWarnings.length > 0
           ? ["", "### Warnings", "", ...dedupedWarnings.map((warning) => `- ${warning}`)].join("\n")
           : "",

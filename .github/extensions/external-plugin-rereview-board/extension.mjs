@@ -7,6 +7,7 @@ import { BoardStore } from "./lib/state.mjs";
 import { createGitHub } from "./lib/github.mjs";
 import { Publisher } from "./lib/publish.mjs";
 import { buildReviewPrompt } from "./lib/review.mjs";
+import { REVIEW_CHECKS_SCHEMA } from "../shared/review-checklist.mjs";
 
 const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJoinSession, createCanvas: sdkCreateCanvas });
 const panels = new Map();
@@ -52,6 +53,7 @@ const operations = {
     import: async ({ number }) => store.import(await github.load(number)),
     select: ({ number }) => store.select(number),
     update: ({ number, id, ...changes }) => store.update(number, id, changes),
+    checklist: ({ number, id, ...changes }) => store.updateChecklist(number, id, changes),
     cancel: ({ number, id }) => store.cancel(number, id),
     preview: ({ number, id }) => publisher.preview(number, id),
     publish: ({ token }) => publisher.publish(token),
@@ -93,6 +95,7 @@ session = await joinSession({
             action("record_review", "Record the queued background recommendation, without changing the maintainer's decision.", object({
                 ...queued, recommendation: { type: "string", enum: ["keep", "needs-changes", "remove"] },
                 rationale: { type: "string", minLength: 1, maxLength: 16000 },
+                checkNext: { ...REVIEW_CHECKS_SCHEMA, description: "Optional new checklist items; do not repeat or mark existing items." },
             }, ["number", "id", "queueId", "recommendation", "rationale"]), async ({ number, id, queueId, ...result }) => {
                 await store.finish(number, id, queueId, result);
                 return store.snapshot({ agent: true });

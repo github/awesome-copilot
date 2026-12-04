@@ -57,6 +57,8 @@ authenticated `gh` CLI.
 - **Labels** — GitHub labels render on every card in their own colours, blended toward
   the app theme so they stay readable in both light and dark mode.
 - **Detail drawer** — AI review, description, conversation, changed files, and checks.
+  AI review fields render Markdown, including links, lists, tables and code. Raw HTML is
+  displayed as text, and images are not loaded.
   Keyboard focus stays inside the modal drawer and returns to its card on close.
   Use Left/Right arrows or Home/End to switch detail tabs.
   Clicking outside the drawer or successfully submitting an item action closes it;
@@ -154,7 +156,10 @@ touching GitHub.
 
 The agent reads [`review-guidance.md`](./review-guidance.md), which layers PR-specific
 procedure on top of `.github/skills/code-review/SKILL.md` and
-`.github/copilot-instructions.md`. AI evidence gathering is read-only: the agent never
+`.github/copilot-instructions.md`. Awesome Copilot plugin additions and updates also
+use the [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
+and its calibration cases; its admission assessment does not replace ordinary PR checks.
+AI evidence gathering is read-only: the agent never
 edits files or runs write commands against the PR. Only an explicitly confirmed drawer or column
 action writes to GitHub.
 
