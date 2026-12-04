@@ -19,7 +19,7 @@ Use a real browser to check a change. Collect evidence before and after the fix.
 Run these commands when `playwright-cli --version` fails. Run the second command again when `open` cannot find a browser.
 
 ```bash
-npm i -g @playwright/cli@latest
+npm i -g @playwright/cli@0.1
 playwright-cli install --skills=agents
 ```
 
