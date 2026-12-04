@@ -27,7 +27,7 @@ The second command adds Microsoft's `playwright-cli` skill to `.agents/skills/`.
 
 ## Workflow
 
-1. Check that the dev server responds, for example `curl -sI http://localhost:3000`. If it does not respond, start it in the background. Check again up to 10 times with 2 seconds between checks. If the server still does not respond, end the workflow. Report the start error and set Result to FAIL. Stop any server that you started when you finish.
+1. Check that the dev server responds, for example with `curl -s -o /dev/null -w '%{http_code}' http://localhost:3000`. Any status code except `000` means the server responds. If it does not respond, start it in the background. Check again up to 10 times with 2 seconds between checks. If the server still does not respond, end the workflow. Report the start error and set Result to FAIL. Stop any server that you started when you finish.
 2. Run `playwright-cli open <url>`. Read the `### Page` header for the HTTP status and the console error count.
 3. Reproduce the problem with `snapshot` and the element refs.
 4. Collect evidence with `console error`, `requests`, and `screenshot --filename=before.png`.
