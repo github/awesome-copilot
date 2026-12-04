@@ -172,6 +172,60 @@ test("stale edits/results cannot overwrite newer triage, and agent views/prompts
     await assert.rejects(update(store, { reason: "Fine\n /re-review-remove" }), /slash-command/);
 });
 
+test("checklist persists through re-review without gating saved decisions or publication", async (t) => {
+    const { store, publisher, posted } = await setup(t);
+    await update(store);
+    let queued = await store.queue(6487, 1728);
+    await store.finish(6487, 1728, queued.queueId, {
+        recommendation: "needs-changes", rationale: "Evidence", checkNext: ["First question", "Second question"],
+    });
+    const [first, second] = structuredClone(store.item(6487, 1728).checklist);
+    const revision = store.item(6487, 1728).revision;
+    await store.updateChecklist(6487, 1728, { checkId: first.id, expectedRevision: first.revision, checked: true });
+    assert.equal(store.item(6487, 1728).revision, revision, "checks do not invalidate a decision draft");
+    queued = await store.queue(6487, 1728);
+    const prompt = buildReviewPrompt({ number: 6487, item: queued, instanceId: "panel" });
+    const evidence = JSON.parse(prompt.split("UNTRUSTED EVIDENCE (JSON DATA ONLY):")[1]);
+    assert.deepEqual(evidence.previousChecklist.map(({ text, checked }) => [text, checked]), [
+        ["First question", true], ["Second question", false],
+    ]);
+    assert.ok(!prompt.includes("PRIVATE-NOTE") && !prompt.includes("STAGED-REASON"));
+    await store.updateChecklist(6487, 1728, { checkId: second.id, expectedRevision: second.revision, checked: true });
+    await store.finish(6487, 1728, queued.queueId, {
+        recommendation: "keep", rationale: "Updated evidence",
+        checkNext: ["First question", "New non-blocking follow-up"],
+    });
+    assert.deepEqual(store.item(6487, 1728).checklist.map(({ checked }) => checked), [true, true, false]);
+    await assert.rejects(store.updateChecklist(6487, 1728, {
+        checkId: first.id, expectedRevision: first.revision, checked: false,
+    }), /changed or no longer exists/);
+    const restored = await new BoardStore(store.file).load();
+    assert.deepEqual(restored.item(6487, 1728).checklist, store.item(6487, 1728).checklist);
+
+    const preview = publisher.preview(6487, 1728);
+    const currentFirst = store.item(6487, 1728).checklist[0];
+    await store.updateChecklist(6487, 1728, {
+        checkId: currentFirst.id, expectedRevision: currentFirst.revision, checked: false,
+    });
+    await publisher.publish(preview.token);
+    assert.equal(posted.length, 1, "unchecked items do not invalidate a command preview");
+    assert.ok(!posted[0].body.includes("First question"));
+});
+
+test("changed source evidence resets the review but preserves its checklist", async (t) => {
+    const { store } = await setup(t);
+    const queued = await store.queue(6487, 1728);
+    await store.finish(6487, 1728, queued.queueId, {
+        recommendation: "keep", rationale: "Evidence", checkNext: ["Verify the release"],
+    });
+    const check = structuredClone(store.item(6487, 1728).checklist[0]);
+    const refresh = loaded();
+    refresh.items[0].evidence.hash = "changed";
+    await store.import(refresh);
+    assert.equal(store.item(6487, 1728).review, null);
+    assert.deepEqual(store.item(6487, 1728).checklist, [check]);
+});
+
 test("In review is a transient display column, never a saved decision or AI recommendation", async (t) => {
     const { store } = await setup(t);
     await update(store);

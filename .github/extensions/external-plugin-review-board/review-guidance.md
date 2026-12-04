@@ -65,7 +65,7 @@ Map the skill's evidence into the existing schema:
 | `commercial` | Service, account, payment and data dependencies |
 | `signals` | Observed validation, publisher claims, automated signals, inspection limits and any non-standard license |
 | `rationale` | Non-empty deciding evidence and counterevidence for a hold or decline; optional for `accept` |
-| `checkNext` | Actionable decision-changing checks and explicitly non-blocking follow-ups, kept separate from public feedback |
+| `checkNext` | An optional array of new actionable checks and explicitly non-blocking follow-ups, kept separate from public feedback |
 | `suggestedComment` | Focused maintainer-voice feedback following the skill's comment rules |
 
 For a `needs-review` check, include the decision question, why it matters,
@@ -74,6 +74,11 @@ maintainer or submitter can resolve it. If the submitter must answer, suggest a
 concise question rather than a broad repair plan. Label optional follow-ups as
 non-blocking. A hypothetical issue that cannot change the recommendation is
 not a reason to hold the item.
+
+For re-reviews, inspect the existing checklist and its checked and unchecked
+states as evidence. Return only new checklist-item strings; the board preserves
+existing items and the maintainer's completion choices. An unchecked item never
+gates an approval or a column move.
 
 New AI `accept` results require non-empty `repoFacts`, `contents`, `signals` and
 `commercial` fields. Holds and declines require a non-empty `rationale`.

@@ -288,6 +288,7 @@ function boardSummary() {
             reviewEligible: item.reviewEligible,
             reviewBlockedReason: item.reviewBlockedReason,
             aiRecommendation: item.review?.recommendation ?? null,
+            checklist: item.checklist ?? [],
             manualOverride: item.manualColumn ?? null,
             suggestedComment: item.review?.suggestedComment ?? null,
             decision: item.decision ? { kind: item.decision.kind, at: item.decision.at } : null,
@@ -309,6 +310,7 @@ function routesFor(instanceId) {
         "POST /api/rereview": ({ body }) =>
             startRereview({ number: body.number, guidance: body.guidance, instanceId, send: true }),
         "POST /api/move": ({ body }) => store.moveItem(Number(body.number), String(body.column)),
+        "POST /api/checklist": ({ body }) => store.updateChecklist(Number(body.number), body),
         "GET /api/issue/:number": ({ number }) => getIssue(number),
         "POST /api/issue/:number": ({ number }) => getIssue(number, { force: true }),
         "POST /api/decision": ({ body }) =>
@@ -441,6 +443,7 @@ session = await joinSession({
                     },
                     handler: wrap(async (ctx) => ({
                         review: store.getItem(ctx.input.number).review,
+                        checklist: store.getItem(ctx.input.number).checklist ?? [],
                         issue: await getIssue(ctx.input.number),
                     })),
                 },

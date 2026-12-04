@@ -38,11 +38,13 @@ through the host-local `icon` path on `createCanvas`.
    Cards appear automatically in **In review** while queued or running. Completed
    reviews are grouped by their AI recommendation unless you have saved a decision;
    saved decisions take precedence. Failed or cancelled reviews return to their
-   saved bucket (or an existing recommendation). Grouping is not a saved decision:
+   saved bucket (or an existing recommendation). The **In review** column cannot be
+   selected as a decision or used as a drop target. Grouping is not a saved decision:
    choose a bucket and **Save locally** before previewing a GitHub command.
    The AI review renders Markdown, including links, lists, tables and code. Raw HTML
    is displayed as text, and images are not loaded.
-   This column cannot be selected as a decision or used as a drop target.
+   **Check next** items are saved locally as a checklist and included, checked or
+   unchecked, in later reviews. They never block a decision or a column move.
    Import/refresh also collects read-only upstream GitHub API evidence: the latest
    published stable release and bounded release notes, plugin manifests at the
    listed plugin-root path on that release and the default branch, and comparisons

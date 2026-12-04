@@ -456,7 +456,10 @@ function renderTab(item) {
 
 function renderTabContent(item) {
     if (activeTab === "review") {
+        const focusedCheck = document.activeElement?.dataset?.checkId;
         ui.drawerBody.replaceChildren(renderReview(item));
+        if (focusedCheck) [...ui.drawerBody.querySelectorAll("[data-check-id]")]
+            .find((input) => input.dataset.checkId === focusedCheck)?.focus({ preventScroll: true });
         return;
     }
     const detail = details.get(item.number);
@@ -521,6 +524,9 @@ function renderReview(item) {
                         : "No AI review yet. Use “Perform review” or “Re-review” to have the agent assess it.",
             ),
         );
+        if (item.checklist?.length) {
+            wrapper.append(h("h3", {}, "Check next"), checklistFor(item));
+        }
         return wrapper;
     }
     const rows = [
@@ -532,7 +538,7 @@ function renderReview(item) {
         ["Contents", review.contents],
         ["Commercial", review.commercial],
         ["Rationale", review.rationale],
-        ["Check next", review.checkNext],
+        ["Check next", item.checklist?.length ? checklistFor(item) : null],
         ["Suggested", review.suggestedComment],
         ["Re-review focus", review.rereviewGuidance],
         ["Reviewed", relativeTime(review.reviewedAt)],
@@ -541,6 +547,18 @@ function renderReview(item) {
         h("dt", {}, label), h("dd", {}, typeof value === "string" ? renderReviewMarkdown(value) : value),
     ])));
     return wrapper;
+}
+
+function checklistFor(item) {
+    return renderReviewChecklist(
+        item.checklist,
+        async (change) => {
+            const result = await api("POST", "/api/checklist", { number: item.number, ...change });
+            const current = findItem(item.number)?.checklist?.find((check) => check.id === change.checkId);
+            if (current?.revision === change.expectedRevision) Object.assign(current, result.check);
+        },
+        (error) => toast(error.message, { error: true, handoff: error.handoff !== false }),
+    );
 }
 
 function markdownBlock(html) {
