@@ -74,10 +74,18 @@ built-in memory or tool-use guards) or an existing resource without a
 meaningful, source-supported differentiator. When overlap is partial, name the
 differentiator and weigh it as part of the uplift.
 
-Partial uplift is not an automatic approval. Identify the worthwhile core and
-the generic or promotional remainder. Request focused changes only when that
-core merits inclusion; otherwise identify the unresolved fit question or
-recommend declining the current offering.
+A vendor integration can add value through source-supported tool selection,
+sequencing, failure handling, domain context or cost and confirmation guidance,
+even when the individual steps are familiar to a capable model. Credit the
+practical workflow the installed route actually enables, not just novel facts
+or the vendor's connection. A bare connector, generic instructions or an
+acquisition path still needs a substantive inclusion case.
+
+Partial uplift can support inclusion when the useful core is worth listing and
+there is no decision-changing blocker. Identify both that core and the generic
+or promotional remainder; do not hold solely because some content is generic.
+Request focused changes only when the core merits inclusion; otherwise identify
+the unresolved fit question or recommend declining the current offering.
 
 Do not recommend acceptance when uplift is none. Evaluate the package's
 contribution, not its length, resource count, polish or framework name.
@@ -114,6 +122,13 @@ actual contribution, not the entire vendor product or hypothetical future use.
 Read the publisher's ownership, license, README and required setup. Determine
 what works independently, what needs an account or payment, and where data goes.
 Use the [paid-services guidance](https://github.com/github/awesome-copilot/discussions/968).
+
+Call out a non-standard or restrictive license and any known terms in the
+reviewer-facing signals so a maintainer can see them. A non-standard license is
+not itself a blocker or a reason to decline. If specific terms appear to
+conflict with the contemplated distribution or use, cite the terms and leave
+that concrete question for the maintainer; do not infer a conflict from an
+unfamiliar license name.
 
 Hosted, proprietary, paid, creative and non-coding workflows can qualify.
 This includes image, video, audio and other creative work where Copilot supports
@@ -157,6 +172,13 @@ source patches, credentials or production jobs. Inspect relevant publisher,
 release, build and artifact evidence rather than treating a checksum supplied
 by the same mutable download path as complete provenance.
 
+Trace beyond the submitted folder when a configured entrypoint actually invokes
+or sends data to another component, but keep the investigation proportional to
+the operation and its consequences. An uninspected downstream component is an
+inspection limit, not by itself a finding or a reason to speculate about every
+possible behavior. A hold needs a concrete, decision-changing question about
+that boundary, not the mere possibility that further tracing could find one.
+
 Distinguish observed defects, material unresolved trust questions, disclosed
 capabilities and ordinary residual risk. Dependency ranges, unsigned commits,
 network access or a proprietary backend are not automatically vulnerabilities.
@@ -199,8 +221,32 @@ Each plugin review should explain:
 4. **Validation:** observed results versus publisher claims, unexecuted tests,
    mocks and inspection limits. Validation must suit the workflow; do not
    require a universal live-Copilot transcript or broad test matrix.
-5. **Decision:** the deciding factor, strongest counterevidence, and one bounded
-   unresolved check when needed.
+5. **Decision:** the deciding factor, strongest counterevidence, and actionable
+   decision-changing checks or non-blocking follow-ups when needed.
+
+Separate a **blocker or decision-changing question** from a **non-blocking
+follow-up** and **disclosed residual risk**. A question is decision-changing
+when a plausible answer would change whether the contribution should be listed,
+not merely improve its documentation or reveal an ordinary implementation
+detail. Describe the evidence and consequences rather than treating a risk
+category as a finding. Do not waive a failed required specification or quality
+gate: for example, an Agent Plugins 1.0 MCP configuration that cannot load is a
+validation failure, not a cosmetic follow-up.
+
+Account requirements, vendor-operated services, mutable remote schemas, common
+PATH-resolved tools, dependency ranges, publisher-reported validation and
+ordinary documentation defects can be compatible with acceptance. Record their
+limits and any useful follow-up, and hold only if the specific evidence raises
+a decision-changing issue. A publisher claim is not an observed result; a
+missing benchmark or independently observed run alone does not make an otherwise
+source-supported inclusion case undetermined.
+
+For each decision-changing check, tell the maintainer what to decide, why it
+matters, the relevant evidence, what answers would change the recommendation,
+and whether the maintainer or submitter can resolve it. Ask the submitter a
+specific question only when they can provide the missing information. Clearly
+label optional follow-ups as non-blocking. Avoid speculative questions or broad
+testing plans that do not explain how the answer would change the decision.
 
 Before supporting inclusion, provide the inspected source locator/pin, the
 source-supported outcome and uplift, the execution/data and service dependencies,
@@ -219,16 +265,18 @@ invent fields, change identifiers, adopt a newer queue token or turn the
 recommendation into a saved human decision. The caller owns recording, queueing,
 presentation and any separately authorized GitHub actions.
 
-Recommend acceptance only when there is a concrete, source-supported inclusion
-case and no material unresolved fit or execution/provenance question. Do not
-average a blocker away with strong packaging or other positive signals. A
-useful contribution with a fixable defect needs that defect identified, not an
-invented policy objection; a weak-fit offering needs a fit decision, not a long
-author repair plan.
+Recommend acceptance when there is a concrete, source-supported inclusion case
+and no decision-changing blocker or unresolved question. Non-blocking follow-ups
+and disclosed residual risks can accompany acceptance. Do not average a blocker
+away with strong packaging or other positive signals. A useful contribution with
+a fixable blocking defect needs that defect identified, not an invented policy
+objection; a weak-fit offering needs a fit decision, not a long author repair
+plan.
 
 An AI recommendation is not a safety certification, a maintainer approval, or
 permission to merge. Recording a local review does not perform those actions.
 Keep public comments concise, evidence-based and in the maintainer's voice.
 Ask only for the clarification or correction at hand; do not promise approval
 or future testing, prescribe a detailed implementation, or imply unverified
-maliciousness.
+maliciousness. An approval suggestion may simply be `/approve`; no approval
+reason is required.
