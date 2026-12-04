@@ -16,6 +16,13 @@ import zlib from "node:zlib";
 import { builtinModules } from "node:module";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  MAX_EXTENSION_MANIFEST_BYTES,
+  validateExtensionManifest,
+  validateExtensionManifestFile,
+} from "../lib/extension-manifest.mjs";
+
+export { MAX_EXTENSION_MANIFEST_BYTES, validateExtensionManifest, validateExtensionManifestFile };
 
 const __filename = fileURLToPath(import.meta.url);
 const DEFAULT_ROOT = path.join(path.dirname(__filename), "..", "..", "..");
@@ -1316,7 +1323,8 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
   if (pluginDirs.length === 0) return results;
 
   const tempRoot = workDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "canvas-smoke-"));
-  const repoCopy = path.join(tempRoot, "repo");
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const repoCopy = path.join(fs.realpathSync(tempRoot), "repo");
   fs.rmSync(repoCopy, { recursive: true, force: true });
   copyPath(path.join(DEFAULT_ROOT, ".github", "scripts", "catalog", "materialize-plugins.mjs"), path.join(repoCopy, ".github", "scripts", "catalog", "materialize-plugins.mjs"));
   copyPath(path.join(DEFAULT_ROOT, ".github", "scripts", "lib", "constants.mjs"), path.join(repoCopy, ".github", "scripts", "lib", "constants.mjs"));
@@ -1366,6 +1374,10 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
     for (const id of extensionIds) {
       const materialized = path.join(pluginRoot, COPILOT_NAMESPACE, "extensions", id, "extension.mjs");
       if (!fs.existsSync(materialized)) errors.push(`materialized ${COPILOT_NAMESPACE}/extensions/${id}/extension.mjs is missing`);
+      if (fs.existsSync(path.join(rootDir, "extensions", id, "extension.json")) &&
+          !fs.existsSync(path.join(pluginRoot, COPILOT_NAMESPACE, "extensions", id, "extension.json"))) {
+        errors.push(`materialized ${COPILOT_NAMESPACE}/extensions/${id}/extension.json is missing`);
+      }
     }
     results.materialize[pluginDir] = { status: errors.length ? "fail" : "pass", errors, extensions: extensionIds };
   }
@@ -1459,6 +1471,10 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
           if (!fs.existsSync(path.join(installedRoot, COPILOT_NAMESPACE, "extensions", id, "extension.mjs"))) {
             errors.push(`installed plugin is missing ${COPILOT_NAMESPACE}/extensions/${id}/extension.mjs`);
           }
+          if (fs.existsSync(path.join(rootDir, "extensions", id, "extension.json")) &&
+              !fs.existsSync(path.join(installedRoot, COPILOT_NAMESPACE, "extensions", id, "extension.json"))) {
+            errors.push(`installed plugin is missing ${COPILOT_NAMESPACE}/extensions/${id}/extension.json`);
+          }
         }
       }
     }
@@ -1527,9 +1543,19 @@ export async function runCanvasSmokeTest({
     const errors = [...new Set([...modules.errors, ...files.errors, ...preview.errors])];
     const warnings = [...modules.warnings, ...files.warnings, ...preview.warnings];
 
-    for (const manifestName of ["package.json", "copilot-extension.json"]) {
+    for (const manifestName of ["package.json", "copilot-extension.json", "extension.json"]) {
       const manifestPath = path.join(extensionDir, manifestName);
       if (!fs.lstatSync(manifestPath, { throwIfNoEntry: false })) continue;
+      if (manifestName === "extension.json") {
+        const result = validateExtensionManifestFile(extensionDir);
+        errors.push(...result.errors);
+        if (result.value !== null) {
+          for (const finding of findUnsafeManifestPaths(result.value)) {
+            errors.push(`${manifestName} ${finding.field}: unsafe ${finding.reason} (${finding.value})`);
+          }
+        }
+        continue;
+      }
       const parsed = readJson(manifestPath, { root: extensionDir });
       if (parsed.error) {
         if (manifestName !== "package.json") errors.push(`${manifestName}: invalid JSON (${parsed.error})`);

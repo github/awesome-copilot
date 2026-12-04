@@ -21,7 +21,7 @@ The Awesome GitHub Copilot repository is a community-driven collection of custom
 ├── hooks/            # Automated workflow hooks (folders with README.md + hooks.json)
 ├── workflows/        # Agentic Workflows (.md files for GitHub Actions automation)
 ├── plugins/          # Installable plugin packages (folders with plugin.json)
-├── extensions/       # Reusable canvas extension sources (extension.mjs and assets)
+├── extensions/       # Reusable canvas extension sources (extension.mjs, optional extension.json, and assets)
 ├── docs/             # Documentation for different resource types
 └── .github/scripts/  # Build, validation, and repository automation scripts grouped by purpose
 ```
@@ -86,6 +86,9 @@ Frontmatter must be valid YAML and meet the metadata requirements below. Any val
 #### Canvas Extensions (extensions/\*)
 
 - Each extension folder must include `extension.mjs`
+- Include an optional `extension.json` beside `extension.mjs` for request-driven activation of native `canvases`, `tools`, and/or `commands` (`"schemaVersion": 1`, `"initialization": "module"`, at least one non-empty contribution array, regular file <= 256 KiB, no unknown properties, no `null` optional fields, and no action names starting with `canvas.`)
+- Import `./extension.json` with `import manifest from "./extension.json" with { type: "json" }` in `extension.mjs` and attach handlers to the imported declarations so manifest and runtime registrations cannot drift
+- Omit `extension.json` for extensions that require eager startup (for example, those using `hooks`, `systemMessage`, background event observers, or MCP-only entrypoints)
 - Extensions are reusable source components, not standalone plugins
 - A shippable extension plugin is registered by a matching `plugins/<extension-id>/plugin.json`
 - A plugin can bundle additional reusable extensions by listing `./extensions/<name>` paths in `extensions.com.github.awesome-copilot.extensions`
@@ -174,7 +177,7 @@ When adding a new agent, instruction, skill, hook, workflow, or plugin:
 
 **For Canvas Extensions:**
 
-1. Create/update the extension in `extensions/<extension-id>/` with `extension.mjs`
+1. Create/update the extension in `extensions/<extension-id>/` with `extension.mjs` (and `extension.json` with `"schemaVersion": 1` and `"initialization": "module"` when opting into request-driven activation for `canvases`, `tools`, and/or `commands`; import `./extension.json` with `{ type: "json" }` in `extension.mjs` to prevent drift, or omit `extension.json` for eager `hooks`/`systemMessage` extensions)
 2. Add the matching plugin manifest under `plugins/<extension-id>/plugin.json`:
    ```json
    {
