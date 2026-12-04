@@ -135,6 +135,27 @@ for (const [name, update, expectedOutput] of [
   });
 }
 
+test("manifest compliance passes with a .mcp.json beside a valid mcp.json", () => {
+  const pluginRoot = createPluginFixture();
+  fs.writeFileSync(path.join(pluginRoot, "mcp.json"), JSON.stringify({
+    $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+    mcpServers: { demo: { type: "stdio", command: "docker" } },
+  }));
+  fs.writeFileSync(path.join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: { demo: { command: "docker" } } }));
+  const result = inspectAgentPluginSpecCompliance(pluginRoot);
+  assert.equal(result.status, "pass", result.output);
+});
+
+test("manifest compliance reports mcp.json errors, not .mcp.json, when both exist", () => {
+  const pluginRoot = createPluginFixture();
+  fs.writeFileSync(path.join(pluginRoot, "mcp.json"), "{");
+  fs.writeFileSync(path.join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+  const result = inspectAgentPluginSpecCompliance(pluginRoot);
+  assert.equal(result.status, "fail", result.output);
+  assert.match(result.output, /failed to parse mcp\.json/);
+  assert.doesNotMatch(result.output, /not \.mcp\.json/);
+});
+
 const passingQualityResult = {
   spec_compliance_status: "pass",
   vally_lint_status: "pass",
