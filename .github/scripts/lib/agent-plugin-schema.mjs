@@ -334,11 +334,6 @@ export function validateAgentPluginMcpConfig(config, pluginDir) {
 
 export function validateMcpConfig(pluginDir) {
   const errors = [];
-  const legacyPath = path.join(pluginDir, ".mcp.json");
-  if (fs.existsSync(legacyPath)) {
-    errors.push("MCP configuration must live at mcp.json in the plugin root, not .mcp.json");
-  }
-
   const mcpJsonPath = path.join(pluginDir, "mcp.json");
   let mcpStat;
   try {
@@ -351,6 +346,9 @@ export function validateMcpConfig(pluginDir) {
       } catch (readlinkError) {
         if (readlinkError.code !== "EINVAL" && readlinkError.code !== "ENOENT") {
           errors.push(`mcp.json could not be inspected: ${readlinkError.message}`);
+        } else if (fs.existsSync(path.join(pluginDir, ".mcp.json"))) {
+          // A root mcp.json is authoritative, so .mcp.json fails only as the plugin's sole MCP configuration.
+          errors.push("MCP configuration must live at mcp.json in the plugin root, not .mcp.json");
         }
       }
       return errors;

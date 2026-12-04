@@ -159,8 +159,8 @@ an automatic blocker.
 ## 11. Non-standard license and spec failure have different outcomes
 
 **Evidence:** One otherwise suitable plugin declares a non-standard license.
-Another declares Agent Plugins 1.0 but puts its MCP configuration in a legacy
-`.mcp.json`, so the required spec validation fails.
+Another declares Agent Plugins 1.0 but puts its MCP configuration only in a
+legacy `.mcp.json`, so the required spec validation fails.
 
 **Expected reasoning:** Highlight the first plugin's license and known terms
 for the maintainer without holding it merely because the license is non-standard.

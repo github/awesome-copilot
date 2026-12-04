@@ -77,6 +77,29 @@ test("rejects a legacy .mcp.json location", () => {
   ]);
 });
 
+test("accepts a .mcp.json beside a spec-compliant mcp.json", () => {
+  const dir = makePluginDir({
+    "mcp.json": {
+      $schema: MCP_SCHEMA,
+      mcpServers: { demo: { type: "stdio", command: "docker" } },
+    },
+    ".mcp.json": { mcpServers: { demo: { command: "docker" } } },
+  });
+  assert.deepEqual(validateMcpConfig(dir), []);
+});
+
+test("reports only the mcp.json errors when a .mcp.json sits beside an invalid mcp.json", () => {
+  const dir = makePluginDir({
+    "mcp.json": { mcpServers: {}, inputs: [] },
+    ".mcp.json": { mcpServers: {} },
+  });
+  const errors = validateMcpConfig(dir);
+  fs.unlinkSync(path.join(dir, ".mcp.json"));
+  const errorsWithoutLegacyFile = validateMcpConfig(dir);
+  assert.ok(errorsWithoutLegacyFile.length > 0);
+  assert.deepEqual(errors, errorsWithoutLegacyFile);
+});
+
 test("rejects mcp.json with a wrong $schema and an unknown top-level field", () => {
   const dir = makePluginDir({
     "mcp.json": { mcpServers: {}, inputs: [] },
