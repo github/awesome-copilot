@@ -2150,7 +2150,7 @@
       "name": "jupyter-notebooks",
       "source": "plugins/jupyter-notebooks",
       "description": "Create, edit, run, save, and checkpoint Jupyter notebooks in an interactive Copilot canvas.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "keep-the-why",
@@ -2182,7 +2182,7 @@
       "name": "keyboard-2048",
       "source": "plugins/keyboard-2048",
       "description": "Play 2048 in a Copilot canvas with keyboard and touch controls, undo, and session saves.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "kody",
@@ -3000,13 +3000,13 @@
       "name": "pr-artifact-explorer",
       "source": "plugins/pr-artifact-explorer",
       "description": "Navigate pull requests and workflow runs (including scheduled and manual runs without a PR) and securely explore GitHub Actions artifacts, including test results, static sites, terminal recordings, and source files.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "pr-review",
       "source": "plugins/pr-review",
       "description": "Review GitHub pull requests in a read-only canvas with AI-grouped changes, expandable diffs, and questions scoped to groups, files, or hunks.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "preview-lab",
@@ -3123,7 +3123,7 @@
       "name": "release-notes-showcase",
       "source": "plugins/release-notes-showcase",
       "description": "Compose and refine launch-ready release notes with contributor callouts and export-friendly output.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "remotion",
@@ -3267,7 +3267,7 @@
       "name": "sentry-triage",
       "source": "plugins/sentry-triage",
       "description": "Scan live Sentry issues in a Copilot canvas, group them by urgency, and hand issues off for tracking or a fix PR.",
-      "version": "1.4.0"
+      "version": "1.4.1"
     },
     {
       "name": "ship24",
@@ -3300,7 +3300,7 @@
       "name": "signals-dashboard",
       "source": "plugins/signals-dashboard",
       "description": "Real-time Workshop dashboard with agent signals, honesty calibration, cost-aware desk profiles, and fail-closed Local Delegation.",
-      "version": "0.3.2"
+      "version": "0.3.3"
     },
     {
       "name": "site-studio",
@@ -3602,7 +3602,7 @@
       "name": "the-workshop",
       "source": "plugins/the-workshop",
       "description": "Stop being the switchboard between your AI agents — direct a team. The Workshop puts long-running AI agents (desks) in the same room, on the same work, each with its own memory and history, sharing one workspace so you direct the work instead of relaying it.",
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "name": "timebase",
@@ -3632,7 +3632,7 @@
       "name": "tiny-tool-town-submitter",
       "source": "plugins/tiny-tool-town-submitter",
       "description": "Inspect a repository, improve Tiny Tool Town readiness, submit its listing issue, and launch remediation work.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "tmforge",
@@ -3669,7 +3669,7 @@
       "name": "token-pacman",
       "source": "plugins/token-pacman",
       "description": "Visualizes live session AI-credit usage as a Pac-Man board with pellets, ghosts, fruit milestones, and game-over limits.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "tooljet",
@@ -3962,7 +3962,7 @@
       "name": "where-was-i",
       "source": "plugins/where-was-i",
       "description": "Reconstruct your dev context (branch, commits, uncommitted work, PR clues) and trigger a resume prompt to continue quickly.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "winappcli",
@@ -4094,7 +4094,7 @@
       "name": "work-hub",
       "source": "plugins/work-hub",
       "description": "Generic cross-repo command center canvas for GitHub Copilot with onboarding, focus planning, repo health, work signals, and session cleanup.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "wraith",
