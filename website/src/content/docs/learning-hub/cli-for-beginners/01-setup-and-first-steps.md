@@ -3,7 +3,7 @@ title: '01 · First Steps'
 description: 'Experience your first GitHub Copilot CLI demos and learn the three main interaction modes.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-07-17
+lastUpdated: 2026-12-04
 ---
 
 ![Chapter 01: First Steps](/images/learning-hub/copilot-cli-for-beginners/01/chapter-header.png)
@@ -166,8 +166,9 @@ Common pattern: Read from JSON → Work with Python objects → Write back to JS
 Need a function you'd otherwise spend 15 minutes googling? Still in your session:
 
 ```
-> Write a Python function that takes a list of books and returns statistics: 
-  total count, number read, number unread, oldest and newest book
+> Write a Python function for a list of Book objects. Use book.read and book.year.
+  Return the total, read and unread counts and the oldest and newest books by year.
+  Handle an empty list. Show only the function. Do not run commands or edit files.
 ```
 
 ---
