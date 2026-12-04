@@ -637,7 +637,15 @@ test("pinned homepage dispatcher connects to the validated address and preserves
   }
 });
 
-function installMockFetch({ repositoryOwner = { type: "User", login: "octo" }, repositoryStatus = 200 } = {}) {
+function installMockFetch({
+  repositoryOwner = { type: "User", login: "octo" },
+  repositoryStatus = 200,
+  repositoryLicense = { spdx_id: "MIT", name: "MIT License" },
+  manifestLicense = "MIT",
+  manifestStatus = 200,
+  manifestContent,
+  manifestPath = "plugin.json",
+} = {}) {
   global.fetch = async (url) => {
     const requestUrl = String(url);
     if (requestUrl === `https://api.github.com/repos/${INTAKE_REPO}`) {
@@ -650,7 +658,12 @@ function installMockFetch({ repositoryOwner = { type: "User", login: "octo" }, r
         subscribers_count: 3,
         forks_count: 0,
         open_issues_count: 4,
+        license: repositoryLicense,
       }, { status: repositoryStatus });
+    }
+
+    if (new URL(requestUrl).pathname.endsWith(`/contents/${manifestPath}`)) {
+      return jsonResponse(fileNode(manifestContent ?? JSON.stringify({ license: manifestLicense })), { status: manifestStatus });
     }
 
     if (
@@ -672,6 +685,112 @@ function installMockFetch({ repositoryOwner = { type: "User", login: "octo" }, r
     return jsonResponse({}, { status: 404 });
   };
 }
+
+for (const [license, notice] of [
+  ["MIT", false],
+  ["MIT OR Apache-2.0", false],
+  ["GPL-2.0-only WITH Classpath-exception-2.0", false],
+  ["FSL-1.1-MIT", true],
+  ["Custom commercial restrictions", true],
+  ["LicenseRef-Commercial", true],
+  ["CC-BY-4.0", true],
+  ["MIT OR CC-BY-4.0", true],
+  ["WTFPL", true],
+]) {
+  test(`license reviewer signal is non-blocking for ${license}`, async () => {
+    installMockFetch({ manifestLicense: license, repositoryLicense: { spdx_id: license } });
+    const result = await evaluateExternalPluginIssue({
+      issue: { body: buildIssueBody({ sha: PROVIDED_SHA }).replace("### License identifier\n\nMIT", `### License identifier\n\n${license}`) },
+    });
+    assert.equal(result.valid, true);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.reviewSignals.license.manifest, license);
+    const merged = applyQualityGateResult(result, { overall_status: "pass", failure_class: "none" });
+    assert.equal(merged.intakeState, "ready-for-review");
+    for (const body of [result.commentBody, merged.commentBody]) {
+      const row = body.split("\n").find((line) => line.startsWith("| License |"));
+      assert.ok(row.includes(`Manifest: \`${license}\``));
+      assert.ok(row.includes(`GitHub repository: \`${license}\``));
+      assert.equal(row.includes("Non-OSI or unrecognised SPDX"), notice);
+      assert.doesNotMatch(row, /License mismatch/);
+    }
+  });
+}
+
+test("license signal shows manifest, submission and repository mismatches", async () => {
+  installMockFetch({ manifestLicense: "FSL-1.1-MIT", repositoryLicense: { spdx_id: "Apache-2.0" } });
+  const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
+  const merged = applyQualityGateResult(result, { overall_status: "pass" });
+  assert.equal(merged.intakeState, "ready-for-review");
+  for (const body of [result.commentBody, merged.commentBody]) {
+    assert.match(body, /\| License \| Manifest: `FSL-1.1-MIT`.*Submission: `MIT`.*GitHub repository: `Apache-2.0`.*License mismatch \(non-blocking\)/);
+  }
+});
+
+test("license inspection prefers the root manifest over legacy manifests", async () => {
+  installMockFetch({ manifestLicense: "FSL-1.1-MIT" });
+  const githubFetch = global.fetch;
+  global.fetch = async (url) => {
+    if (String(url).includes("/contents/.github/plugin/plugin.json")) {
+      return jsonResponse(fileNode(JSON.stringify({ license: "MIT" })));
+    }
+    return githubFetch(url);
+  };
+  const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
+  assert.equal(result.reviewSignals.license.manifest, "FSL-1.1-MIT");
+});
+
+test("license inspection supports legacy manifests and the submitted plugin path at its pinned SHA", async () => {
+  installMockFetch();
+  const githubFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (url) => {
+    requests.push(String(url));
+    if (new URL(url).pathname.endsWith("/contents/plugins/example/.plugin/plugin.json")) {
+      return jsonResponse(fileNode(JSON.stringify({ license: "Apache-2.0" })));
+    }
+    return githubFetch(url);
+  };
+  const result = await evaluateExternalPluginIssue({
+    issue: { body: buildIssueBody({ sha: PROVIDED_SHA }).replace("### Plugin path inside the repository\n\n_No response_", "### Plugin path inside the repository\n\nplugins/example") },
+  });
+  assert.equal(result.reviewSignals.license.manifest, "Apache-2.0");
+  assert.ok(requests.includes(`https://api.github.com/repos/${INTAKE_REPO}/contents/plugins/example/.plugin/plugin.json?ref=${PROVIDED_SHA}`));
+});
+
+test("GitHub NOASSERTION license uses its detected name and flags it", async () => {
+  installMockFetch({ repositoryLicense: { spdx_id: "NOASSERTION", name: "Other" } });
+  const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
+  assert.equal(result.valid, true);
+  assert.match(result.commentBody, /GitHub repository: `Other` \*\*⚠️ Non-OSI or unrecognised SPDX/);
+});
+
+for (const [options, expected] of [
+  [{ manifestLicense: null, repositoryLicense: null }, /Manifest license not specified.*GitHub repository license not detected/],
+  [{ manifestStatus: 404 }, /Manifest license unavailable \(manifest not found\)/],
+  [{ manifestStatus: 503 }, /Manifest license unavailable \(HTTP 503\)/],
+  [{ manifestContent: "not JSON" }, /Manifest license unavailable \(invalid manifest JSON\)/],
+]) {
+  test(`license inspection failures remain informational (${JSON.stringify(options)})`, async () => {
+    installMockFetch(options);
+    const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
+    assert.equal(result.valid, true);
+    const merged = applyQualityGateResult(result, { overall_status: "pass" });
+    assert.equal(merged.intakeState, "ready-for-review");
+    assert.match(merged.commentBody, expected);
+    assert.match(merged.commentBody, /Submission: `MIT`/);
+  });
+}
+
+test("license signal keeps untrusted pipes, newlines and backticks inside the table cell", async () => {
+  const license = "Custom` |\ncommercial";
+  installMockFetch({ manifestLicense: license });
+  const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
+  const row = result.commentBody.split("\n").find((line) => line.startsWith("| License |"));
+  assert.match(row, /Manifest: ``Custom` &#124; commercial``/);
+  assert.equal(row.split("|").length, 4);
+  assert.equal(result.valid, true);
+});
 
 for (const [type, login, expectedLabel] of [
   ["Organization", "github", "first party"],

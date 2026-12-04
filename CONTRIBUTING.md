@@ -250,6 +250,8 @@ For entries committed to `plugins/external.json`, the current marketplace valida
 
 Validation also emits non-fatal warnings to catch mistakes early: unknown/misspelled top-level, `author`, or `source` fields; `license` values that are not recognized SPDX identifiers (non-SPDX/proprietary licenses are permitted, not rejected); and marketplace entries whose `source` omits an immutable `ref`/`sha` locator. The same `license` validation is shared with local plugin `plugin.json` manifests so both are checked consistently.
 
+The intake comment's **Reviewer signals** table shows the license from the pinned plugin manifest, the submission, and GitHub's repository detection. License mismatches and non-OSI or unrecognised SPDX licenses are prominent, non-blocking notices for human review, not failing quality gates. Recognition uses a curated SPDX list, not an exhaustive OSI database; unavailable license metadata is shown explicitly.
+
 The public-submission policy builds on those rules and also requires `license` plus at least one immutable source locator: `source.ref`, `source.sha`, or both.
 
 ##### Review workflow
