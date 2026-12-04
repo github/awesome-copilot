@@ -135,4 +135,4 @@ Rewritten:
 >
 > You need Northwind Journal version 4.2 or newer.
 
-Every fact in the original line is still there, in words a newcomer can follow, and nothing is added that it did not say. The original technical line moves to the For Developers section.
+Every fact in the original line is still there, in words a newcomer can follow, and nothing is added that it did not say.
