@@ -239,6 +239,10 @@ async function move(item, column) {
     }));
 }
 function renderLive() {
+    return withReviewFocus($("review"), JSON.stringify([board.selected, current()?.id]), renderLiveContent);
+}
+
+function renderLiveContent() {
     const item = current();
     if (!item) return;
     const review = $("review");
@@ -254,7 +258,7 @@ function renderLive() {
     if (item.review) {
         const heading = element("div", undefined, "review-heading pills");
         heading.append(pill(labels[item.review.recommendation], "ai"));
-        review.append(heading, element("div", item.review.rationale, "prose"));
+        review.append(heading, renderReviewMarkdown(item.review.rationale));
     }
     $("drawer-labels").replaceChildren(...statusPills(item));
     $("receipt").textContent = item.publication

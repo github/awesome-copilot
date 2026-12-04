@@ -521,6 +521,7 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
   replaceChildren() {}
+  querySelectorAll() { return []; }
   append() {}
   getClientRects() { return [1]; }
   focus() { this.document.activeElement = this; }
@@ -556,7 +557,8 @@ async function createUI() {
     document.getElementById("drawer-close"), document.getElementById("decision-approve"),
   ];
   document.getElementById("board").querySelector = () => document.getElementById("origin-card");
-  const source = await readFile(new URL("../../../../extensions/open-pr-board/public/app.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8") + "\n" +
+    await readFile(new URL("../../../../extensions/open-pr-board/public/app.js", import.meta.url), "utf8");
   const context = vm.createContext({ document, setTimeout, clearTimeout });
   vm.runInContext(source.slice(0, source.indexOf("const events = new EventSource")), context);
   vm.runInContext(`

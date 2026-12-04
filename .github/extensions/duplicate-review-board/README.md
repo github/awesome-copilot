@@ -18,6 +18,8 @@ reports into actionable, local triage. It is not an installable marketplace plug
 3. **Compare in background** starts a native background agent using
    `session.rpc.tasks.startAgent`, never `session.send` or a foreground review.
    It compares source files read-only and returns a recommendation with evidence.
+   The comparison renders Markdown, including links, lists, tables and code. Raw HTML
+   is displayed as text, and images are not loaded.
    Optional guidance focuses a re-review. AI results never change your decision
    or issue draft. Runtimes without background-task support report an error;
    there is no foreground fallback.
