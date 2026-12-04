@@ -7,22 +7,18 @@ import { BoardStore } from "./lib/state.mjs";
 import { createGitHub } from "./lib/github.mjs";
 import { Publisher } from "./lib/publish.mjs";
 import { buildReviewPrompt } from "./lib/review.mjs";
-import { REVIEW_CHECKS_SCHEMA } from "../shared/review-checklist.mjs";
+import manifest from "./extension.json" with { type: "json" };
 
 const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJoinSession, createCanvas: sdkCreateCanvas });
+const [canvasDeclaration] = manifest.canvases;
 const panels = new Map();
 const github = createGitHub();
 const extensionDir = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(extensionDir, "public");
-const icon = "assets/icon.png";
 let store;
 let publisher;
+let ready;
 let session;
-const object = (properties = {}, required = []) => ({ type: "object", additionalProperties: false, properties, required });
-const positive = { type: "integer", minimum: 1 };
-const identity = { number: positive, id: positive };
-const queued = { ...identity, queueId: { type: "string", minLength: 1 } };
-const guidance = { type: "string", maxLength: 4000 };
 
 async function startReview(input, ctx) {
     const { number, id } = input;
@@ -60,54 +56,52 @@ const operations = {
     reconcile: ({ number, id }) => publisher.reconcile(number, id),
     followup: ({ number, id }) => publisher.followup(number, id),
 };
-function action(name, description, inputSchema, handler) {
-    return {
-        name, description, inputSchema,
-        handler: async (ctx) => {
-            try {
-                if (!store) throw new Error("Re-review board is still starting.");
-                return await handler(ctx.input ?? {}, ctx);
-            } catch (error) {
-                throw new CanvasError("plugin_rereview_error", error.message);
-            }
-        },
+function wrapAction(handler) {
+    return async (ctx) => {
+        try {
+            if (!store && ready) await ready;
+            if (!store) throw new Error("Re-review board is still starting.");
+            return await handler(ctx.input ?? {}, ctx);
+        } catch (error) {
+            throw new CanvasError("plugin_rereview_error", error.message);
+        }
     };
 }
+
+const actionHandlers = {
+    get_board: wrapAction(() => store.snapshot({ agent: true })),
+    list_reports: wrapAction(operations.reports),
+    import_report: wrapAction(async (input) => {
+        await operations.import(input);
+        return store.snapshot({ agent: true });
+    }),
+    select_report: wrapAction(async (input) => {
+        await operations.select(input);
+        return store.snapshot({ agent: true });
+    }),
+    start_review: wrapAction(startReview),
+    record_review: wrapAction(async ({ number, id, queueId, ...result }) => {
+        await store.finish(number, id, queueId, result);
+        return store.snapshot({ agent: true });
+    }),
+    fail_review: wrapAction(async ({ number, id, queueId, error }) => {
+        await store.finish(number, id, queueId, { error });
+        return store.snapshot({ agent: true });
+    }),
+};
+
 session = await joinSession({
     canvases: [createCanvas({
-        id: "external-plugin-rereview-board",
-        displayName: "External Plugin Re-review Board",
-        icon,
-        description: "Triage six-month external-plugin review reports, inspect submissions and current listings, run read-only background reviews, and preview confirmed maintainer commands.",
-        inputSchema: object(),
-        actions: [
-            action("get_board", "Read report evidence and background results; private notes and staged public reasons are omitted.", object(), () => store.snapshot({ agent: true })),
-            action("list_reports", "Discover open six-month review report issues, read-only.", object(), operations.reports),
-            action("import_report", "Import a report and current main-branch catalog/submission evidence; private drafts are omitted.", object({ number: positive }, ["number"]), async (input) => {
-                await operations.import(input);
-                return store.snapshot({ agent: true });
+        ...canvasDeclaration,
+        actions: canvasDeclaration.actions
+            .filter((entry) => entry.name !== "record_error_handoff")
+            .map((entry) => {
+                const handler = actionHandlers[entry.name];
+                if (!handler) throw new Error(`Missing handler for declared canvas action "${entry.name}".`);
+                return { ...entry, handler };
             }),
-            action("select_report", "Select an imported report without accessing GitHub.", object({ number: positive }, ["number"]), async (input) => {
-                await operations.select(input);
-                return store.snapshot({ agent: true });
-            }),
-            action("start_review", "Dispatch one read-only native background review; never review in the foreground.", object({ ...identity, guidance }, ["number", "id"]), startReview),
-            action("record_review", "Record the queued background recommendation, without changing the maintainer's decision.", object({
-                ...queued, recommendation: { type: "string", enum: ["keep", "needs-changes", "remove"] },
-                rationale: { type: "string", minLength: 1, maxLength: 16000 },
-                checkNext: { ...REVIEW_CHECKS_SCHEMA, description: "Optional new checklist items; do not repeat or mark existing items." },
-            }, ["number", "id", "queueId", "recommendation", "rationale"]), async ({ number, id, queueId, ...result }) => {
-                await store.finish(number, id, queueId, result);
-                return store.snapshot({ agent: true });
-            }),
-            action("fail_review", "Record an explicit background failure for the exact queued token.", object({
-                ...queued, error: { type: "string", minLength: 1, maxLength: 4000 },
-            }, ["number", "id", "queueId", "error"]), async ({ number, id, queueId, error }) => {
-                await store.finish(number, id, queueId, { error });
-                return store.snapshot({ agent: true });
-            }),
-        ],
         open: async (ctx) => {
+            if (!store && ready) await ready;
             if (!store) throw new CanvasError("not_ready", "The board is still starting; retry opening it.");
             let panel = panels.get(ctx.instanceId);
             if (!panel) {
@@ -142,5 +136,8 @@ session = await joinSession({
     })],
 });
 if (!session.workspacePath) throw new Error("External Plugin Re-review Board requires a session workspace for persistent state.");
-store = await new BoardStore(path.join(session.workspacePath, "extensions", "external-plugin-rereview-board", "state", "board.json")).load();
-publisher = new Publisher(store, github);
+ready = (async () => {
+    store = await new BoardStore(path.join(session.workspacePath, "extensions", "external-plugin-rereview-board", "state", "board.json")).load();
+    publisher = new Publisher(store, github);
+})();
+await ready;
