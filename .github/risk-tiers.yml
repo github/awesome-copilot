@@ -147,6 +147,7 @@ domains:
     paths:
       - "website/**/cli-for-beginners/**"
       - "website/**/app-for-beginners/**"
+      - "website/**/copilot-jetbrains-workshop/**"
       - "website/**/copilot-workshops/**"
     pools: ["workshops"]
 # Files outside every domain (repository automation such as `.github/workflows/**`,
