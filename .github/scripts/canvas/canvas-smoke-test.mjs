@@ -192,6 +192,26 @@ export function findUnsafeManifestPaths(value, trail = "$") {
   return findings;
 }
 
+/**
+ * Inspect only asset-reference fields in extension.json (canvases[].icon) for
+ * unsafe paths so JSON Schema values (such as parameter defaults) and arbitrary
+ * tool metadata are never falsely flagged.
+ */
+export function findUnsafeExtensionManifestPaths(manifest) {
+  const findings = [];
+  if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.canvases)) {
+    return findings;
+  }
+  manifest.canvases.forEach((canvas, index) => {
+    if (!canvas || typeof canvas !== "object" || typeof canvas.icon !== "string") return;
+    const reason = unsafePathReason(canvas.icon.trim());
+    if (reason) {
+      findings.push({ field: `$.canvases[${index}].icon`, value: canvas.icon, reason });
+    }
+  });
+  return findings;
+}
+
 // ---------------------------------------------------------------------------
 // PNG inspection
 // ---------------------------------------------------------------------------
@@ -1554,7 +1574,7 @@ export async function runCanvasSmokeTest({
         const result = validateExtensionManifestFile(extensionDir);
         errors.push(...result.errors);
         if (result.value !== null) {
-          for (const finding of findUnsafeManifestPaths(result.value)) {
+          for (const finding of findUnsafeExtensionManifestPaths(result.value)) {
             errors.push(`${manifestName} ${finding.field}: unsafe ${finding.reason} (${finding.value})`);
           }
         }

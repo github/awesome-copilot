@@ -13,6 +13,7 @@ import {
   findDynamicImportSpecifiers,
   findNonLiteralRuntimeLoads,
   findRequireSpecifiers,
+  findUnsafeExtensionManifestPaths,
   findUnsafeManifestPaths,
   importsAliasTargets,
   inspectExtensionFiles,
@@ -874,13 +875,21 @@ test("runCanvasSmokeTest validates valid and invalid extension.json manifests al
     "extensions/bad/extension.json": {
       schemaVersion: 1,
       initialization: "module",
-      canvases: [{
-        id: "bad",
-        displayName: "Bad",
-        description: "Bad canvas",
-        icon: "../outside.svg",
-        actions: [{ name: "canvas.reserved" }],
-      }],
+      canvases: [
+        {
+          id: "bad",
+          displayName: "Bad",
+          description: "Bad canvas",
+          icon: "../secret.png",
+          actions: [{ name: "canvas.reserved" }],
+        },
+        {
+          id: "abs-icon",
+          displayName: "Abs Icon",
+          description: "Canvas with absolute icon path",
+          icon: "/etc/passwd",
+        },
+      ],
       unexpected: true,
     },
     "extensions/bad/assets/preview.png": makePng(800, 400),
@@ -897,6 +906,80 @@ test("runCanvasSmokeTest validates valid and invalid extension.json manifests al
   assert.match(errors, /extension\.json: unknown property "unexpected"/);
   assert.match(errors, /reserved prefix "canvas\."/);
   assert.match(errors, /extension\.json \$\.canvases\[0\]\.icon: unsafe parent-directory/);
+  assert.match(errors, /extension\.json \$\.canvases\[1\]\.icon: unsafe absolute path \(\/etc\/passwd\)/);
+});
+
+test("extension.json path checks allow path-valued schema defaults and metadata while rejecting unsafe icons", async () => {
+  const manifest = {
+    schemaVersion: 1,
+    initialization: "module",
+    tools: [{
+      name: "list_files",
+      description: "List workspace files",
+      parameters: {
+        type: "object",
+        properties: {
+          cwd: { type: "string", default: "/workspace", examples: ["/workspace", "../sibling"] },
+        },
+      },
+      metadata: { defaultRoot: "/workspace", parentExample: "../sibling" },
+    }],
+    canvases: [{
+      id: "explorer",
+      displayName: "Explorer",
+      description: "Browse workspace files",
+      icon: "./assets/icon.png",
+      inputSchema: {
+        type: "object",
+        properties: {
+          root: { type: "string", default: "/workspace" },
+        },
+      },
+      actions: [{
+        name: "open_path",
+        description: "Open a path",
+        inputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string", default: "/workspace" },
+          },
+        },
+      }],
+    }],
+  };
+
+  assert.deepEqual(findUnsafeExtensionManifestPaths(manifest), []);
+  assert.deepEqual(
+    findUnsafeExtensionManifestPaths({
+      ...manifest,
+      canvases: [
+        { ...manifest.canvases[0], icon: "../secret.png" },
+        { ...manifest.canvases[0], id: "abs", icon: "/etc/passwd" },
+      ],
+    }).map((finding) => ({ field: finding.field, value: finding.value })),
+    [
+      { field: "$.canvases[0].icon", value: "../secret.png" },
+      { field: "$.canvases[1].icon", value: "/etc/passwd" },
+    ],
+  );
+
+  const root = makeRepo({
+    "extensions/explorer/extension.mjs": [
+      'import { createCanvas, joinSession } from "@github/copilot-sdk/extension";',
+      'import manifest from "./extension.json" with { type: "json" };',
+      "export default { createCanvas, joinSession, manifest };",
+    ].join("\n"),
+    "extensions/explorer/extension.json": manifest,
+    "extensions/explorer/assets/preview.png": makePng(800, 400),
+    "plugins/explorer/plugin.json": extensionPlugin("explorer"),
+    "plugins/explorer/README.md": "# Explorer\n",
+  });
+  const report = await runCanvasSmokeTest({
+    rootDir: root,
+    changedFiles: ["extensions/explorer/extension.json"],
+    install: "never",
+  });
+  assert.equal(report.status, "pass", JSON.stringify(report, null, 2));
 });
 
 test("runtime load scanning ignores private #require/#import members while catching real non-literal calls", () => {
