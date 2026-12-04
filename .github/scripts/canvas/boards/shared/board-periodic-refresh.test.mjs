@@ -96,7 +96,10 @@ async function loadBoard(t, id, { getIssueDetail, getPullRequestDetail, approveW
                 }),
             };
         } else {
-            exports = await import(specifier.startsWith(".") ? new URL(specifier, url).href : specifier);
+            const target = specifier.startsWith(".") ? new URL(specifier, url).href : specifier;
+            exports = specifier.endsWith(".json")
+                ? await import(target, { with: { type: "json" } })
+                : await import(target);
         }
         return new vm.SyntheticModule(Object.keys(exports), function () {
             for (const [name, value] of Object.entries(exports)) this.setExport(name, value);

@@ -55,9 +55,11 @@ async function load(t, failure = false) {
         context, initializeImportMeta(meta) { meta.url = pathToFileURL(filename).href; },
     });
     await module.link(async (specifier) => {
+        const target = specifier.startsWith(".") ? pathToFileURL(path.resolve(directory, specifier)).href : specifier;
         const exports = specifier === "@github/copilot-sdk/extension" ? sdk :
             specifier === "./lib/github.mjs" ? { createGitHub: () => github } :
-                await import(specifier.startsWith(".") ? pathToFileURL(path.resolve(directory, specifier)).href : specifier);
+                specifier.endsWith(".json") ? await import(target, { with: { type: "json" } }) :
+                await import(target);
         return new vm.SyntheticModule(Object.keys(exports), function () {
             for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
         }, { context });
