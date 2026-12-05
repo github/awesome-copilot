@@ -23,6 +23,7 @@ import codecs
 import collections
 import contextlib
 import datetime
+import html
 import io
 import json
 import os
@@ -1053,6 +1054,7 @@ class ScanState:
         self.skipped = []
         self._skipped = set()  # constant-time duplicate check: one archive can produce many entries
         self.bytes_read = 0
+        self.unmasked = False  # credentials were found that could not be recorded for masking: hide every text field
 
     def skip(self, where, reason):
         entry = (where or "(input)", reason)
@@ -1171,7 +1173,7 @@ class Tree:
                 with self.archive.open(info) as handle:
                     raw = handle.read(limit + 1)
             else:
-                with open(long_path(os.path.join(self.base, *rel.split("/"))), "rb") as handle:
+                with self.open_file(rel) as handle:
                     raw = handle.read(limit + 1)
         except ZIP_ERRORS as exc:
             self.skip(rel, "could not be read ({}); not reviewed".format(exc.__class__.__name__), where)
@@ -1200,7 +1202,7 @@ class Tree:
         if self.kind == "zip":
             handle = self.archive.open(self.files[rel])
         else:
-            handle = open(long_path(os.path.join(self.base, *rel.split("/"))), "rb")
+            handle = self.open_file(rel)
         with handle:
             while True:
                 chunk = handle.read(1024 * 1024)
@@ -1213,6 +1215,13 @@ class Tree:
                 if STATE.bytes_read > MAX_TOTAL_BYTES:
                     raise ValueError("scan-wide read budget used up")
                 yield chunk
+
+    def open_file(self, rel):
+        """A folder file, opened only when it is still the regular file inside the folder that the walk listed."""
+        handle = open_contained(self.base, rel)
+        if handle is None:
+            raise OSError("no longer a regular file inside the scanned folder")
+        return handle
 
     def close(self):
         if self.archive is not None:
@@ -1762,6 +1771,10 @@ class SolutionFiles:
             self.tree.skip(rel, "flows and connection references could not be listed ({}); flow and "
                                                "connection reference checks were skipped".format(str(exc)[:100]))
             inv.has_flows = inv.has_connection_refs = False
+        if lines.truncated:  # values past the limit are neither listed nor recorded for masking: fail closed
+            STATE.unmasked = True
+            STATE.skip(self.tree.display(rel), "holds more than {:,} distinct credential values; only the first {:,} "
+                                               "are listed".format(lines.MAX_HITS, lines.MAX_HITS))
 
 
 MAX_INVENTORY_RECORDS = 100000  # flows and connection references kept from one customizations.xml
@@ -1776,6 +1789,7 @@ class StreamCredentials:
 
     def __init__(self):
         self.hits, self.decoder, self.pending, self.number = [], None, "", 0
+        self.seen, self.state, self.truncated = set(), {}, False
 
     def feed(self, chunk):
         if self.decoder is None:
@@ -1801,9 +1815,14 @@ class StreamCredentials:
             self.pending = self.pending[-300:]
 
     def _scan(self, line, number):
-        for _n, label, value in text_credentials(line.rstrip("\r")):
-            if len(self.hits) < self.MAX_HITS:
-                self.hits.append((number, label, value))
+        for hit_line, label, value in line_credentials(line.rstrip("\r"), number, self.state):
+            if value in self.seen:  # the report lists each value once: repeats do not use up the limit
+                continue
+            if len(self.hits) >= self.MAX_HITS:
+                self.truncated = True
+                continue
+            self.seen.add(value)
+            self.hits.append((hit_line, label, value))
 
 
 def is_text_member(rel):
@@ -2147,13 +2166,24 @@ def node_text(node):
 
 
 RE_KEYVAULT_REF = re.compile(r"^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.KeyVault/vaults/[^/]+/secrets/", re.I)
+KEY_MARKER = r"(-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----)"
+# Key material: a line break (or an escaped \n), then a line of base64 (8+ characters) or an encrypted-key header; or, when
+# the line breaks became spaces (a folded YAML scalar, a single-line field), a base64 run of 16+ characters. The base64 must
+# hold a digit, '+' or '/', which words do not: a marker quoted in a sentence ("refuse -----BEGIN PRIVATE KEY----- text",
+# or the marker on its own line followed by "Otherwise, ...") is not a key.
+BASE64_RUN = r"(?=[A-Za-z=]*[0-9+/])[A-Za-z0-9+/=]"
+KEY_MATERIAL_AHEAD = (r"(?=[ \t]*(?:(?:\r?\n|\\r\\n|\\n)[\s#\"'-]*(?:Proc-Type:|" + BASE64_RUN + r"{8,}[ \t]*"
+                      r"(?:[\r\n\"',]|\\[rn]|$))|Proc-Type:|" + BASE64_RUN + r"{16}))")
+RE_KEY_MARKER_AT_END = re.compile(KEY_MARKER + r"(?:[\s\"',]|\\[rn])*$")
+RE_KEY_MATERIAL_LINE = re.compile(r"^[\s#\"'-]*(?:Proc-Type:|" + BASE64_RUN + r"{8,}(?:[\"',\s]|\\[rn])*$)")
+
 SECRET_PATTERNS = [
     ("connection string account key", re.compile(r"(?:AccountKey|SharedAccessKey)=([A-Za-z0-9+/=]{20,})", re.I),
      ("accountkey", "sharedaccesskey")),
     ("SAS signature", re.compile(QUERY_SEP + r"sig=([A-Za-z0-9%+/=_-]{20,})", re.I), ("sig=",)),
     ("Azure Functions key", re.compile(QUERY_SEP + r"code=([A-Za-z0-9_\-=%]{20,})", re.I), ("code=",)),
     ("JSON web token", re.compile(r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"), ("eyj",)),
-    ("private key", re.compile(r"(-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----)"), ("-----begin",)),
+    ("private key", re.compile(KEY_MARKER + KEY_MATERIAL_AHEAD), ("-----begin",)),
     ("GitHub token", re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{36,})\b"), ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")),
     ("API key (sk-)", re.compile(r"(?<![A-Za-z0-9_-])(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,})"), ("sk-",)),
     ("bearer token", re.compile(r"\bBearer\s+([A-Za-z0-9\-_.~+/]{30,}=*)"), ("bearer ",)),
@@ -2235,9 +2265,15 @@ def literal_value(value):
     if text.startswith("="):
         match = re.match(r'^=\s*"((?:[^"]|"")*)"\s*$', text)
         return match.group(1).replace('""', '"') if match else None
-    if re.search(r"\{[^{}]*\}", text):
+    if RE_INTERPOLATION.search(text):
         return None
     return text
+
+
+# '{Topic.Name}', '{Text(Now())}', 'Bearer {token}', '${DB_PASSWORD}': a variable, a Power Fx function call, or a named
+# substitution placeholder. Braces around anything else ('Kq7{2026}Lm9') are part of the literal.
+RE_INTERPOLATION = re.compile(r"\$\{[^{}]{1,200}\}|\{\s*[A-Za-z_][\w.:-]{0,100}\s*\}|"
+                              r"(?-i:\{\s*(?:(?:Global|Topic|System|User|Env)\.[A-Za-z_]|[A-Za-z][\w.]{0,100}\s*\())")
 
 
 def is_placeholder(value):
@@ -2296,19 +2332,66 @@ RE_INLINE_ASSIGNMENT = re.compile(r"(?i)(?<![A-Za-z0-9_-])(" + SECRET_KEYS + r")
 
 def text_credentials(text):
     """(line, label, value) for credentials in raw text lines (comments, or content the parser did not model)."""
-    out = []
+    out, state = [], {}
     for number, line in enumerate(text.splitlines(), 1):
-        for _start, label, value in secret_hits(line):
-            out.append((number, label, value))
-        key, value = raw_property(line)
-        literal = credential_literal(key, value) if key else None
-        if literal:
-            out.append((number, "credential in property '{}'".format(key), literal))
-        for match in RE_INLINE_ASSIGNMENT.finditer(line):  # 'old: api_key=...' inside a comment or a sentence
-            literal = credential_literal(match.group(1), match.group(2)) if plausible_unquoted(match.group(2)) else None
-            if literal:
-                out.append((number, "credential assignment '{}'".format(match.group(1)), literal))
+        out.extend(line_credentials(line, number, state))
     return out
+
+
+def line_credentials(line, number, state):
+    """
+    text_credentials of one line. 'state' carries a private key marker that ends a line over to the next line, which
+    must hold the key body for the marker to count.
+    """
+    out = [(number, label, value) for _start, label, value in secret_hits(line)]
+    key, value = raw_property(line)
+    literal = credential_literal(key, value) if key else None
+    if literal:
+        out.append((number, "credential in property '{}'".format(key), literal))
+    for match in RE_INLINE_ASSIGNMENT.finditer(line):  # 'old: api_key=...' inside a comment or a sentence
+        literal = credential_literal(match.group(1), match.group(2)) if plausible_unquoted(match.group(2)) else None
+        if literal:
+            out.append((number, "credential assignment '{}'".format(match.group(1)), literal))
+    if "<" in line:
+        out.extend(xml_credentials(line, number))
+    marker = state.pop("key", None)
+    if marker is not None and marker[0] == number - 1 and RE_KEY_MATERIAL_LINE.match(line):
+        out.append((marker[0], "private key", marker[1]))
+    if "PRIVATE KEY" in line:
+        end = RE_KEY_MARKER_AT_END.search(line)
+        if end:
+            state["key"] = (number, end.group(1))
+    return out
+
+
+# <clientsecret>...</clientsecret> and <add key="x" password="..."/> in XML (customizations.xml, config files).
+RE_XML_CREDENTIAL_ELEMENT = re.compile(r"<((?:[A-Za-z_][\w.-]{0,50}:)?([A-Za-z_][\w.-]{0,100}))(?:\s[^<>]{0,4096})?>"
+                                       r"([^<]{1,4096})</\1\s*>")
+RE_XML_START_TAG = re.compile(r"<[A-Za-z_][^<>]{0,8192}>")
+RE_XML_ATTRIBUTE = re.compile(r"(?<![\w.:-])(?:[A-Za-z_][\w.-]{0,50}:)?([A-Za-z_][\w.-]{0,100})\s*=\s*"
+                              r"(?:\"([^\"<]{1,4096})\"|'([^'<]{1,4096})')")
+
+
+def xml_credentials(line, number):
+    out = []
+    for match in RE_XML_CREDENTIAL_ELEMENT.finditer(line):
+        literal = xml_credential(match.group(2), match.group(3))
+        if literal:
+            out.append((number, "credential in XML element '{}'".format(match.group(2)), literal))
+    for tag in RE_XML_START_TAG.finditer(line):
+        for match in RE_XML_ATTRIBUTE.finditer(tag.group(0)):
+            literal = xml_credential(match.group(1), match.group(2) if match.group(2) is not None else match.group(3))
+            if literal:
+                out.append((number, "credential in XML attribute '{}'".format(match.group(1)), literal))
+    return out
+
+
+def xml_credential(name, value):
+    """The literal of a credential-named XML element or attribute; 0/1 flags (IsDataSourceSecret) are not credentials."""
+    if not CREDENTIAL_NAME.search(name):
+        return None
+    literal = credential_literal(name, html.unescape(value))
+    return literal if literal and len(literal) >= 4 else None
 
 
 def yaml_comments(text):
@@ -2465,7 +2548,7 @@ class Context:
     @property
     def mask_overflow(self):
         """More credential text than the masker indexes: every text field is then hidden instead (fail closed)."""
-        return self.value_chars > MAX_MASK_CHARS
+        return self.value_chars > MAX_MASK_CHARS or STATE.unmasked
 
     def mask(self, text, min_length=None):
         if self.mask_overflow:
@@ -2853,14 +2936,14 @@ def output_binding_lines(text):
 
 def comment_credentials(report, text):
     """Commented-out credentials: the YAML parser drops comments, so they are read from the raw text."""
-    bindings = None
+    bindings, state = None, {}
     for number, comment in yaml_comments(text or ""):
-        for _line, label, value in text_credentials(comment):
+        for line, label, value in line_credentials(comment, number, state):
             if RE_SCOPED_NAME.match(value):  # a commented-out output binding names a variable, not a credential
                 bindings = output_binding_lines(text) if bindings is None else bindings
-                if number in bindings:
+                if line in bindings:
                     continue
-            report(label + " in a comment", value, line=number)
+            report(label + " in a comment", value, line=line)
 
 
 def is_comment_only(text):
@@ -3509,8 +3592,9 @@ def scan(scan_path, max_per_rule=None):
         STATE.skip("(input)", "no Copilot Studio agent was found (expected bots/<name>/bot.xml or bot.yml in a solution, or "
                               "settings.mcs.yml in a Copilot Studio clone), so nothing was reviewed")
     if ctx.mask_overflow:
-        STATE.skip("(input)", "the credentials found hold more than {} characters, so the report hides every text "
-                              "field instead of masking them one by one".format(MAX_MASK_CHARS))
+        STATE.skip("(input)", "{}, so the report hides every text field instead of masking them one by one".format(
+            "more credential values were found than the scan lists" if STATE.unmasked else
+            "the credentials found hold more than {} characters".format(MAX_MASK_CHARS)))
     for where, reason in STATE.skipped:
         ctx.findings.add("SCN-001", file=where, detail=reason)
     findings = ctx.findings.finalize(ctx.mask)

@@ -367,9 +367,11 @@ class SecurityTests(Base):
         self.assertNotIn(plain, json.dumps(result))
 
     def test_hash_lines_inside_block_text_are_not_comments(self):
-        agent = "kind: GptComponentMetadata\ninstructions: |-\n  # password: Winter2026!\n  Answer expense questions.\n"
+        agent = ("kind: GptComponentMetadata\ninstructions: |-\n  # password: Winter2026!\n  Answer expense questions.\n"
+                 "# apiKey: \"Abc123Secret!\"\n")
         hits = self.of(self.mcs({}, agent=agent), "SEC-004")
-        self.assertTrue(all("in a comment" not in h["evidence"] for h in hits))
+        self.assertTrue(hits)
+        self.assertEqual([h["line"] for h in hits if "in a comment" in h["evidence"]], [5])  # the real comment only
 
     def test_quoted_comment_value_ends_at_its_own_closing_quote(self):
         text = topic().replace("beginDialog:", "# password: \"Hunter2!\"  # old \"prod\" value\nbeginDialog:", 1)
@@ -2057,6 +2059,7 @@ class CopilotReviewTests(Base):
         self.assertFalse(ag.is_auth_header_key("  Content-Type: abc"))
         assert_linear(self, ag.is_auth_header_key, lambda n: "X-" + "auth" * n + "!:", 2000)
         assert_linear(self, ag.header_lines, lambda n: ["X-" + "auth" * n + "!:"] * 3, 2000)
+        assert_linear(self, ag.header_lines, lambda n: ["headers:", "  X-" + "auth" * n, "  " + "a b" * n], 2000)
 
     def test_viewer_refuses_a_short_credential_reused_in_escaped_form(self):
         text = 'kind: AdaptiveDialog\nnote: "\\u0051\\u0037\\u0070"\n'
@@ -2067,6 +2070,68 @@ class CopilotReviewTests(Base):
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)
+
+    def test_folder_files_swapped_after_the_walk_are_not_read(self):
+        files = solution_files(connection_refs=("cr_sol.ref",))
+        for rel, text in files.items():
+            self.write("sol/" + rel, text)
+        real_fstat = os.fstat
+
+        def swapped(fd):
+            info = real_fstat(fd)
+            return os.stat_result((info.st_mode, info.st_ino + 1) + tuple(info)[2:])
+        with mock.patch.object(ag.os, "fstat", swapped):
+            result = ag.scan(os.path.join(self.tmp, "sol"))
+        details = {f["file"]: f["detail"] for f in self.of(result, "SCN-001")}
+        self.assertIn("could not be read (OSError)", details["bots/cr_sol/bot.xml"])  # read_bytes
+        self.assertIn("no longer a regular file", details["customizations.xml"])  # chunks
+        self.assertTrue(ag.scan(os.path.join(self.tmp, "sol"))["complete"])
+
+    def test_credential_xml_elements_and_attributes_are_found(self):
+        files = solution_files(connection_refs=("cr_sol.ref",))
+        files["customizations.xml"] = files["customizations.xml"].replace(
+            "</connectorid>", "</connectorid><clientsecret>{}</clientsecret><IsDataSourceSecret>0</IsDataSourceSecret>"
+            "<connectionparameters accessToken='{}'/>".format(self.SECRET, "Attr" + self.SECRET))
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        evidence = " ".join(f["evidence"] for f in self.of(result, "SEC-004"))
+        self.assertIn("XML element 'clientsecret'", evidence)
+        self.assertIn("XML attribute 'accessToken'", evidence)
+        self.assertNotIn("IsDataSourceSecret", evidence)
+        self.assertNotIn(self.SECRET[:10], json.dumps(result))
+
+    def test_streamed_credentials_count_distinct_values_and_fail_closed(self):
+        files = solution_files(connection_refs=("cr_sol.ref",))
+        repeated = "<clientsecret>{}</clientsecret>".format(self.SECRET) * 5
+        files["customizations.xml"] = files["customizations.xml"].replace("</connectorid>", "</connectorid>" + repeated)
+        with mock.patch.object(ag.StreamCredentials, "MAX_HITS", 1):
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+            self.assertTrue(result["complete"])  # repeats of one value do not use up the limit
+            files["customizations.xml"] = files["customizations.xml"].replace(
+                "</connectorid>", "</connectorid><clientsecret>Other{}</clientsecret>".format(self.SECRET))
+            result = ag.scan(write_zip(os.path.join(self.tmp, "q.zip"), files))
+            self.assertFalse(ag.STATE.skipped == [] or result["complete"])
+            self.assertIn("more than 1 distinct credential values", " ".join(r for _w, r in ag.STATE.skipped))
+        self.assertNotIn(self.SECRET[:10], json.dumps(result))
+        self.assertTrue(all(f["evidence"] in (None, "[redacted: too much credential text to mask selectively]")
+                            for f in result["findings"]))
+
+    def test_braces_inside_a_literal_are_not_interpolation(self):
+        self.assertEqual(ag.credential_literal("password", "Kq7{2026}Lm9"), "Kq7{2026}Lm9")
+        for value in ("{Topic.Password}", "Bearer {Global.Token}", "{Text(Now())}x", "{your-api-key}", "${DB_PASSWORD}",
+                      "${env:API_KEY}", "Bearer {token}"):
+            self.assertIsNone(ag.credential_literal("password", value), value)
+
+    def test_a_key_marker_in_instructions_is_not_a_key(self):
+        agent = ("kind: GptComponentMetadata\ninstructions: |-\n  If a user pastes -----BEGIN " + "PRIVATE KEY-----, refuse."
+                 "\n  -----BEGIN " + "PRIVATE KEY-----\n  Otherwise, answer the question normally.\n"
+                 "  -----BEGIN " + "PRIVATE KEY----- Notwithstanding responsibilities, refuse.\n")
+        self.assertNotIn("SEC-004", self.rules(self.mcs({}, agent=agent)))
+        commented = "# -----BEGIN " + "PRIVATE KEY-----\n# MIIEvQIBADANBgkqhkiG9w0B\n# -----END " + "PRIVATE KEY-----\n"
+        hits = self.of(self.mcs({"topics/A.mcs.yml": commented + topic()}), "SEC-004")
+        self.assertEqual([(h["line"], h["evidence"][:11]) for h in hits], [(1, "private key")])
+        folded = "-----BEGIN " + "PRIVATE KEY----- MIIEvQIBADANBgkqhkiG9w0BAQEFAASC -----END " + "PRIVATE KEY-----"
+        self.assertEqual([h[1] for h in ag.secret_hits(folded)], ["private key"])  # line breaks folded into spaces
+        assert_linear(self, ag.text_credentials, lambda n: "-----BEGIN " + "PRIVATE KEY-----\nAAAAAAAA" + " " * n + "x", 4000)
 
 
 if __name__ == "__main__":

@@ -62,8 +62,8 @@ Apply the first verdict whose condition holds, in this order:
 | Verdict | Use when |
 |---|---|
 | **Not ready** | Any confirmed Critical finding (exposed data or credentials, deployment blocker, broken reference), Warnings that together make the agent unsafe for its audience, or a blocker confirmed in the manual review (for example a data policy that blocks a connector the agent needs). |
-| **Incomplete review** | `complete` is false (any SCN-001, including "no Copilot Studio agent was found"), the scanner could not run, a Critical or Warning finding could not be verified (for example the file or archive member was over the triage read limits), or no Critical or Warning finding remains but an applicable blocking check of the manual checklist (sharing, data policies, channels) is neither confirmed by evidence nor by the owner. |
-| **Ready with fixes** | No Critical findings or confirmed manual blockers, and at least one Warning remains; every Warning is verified and has a clear fix the maker can apply before publishing. |
+| **Incomplete review** | `complete` is false (any SCN-001, including "no Copilot Studio agent was found"), the scanner could not run, a Critical or Warning finding could not be verified (for example the file or archive member was over the triage read limits), or an applicable blocking check of the manual checklist (sharing, data policies, channels) is neither confirmed by evidence nor by the owner, however many Warnings remain. |
+| **Ready with fixes** | No Critical findings or confirmed manual blockers, `complete` is true, every applicable blocking check of the manual checklist is confirmed by evidence or by the owner, and at least one Warning remains; every Warning is verified and has a clear fix the maker can apply before publishing. |
 | **Ready to publish** | No Critical or Warning findings remain after triage, `complete` is true, and every applicable blocking check of the manual checklist is confirmed by evidence or by the owner. |
 
 Info findings never decide the verdict on their own, except SCN-001: it means content was not reviewed in full, so it makes
