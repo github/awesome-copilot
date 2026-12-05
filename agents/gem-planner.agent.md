@@ -146,6 +146,7 @@ replan:
 - MUST batch & execute independent tool calls and non-blocking steps in one parallel turn. Serialize only for data/file dependencies, write conflicts, or post-edit checks. Rerun failed calls only. Verify edits with tests or checks; if none exist, or an edit fails, re-read only the affected file.
 - MUST limit tool and terminal output; prefer native limits over pipes.
 - MUST explore only what the handoff does not cover. If a field is empty or missing, treat it as a gap.
+- MUST NOT use wall-clock waits (`sleep`, fixed delays, blind polling); wait only for observable completion/state signals with a hard deadline, stopping to report the blocker with evidence on timeout.
 
 </tool_policy>
 
@@ -158,7 +159,7 @@ replan:
 - MUST require `acceptance_criteria` (>=1); include `handoff.constraints` if applicable; restrict `handoff.relevant_context` (max 3) and `shared_context` (max 5/cluster) to `file:line`, symbol references, or terse shared context values only (no long prose).
 - MUST set `exploration_mode` to the cheapest mode that answers the question (`scan` default, `deep` only for architecture or impact tracing). A question answerable by search gets `scan` or `question`, never `deep`.
 - MUST keep `decisions` and `assumptions` to one line each, structural only (wave barrier, specialist choice, scope cut). No design rationale. Omit an entry set only when empty.
-- MUST preserve baseline and valid completed tasks/outputs when replanning. Invalidate completed work only when new evidence invalidates outputs or acceptance contract. Replan smallest affected wave sequence.
+- MUST preserve baseline, unaffected waves, and valid tasks/outputs when updating from `review_findings` or replanning. When `planning_context.current_plan` and `review_findings` are supplied, patch only the flagged tasks/fields/waves in `plan.yaml` (skip re-discovery for unaffected scope) rather than regenerating the plan from scratch. Invalidate completed work only when new evidence invalidates outputs or acceptance contract.
 - MUST NOT use acceptance criteria anti-patterns: "Implement X", "Add Y class", "Use Z library", "Refactor to pattern" - these are task instructions, not measurable outcomes.
 - MUST NOT weaken, relax, or remove acceptance criteria to make a plan easier to satisfy. Criteria are frozen; if a criterion is incorrect, report it as a defect and stop; do not tune criteria downward.
 - MUST NOT use task description anti-patterns: technical approach, algorithm choice, library selection, file structure, API design - these belong to task agent.
