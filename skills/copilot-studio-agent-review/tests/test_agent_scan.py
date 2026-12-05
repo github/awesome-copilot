@@ -244,8 +244,12 @@ class YamlTests(unittest.TestCase):
     def test_multiline_double_quoted_folding(self):
         self.assertEqual(ag.load_yaml('a: "one\n  two\n\n  three"\n')["a"], "one two\nthree")
 
-    def test_colon_inside_hand_written_plain_value_is_text(self):
-        self.assertEqual(ag.load_yaml("activity: Tell me: your course code\n")["activity"], "Tell me: your course code")
+    def test_colon_inside_plain_value_is_refused_like_yaml(self):
+        self.assertEqual(ag.load_yaml('activity: "Tell me: your course code"\n')["activity"], "Tell me: your course code")
+        for text in ("activity: Tell me: your course code\n", "a: Note:\n", "a: one\n  two: three\n", "a: b:\tc\n"):
+            with self.assertRaises(ag.UnsupportedYaml, msg=text):
+                ag.load_yaml(text)
+        self.assertEqual(ag.load_yaml("a: x:y https://contoso.com/a b #c: d\n")["a"], "x:y https://contoso.com/a b")
 
     def test_flow_collection_is_refused(self):
         with self.assertRaises(ag.UnsupportedYaml):
@@ -1523,6 +1527,102 @@ class CopilotReviewTests(Base):
         self.assertEqual(ag.without_literals('=Topic.A = "x && y" && \'My Var\' = "b""c"'), '=Topic.A = "" && x = ""')
         self.assertIsNone(ag.without_literals('=Topic.A = "open'))
         assert_linear(self, ag.without_literals, lambda n: '="a" ' * n, 20000)
+
+    def test_linked_input_root_is_not_followed(self):
+        self.mcs({"actions/A.mcs.yml": tool()}, scan=False)
+        link = os.path.join(self.tmp, "link")
+        try:
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(os.path.join(self.tmp, "agent"), link)
+            else:
+                os.symlink(os.path.join(self.tmp, "agent"), link)
+        except (OSError, AttributeError, ImportError):
+            self.skipTest("cannot create a link here")
+        result = ag.scan(link)
+        self.assertEqual(result["agents"], [])
+        self.assertFalse(result["complete"])
+        self.assertIn("symbolic link or junction", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertEqual(len(ag.scan(os.path.join(self.tmp, "agent"))["agents"]), 1)
+
+    def test_viewer_refuses_more_credential_text_than_it_can_index(self):
+        value = "".join("{:08x}".format(i * 2654435761 % 4294967296) for i in range(40000))  # 320,000 varied characters
+        actions = ("- kind: HttpRequestAction\n  id: h1\n  url: http://api.contoso.com/v1\n  headers:\n"
+                   "    x-api-key: {}\n").format(value)
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        text = self.show(report, self.of(result, "SEC-005")[0]["number"])
+        self.assertIn("more credential text than the viewer can index", text)
+        self.assertNotIn(value[:12], text)
+
+    def test_viewer_masks_custom_authentication_headers(self):
+        actions = ("- kind: HttpRequestAction\n  id: h1\n  url: http://api.contoso.com/v1\n  headers:\n"
+                   "    Content-Type: application/json\n    X-Custom-Auth: Zk3vTq9wLp\n    Tenant-Pass: Hq8rNm2xVc\n"
+                   "  body: x\n")
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        text = self.show(report, self.of(result, "SEC-005")[0]["number"])
+        self.assertIn("Content-Type: application/json", text)
+        self.assertIn("X-Custom-Auth: [credential masked", text)
+        for value in ("Zk3vTq9wLp", "Hq8rNm2xVc"):
+            self.assertNotIn(value, text)
+
+    def test_viewer_masks_headers_around_comments_and_in_json(self):
+        secret = "hunter2" + "xyz"
+        texts = ("kind: HttpRequestAction\nheaders:\n# rotated monthly\n  X-Tenant-Pass: {0}\n  Content-Type: text/plain\n",
+                 "kind: HttpRequestAction\nheaders: # required\n  X-Tenant-Pass: {0}\n",
+                 '{{\n  "headers": {{\n    "Content-Type": "text/plain",\n    "Api-Token": "{0}",\n    "X": "a}}b"\n  }}\n}}\n',
+                 '{{"headers": {{"Api-Token": "{0}"}}, "uri": "https://contoso.com"}}\n',
+                 '{{\n  "headers": {{\n    "Content-Type": "text/plain", "X-Tenant-Pass": "{0}"\n  }}\n}}\n',
+                 '{{\n  "headers":\n  {{\n    "X-Tenant-Pass": "{0}"\n  }}\n}}\n',
+                 'kind: HttpRequestAction\nheaders: {{\n  Accept: "*/*", X-Tenant-Pass: {0} }}\n',
+                 "kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass: |\n    accept: {0}\n",
+                 "kind: HttpRequestAction\nheaders: {{\n  Accept: '}}}}',\n  X-Tenant-Pass: {0}\n}}\n",
+                 'kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass: "ab\\"cd\n  accept: {0}\n  "\n',
+                 'kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass:\n    "abcd\n  accept: {0}\n  "\n',
+                 'kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass: !!str "abcd\n  accept: {0}\n  "\n',
+                 'kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass:\n    &v \'ab\'\'cd\n  accept: {0}\n  \'\n',
+                 "kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass: !a' 'abcd\n  accept: {0}\n  '\n",
+                 "kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass: [a,\n  accept: {0},\n  ]\n",
+                 'kind: HttpRequestAction\nheaders:\n  X-Tenant-Pass:\n  - "abcd: x\n  accept: {0}\n  "\n')
+        for text in (t.format(secret) for t in texts):
+            shown = "\n".join(ag.masked_lines(text.encode(), text, "topics/A.mcs.yml", 1, 20))
+            self.assertNotIn(secret, shown, text)
+        text = texts[0].format(secret)
+        self.assertIn("Content-Type: text/plain", "\n".join(ag.masked_lines(text.encode(), text, "a.yml", 1, 20)))
+        assert_linear(self, ag.header_lines, lambda n: ['"headers": {' + " " * n + "x", "headers:" + " " * n + "x",
+                                                       "headers:", '  X-A: "' + '\\"' * n], 5000)
+
+    def test_report_paths_that_name_one_file_are_refused(self):
+        self.mcs({"actions/A.mcs.yml": tool()}, scan=False)
+        out = os.path.join(self.tmp, "r.json")
+        same = [os.path.join(self.tmp, ".", "r.json")]
+        if os.path.normcase("A") == os.path.normcase("a"):  # case-insensitive file system names
+            same.append(os.path.join(self.tmp, "R.JSON"))
+        for other in same:
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                ag.main([os.path.join(self.tmp, "agent"), "--output", out, "--markdown-output", other])
+            self.assertIn("must be a different file", errors.getvalue())
+
+    def test_one_scan_writes_both_reports(self):
+        self.mcs({"actions/A.mcs.yml": tool(mode="Maker")}, scan=False)
+        json_path, md_path = os.path.join(self.tmp, "r.json"), os.path.join(self.tmp, "r.md")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ag.main([os.path.join(self.tmp, "agent"), "--output", json_path, "--markdown-output", md_path])
+        with open(json_path, encoding="utf-8") as handle:
+            findings = json.load(handle)["findings"]
+        with open(md_path, encoding="utf-8") as handle:
+            markdown = handle.read()
+        for item in findings:
+            self.assertIn("#{} [{}]".format(item["number"], item["rule_id"]), markdown)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ag.main([os.path.join(self.tmp, "agent"), "--output", json_path, "--markdown-output", json_path])
+
+    def test_words_keep_letters_of_every_script(self):
+        self.assertEqual(ag.words("Отпуск_и больничный 2024"), ["отпуск", "и", "больничный", "2024"])
+        self.assertNotEqual(ag.norm_text("Расчёт зарплаты: Contoso Payroll Portal"),
+                            ag.norm_text("Заявки на отпуск: Contoso Payroll Portal"))
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)

@@ -390,7 +390,8 @@ def shorten(value, limit=180):
 
 
 def words(text):
-    return re.findall(r"[a-z0-9]+", (text or "").lower())
+    """Runs of letters and digits in any script (underscores split words), lower-cased."""
+    return re.findall(r"[^\W_]+", (text or "").lower())
 
 
 def norm_text(text):
@@ -454,6 +455,9 @@ def yaml_unescape(body):
     text = re.sub(r"[\ud800-\udbff][\udc00-\udfff]",
                   lambda m: chr(0x10000 + ((ord(m.group(0)[0]) - 0xD800) << 10) + (ord(m.group(0)[1]) - 0xDC00)), text)
     return re.sub(r"[\ud800-\udfff]", "\ufffd", text)
+
+
+RE_PLAIN_COLON = re.compile(r":(?:\s|$)")
 
 
 def strip_comment(text):
@@ -604,9 +608,10 @@ class MiniYaml:
             # Values starting with '@' or '`' are reserved in YAML, but Dataverse writes them unquoted
             # (for example '@{...}' flow expressions), so they are read as plain text.
             raise UnsupportedYaml("flow collections, anchors and tags are not supported (line {})".format(self.i))
-        # A ': ' inside a plain value is invalid YAML, but hand-written agents contain it ("Tell me: ...") and the
-        # meaning is unambiguous (the first ': ' ended the key), so it is kept as text. Valid YAML never reaches this.
-        parts = [strip_comment(first)]
+        # A ':' followed by a space or the end of the line cannot appear in a plain value: Copilot Studio rejects the
+        # file ("Tell me: your code" must be quoted), so it is reported instead of being read as text.
+        line = self.i
+        parts = [self.plain_part(first, line)]
         while self.i < len(self.lines):
             nxt = self.lines[self.i]
             if nxt.strip() == "" or self.indent(nxt) <= parent_ind:
@@ -614,9 +619,16 @@ class MiniYaml:
             self.i += 1
             if RE_YAML_ATTR_LINE.match(nxt):
                 continue  # Dataverse writes attributes ('@xsi:nil': true) under a scalar value; they are not part of it
-            parts.append(strip_comment(nxt.strip()))
+            parts.append(self.plain_part(nxt.strip(), self.i))
         value = " ".join(parts).strip()
         return None if value in ("", "~", "null", "Null", "NULL") else value
+
+    @staticmethod
+    def plain_part(text, line):
+        text = strip_comment(text)
+        if RE_PLAIN_COLON.search(text):
+            raise UnsupportedYaml("a plain (unquoted) value contains ': ' (line {}); quote the value".format(line))
+        return text
 
     @staticmethod
     def _rstrip_parts(parts):
@@ -1233,6 +1245,18 @@ def is_linked_dir(path):
     if stat.S_ISLNK(info.st_mode):
         return True
     return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def is_link_root(path):
+    """A symbolic link or junction (exact reparse tags, so cloud placeholder files and folders are not refused)."""
+    try:
+        info = os.lstat(long_path(path))
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    tag = getattr(info, "st_reparse_tag", 0)
+    return tag in (0xA0000003, 0xA000000C)  # IO_REPARSE_TAG_MOUNT_POINT (junction), IO_REPARSE_TAG_SYMLINK
 
 
 def folder_trees(base):
@@ -3080,7 +3104,13 @@ def scan(scan_path, max_per_rule=None):
     path = os.path.abspath(scan_path)
     if not os.path.exists(long_path(path)):
         raise ScanError("path not found: {}".format(scan_path))
-    if os.path.isfile(long_path(path)):
+    root = path if os.path.isdir(long_path(path)) or path.lower().endswith(".zip") else os.path.dirname(path)
+    if is_link_root(root):
+        # Like links inside the input, a linked input is never followed: it can point outside what the user named.
+        STATE.skip(root, "the input is a symbolic link or junction, which is never followed; review its target path "
+                         "instead")
+        trees = []
+    elif os.path.isfile(long_path(path)):
         if path.lower().endswith(".zip"):
             tree = zip_tree(path, os.path.basename(path))
             trees = [tree] if tree is not None else []
@@ -3473,6 +3503,16 @@ RE_LONG_TOKEN = re.compile(r"[A-Za-z0-9+/]{32,}={0,2}")
 # Terminal control characters, plus bidirectional and zero-width characters that can make shown text read differently.
 RE_TERMINAL_UNSAFE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 FRAGMENT = 6  # a line holding any 6-character piece of a recorded value is a credential line
+MAX_WINDOWS = 200000  # fragment index budget of the viewer; above it the file is not shown
+# Header names whose values the viewer may show; every other value in a 'headers:' block is masked.
+SHOWN_HEADERS = {"accept", "accept-encoding", "accept-language", "cache-control", "consistencylevel", "content-language",
+                 "content-length", "content-type", "if-match", "if-none-match", "odata-maxversion", "odata-version",
+                 "prefer", "user-agent"}
+RE_HEADERS_KEY = re.compile(r"^(\s*(?:-\s+)?)[\"']?headers[\"']?\s*:(.*)$", re.I)
+RE_HEADERS_OBJECT = re.compile(r"[\"']headers[\"']\s*:\s*(\{.*)$", re.I)  # a JSON headers object anywhere on a line
+RE_HEADER_ENTRY = re.compile(r"^\s*(?:-\s+)?[\"']?([^\"':]{1,200})[\"']?\s*:")
+RE_AUTH_HEADER_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?(?:x-[\w-]*(?:auth|token|key|secret|signature|session|credential|"
+                                r"password)[\w-]*|(?:proxy-)?authorization|cookie)[\"']?\s*:", re.I)
 RE_XML_TAG = re.compile(r"^(\s*<[A-Za-z_][\w:.-]{0,100})[\s>/]")
 SHOW_LINE_CHARS = 400
 MASKED = "[credential masked: see SEC-004]"
@@ -3528,6 +3568,149 @@ RE_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
 RE_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY")
 
 
+def brace_depth_change(line, yaml_quotes=False):
+    """Net '{' minus '}' outside strings on one line (linear): JSON "..." strings, plus YAML '...' with yaml_quotes."""
+    depth, in_string, escaped = 0, None, False
+    for char in line:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\" and in_string == '"':
+                escaped = True
+            elif char == in_string:
+                in_string = None  # a doubled '' re-opens the YAML string on the next character
+        elif char == '"' or (char == "'" and yaml_quotes):
+            in_string = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+    return depth
+
+
+def shown_header_entry(line):
+    """Whether a line inside a headers block is exactly one SHOWN_HEADERS entry with a simple value (else it is masked)."""
+    entry = RE_HEADER_ENTRY.match(line)
+    if entry is None or entry.group(1).strip().lower() not in SHOWN_HEADERS:
+        return False
+    value = line[entry.end():].strip()
+    if value.endswith(","):
+        value = value[:-1].rstrip()
+    if value[:1] in ("'", '"'):
+        return len(value) >= 2 and value[-1] == value[0] and value[0] not in value[1:-1]
+    return not any(char in value for char in ",{}[]#:'\"|>&*!")
+
+
+def may_continue(value):
+    """
+    Whether a masked value may go on to the next lines: it contains a quote, '[' or '{' and is not exactly one balanced
+    quoted string (with \\" escapes and doubled ''). Tags, anchors, flow collections and stray apostrophes count as
+    open, which only masks more. Linear.
+    """
+    value = value.strip()
+    if value.endswith(","):
+        value = value[:-1].rstrip()
+    if not any(char in value for char in "'\"[{"):
+        return False
+    quote = value[:1]
+    if quote not in ("'", '"') or len(value) < 2:
+        return True
+    i = 1
+    while i < len(value):
+        char = value[i]
+        if quote == '"' and char == "\\":
+            i += 2
+            continue
+        if char == quote:
+            if quote == "'" and value[i + 1:i + 2] == "'":
+                i += 2
+                continue
+            return i != len(value) - 1  # closed: balanced only when nothing follows
+        i += 1
+    return True
+
+
+def continues(line, yaml):
+    """
+    Whether a masked header line may continue on the next lines (then the rest of the block is masked). Only a provably
+    single-line entry does not: no '- ' item, a key with balanced quotes, and a value that is one balanced quoted string
+    or plain text without YAML indicators. Everything else fails closed.
+    """
+    stripped = line.strip()
+    entry = RE_HEADER_ENTRY.match(line)
+    if entry is None:
+        return yaml and bool(stripped) and stripped[0] not in "{}[],"
+    key = line[:entry.end()]
+    if stripped.startswith("-") or key.count('"') % 2 or key.count("'") % 2:
+        return True
+    value = line[entry.end():].strip()
+    if value.endswith(","):
+        value = value[:-1].rstrip()
+    if not value:
+        return yaml  # YAML: the value starts on the next lines
+    if value[:1] in ("'", '"'):
+        return may_continue(value)
+    return any(char in value for char in "'\"[{|>&*!")
+
+
+def header_lines(lines):
+    """
+    Lines that may hold an authentication header value the scan does not report (any custom header name): lines of a
+    YAML 'headers:' block or a JSON "headers": { } object, except lines that are exactly one SHOWN_HEADERS entry at the
+    block's first level (comments, continuation lines and lines with several entries are masked), an inline header map,
+    and header-shaped keys (X-...-Auth, Authorization, Cookie) anywhere.
+    """
+    out = set()
+    yaml_block, child_indent = None, None  # indentation of the open YAML 'headers:' key and of its first entry
+    json_depth, yaml_quotes = 0, False  # brace depth inside an open "headers" object; whether it is a YAML flow map
+    tainted = False  # after a masked value that can continue (an open quote), the rest of the block is masked
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if json_depth > 0:
+            if tainted or not (json_depth == 1 and shown_header_entry(line)):
+                out.add(number)
+                tainted = tainted or continues(line, yaml_quotes)
+            json_depth += brace_depth_change(line, yaml_quotes)
+            continue
+        if yaml_block is not None and stripped:
+            indent = len(line) - len(line.lstrip())
+            if stripped.startswith("#"):  # comments do not end a YAML block, but may hold a header too
+                out.add(number)
+                continue
+            if child_indent is None and stripped.startswith("{"):  # headers:\n{ ... }: an object on the next line
+                yaml_block = None
+                out.add(number)
+                json_depth = max(brace_depth_change(line, yaml_quotes), 0)
+                continue
+            if indent > yaml_block:
+                child_indent = indent if child_indent is None else child_indent
+                if tainted or not (indent == child_indent and shown_header_entry(line)):
+                    out.add(number)
+                    # A value line below its key can open a quote too; other continuation lines do not taint.
+                    tainted = tainted or (continues(line, True) if indent == child_indent else may_continue(stripped))
+                continue
+            yaml_block = None
+        opened = RE_HEADERS_KEY.match(line)
+        inline = None if opened else RE_HEADERS_OBJECT.search(line)
+        if opened or inline:
+            rest = (opened.group(2) if opened else inline.group(1)).strip()
+            tainted = False
+            yaml_quotes = bool(opened) and not line[len(opened.group(1)):].startswith('"')  # unquoted key: YAML
+            if rest.startswith("{"):  # JSON object or inline map
+                depth = brace_depth_change(rest, yaml_quotes)
+                if depth > 0:
+                    json_depth = depth
+                if rest[1:].strip(" ,}"):
+                    out.add(number)  # entries on the same line
+            elif not rest or rest.startswith("#"):
+                yaml_block, child_indent = len(opened.group(1)) if opened else len(line) - len(line.lstrip()), None
+            else:
+                out.add(number)  # any other inline value
+        elif RE_AUTH_HEADER_KEY.match(line):
+            out.add(number)
+    return out
+
+
 def pem_block_lines(lines):
     """Line numbers of every private key block, from its BEGIN marker through its END marker (or the end of the file)."""
     out, inside = set(), False
@@ -3562,6 +3745,9 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         return ["Not shown: a credential in this file is written in a form the viewer cannot match line by line "
                 "(escaped, folded or split), so it cannot be masked safely. List this finding as not verified."]
     values = sorted((v for v in set(collector.values) | set(known) if len(v) >= 4), key=len, reverse=True)
+    if sum(len(v) - FRAGMENT + 1 for v in values if len(v) >= 8) + len(values) > MAX_WINDOWS:
+        return ["Not shown: the file and report hold more credential text than the viewer can index safely. List this "
+                "finding as not verified."]
     # Every 6-character window of every value, whatever its characters, so a value split across lines is still found.
     windows = {v[i:i + FRAGMENT] for v in values if len(v) >= 8 for i in range(len(v) - FRAGMENT + 1)}
 
@@ -3571,7 +3757,7 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         return any(segment[i:i + FRAGMENT] in windows for i in range(len(segment) - FRAGMENT + 1))
 
     lines = text.splitlines()
-    credential_lines = set(collector.lines) | set(cited) | pem_block_lines(lines)
+    credential_lines = set(collector.lines) | set(cited) | pem_block_lines(lines) | header_lines(lines)
     out = []
     for number in range(max(first, 1), min(last, len(lines)) + 1):
         line = lines[number - 1][:20000]
@@ -3732,6 +3918,16 @@ def write_output(path, payload):
         raise
 
 
+def same_file(first, second):
+    """Whether two output paths name one file (case-insensitive file systems, links and existing hard links)."""
+    if os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second)):
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Static review of Microsoft Copilot Studio agents.")
     parser.add_argument("path", help="Exported solution .zip, unpacked solution folder, Copilot Studio VS Code clone "
@@ -3739,6 +3935,9 @@ def main(argv=None):
                                      "report this scanner wrote")
     parser.add_argument("--format", choices=("json", "markdown"), default="json")
     parser.add_argument("--output", help="Write the result to this file instead of stdout")
+    parser.add_argument("--markdown-output", metavar="FILE",
+                        help="Also write the Markdown report of the same scan to FILE, so both reports share one "
+                             "set of finding numbers")
     parser.add_argument("--fail-on", choices=("critical", "warning", "none"), default="none",
                         help="Exit with code 2 when findings at or above this severity exist (for CI)")
     parser.add_argument("--max-findings-per-rule", type=int, default=MAX_FINDINGS_PER_RULE_PER_AGENT, metavar="N",
@@ -3773,6 +3972,8 @@ def main(argv=None):
         else:
             print(text)
         return 0
+    if args.markdown_output and args.output and same_file(args.markdown_output, args.output):
+        parser.error("--markdown-output must be a different file from --output")
     if os.path.isfile(args.path) and not args.path.lower().endswith(".zip"):
         sys.stderr.write("Note: {} is a file, so the folder that contains it is reviewed: {}\n".format(
             args.path, os.path.dirname(os.path.abspath(args.path))))
@@ -3784,12 +3985,14 @@ def main(argv=None):
         sys.stderr.write("No Copilot Studio agent found under {} (expected bots/<name>/bot.xml or bot.yml in a solution, "
                          "or settings.mcs.yml in a Copilot Studio clone).\n".format(args.path))
     payload = json.dumps(result, indent=2, ensure_ascii=False) if args.format == "json" else render_markdown(result)
-    if args.output:
+    outputs = ([(args.output, payload)] if args.output else []) + (
+        [(args.markdown_output, render_markdown(result))] if args.markdown_output else [])
+    for target, content in outputs:
         try:
-            write_output(args.output, payload)
+            write_output(target, content)
         except OSError as exc:
-            parser.error("cannot write {}: {}".format(args.output, exc.strerror or exc))
-    else:
+            parser.error("cannot write {}: {}".format(target, exc.strerror or exc))
+    if not args.output:
         stream = getattr(sys.stdout, "buffer", None)
         if stream is not None:
             stream.write(payload.encode("utf-8", "replace") + b"\n")
