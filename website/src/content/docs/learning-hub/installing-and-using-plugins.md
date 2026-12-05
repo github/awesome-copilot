@@ -265,6 +265,10 @@ copilot plugin install "ghapp://air/install?..."
 
 Plugins from trusted repositories install and update automatically before chat runs, and Team-assigned plugins can come from Team-defined GitHub marketplaces. The built-in browser plugin is now named `browser-use`; existing preferences keep working.
 
+### Installing from an HTTPS ZIP Archive
+
+Marketplace plugins can also be installed from an HTTPS ZIP archive, with optional SHA-256 verification of the downloaded file. Plugin update commands report which plugins changed and which were already up to date, and unchanged plugins are not reinstalled.
+
 ### Loading Plugins from a Local Directory
 
 You can load plugins directly from a local directory without installing them from a marketplace, using the `--plugin-dir` flag when starting Copilot:
