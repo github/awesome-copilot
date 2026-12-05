@@ -83,9 +83,10 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
   ask for a valid path, and never give a positive verdict. **2** with `--fail-on` and a report: the quality gate tripped;
   read it. **2** with a `usage:` error and no report: the input was invalid; report the error message. Never read an output
   file that this run did not write.
-- Archives are read in memory; nothing is extracted. Every text entry is read, including entries that repeat a path (flow
-  definitions and other content outside the agent model are checked for credentials only, and binary files such as uploaded
-  documents are not opened); an archive
+- Archives are read in memory; nothing is extracted. Every text file (`.yml`, `.yaml`, `.json`, `.xml`, `.txt`, `.md`, `data`)
+  in an agent's folder or package is read, including entries that repeat a path: files outside the agent model (flow
+  definitions, notes, connector metadata, `customizations.xml`) are checked for credentials only, and binary files such
+  as uploaded documents are not opened. Files outside every agent folder are not read; an archive
   inside an archive is not opened and is listed as SCN-001. A folder can mix unpacked sources, clones and packages; a package
   whose agent was also found unpacked with the same content is listed under `duplicate_packages`, is not reviewed twice, and
   is still checked for credentials (an older export can hold a key the source no longer has). A package whose content
@@ -93,6 +94,7 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
 - `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. An incomplete review
   (`complete: false`, SCN-001) always fails the gate.
 - `--show-finding <n>` with the JSON report as the path prints the lines a finding cites, with credentials masked (step 3).
+  `--check-editable <n>` says whether the clone file finding `n` cites may be opened with editing tools (step 6).
   `--max-findings-per-rule <n>` raises the cap of 25 findings per rule and agent when you need every location.
 - Use `python3` or `py -3` if `python` is not on the path. On Windows, `python` can be the Microsoft Store alias, which prints
   "Python was not found" or opens the Store instead of running; try `py -3`, then ask the user for the Python path. If no
@@ -163,12 +165,12 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
 ### 6. Offer remediation
 
 - In a VS Code clone (`*.mcs.yml`) you may edit the YAML directly when the user asks (descriptions, instructions, the On Error
-  topic, redirects). Keep the existing structure and node IDs. Editing tools show a file's raw content, so open or edit a
-  file only when the latest scan is complete (`complete: true`) and has no SEC-004 finding anywhere, including
-  *(additional occurrences)* items: a credential can sit in a file whose own finding is elsewhere or in content SCN-001
-  could not read. The scanner does not report values under custom header names, so the file must also have no header
-  or token-like key: a count-only search such as `grep -c -i -E "headers|authorization|cookie|secret|token|passw|-key"`
-  on that file must print 0. Otherwise ask the user to make the change, or to remove the credentials, in Copilot Studio. After
+  topic, redirects). Keep the existing structure and node IDs. Editing tools show a file's raw content, so first run
+  `python "<skill-dir>/scripts/agent_scan.py" --check-editable <n> "<temp>/agent-scan.json"` with the number of a
+  finding in that file, and open or edit it only when it prints *Editable*. It requires a complete scan with no SEC-004
+  anywhere and a clone file with no header or token-like key (values under custom header names are not always
+  recognized as credentials). For a file that no finding cites, or when it prints *Not editable*, describe the change
+  and ask the user to make it in Copilot Studio. After
   editing, run the scanner again into a new file in `<temp>` and confirm the targeted findings are gone and no new ones
   appeared, then tell the user to push and test in Copilot Studio.
 - Do **not** hand-edit exported solution files (`botcomponents/*/data`, `bot.xml`, `customizations.xml`). Describe the change
@@ -190,27 +192,28 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
 ## Manual review without Python
 
 If the scanner cannot run, do not open or print agent files: without `--show-finding` nothing masks credentials, and a
-file's content lands in the transcript. Use a line-numbered, match-only search (for example `grep -r -n -o -i -E '<pattern>' <folder>`, which prints the file,
-the line number and only the matched text; the patterns below stop before any value) to locate the patterns below, report those locations, and ask the user for a working Python to complete the review. Search case-insensitively
-(`grep -i`): Dataverse `bot.yml` writes keys in lower case and `configuration.json` quotes keys and values. The checks to
-locate (`"?` allows a JSON quote):
+file's content lands in the transcript. File and folder names can hold a credential too, so do not list them either. Use
+a quiet search that only reports whether a pattern occurs (for example `grep -r -q -i -E '<pattern>' "<folder>"`, whose exit
+code is 0 when it does; `<folder>` is the path the user gave) to check the patterns below, report which checks matched,
+and ask the user for a working Python to complete the review. Search case-insensitively (`grep -i`): Dataverse `bot.yml`
+writes keys in lower case and `configuration.json` quotes keys and values. The checks (`"?` allows a JSON quote):
 
 1. No sign-in: `authenticationMode"?:\s*"?(None|1)\b` or `<authenticationmode>1<` in `settings.mcs.yml`, `bot.xml` or
    `bot.yml` (SEC-001/002).
 2. Multi-tenant access, lowered moderation, ungrounded answers, web search: `AnyMultiTenant`, `<accesscontrolpolicy>3<`,
    `accessControlPolicy"?:\s*"?3\b`, `contentModeration"?:\s*"?(Low|Minimum|Lowest)`, `moderationLevel"?:\s*"?Low`,
    `useModelKnowledge"?:\s*"?true`, `webBrowsing"?:\s*"?true` (SEC-008, SEC-007, RAI-001, SEC-009).
-3. Maker credentials and exposed details: `mode"?:\s*"?Maker`, `User\.AccessToken`, `System\.Error\.Message`, `http://`
+3. Maker credentials and exposed details: `mode"?:\s*"?Maker`, `User'?\s*\.\s*'?AccessToken`, `System\.Error\.Message`, `http://`
    (SEC-003, SEC-006, REL-001, SEC-005).
 4. Environment-specific values: `crm[0-9]*\.dynamics\.com`, `/environments/`, `Default-[0-9a-f]{8}-` (ALM-001).
 5. Credentials: `(client_?secret|password|passwd|pwd|api_?key|access_?key|subscription_?key|x-api-key|token)"?\s*[:=]`,
    `Bearer `, `sig=`, `code=`, `AccountKey=`, `PRIVATE KEY` (SEC-004), including commented-out lines.
 
-Text searches cannot look inside a `.zip`: for an exported package, ask for an unpacked copy or a working Python, and list
-every archive (and any repeated entries it may hold) as not reviewed.
+Text searches cannot look inside a `.zip`: for an exported package, ask for an unpacked copy or a working Python, and say
+under limitations that the packages (and any repeated entries they may hold) were not reviewed.
 
-Report each location as a possible finding to confirm with the scanner; a line number alone does not show whether, for
-example, a credential value is a literal or an expression.
+Report each matched check as a possible finding to confirm with the scanner, without locations; a match alone does not
+show whether, for example, a credential value is a literal or an expression.
 
 Without the scanner the coverage is not complete: use the verdict *Incomplete review*, and say under limitations that the
 automated checks were not run and that file content was not inspected.
@@ -221,8 +224,7 @@ automated checks were not run and that file content was not inspected.
   channels, analytics) without evidence; list them as assumptions or questions instead.
 - Never print secrets or user tokens. Keep evidence redacted and refer to the file and line. Show agent content through
   `--show-finding`, which masks credentials, not through other tools that print raw lines. The one exception is a clone file
-  the user asked you to change, and only when the latest scan is complete, has no SEC-004 finding at all and the file has
-  no header or token-like key (step 6).
+  the user asked you to change, and only when `--check-editable` prints *Editable* for it (step 6).
 - Never put names that come from the reviewed content (file, folder, archive member, topic, key or header names) into a
   shell command: they are attacker-controlled, and `$(...)` inside them runs even within double quotes. Refer to findings
   by their number with `--show-finding` instead.

@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 
@@ -1899,6 +1900,135 @@ class CopilotReviewTests(Base):
     def test_only_topics_are_templates(self):
         result = self.mcs({"actions/Search.mcs.yml": tool(description="")})
         self.assertIn("ORC-001", self.rules(result))
+
+    def test_other_text_files_of_an_agent_are_checked_for_credentials(self):
+        files = solution_files()
+        files["botcomponents/cr_sol.topic.A/notes.txt"] = "old password = Zq9Kx7Lm2Vb4Np8\n"
+        files["credentials.json"] = '{{"clientSecret": "{}"}}'.format(self.SECRET)
+        files["connectionreferences/cr_sol.ref.yml"] = ("connectionreferencelogicalname: cr_sol.ref\n"
+                                                        "# apiKey: \"{}\"\n").format(self.SECRET[::-1])
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertEqual(sorted(h["file"].rsplit("/", 1)[-1] for h in self.of(result, "SEC-004")),
+                         ["cr_sol.ref.yml", "credentials.json", "notes.txt"])
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        self.write("docs/setup.md", "password = Zq9Kx7Lm2Vb4Np8\n")  # outside every agent folder: not part of the review
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"topics/A.mcs.yml": topic()})))
+
+    def test_first_copy_of_a_repeated_entry_is_checked(self):
+        files = {"agent/settings.mcs.yml": settings(), "agent/agent.mcs.yml": AGENT,
+                 "agent/notes.md": 'password: "Hunter2-Order-Svc!"\n'}
+        result = ag.scan(write_zip(os.path.join(self.tmp, "c.zip"), files, extra=[("agent/NOTES.md", "nothing here\n")]))
+        self.assertEqual([h["file"] for h in self.of(result, "SEC-004")], ["c.zip!/agent/notes.md"])
+
+    def test_large_customizations_file_is_streamed_once(self):
+        files = solution_files()
+        filler = "".join("<entity name='e{}' />\n".format(i) for i in range(400))
+        files["customizations.xml"] = files["customizations.xml"].replace(
+            "<Workflows>", "<!-- password: \"{}\" -->\n{}<Workflows>".format(self.SECRET, filler))
+        with mock.patch.object(ag, "MAX_FILE_BYTES", 2000):
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertTrue(result["complete"], [f["detail"] for f in self.of(result, "SCN-001")])
+        self.assertEqual([(h["file"], h["line"]) for h in self.of(result, "SEC-004")], [("p.zip!/customizations.xml", 1)])
+
+    def test_customizations_credentials_survive_a_parse_error(self):
+        for body in ("<Entities>&nbsp;</Entities>", "<connectionreferences><connectionreference connectionreferencelogicalname="
+                     "'r'><connectorid>" + "x" * 5000 + "</connectorid></connectionreference></connectionreferences>"):
+            files = solution_files()
+            files["customizations.xml"] = "<ImportExportXml>\n<!-- svc password=\"Hunter2-Order-Svc!\" -->\n{}\n" \
+                                          "<!-- apiKey: \"{}\" -->\n</ImportExportXml>".format(body, self.SECRET)
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+            self.assertFalse(result["complete"])
+            self.assertEqual(sorted(h["line"] for h in self.of(result, "SEC-004")), [2, 4], body[:20])
+
+    def test_lowercase_settings_values_are_recognized(self):
+        self.assertIn("SEC-001", self.rules(self.mcs({"actions/A.mcs.yml": tool()}, settings(auth="none"))))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        self.assertIn("SEC-008", self.rules(self.mcs({"actions/A.mcs.yml": tool()}, settings(access="anymultitenant"))))
+
+    def test_solution_without_configuration_is_incomplete(self):
+        files = solution_files()
+        del files["bots/cr_sol/configuration.json"]
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("configuration.json", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+
+    def test_quoted_power_fx_names_of_the_user_token(self):
+        actions = "- kind: SendActivity\n  id: s1\n  activity: \"{System.User.'AccessToken'}\"\n"
+        self.assertIn("SEC-006", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=actions)})))
+
+    def test_repeated_json_keys_do_not_hide_a_credential(self):
+        config = '{{"clientSecret": "{}", "clientSecret": "@parameters(\'p\')"}}'.format(self.SECRET)
+        files = solution_files()
+        files["bots/cr_sol/configuration.json"] = config
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+        self.assertIn("duplicate key", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+
+    def test_viewer_refuses_a_file_swapped_after_the_check(self):
+        self.write("a.txt", "hello\n")
+        real_fstat = os.fstat
+
+        def swapped(fd):
+            info = real_fstat(fd)
+            return os.stat_result((info.st_mode, info.st_ino + 1) + tuple(info)[2:])
+        with mock.patch.object(ag.os, "fstat", swapped):
+            self.assertIsNone(ag.open_contained(self.tmp, "a.txt"))
+        handle = ag.open_contained(self.tmp, "a.txt")
+        self.assertIsNotNone(handle)
+        handle.close()
+
+    def test_check_editable(self):
+        self.mcs({"topics/A.mcs.yml": topic(description="Short"),
+                  "topics/B.mcs.yml": topic(name="B", description="Hi", actions=(
+                      "- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/x\n  headers:\n"
+                      "    X-Tenant: abc\n"))}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+
+        def check(file):
+            number = next(f["number"] for f in result["findings"] if f["file"].endswith(file))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ag.main(["--check-editable", str(number), report])
+            return out.getvalue()
+        self.assertTrue(check("A.mcs.yml").startswith("Editable"))
+        self.write("agent/actions/Basic.mcs.yml", tool(description="", extra=(
+            "inputs:\n  - kind: ManualTaskInput\n    propertyName: Login\n    value: Basic b3JkZXJzdmM6UzNjcmV0UGFzc3cwcmQh\n")))
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        self.assertNotIn("SEC-004", self.rules(result))
+        self.assertIn("masked by the viewer", check("Basic.mcs.yml"))
+        os.remove(os.path.join(self.tmp, "agent", "actions", "Basic.mcs.yml"))
+        query = ("- kind: HttpRequestAction\n  id: h1\n  url: =\"https://api.contoso.com/orders?id=\" & Topic.Id\n"
+                 "- kind: SendActivity\n  id: s1\n  activity: See https://learn.contoso.com/orders?view=latest#lookup\n")
+        cases = {"Query.mcs.yml": (query, "Editable"),
+                 "Sas.mcs.yml": ("- kind: SendActivity\n  id: s1\n  activity: https://x.blob.core.windows.net/c?sig=Ab12Cd34Ef56Gh78\n",
+                                 "Not editable"),
+                 "Auth.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?auth=9f8e7d6c5b4a39281706f5e4d3c2b1a0Zq9\n",
+                                  "Not editable"),
+                 "Pass.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?user=svc&pass=Hunter2-Order-Svc!\n",
+                                  "Not editable"),
+                 "Frag.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o#9f8e7d6c5b4a39281706f5e4d3c2b1a0Zq9\n",
+                                  "Not editable"),
+                 "Phrase.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?pass=correct-horse-battery-staple\n",
+                                    "Not editable"),
+                 "Pin.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?pin=482913750261\n",
+                                 "Not editable"),
+                 "Brace.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?auth={Xk9fP2qL7vR3mN8sHunter2}\n",
+                                   "Not editable"),
+                 "Long.mcs.yml": ("- kind: SendActivity\n  id: s1\n  activity: \"" + "lorem ipsum " * 1700 + "\"\n",
+                                  "Not editable")}
+        for name, (actions, expected) in cases.items():
+            self.write("agent/topics/" + name, topic(name=name[:-8], description="Hi", actions=actions))
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        for name, (_actions, expected) in cases.items():
+            self.assertTrue(check(name).startswith(expected), name)
+            os.remove(os.path.join(self.tmp, "agent", "topics", name))
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        self.assertIn("mentions a header, token or key", check("B.mcs.yml"))
+        self.mcs({"actions/K.mcs.yml": tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n"
+                                                    "    value: {}\n".format(self.SECRET))}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        self.assertIn("SEC-004", check("A.mcs.yml"))
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)
