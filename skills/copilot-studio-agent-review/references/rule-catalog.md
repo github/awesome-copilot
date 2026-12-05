@@ -12,13 +12,52 @@ Severity: **C** Critical, **W** Warning, **I** Info. Tags: `sec` security, `blk`
 | SEC-001 | C `sec` | Authentication is *No authentication* (`authenticationmode` 1 / `None`) and the agent has an active tool, child agent, flow, connector or HTTP call, a non-public knowledge source, a generative answers node over non-public data, or a Microsoft 365 capability (`searchEmails`, `searchTeams`…). The detail lists what it can reach. | Confirm the setting in `bot.xml`/`bot.yml`/`settings.mcs.yml`. Check whether each listed item really exposes non-public data or actions (a flow that only reads public data lowers the risk but the finding stays). |
 | SEC-002 | W `sec` | *No authentication* and nothing non-public reachable. Uploaded files are named in the detail. When part of the agent could not be read or checked (SCN-001), the detail says so: it may still reach non-public data. | Acceptable only for deliberately public agents with public content. Uploaded files must contain only public information. Treat it as SEC-001 until every SCN-001 item for the agent is checked. |
 | SEC-003 | W `sec` | A tool or connector node has `connectionProperties.mode: Maker` (maker-provided credentials). | Confirm the connection is a least-privilege service account that every user may use; otherwise switch to end-user credentials. |
-| SEC-004 | C `sec` | Credentials in any string: key/secret/password assignments (`apiKey: "..."`, also as a Power Fx literal `apiKey: ="..."`), bearer tokens (30+ characters), JWTs, SAS `sig=`, Azure Functions `code=`, account keys, private keys, GitHub tokens, `sk-` API keys, passwords in URLs or connection strings; the literal value of any credential-named property in any node (`client_secret`, `apiKey`, `password`, `pwd`, `subscriptionKey`, `accessToken`…, for example inside an HTTP body); literal values in credential-named HTTP headers (`Authorization`, `x-api-key`, `*-key`, `*token*`, `*secret*`), tool inputs, `SetVariable` targets and global variable defaults. Also checked: YAML comments (commented-out lines), the agent's own files (`settings.mcs.yml`, `bot.xml`/`bot.yml`, `configuration.json`), solution component names and descriptions, and content the review did not model (extra copies of an archive entry, files that could not be parsed, component folders without metadata, components of no reviewed agent, packages reviewed from their unpacked source). Expressions (`=Global.Key`), `{interpolation}`, variable references, type names, Key Vault references, wrapped placeholders (`<your-key>`, `{{key}}`, `xxx`, `***`) and form labels ("Enter your password") are ignored; words such as `my-`, `your-` or `changeme` are not. In comments and unparsed text an unquoted value counts only when it has no spaces and contains a digit or symbol or is 12+ characters, so prose is not reported; assignments inside a comment (`# old: api_key=...`) and comments after a quoted value are checked too. One finding per distinct value per component, at its first line. | Verify without printing the value (see SKILL.md). Search the component for other occurrences of the same key. Never downgrade because the value "looks fake". |
-| SEC-005 | W `sec` | `HttpRequestAction.url` starts with `http://` or targets `localhost`, `127.x.x.x`, `[::1]` or `0.0.0.0`. | Expressions are judged by their first string literal; check computed URLs by hand. |
+| SEC-004 | C `sec` | A literal credential: a recognized secret pattern in any string, the literal value of a credential-named property, XML element, header, tool input or variable, also in comments and in content the review did not model. See [SEC-004 detection](#sec-004-detection). One finding per distinct value per component, at its first line. | Verify without printing the value (see SKILL.md). Search the component for other occurrences of the same key. Never downgrade because the value "looks fake". |
+| SEC-005 | W `sec` | `HttpRequestAction.url` starts with `http://` or targets `localhost`, `127.x.x.x`, `[::1]` or `0.0.0.0`. | Expressions are judged by the string literals they start with (`="http://" & "api.contoso.com"`), or else by their first string literal; check computed URLs by hand. |
 | SEC-006 | C `sec` | `User.AccessToken` (also written with quoted names, `User.'AccessToken'`) appears in a message, question, adaptive card, survey or telemetry node, in the agent or a child agent's instructions, in an HTTP request URL, or anywhere in an HTTP request to an `http://` URL. Passing it in a header over HTTPS is not reported. | Confirm the node is reachable. Tokens in URLs are logged by servers and proxies even over HTTPS. |
 | SEC-007 | W `sec` | `aISettings.contentModeration` (agent or instructions settings) or a generative answers node's `moderationLevel` is `Low`, `Minimum` or `Lowest`. | Ask whether the lower level was chosen deliberately after testing; record the reason if so. |
 | SEC-008 | W `sec` | `accesscontrolpolicy` 3 / `AnyMultiTenant` on an authenticated agent. | Valid only for agents deliberately offered to other organizations. |
 | SEC-009 | I `sec` | `gptCapabilities.webBrowsing: true`, or `webBrowsing: true` on a generative answers node. | Promote to Warning when answers must come only from internal sources. |
 | SEC-010 | I `sec` | A tool uses a custom connector or custom MCP server (connector API name contains `-5f`, the encoding custom connectors use). One finding per connector, listing its tools. | Ask who operates the server, how it authenticates and how changes are approved. |
+
+### SEC-004 detection
+
+Recognized patterns, in any string:
+
+- Key, secret and password assignments: `apiKey: "..."`, a Power Fx literal `apiKey: ="..."`, form-encoded
+  `client_secret=...`. In prose (instructions, messages) a `key: value` counts only when the value looks like a secret:
+  8+ characters with a letter and a digit (`Welcome-2024`, `P@ssw0rd1`), not a link or a file path, and not
+  password-policy wording made of numbers and policy words (`8-character`, `at-least-8`, `12+characters`).
+- Bearer tokens (30+ characters), JWTs, SAS `sig=`, Azure Functions `code=`, account keys, GitHub tokens, `sk-` API keys,
+  passwords in URLs or connection strings.
+- Private keys: a `BEGIN ... PRIVATE KEY` marker followed by key material (a base64 line that holds a digit, `+` or `/`,
+  or an encrypted-key header). The marker quoted in a sentence is not a key.
+
+Credential-named values:
+
+- The literal value of any credential-named property in any node (`client_secret`, `apiKey`, `password`, `pwd`,
+  `subscriptionKey`, `accessToken`…, for example inside an HTTP body).
+- Credential-named XML elements and attributes (`<clientsecret>...</clientsecret>`, `accessToken="..."`), in XML files
+  and in `customizations.xml`. Values shorter than 4 characters (0/1 flags such as `IsDataSourceSecret`) are ignored.
+- Literal values in credential-named HTTP headers (`Authorization`, `x-api-key`, `*-key`, `*token*`, `*secret*`), tool
+  inputs, `SetVariable` targets and global variable defaults. Copilot Studio reads these fields without `=` as text, so a
+  bare `Global.ApiKey` there is reported.
+
+Also checked: YAML comments (commented-out lines), the agent's own files (`settings.mcs.yml`, `bot.xml`/`bot.yml`,
+`configuration.json`), solution component names and descriptions, and content the review did not model (extra copies of
+an archive entry, files that could not be parsed, component folders without metadata, components of no reviewed agent,
+packages reviewed from their unpacked source).
+
+Ignored:
+
+- Expressions (`=Global.Key`) and interpolation: a variable (`{Topic.Key}`), a Power Fx call (`{Text(Now())}`), `${VAR}`
+  or a named placeholder (`Bearer {token}`). Other braces are part of the literal (`Kq7{2026}Lm9` is reported).
+- Variable references outside the value fields above, type names, Key Vault references, wrapped placeholders
+  (`<your-key>`, `{{key}}`, `{your-key}`, `xxx`, `***`) and form labels ("Enter your password"). Words such as `my-`,
+  `your-` or `changeme` do not make a value a placeholder.
+- In comments and unparsed text an unquoted value counts only when it has no spaces and contains a digit or symbol or is
+  12+ characters, so prose is not reported; assignments inside a comment (`# old: api_key=...`) and comments after a
+  quoted value are checked too.
 
 ## Instructions and grounding
 
@@ -43,7 +82,7 @@ Fallback, On Error, Start Over…) are not asked for descriptions; tools and chi
 |---|---|---|---|
 | ORC-001 | W | Generative: a choice has no `modelDescription` (topics, tools), no trigger `description` (child agents) and no component description. | Check the component in Copilot Studio: the Description field is what the orchestrator reads. |
 | ORC-002 | W | Generative: a topic has `modelDescription` under `beginDialog` (or its `intent`) instead of at the topic's top level. The schema defines it only on the topic. | Common in hand-written YAML. Moving it to the top level fixes both this and ORC-001. |
-| ORC-003 | W | Generative: two choices have the same name, or exactly the same description (3+ words), after normalizing case and punctuation. | Descriptions that share wording but name different products are not reported. |
+| ORC-003 | W | Generative: two choices have the same name, or exactly the same description (3+ words), after normalizing case and punctuation. The finding cites the later choice and gives the earlier one as *Compared with* (`related` in JSON); `--show-finding` shows both. | Descriptions that share wording but name different products are not reported. |
 | ORC-004 | I | Generative: a non-template choice's description has fewer than 4 words or only repeats the name. | |
 | ORC-005 | W | Generative: more than 40 choices. | Microsoft's guidance cites degradation above 30 to 40; treat 30–40 as a judgement call. |
 | ORC-006 | I | Classic: a non-template topic has fewer than 5 trigger phrases. | |
@@ -89,7 +128,48 @@ values, global variable defaults and knowledge source sites. Conversation text (
 
 | ID | Sev | Detection | Verify / common false positives |
 |---|---|---|---|
-| SCN-001 | I | Content that was not reviewed in full: invalid YAML, JSON or XML (including XML with entity declarations, which are refused, and YAML that repeats a key), empty files, content nested more than 200 levels deep, YAML that is a list or a single value instead of `key: value` entries, YAML with content after the end of its top-level block, an unquoted value that contains `: ` (for example `activity: Tell me: your code`, which must be quoted), binary text (NUL bytes without a UTF-16 byte-order mark) or YAML with raw control characters, files over 32 MB or past the 2 GB scan budget, damaged archives, archive entries that repeat a path (every copy is still checked for credentials), archive member names with empty, `.` or `..` segments or control characters (also when they are an archive's only agent entries), file and folder names with control characters, folders whose name ends in `.zip!` (it could be mistaken for an archive entry), archives inside archives, component folders without `botcomponent.xml`/`.yml`, a topic, action, agent or other reviewable component without its `data` file or with only comments in it (uploaded files and translations have none), two components or agents with the same schema name, symbolic links, junctions and other non-regular files (never followed, including an input path that is itself a link), folders that cannot be listed, a check that stopped on unexpected content in one component, and a generative clone without `agent.mcs.yml`, a solution agent without its `configuration.json`, a `customizations.xml` listing more than 100,000 flows and connection references, a redirect into a component collection (its topics are checked for credentials only), more recognized credential text than the report can mask selectively (every text field is then hidden), and an input with no agent at all. Sets `complete: false`, so `--fail-on` always fails. Content not reviewed in full is still checked for credentials, and so is every other text file of an agent (flow definitions, notes, connector metadata, `customizations.xml`) and every text entry of an archive. Build and tool folders (`.git`, `node_modules`, `bin`, `obj`, `.vs`, `.vscode`, `__pycache__`, `.idea`, `.venv`, `venv`) are not scanned, except a child agent folder with such a name under `agents/`. A clone file with only `#` comments is valid under `knowledge/files/` (uploaded files are described that way) and is not reported; anywhere else it is SCN-001, because the component it stands for could not be reviewed. | List every SCN-001 item under limitations; the verdict cannot be *Ready* while any remains. |
+| SCN-001 | I | Content that was not reviewed in full, or a setting the review needs that is missing. See [SCN-001 conditions](#scn-001-conditions). Sets `complete: false`, so `--fail-on` always fails. | List every SCN-001 item under limitations; the verdict cannot be *Ready* while any remains. |
+
+### SCN-001 conditions
+
+Content that could not be read in full:
+
+- Invalid YAML, JSON or XML (including XML with entity declarations, which are refused, and YAML or JSON that repeats a
+  key), empty files, content nested more than 200 levels deep, YAML that is a list or a single value instead of
+  `key: value` entries, YAML with content after the end of its top-level block, an unquoted value that contains `: ` (for
+  example `activity: Tell me: your code`, which must be quoted).
+- Binary text (NUL bytes without a UTF-16 byte-order mark) or YAML with raw control characters, files over 32 MB or past
+  the 2 GB scan budget, damaged archives, archives inside archives.
+
+Archive and file system:
+
+- Archive entries that repeat a path (every copy is still checked for credentials), archive member names with empty, `.`
+  or `..` segments or control characters (also when they are an archive's only agent entries), file and folder names with
+  control characters, folders whose name ends in `.zip!` (it could be mistaken for an archive entry).
+- Symbolic links, junctions and other non-regular files (never followed, including an input path that is itself a link), a
+  file that is no longer the same regular file when it is read, and folders that cannot be listed.
+
+Agent structure and settings:
+
+- Component folders without `botcomponent.xml`/`.yml`, a topic, action, agent or other reviewable component without its
+  `data` file or with only comments in it (uploaded files and translations have none), two components or agents with the
+  same schema name, a redirect into a component collection (its topics are checked for credentials only).
+- A generative clone without `agent.mcs.yml`, a solution agent without its `configuration.json`, an authentication mode
+  that is not set or not a known value (who can use the agent cannot be judged), a check that stopped on unexpected content
+  in one component, and an input with no agent at all.
+
+Limits:
+
+- A `customizations.xml` listing more than 100,000 flows and connection references, or holding more than 10,000 distinct
+  credential values (the report then hides every text field).
+- More recognized credential text than the report can mask selectively (every text field is then hidden).
+
+Content not reviewed in full is still checked for credentials, and so is every other text file of an agent (flow
+definitions, notes, connector metadata, `customizations.xml`) and every text entry of an archive. Build and tool folders
+(`.git`, `node_modules`, `bin`, `obj`, `.vs`, `.vscode`, `__pycache__`, `.idea`, `.venv`, `venv`) are not scanned, except a
+child agent folder with such a name under `agents/`. A clone file with only `#` comments is valid under `knowledge/files/`
+(uploaded files are described that way) and is not reported; anywhere else it is SCN-001, because the component it stands
+for could not be reviewed.
 
 ## Manual review checklist
 
