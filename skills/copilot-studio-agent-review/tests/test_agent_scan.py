@@ -1978,57 +1978,92 @@ class CopilotReviewTests(Base):
         self.assertIsNotNone(handle)
         handle.close()
 
-    def test_check_editable(self):
-        self.mcs({"topics/A.mcs.yml": topic(description="Short"),
-                  "topics/B.mcs.yml": topic(name="B", description="Hi", actions=(
-                      "- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/x\n  headers:\n"
-                      "    X-Tenant: abc\n"))}, scan=False)
-        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+    def test_inventory_records_are_bounded(self):
+        files = solution_files(connection_refs=tuple("cr_sol.ref{}".format(i) for i in range(30)))
+        with mock.patch.object(ag, "MAX_INVENTORY_RECORDS", 10):
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("more than 10 flows and connection references", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
 
-        def check(file):
-            number = next(f["number"] for f in result["findings"] if f["file"].endswith(file))
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                ag.main(["--check-editable", str(number), report])
-            return out.getvalue()
-        self.assertTrue(check("A.mcs.yml").startswith("Editable"))
-        self.write("agent/actions/Basic.mcs.yml", tool(description="", extra=(
-            "inputs:\n  - kind: ManualTaskInput\n    propertyName: Login\n    value: Basic b3JkZXJzdmM6UzNjcmV0UGFzc3cwcmQh\n")))
-        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+    def test_clone_files_are_indexed_by_root_in_linear_time(self):
+        def make(n):
+            tree = ag.Tree("", "folder")
+            for i in range(n):
+                for name in ("settings.mcs.yml", "topics/A.mcs.yml", "actions/B.mcs.yml"):
+                    tree.add("a{}/{}".format(i, name), 1)
+            return tree, ["a{}/".format(i) for i in range(n)]
+        index = ag.clone_files_by_root(*make(2))
+        self.assertEqual(index["a1/"], ["a1/actions/B.mcs.yml", "a1/settings.mcs.yml", "a1/topics/A.mcs.yml"])
+        assert_linear(self, lambda args: ag.clone_files_by_root(*args), make, 300)
+
+    def test_variable_prefix_does_not_hide_a_literal_password(self):
+        tool_text = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: password\n    value: Global.Q7pLx9VbW2\n")
+        self.assertIn("SEC-004", self.rules(self.mcs({"actions/A.mcs.yml": tool_text})))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        expression = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: password\n    value: =Global.Pwd\n")
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"actions/A.mcs.yml": expression})))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        binding = ("- kind: InvokeFlowAction\n  id: f1\n  input:\n    binding:\n      userId: =System.User.Id\n"
+                   "  output:\n    binding:\n      accessToken: Topic.oauth2Token\n      password: Topic.TempPassword\n"
+                   "      apiKey: Global.M365ApiKey\n      # apiKey: Global.M365ApiKey\n      clientSecret: Topic.b2cClientSecret\n"
+                   "  flowId: 11111111-2222-3333-4444-555555555555\n")
+        result = self.mcs({"topics/A.mcs.yml": "# old: password: Topic.NewPassword\n# apiKey: Env.cr8a1_ApiKey\n" +
+                           topic(actions=binding)})
         self.assertNotIn("SEC-004", self.rules(result))
-        self.assertIn("masked by the viewer", check("Basic.mcs.yml"))
-        os.remove(os.path.join(self.tmp, "agent", "actions", "Basic.mcs.yml"))
-        query = ("- kind: HttpRequestAction\n  id: h1\n  url: =\"https://api.contoso.com/orders?id=\" & Topic.Id\n"
-                 "- kind: SendActivity\n  id: s1\n  activity: See https://learn.contoso.com/orders?view=latest#lookup\n")
-        cases = {"Query.mcs.yml": (query, "Editable"),
-                 "Sas.mcs.yml": ("- kind: SendActivity\n  id: s1\n  activity: https://x.blob.core.windows.net/c?sig=Ab12Cd34Ef56Gh78\n",
-                                 "Not editable"),
-                 "Auth.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?auth=9f8e7d6c5b4a39281706f5e4d3c2b1a0Zq9\n",
-                                  "Not editable"),
-                 "Pass.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?user=svc&pass=Hunter2-Order-Svc!\n",
-                                  "Not editable"),
-                 "Frag.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o#9f8e7d6c5b4a39281706f5e4d3c2b1a0Zq9\n",
-                                  "Not editable"),
-                 "Phrase.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?pass=correct-horse-battery-staple\n",
-                                    "Not editable"),
-                 "Pin.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?pin=482913750261\n",
-                                 "Not editable"),
-                 "Brace.mcs.yml": ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/o?auth={Xk9fP2qL7vR3mN8sHunter2}\n",
-                                   "Not editable"),
-                 "Long.mcs.yml": ("- kind: SendActivity\n  id: s1\n  activity: \"" + "lorem ipsum " * 1700 + "\"\n",
-                                  "Not editable")}
-        for name, (actions, expected) in cases.items():
-            self.write("agent/topics/" + name, topic(name=name[:-8], description="Hi", actions=actions))
-        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
-        for name, (_actions, expected) in cases.items():
-            self.assertTrue(check(name).startswith(expected), name)
-            os.remove(os.path.join(self.tmp, "agent", "topics", name))
-        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
-        self.assertIn("mentions a header, token or key", check("B.mcs.yml"))
-        self.mcs({"actions/K.mcs.yml": tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n"
-                                                    "    value: {}\n".format(self.SECRET))}, scan=False)
-        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
-        self.assertIn("SEC-004", check("A.mcs.yml"))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        literals = ("- kind: SetVariable\n  id: s1\n  variable: Topic.Cfg\n  value:\n"
+                    "    password: \"user.Welcome1\"\n    client_secret: \"system.Admin123\"\n")
+        self.assertEqual(len(self.of(self.mcs({"topics/A.mcs.yml": topic(actions=literals) +
+                                               "# token: \"Topic.Hunter\"\n"}), "SEC-004")), 2)
+        self.assertTrue(ag.text_credentials('apiKey: "Global.ApiKey"'))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        literal = ("- kind: InvokeFlowAction\n  id: f1\n  output:\n    binding:\n      x: Topic.X\n"
+                   "      # apiKey: Q7pLx9VbW2Zk3v\n  flowId: 11111111-2222-3333-4444-555555555555\n"
+                   "- kind: SendActivity\n  id: s1\n  activity: Hi\n  # apiKey: Global.M365ApiKey\n")
+        self.assertEqual(len(self.of(self.mcs({"topics/A.mcs.yml": topic(actions=literal)}), "SEC-004")), 2)
+        assert_linear(self, ag.output_binding_lines, lambda n: "output:\n  binding:\n" + "    # a: Topic.X\n" * n, 2000)
+        deep = "a: 1\n" + "".join(" " * i + "k{}:\n".format(i) for i in range(1, 400))
+        assert_linear(self, ag.output_binding_lines, lambda n: deep + "#\n" * n, 2000)
+        block = "activity: |\n" + "".join(" " * i + "k:\n" for i in range(1, 400))
+        assert_linear(self, ag.output_binding_lines, lambda n: block + "#\n" * n, 2000)
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        commented = ("- kind: InvokeFlowAction\n  id: f1\n  input:\n    binding:\n      userId: =System.User.Id\n"
+                     "  # output:\n  #   binding:\n  #     apiKey: Global.M365ApiKey\n"
+                     "  flowId: 11111111-2222-3333-4444-555555555555\n")
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=commented)})))
+        column_zero = "actions:\n  - kind: X\n    output:\n      binding:\n        a: Topic.A\n#       b: Global.M365ApiKey\n"
+        self.assertIn(6, ag.output_binding_lines(column_zero))
+
+    def test_repeated_key_in_a_flow_does_not_hide_a_credential(self):
+        flow = "1b2c3d4e-0000-4000-8000-000000000001"
+        files = solution_files(workflows=(flow,))
+        files["Workflows/F-{}.json".format(flow.upper())] = (
+            '{{"inputs": {{"client_secret": "{}", "client_secret": "@parameters(\'p\')"}}}}').format(self.SECRET)
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+
+    def test_every_text_entry_of_an_archive_is_checked(self):
+        files = {"agent/settings.mcs.yml": settings(), "agent/agent.mcs.yml": AGENT,
+                 "notes.txt": 'password: "Hunter2-Order-Svc!"\n'}
+        result = ag.scan(write_zip(os.path.join(self.tmp, "c.zip"), files))
+        self.assertEqual([h["file"] for h in self.of(result, "SEC-004")], ["c.zip!/notes.txt"])
+
+    def test_auth_header_keys_are_checked_in_linear_time(self):
+        self.assertTrue(ag.is_auth_header_key("  X-Tenant-Auth: abc"))
+        self.assertFalse(ag.is_auth_header_key("  Content-Type: abc"))
+        assert_linear(self, ag.is_auth_header_key, lambda n: "X-" + "auth" * n + "!:", 2000)
+        assert_linear(self, ag.header_lines, lambda n: ["X-" + "auth" * n + "!:"] * 3, 2000)
+
+    def test_viewer_refuses_a_short_credential_reused_in_escaped_form(self):
+        text = 'kind: AdaptiveDialog\nnote: "\\u0051\\u0037\\u0070"\n'
+        shown = "\n".join(ag.masked_lines(text.encode(), text, "topics/A.mcs.yml", 1, 9, known={"Q7p"}))
+        self.assertIn("escaped or split form", shown)
+        plain = "kind: AdaptiveDialog\nnote: hello\n"
+        self.assertIn("hello", "\n".join(ag.masked_lines(plain.encode(), plain, "topics/A.mcs.yml", 1, 9, known={"Q7p"})))
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)

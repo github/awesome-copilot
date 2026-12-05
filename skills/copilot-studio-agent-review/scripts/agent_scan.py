@@ -868,8 +868,14 @@ SCRUB_PATTERNS = (
     re.compile(r"()(-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[^\n]*)"),
 )
 # '=' keeps a value only when an expression follows; '="literal"' is handled by the quoted pattern above.
+# A whole variable reference written without '=' (Copilot Studio capitalizes the scope): names of letters with at most
+# a short trailing number, or an environment variable's schema name (publisher prefix, '_', name). 'Global.Q7pLx9VbW2'
+# is a literal value. Output bindings, which only ever hold variables, are skipped by location instead.
+VARIABLE_REFERENCE = (r"(?-i:(?:Global|Topic|System|User)\.[A-Za-z_]+\d{0,3}(?:\.[A-Za-z_]+\d{0,3})*$|"
+                      r"Env\.[a-z][a-z0-9]{1,7}_[A-Za-z0-9_]+(?:\.[A-Za-z_]+)*$)")
+RE_VARIABLE_REFERENCE = re.compile(VARIABLE_REFERENCE)
 SCRUB_KEEP = re.compile(r"^(?:=(?!\s*[\"'])|\{[^{}]*\}$|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|<[^<>]*>$|\[[^\[\]]*\]$|%\w+%$|"
-                        r"\*+$|(?:true|false|null|none)$|(?:Global|Topic|System|Env)\.|.*\[redacted\]$)", re.I)
+                        r"\*+$|(?:true|false|null|none)$|.*\[redacted\]$|" + VARIABLE_REFERENCE + r")", re.I)
 
 
 def _scrub_match(match):
@@ -891,9 +897,8 @@ RE_URL_TOKEN = re.compile(r"https?://[^\s\"'<>\\`]+", re.I)
 WEBHOOK_HINTS = ("webhook", "hooks.", "/hooks/")
 
 
-def mask_url(url, path=True):
-    """Hide query values, and path segments that look like tokens or webhook keys; keep scheme, host and plain paths.
-    With path=False, only the query values and fragment are hidden."""
+def mask_url(url):
+    """Hide query values, and path segments that look like tokens or webhook keys; keep scheme, host and plain paths."""
     match = RE_URL_PARTS.match(url)
     if not match:
         return url
@@ -901,8 +906,7 @@ def mask_url(url, path=True):
     webhook = any(h in url.lower() for h in WEBHOOK_HINTS)
     segments = []
     for segment in path.split("/"):
-        if path and segment and (OPAQUE_SEGMENT.match(segment) or
-                                 (webhook and len(segment) >= 8 and re.search(r"\d", segment))):
+        if segment and (OPAQUE_SEGMENT.match(segment) or (webhook and len(segment) >= 8 and re.search(r"\d", segment))):
             segments.append("[redacted]")
         else:
             segments.append(segment)
@@ -1715,6 +1719,8 @@ class SolutionFiles:
                 current["cr"] = logical
                 if logical:
                     inv.connection_refs.setdefault(logical.lower(), "")
+            if len(inv.flows) + len(inv.connection_refs) > MAX_INVENTORY_RECORDS:  # bound the memory kept
+                raise ValueError("more than {} flows and connection references".format(MAX_INVENTORY_RECORDS))
             elif name == "connectorid" and current["cr"]:
                 current["text"], current["length"] = [], 0
 
@@ -1756,6 +1762,9 @@ class SolutionFiles:
             self.tree.skip(rel, "flows and connection references could not be listed ({}); flow and "
                                                "connection reference checks were skipped".format(str(exc)[:100]))
             inv.has_flows = inv.has_connection_refs = False
+
+
+MAX_INVENTORY_RECORDS = 100000  # flows and connection references kept from one customizations.xml
 
 
 class StreamCredentials:
@@ -1954,9 +1963,23 @@ def comment_metadata(text):
     return meta
 
 
+def clone_files_by_root(tree, roots):
+    """{root: sorted files} with each file under its deepest clone root (one pass over the files: linear)."""
+    root_set, by_root = set(roots), collections.defaultdict(list)
+    for rel in sorted(tree.files):
+        parts = rel.split("/")
+        for depth in range(len(parts) - 1, -1, -1):
+            root = "/".join(parts[:depth]) + "/" if depth else ""
+            if root in root_set:
+                by_root[root].append(rel)
+                break
+    return by_root
+
+
 def mcs_agents(tree, settings_rels):
     """Agents cloned with the Copilot Studio VS Code extension (one folder per agent, *.mcs.yml files)."""
     roots = sorted(rel.rsplit("/", 1)[0] + "/" if "/" in rel else "" for rel in settings_rels)
+    by_root = clone_files_by_root(tree, roots)
     agents = []
     for root in roots:
         settings_rel = tree.find(root + "settings.mcs.yml")
@@ -1976,10 +1999,7 @@ def mcs_agents(tree, settings_rels):
         normalize_settings(agent, settings.get("authenticationMode"), settings.get("authenticationTrigger"),
                            settings.get("accessControlPolicy"), settings.get("configuration"))
         inv = agent.inventory
-        nested = [r for r in roots if r != root and r.startswith(root)]
-        for rel in sorted(tree.files):
-            if not rel.startswith(root) or any(rel.startswith(n) for n in nested):
-                continue
+        for rel in by_root.get(root, ()):
             tail = rel[len(root):]
             low = tail.lower()
             parts = tail.split("/")
@@ -2150,7 +2170,7 @@ SECRET_PATTERNS = [
 # lowerCamelCase), variable, mask and wrapped-placeholder syntax is not a credential value. Words such as "my-", "your-" or
 # "changeme" are not excluded: real credentials start with them, and only the owner can confirm a value is not real.
 SECRET_VALUE_EXCLUDE = re.compile(
-    r"^(?:(?-i:@\{\s*[a-z][A-Za-z0-9]*\(|@[a-z][A-Za-z0-9]*\(.*[)\]}]$)|=(?!\s*[\"'])|\{[^{}]*\}$|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|(?:Global|Topic|System|Env|User)\.|"
+    r"^(?:(?-i:@\{\s*[a-z][A-Za-z0-9]*\(|@[a-z][A-Za-z0-9]*\(.*[)\]}]$)|=(?!\s*[\"'])|\{[^{}]*\}$|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|" + VARIABLE_REFERENCE + r"|"
     r"(?:true|false|null|none|string|password|securestring)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$)", re.I)
 CREDENTIAL_NOUN = re.compile(r"(?i)\b(?:password|passwords|passwd|passcode|pin|secret|key)\b")
 CREDENTIAL_LABEL_WORDS = re.compile(r"(?i)\b(?:enter|entered|your|please|confirm|required|invalid|incorrect|wrong|must|"
@@ -2194,7 +2214,8 @@ def secret_hits(text):
             value = match.group(match.lastindex or 0)
             if label == "credential assignment":
                 value = match.group(2) if match.group(2) is not None else match.group(3)
-                if SECRET_VALUE_EXCLUDE.search(value) or RE_KEYVAULT_REF.match(value) or is_ui_label(value) or \
+                # A quoted value is text, never a variable reference.
+                if (SECRET_VALUE_EXCLUDE.search(value) and not RE_VARIABLE_REFERENCE.match(value)) or RE_KEYVAULT_REF.match(value) or is_ui_label(value) or \
                         not re.search(r"[A-Za-z0-9]", value):
                     continue
             if label in ("password in connection string", "password in URL") and SECRET_VALUE_EXCLUDE.search(value):
@@ -2760,15 +2781,85 @@ def parsed_credentials(report, data):
 
 def property_credentials(report, strings):
     for path, value in strings:
+        if len(path) >= 3 and path[-2].lower() == "binding" and path[-3].lower() == "output":
+            continue  # an output binding names the variable that receives the value; it is never a literal
         literal = credential_literal(path[-1], value)
         if literal:
             report("credential in property '{}'".format(path[-1]), literal, needle=path[-1])
 
 
+RE_SCOPED_NAME = re.compile(r"^(?:Global|Topic|System|User|Env)(?:\.\w+)+$")
+
+
+RE_PLAIN_KEY = re.compile(r"^(-\s+)?([\w.-]+)\s*:")
+
+
+def output_binding_lines(text):
+    """
+    Line numbers inside an 'output:' -> 'binding:' block of YAML, where values name variables: key lines, comments, and
+    lines of a commented-out block (a run of comments is read as the YAML it disables). One pass: block-scalar content is
+    skipped as in yaml_comments, and a comment finds its enclosing key by bisecting the (strictly increasing) indents.
+    """
+    out = set()
+    indents, keys, binding = [], [], []  # enclosing keys: column, name, whether it is an output binding block
+    run = None  # keys inside the current run of comment lines: (column, name, is binding block)
+    block_indent = None
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" \t"))
+        if block_indent is not None:
+            if not stripped or indent > block_indent:
+                continue
+            block_indent = None
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            content = stripped[1:]
+            column = indent + 1 + len(content) - len(content.lstrip(" "))
+            run = [] if run is None else run
+            while run and run[-1][0] >= column:
+                run.pop()
+            if run:
+                parent, parent_binding = run[-1][1], run[-1][2]
+            else:
+                # The '#' sits at the entry's indentation, or at column 0 before commented code: either place counts
+                # (this only ever exempts variable names, never a literal).
+                at_hash, at_text = bisect.bisect_left(indents, indent), bisect.bisect_left(indents, column)
+                depth = at_text if at_text and binding[at_text - 1] else at_hash
+                parent, parent_binding = (keys[depth - 1], binding[depth - 1]) if depth else ("", False)
+            if parent_binding:
+                out.add(number)
+            key = RE_PLAIN_KEY.match(content.strip())
+            if key:
+                name = key.group(2).lower()
+                run.append((column + len(key.group(1) or ""), name, name == "binding" and parent == "output"))
+            continue
+        run = None
+        key = RE_PLAIN_KEY.match(stripped)
+        column = indent + len(key.group(1) or "") if key else indent
+        while indents and indents[-1] >= column:
+            indents.pop(), keys.pop(), binding.pop()
+        parent, parent_binding = (keys[-1], binding[-1]) if keys else ("", False)
+        if parent_binding:
+            out.add(number)
+        if key:
+            name = key.group(2).lower()
+            indents.append(column), keys.append(name), binding.append(name == "binding" and parent == "output")
+        if RE_BLOCK_START.search(stripped):
+            rest = stripped[1:].lstrip() if stripped.startswith("- ") else stripped
+            block_indent = indent + (len(stripped) - len(rest)) if ":" in rest else indent
+    return out
+
+
 def comment_credentials(report, text):
     """Commented-out credentials: the YAML parser drops comments, so they are read from the raw text."""
+    bindings = None
     for number, comment in yaml_comments(text or ""):
         for _line, label, value in text_credentials(comment):
+            if RE_SCOPED_NAME.match(value):  # a commented-out output binding names a variable, not a credential
+                bindings = output_binding_lines(text) if bindings is None else bindings
+                if number in bindings:
+                    continue
             report(label + " in a comment", value, line=number)
 
 
@@ -3557,8 +3648,10 @@ def check_other_text_files(ctx, found_by_tree, orphans):
             if rel in tree.unreadable and rel not in first_copies:
                 continue
             owner = owner_of(tree, rel, found)
-            if owner is None or not agent_content(owner, rel):
-                continue  # repository files and other solution components (canvas apps, tables) are not reviewed
+            # In a folder, repository files and other solution components (canvas apps, tables) are not agent
+            # content; an archive is the package under review, so every text entry in it is checked.
+            if tree.kind != "zip" and (owner is None or not agent_content(owner, rel)):
+                continue
             with guard(None, None, "Credential check", tree.display(rel)):
                 text = tree.read_text(rel)
                 if text is not None:
@@ -3837,8 +3930,19 @@ SHOWN_HEADERS = {"accept", "accept-encoding", "accept-language", "cache-control"
 RE_HEADERS_KEY = re.compile(r"^(\s*(?:-\s+)?)[\"']?headers[\"']?\s*:(.*)$", re.I)
 RE_HEADERS_OBJECT = re.compile(r"[\"']headers[\"']\s*:\s*(\{.*)$", re.I)  # a JSON headers object anywhere on a line
 RE_HEADER_ENTRY = re.compile(r"^\s*(?:-\s+)?[\"']?([^\"':]{1,200})[\"']?\s*:")
-RE_AUTH_HEADER_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?(?:x-[\w-]*(?:auth|token|key|secret|signature|session|credential|"
-                                r"password)[\w-]*|(?:proxy-)?authorization|cookie)[\"']?\s*:", re.I)
+RE_KEY_SHAPE = re.compile(r"^\s*(?:-\s+)?[\"']?([\w-]{1,200})[\"']?\s*:")
+AUTH_KEY_WORDS = ("auth", "token", "key", "secret", "signature", "session", "credential", "password")
+
+
+def is_auth_header_key(line):
+    """A header-shaped key that carries credentials (X-...-Auth, Authorization, Cookie); the key shape is matched
+    first, then words are looked up in it, so there is no backtracking."""
+    key = RE_KEY_SHAPE.match(line)
+    if key is None:
+        return False
+    name = key.group(1).lower()
+    return name in ("authorization", "proxy-authorization", "cookie") or \
+        (name.startswith("x-") and any(word in name for word in AUTH_KEY_WORDS))
 RE_XML_TAG = re.compile(r"^(\s*<[A-Za-z_][\w:.-]{0,100})[\s>/]")
 SHOW_LINE_CHARS = 400
 MASKED = "[credential masked: see SEC-004]"
@@ -4032,7 +4136,7 @@ def header_lines(lines):
                 yaml_block, child_indent = len(opened.group(1)) if opened else len(line) - len(line.lstrip()), None
             else:
                 out.add(number)  # any other inline value
-        elif RE_AUTH_HEADER_KEY.match(line):
+        elif is_auth_header_key(line):
             out.add(number)
     return out
 
@@ -4176,7 +4280,7 @@ def decoded_strings(raw, text, rel):
     return out
 
 
-def masked_lines(raw, text, rel, first, last, cited=(), known=(), width=SHOW_LINE_CHARS):
+def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     """
     Lines first..last of 'text' for display, failing closed. A line holds a credential when the scan finds one there, a
     SEC-004 finding cites it, or it contains a recorded value or a 6+ character piece of one (a value split across
@@ -4207,6 +4311,12 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=(), width=SHOW_LIN
                 "finding as not verified."]
     # A credential found anywhere in the scan can be reused here in escaped form (\\u0041, a folded or split quoted
     # value, an XML entity): the parser decodes it, but the raw lines do not contain it, so it cannot be masked.
+    if short is not None:  # a short value reused escaped elsewhere ("\u0051\u0037\u0070") is also an extra decoded copy
+        if decoded is None and (rel.lower().endswith(".xml") or RE_ESCAPES.search(text) is not None) or \
+                decoded is not None and len(short.findall("\x00".join(decoded))) > \
+                len(short.findall(without_comments(text, rel))):
+            return ["Not shown: a credential the scan found is written in this file in an escaped or split form that "
+                    "the viewer cannot mask line by line. List this finding as not verified."]
     if values:
         masker = ValueMasker(values)
         # Every copy the parser reads must be written plainly: the decoded content cannot hold more occurrences of a
@@ -4248,9 +4358,7 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=(), width=SHOW_LIN
             line = RE_LONG_TOKEN.sub(lambda m: "[redacted]" if re.search(r"\d", m.group(0)) and
                                      re.search(r"[A-Za-z]", m.group(0)) else m.group(0), scrub(line))
         line = RE_TERMINAL_UNSAFE.sub("?", line)
-        if width is not None and len(line) > width:
-            line = line[:width] + "…"
-        out.append("{:>6}: {}".format(number, line))
+        out.append("{:>6}: {}".format(number, line[:SHOW_LINE_CHARS] + ("…" if len(line) > SHOW_LINE_CHARS else "")))
     return out
 
 
@@ -4334,76 +4442,6 @@ def finding_text(result, where):
             return None, member
         with archive.open(info) as entry:
             return entry.read(MAX_FILE_BYTES + 1), member
-
-
-RISKY_KEY_PARTS = ("headers", "authorization", "cookie", "secret", "token", "passw", "pwd", "apikey", "api_key", "api-key",
-                   "-key", "_key", "credential", "signature")
-
-
-# A URL's query and fragment count as plainly not secret only for common parameter names with plain values (a short
-# word, a small number, a date or version, or a variable reference) and a simple anchor; anything else is refused.
-SAFE_QUERY_KEYS = {"id", "view", "web", "lang", "language", "locale", "mkt", "page", "pagesize", "top", "skip", "limit",
-                   "offset", "sort", "order", "orderby", "format", "tab", "version", "ver", "api-version", "$filter",
-                   "$select", "$top", "$skip", "$orderby", "$expand", "$count", "$format"}
-PLAIN_URL_VALUE = re.compile(r"^(?:[A-Za-z]{1,24}(?:-[A-Za-z]{1,24})?|\d{1,6}|\d{1,4}(?:[.-]\d{1,4}){1,2}(?:-preview)?|"
-                             r"\{(?:Topic|Global|System|Env|User)\.[A-Za-z_][\w.]{0,64}\})?$")
-PLAIN_URL_FRAGMENT = re.compile(r"^(?:[A-Za-z]{1,24}(?:-[A-Za-z]{1,24})?)?$")
-
-
-def check_editable(report_path, number):
-    """
-    Whether the clone file a finding cites may be opened with editing tools, which show raw content: the scan must be
-    complete with no SEC-004 at all, and the file must be a clone .mcs.yml with no header or token-like key (values
-    under such keys are not always recognized as credentials, so they could reach the transcript).
-    """
-    try:
-        with open(report_path, encoding="utf-8") as handle:
-            result = json.load(handle)
-    except (OSError, ValueError) as exc:
-        raise ScanError("cannot read the report {}: {}".format(report_path, exc))
-    findings = result.get("findings") if isinstance(result, dict) else None
-    if not isinstance(findings, list) or not 1 <= number <= len(findings):
-        raise ScanError("finding {} does not exist".format(number))
-    where = findings[number - 1].get("file")
-    if result.get("complete") is not True:
-        return "Not editable: the scan is incomplete (SCN-001). Ask the user to make the change in Copilot Studio."
-    if any(isinstance(f, dict) and f.get("rule_id") == "SEC-004" for f in findings):
-        return "Not editable: the scan reported credentials (SEC-004). Ask the user to remove them in Copilot Studio first."
-    if not isinstance(where, str) or not where.lower().endswith(".mcs.yml") or "!/" in where:
-        return "Not editable: only Copilot Studio clone files (*.mcs.yml) are edited directly; describe the change instead."
-    raw, rel = finding_text(result, where)
-    if raw is None:
-        return "Not editable: the file could not be read within the scanner's limits."
-    text = decode_bytes(raw)
-    lines = text.splitlines()
-    if any(part in line.lower() for line in lines for part in RISKY_KEY_PARTS):
-        return ("Not editable: the file mentions a header, token or key, whose value may be a credential the scanner "
-                "does not recognize. Ask the user to make the change in Copilot Studio.")
-    if any(len(line) > 20000 for line in lines):  # the viewer inspects 20,000 characters of a line
-        return "Not editable: the file has a line too long to check. Ask the user to make the change in Copilot Studio."
-    # Anything the masked viewer would hide (a 'Basic ...' value, a long token, a secret URL parameter or path segment)
-    # must not be shown raw. Ordinary URL query strings, which the viewer also trims, do not count.
-    shown = masked_lines(raw, text, rel, 1, len(lines), width=None)
-
-    def plain_url(match):
-        """The URL as the viewer shows it when every query value and the fragment are plainly not secret, else as is."""
-        url, parts = match.group(0), RE_URL_PARTS.match(match.group(0))
-        if parts is None:
-            return url
-        query, fragment = (parts.group(3) or "")[1:], parts.group(4)
-        pairs = [item.split("=", 1) for item in query.split("&") if "=" in item]
-        plain_query = all(key.lower() in SAFE_QUERY_KEYS and PLAIN_URL_VALUE.match(value) for key, value in pairs)
-        if plain_query and (not fragment or PLAIN_URL_FRAGMENT.match(fragment[1:])):
-            return mask_url(url, path=False)
-        return url
-
-    def plain(line):
-        return RE_TERMINAL_UNSAFE.sub("?", RE_URL_TOKEN.sub(plain_url, line))
-    if len(shown) != len(lines) or any(out.split(": ", 1)[-1] != plain(line) or scrub_values(line) != line or
-                                       secret_hits(line) for out, line in zip(shown, lines)):
-        return ("Not editable: part of the file would be masked by the viewer, so editing tools could show a "
-                "credential. Ask the user to make the change in Copilot Studio.")
-    return "Editable: finding {}'s file may be opened and edited; scan again after the edit.".format(number)
 
 
 MAX_SHOWN = 25
@@ -4526,21 +4564,11 @@ def main(argv=None):
                         help="Print the lines cited by finding N (its 'number' in the JSON report given as path), with "
                              "credentials masked; several numbers and ranges (3,5,9-12) show up to {} findings in one "
                              "call. Reads the files itself, so no agent-supplied name is ever typed".format(MAX_SHOWN))
-    parser.add_argument("--check-editable", type=int, metavar="N",
-                        help="Say whether the clone file cited by finding N (in the JSON report given as path) may be "
-                             "opened with editing tools; no agent-supplied name is ever typed")
     parser.add_argument("--context", type=int, default=5, metavar="K",
                         help="With --show-finding: lines before and after the cited line (default %(default)s, at most 200)")
     args = parser.parse_args(argv)
     if not 1 <= args.max_findings_per_rule <= 100000:
         parser.error("--max-findings-per-rule must be between 1 and 100000")
-    if args.check_editable is not None:
-        try:
-            message = check_editable(args.path, args.check_editable)
-        except (ScanError,) + ZIP_ERRORS as exc:
-            parser.error(one_line(exc) if isinstance(exc, ScanError) else "cannot read the cited file")
-        print(one_line(message))
-        return 0
     if args.show_finding is not None:
         context = max(0, min(args.context, 200))
         texts = []

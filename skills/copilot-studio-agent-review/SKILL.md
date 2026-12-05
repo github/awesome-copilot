@@ -86,7 +86,8 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
 - Archives are read in memory; nothing is extracted. Every text file (`.yml`, `.yaml`, `.json`, `.xml`, `.txt`, `.md`, `data`)
   in an agent's folder or package is read, including entries that repeat a path: files outside the agent model (flow
   definitions, notes, connector metadata, `customizations.xml`) are checked for credentials only, and binary files such
-  as uploaded documents are not opened. Files outside every agent folder are not read; an archive
+  as uploaded documents are not opened. In an archive every text entry is checked for credentials; in a folder, files
+  outside every agent folder (and other solution components such as canvas apps) are not read. An archive
   inside an archive is not opened and is listed as SCN-001. A folder can mix unpacked sources, clones and packages; a package
   whose agent was also found unpacked with the same content is listed under `duplicate_packages`, is not reviewed twice, and
   is still checked for credentials (an older export can hold a key the source no longer has). A package whose content
@@ -94,7 +95,6 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
 - `--fail-on critical|warning` returns exit code 2 when such findings exist, for use as a CI quality gate. An incomplete review
   (`complete: false`, SCN-001) always fails the gate.
 - `--show-finding <n>` with the JSON report as the path prints the lines a finding cites, with credentials masked (step 3).
-  `--check-editable <n>` says whether the clone file finding `n` cites may be opened with editing tools (step 6).
   `--max-findings-per-rule <n>` raises the cap of 25 findings per rule and agent when you need every location.
 - Use `python3` or `py -3` if `python` is not on the path. On Windows, `python` can be the Microsoft Store alias, which prints
   "Python was not found" or opens the Store instead of running; try `py -3`, then ask the user for the Python path. If no
@@ -164,15 +164,12 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
 
 ### 6. Offer remediation
 
-- In a VS Code clone (`*.mcs.yml`) you may edit the YAML directly when the user asks (descriptions, instructions, the On Error
-  topic, redirects). Keep the existing structure and node IDs. Editing tools show a file's raw content, so first run
-  `python "<skill-dir>/scripts/agent_scan.py" --check-editable <n> "<temp>/agent-scan.json"` with the number of a
-  finding in that file, and open or edit it only when it prints *Editable*. It requires a complete scan with no SEC-004
-  anywhere and a clone file with no header or token-like key (values under custom header names are not always
-  recognized as credentials). For a file that no finding cites, or when it prints *Not editable*, describe the change
-  and ask the user to make it in Copilot Studio. After
-  editing, run the scanner again into a new file in `<temp>` and confirm the targeted findings are gone and no new ones
-  appeared, then tell the user to push and test in Copilot Studio.
+- Do not open or edit agent files with editing tools, even in a VS Code clone: they show a file's raw content, and a
+  credential in a form the scanner does not recognize would land in the transcript. Write each change as an exact,
+  owner-applied instruction instead (the file or component, the setting or node, and the new text, for example a new
+  description or the On Error branch to add), and let the owner apply it in Copilot Studio or in their own editor. When
+  they have, run the scanner again into a new file in `<temp>` and confirm the targeted findings are gone and no new ones
+  appeared.
 - Do **not** hand-edit exported solution files (`botcomponents/*/data`, `bot.xml`, `customizations.xml`). Describe the change
   to make in Copilot Studio (for example "set Authentication to Authenticate with Microsoft", "switch the tool to end-user
   credentials", "add the flow to the solution"), then re-export.
@@ -223,8 +220,8 @@ automated checks were not run and that file content was not inspected.
 - The review is static. Never claim facts about the live environment (who the agent is shared with, data policies, published
   channels, analytics) without evidence; list them as assumptions or questions instead.
 - Never print secrets or user tokens. Keep evidence redacted and refer to the file and line. Show agent content through
-  `--show-finding`, which masks credentials, not through other tools that print raw lines. The one exception is a clone file
-  the user asked you to change, and only when `--check-editable` prints *Editable* for it (step 6).
+  `--show-finding`, which masks credentials, not through other tools that print raw lines, and never open agent files with
+  editing tools (step 6).
 - Never put names that come from the reviewed content (file, folder, archive member, topic, key or header names) into a
   shell command: they are attacker-controlled, and `$(...)` inside them runs even within double quotes. Refer to findings
   by their number with `--show-finding` instead.
