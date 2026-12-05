@@ -1590,6 +1590,7 @@ class CopilotReviewTests(Base):
             self.assertNotIn(secret, shown, text)
         text = texts[0].format(secret)
         self.assertIn("Content-Type: text/plain", "\n".join(ag.masked_lines(text.encode(), text, "a.yml", 1, 20)))
+        assert_linear(self, ag.xml_plain, lambda n: '<r a="x>y">' + "<![CDATA[<\"]]><!-- > --><?p > ?>t" * n + "</r>", 3000)
         assert_linear(self, ag.header_lines, lambda n: ['"headers": {' + " " * n + "x", "headers:" + " " * n + "x",
                                                        "headers:", '  X-A: "' + '\\"' * n], 5000)
 
@@ -1623,6 +1624,126 @@ class CopilotReviewTests(Base):
         self.assertEqual(ag.words("Отпуск_и больничный 2024"), ["отпуск", "и", "больничный", "2024"])
         self.assertNotEqual(ag.norm_text("Расчёт зарплаты: Contoso Payroll Portal"),
                             ag.norm_text("Заявки на отпуск: Contoso Payroll Portal"))
+
+    def test_private_key_in_a_name_is_masked_whole(self):
+        body = ["MIIBxQ{}aZ9kPqWv".format(i) for i in range(4)]
+        name = "-----BEGIN " + "PRIVATE KEY-----\n" + "\n".join(body) + "\n-----END " + "PRIVATE KEY-----"
+        text = "mcs.metadata:\n  componentName: |\n" + "".join("    " + line + "\n" for line in name.splitlines()) + tool()
+        result = self.mcs({"actions/A.mcs.yml": text})
+        self.assertIn("SEC-004", self.rules(result))
+        for report in (json.dumps(result), ag.render_markdown(result)):
+            for line in body:
+                self.assertNotIn(line, report)
+
+    def test_archive_with_only_unsafe_agent_entries_is_checked(self):
+        files = {"botcomponents/cr_sol.topic.A\x01/data": "kind: AdaptiveDialog\n# apiKey: \"{}\"\n".format(self.SECRET)}
+        write_zip(os.path.join(self.tmp, "p.zip"), files)
+        os.makedirs(os.path.join(self.tmp, "other"))
+        result = ag.scan(self.tmp)
+        self.assertFalse(result["complete"])
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+
+    def test_clone_workflow_files_are_checked_for_credentials(self):
+        flow = '{{"properties": {{"definition": {{"client_secret": "{}"}}}}}}'.format(self.SECRET)
+        result = self.mcs({"workflows/Sync-0c5e2f4a-1b2c-4d3e-8f90-123456789abc/workflow.json": flow})
+        self.assertEqual([h["file"].rsplit("/", 1)[-1] for h in self.of(result, "SEC-004")], ["workflow.json"])
+
+    def test_child_agent_instructions_with_the_user_token(self):
+        child = ("kind: AgentDialog\nbeginDialog:\n  kind: OnToolSelected\n  id: main\n  description: Handles payments.\n"
+                 "settings:\n  instructions: Call the API with {System.User.AccessToken} as the bearer token.\n")
+        hits = self.of(self.mcs({"agents/Payments/agent.mcs.yml": child}), "SEC-006")
+        self.assertEqual([h["evidence"] for h in hits], ["User.AccessToken in the child agent's instructions"])
+
+    def test_scanned_paths_and_inventory_keys_are_masked(self):
+        value = "Qz7pLx9VbW2"
+        folder = os.path.join(self.tmp, "agent-" + value)
+        os.makedirs(folder)
+        self.write("agent-{}/settings.mcs.yml".format(value), settings())
+        self.write("agent-{}/agent.mcs.yml".format(value), AGENT)
+        self.write("agent-{}/actions/A.mcs.yml".format(value),
+                   tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: {}\n".format(value)))
+        self.write("agent-{}/knowledge/K.mcs.yml".format(value),
+                   "kind: KnowledgeSourceConfiguration\nsource:\n  kind: {}\n  site: https://www.microsoft.com/\n".format(value))
+        report, result = self.scan_report(folder)
+        self.assertNotIn(value, json.dumps(result))
+        self.assertNotIn(value, ag.render_markdown(result))
+        self.assertIn("cannot be located", self.show(report, self.of(result, "SEC-004")[0]["number"]))
+
+    def test_viewer_refuses_a_credential_reused_in_escaped_form(self):
+        escaped = "".join("\\u{:04X}".format(ord(c)) if i % 3 == 1 else c for i, c in enumerate(self.SECRET))
+        other = ("- kind: HttpRequestAction\n  id: h1\n  url: http://api.contoso.com/v1\n"
+                 "- kind: SendActivity\n  id: s1\n  activity: \"{}\"\n").format(escaped)
+        key = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: {}\n".format(self.SECRET))
+        self.mcs({"actions/Key.mcs.yml": key, "topics/B.mcs.yml": topic(actions=other)}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        text = self.show(report, self.of(result, "SEC-005")[0]["number"])
+        self.assertIn("escaped or split form", text)
+        self.assertNotIn(self.SECRET[2:8], text.replace("\\u", ""))
+        full = "".join("\\u{:04X}".format(ord(c)) for c in self.SECRET)
+        for name, body in (("w.json", '{{\n  "client_secret": "{0}",\n  "note": "{1}"\n}}\n'),
+                           ("a.yml", 'client_secret: {0}\nnote: "{1}"\n')):
+            body = body.format(self.SECRET, full)
+            shown = "\n".join(ag.masked_lines(body.encode(), body, name, 1, 10))
+            self.assertIn("escaped or split form", shown, name)
+        split = "<![CDATA[]]>".join(self.SECRET[i:i + 4] for i in range(0, len(self.SECRET), 4))
+        body = "<botcomponent>\n  <password>{}</password>\n  <description>{}</description>\n</botcomponent>\n".format(
+            self.SECRET, split)
+        self.assertIn("escaped or split form", "\n".join(ag.masked_lines(body.encode(), body, "b/botcomponent.xml", 1, 9)))
+        hidden = ('{{\n  "client_secret": "{0}",\n  "note": "{0}",\n  "note": "{1}"\n}}\n'.format(self.SECRET, full),
+                  "<root>\n<?note {0}?>\n<d>{1}</d>\n</root>\n".format(self.SECRET, split),
+                  "<root>\n<{0}>x</{0}>\n<d>{1}</d>\n</root>\n".format(self.SECRET, split),
+                  "<root>\n<!-- old > {0} -->\n<d>{1}</d>\n</root>\n".format(self.SECRET, split),
+                  '{{\n  "id": 4815162342,\n  "note": "{}"\n}}\n'.format("".join("\\u{:04X}".format(ord(c)) for c in "4815162342")))
+        entities = "".join("&#{};".format(ord(c)) for c in self.SECRET)
+        hidden += ('<root>\n  <e a:k="{}"\n     b:k="{}"/>\n</root>\n'.format(self.SECRET, entities),
+                   '<!DOCTYPE root SYSTEM "{}">\n<root>\n  <d>{}</d>\n</root>\n'.format(self.SECRET, entities))
+        hidden += ('<root>\n  <c><![CDATA[<x a="]]></c>\n  <{}/>\n  <c><![CDATA[">]]></c>\n  <d>{}</d>\n</root>\n'.format(
+            self.SECRET, entities),)
+        hidden += ("<!DOCTYPE root [\n  <!-- ] -->\n  %{};\n]>\n<root>\n  <d>{}</d>\n</root>\n".format(self.SECRET, entities),)
+        hidden += ("<!DOCTYPE root>\n<root>\n  <t>{}</t>\n  <d>{}</d>\n</root>\n".format(
+            self.SECRET, "<?x?>".join(self.SECRET[i:i + 4] for i in range(0, len(self.SECRET), 4))),)
+        for name, body in zip(("w.json", "r.xml", "t.xml", "c.xml", "n.json", "ns.xml", "dt.xml", "cd.xml", "pe.xml",
+                               "pi.xml"), hidden):
+            shown = "\n".join(ag.masked_lines(body.encode(), body, name, 1, 9, known={self.SECRET, "4815162342"}))
+            self.assertIn("escaped or split form", shown, name)
+        body = '<root>\n  <setting name="apiKey" value="{}"/>\n  <d>hello</d>\n</root>\n'.format(self.SECRET)
+        shown = "\n".join(ag.masked_lines(body.encode(), body, "a.xml", 1, 9, known={self.SECRET}))
+        self.assertIn("hello", shown)
+        self.assertNotIn(self.SECRET, shown)
+        for name, body in (("w.json", '{{\n  "client_secret": "{0}",\n  "out": "C:\\\\Users\\\\svc"\n}}\n'),
+                           ("a.yml", "kind: AdaptiveDialog\n# from C:\\Users\\bob\nclient_secret: {0}\n")):
+            shown = "\n".join(ag.masked_lines(body.format(self.SECRET).encode(), body.format(self.SECRET), name, 1, 9))
+            self.assertIn("[credential masked", shown, name)
+
+    def test_capped_credentials_are_counted_as_distinct(self):
+        inputs = "inputs:\n" + "".join("  - kind: ManualTaskInput\n    propertyName: password\n    value: Kq7{:03d}Lm\n"
+                                       .format(i) for i in range(60))
+        result = self.mcs({"actions/A.mcs.yml": tool(extra=inputs)})
+        self.assertEqual(len([h for h in self.of(result, "SEC-004") if h["line"]]), 25)
+        extra = [h for h in self.of(result, "SEC-004") if h["title"].endswith("(additional occurrences)")]
+        self.assertIn("35 more occurrence(s)", extra[0]["detail"])
+
+    def test_comment_only_data_of_a_topic_is_reported(self):
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), "# kind: AdaptiveDialog\n# removed\n")}
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), solution_files(components=comps)))
+        self.assertIn("has only comments", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertFalse(result["complete"])
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"),
+                                    "# kind: AdaptiveDialog\n# password: \"{}\"\n".format(self.SECRET))}
+        result = ag.scan(write_zip(os.path.join(self.tmp, "q.zip"), solution_files(components=comps)))
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+
+    def test_error_details_deep_in_else_branches_are_found(self):
+        lines, indent = ["kind: AdaptiveDialog", "beginDialog:", "  kind: OnError", "  id: main", "  actions:"], "    "
+        for i in range(60):
+            lines += [indent + "- kind: ConditionGroup", indent + "  id: c{}".format(i), indent + "  conditions:",
+                      indent + "    - id: k{}".format(i), indent + "      condition: =Topic.Step = {}".format(i),
+                      indent + "  elseActions:"]
+            indent += "    "
+        lines += [indent + "- kind: SendActivity", indent + "  id: send", indent + "  activity: \"{System.Error.Message}\""]
+        result = self.mcs({"topics/OnError.mcs.yml": "\n".join(lines) + "\n"})
+        self.assertNotIn("SCN-001", self.rules(result))
+        self.assertEqual(len(self.of(result, "REL-001")), 1)
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)

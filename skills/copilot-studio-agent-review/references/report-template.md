@@ -61,9 +61,9 @@ Apply the first verdict whose condition holds, in this order:
 
 | Verdict | Use when |
 |---|---|
-| **Not ready** | Any confirmed Critical finding (exposed data or credentials, deployment blocker, broken reference), or Warnings that together make the agent unsafe for its audience. |
+| **Not ready** | Any confirmed Critical finding (exposed data or credentials, deployment blocker, broken reference), Warnings that together make the agent unsafe for its audience, or a blocker confirmed in the manual review (for example a data policy that blocks a connector the agent needs). |
 | **Incomplete review** | `complete` is false (any SCN-001, including "no Copilot Studio agent was found"), the scanner could not run, or a Critical or Warning finding could not be verified (for example the file or archive member was over the triage read limits). |
-| **Ready with fixes** | No Critical findings and at least one Warning remains; every Warning is verified and has a clear fix the maker can apply before publishing. |
+| **Ready with fixes** | No Critical findings or confirmed manual blockers, and at least one Warning remains; every Warning is verified and has a clear fix the maker can apply before publishing. |
 | **Ready to publish** | No Critical or Warning findings remain after triage, `complete` is true, and the manual checklist raised no blockers. |
 
 Info findings never decide the verdict on their own, except SCN-001: it means content was not reviewed in full, so it makes

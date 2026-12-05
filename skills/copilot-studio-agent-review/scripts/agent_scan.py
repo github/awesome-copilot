@@ -912,10 +912,31 @@ def mask_urls(text):
     return RE_URL_TOKEN.sub(lambda m: mask_url(m.group(0)), text)
 
 
+RE_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def mask_private_keys(text):
+    """Replace every private key block, from its BEGIN marker through its END marker (or the end), in one pass."""
+    out, last = [], 0
+    for match in RE_KEY_BEGIN.finditer(text):
+        if match.start() < last:
+            continue  # inside a block already masked
+        end = text.find("-----END", match.end())
+        stop = len(text) if end < 0 else text.find("-----", end + 8)
+        stop = len(text) if stop < 0 else stop + 5
+        out.append(text[last:match.start()])
+        out.append("[redacted private key]")
+        last = stop
+    out.append(text[last:])
+    return "".join(out)
+
+
 def scrub(text):
     """Redact credential values inside free text; URLs keep their host and plain path only."""
     if not text:
         return text
+    if "PRIVATE KEY" in text:
+        text = mask_private_keys(text)
     for pattern in SCRUB_PATTERNS:
         text = pattern.sub(_scrub_match, text)
     return mask_urls(text)
@@ -939,13 +960,15 @@ class Findings:
         return rule_id != "SCN-001"
 
     def add(self, rule_id, agent=None, file=None, line=None, component=None, evidence=None, detail=None,
-            severity=None, limit=240, pieces=None):
+            severity=None, limit=240, pieces=None, identity=None):
         rule = RULES[rule_id]
         if pieces is not None:  # evidence listing several items, each shortened to 'limit' on its own
             pieces = [scrub(p) for p in pieces]
             evidence = "; ".join(pieces)
         evidence, detail, component = scrub(evidence), scrub(detail), scrub(component)
-        key = (rule_id, agent, file, line, component, shorten(evidence or "", 120), shorten(detail or "", 120))
+        # 'identity' (for SEC-004, the value itself; kept in memory only) tells findings apart whose line was not looked
+        # up after the cap and whose redacted evidence is the same.
+        key = (rule_id, agent, file, line, component, shorten(evidence or "", 120), shorten(detail or "", 120), identity)
         if key in self._seen:
             return
         self._seen.add(key)
@@ -1197,7 +1220,9 @@ RE_NAME_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def is_agent_archive(tree):
-    for rel in tree.files:
+    # Entries refused for unsafe names count too: the archive is then reviewed (SCN-001) and checked for credentials.
+    rejected = [name.replace("\\", "/").lstrip("/") for name in tree.rejected]
+    for rel in list(tree.files) + rejected:
         low = rel.lower()
         if low.endswith(".mcs.yml") or re.search(r"(?:^|/)(?:bots|botcomponents)/", low):
             return True
@@ -1696,6 +1721,10 @@ def solution_component(tree, folder, rels, meta_rel):
     if data_rel is None and ctype in BODY_REQUIRED:
         tree.skip(meta_rel, "component of type {} ({}) has no data file, so its content was not reviewed".format(
             ctype, COMPONENT_TYPES.get(ctype, "unknown")))
+    elif data is None and text is not None and text.strip() and is_comment_only(text) and ctype in BODY_REQUIRED:
+        # The component keeps this text, and its comments get the credential check like any comment-only body.
+        tree.skip(data_rel, "has only comments, so the component of type {} ({}) was not reviewed".format(
+            ctype, COMPONENT_TYPES.get(ctype, "unknown")))
     kind = s(mapping(data).get("kind")) or COMPONENT_TYPES.get(ctype, "")
     if ctype == "10":
         kind = "Translation"  # a localized copy of a topic, not a separate topic
@@ -1849,6 +1878,8 @@ def mcs_agents(tree, settings_rels):
             low = tail.lower()
             parts = tail.split("/")
             if parts[0].lower() == "workflows" and len(parts) > 1:
+                if is_text_member(rel):
+                    tree.unmodelled.append((rel, None))  # flow definitions are not reviewed, only checked for credentials
                 inv.has_flows = True
                 for guid in RE_GUID.findall(parts[1]):
                     inv.flows.add(guid.lower())
@@ -2287,14 +2318,14 @@ class Context:
         return self._masked[key]
 
     def add(self, rule_id, agent, comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
-            limit=240, pieces=None):
+            limit=240, pieces=None, identity=None):
         label = agent.label if agent else None
         if callable(line):  # line numbers are looked up only for findings that will be listed
             line = None if self.findings.capped(rule_id, label) else line()
         self.findings.add(rule_id, agent=label,
                           file=file or (comp.file if comp is not None else (agent.where if agent else None)),
                           line=line, component=component_label(comp), evidence=evidence, detail=detail, severity=severity,
-                          limit=limit, pieces=pieces)
+                          limit=limit, pieces=pieces, identity=identity)
 
 
 def resolve(agent, target):
@@ -2432,6 +2463,12 @@ def check_security(ctx, agent):
         ctx.add("SEC-006", agent, agent.gpt, evidence="User.AccessToken in the instructions",
                 detail="Instructions go to the language model, so the token becomes part of the prompt.",
                 line=lambda: agent.gpt.line_of("AccessToken"))
+    for comp in active(agent, "AgentDialog"):
+        with guard(agent, comp, "Security check"):
+            if RE_ACCESS_TOKEN.search(s(dig(comp.data, "settings", "instructions"))):
+                ctx.add("SEC-006", agent, comp, evidence="User.AccessToken in the child agent's instructions",
+                        detail="Instructions go to the language model, so the token becomes part of the prompt.",
+                        line=lambda: comp.line_of("AccessToken"))
 
 
 def security_component(ctx, agent, comp, web):
@@ -2520,7 +2557,8 @@ def credential_reporter(ctx, agent, comp=None, file=None, text=None):
             head = value[:24]
             line = (lambda: (needle and line_containing(source, needle, head)) or line_containing(source, head) or
                     (needle and line_containing(source, needle)) or None)
-        ctx.add("SEC-004", agent, comp, evidence="{}: {}".format(label, redact(value)), line=line, file=where or file)
+        ctx.add("SEC-004", agent, comp, evidence="{}: {}".format(label, redact(value)), line=line, file=where or file,
+                identity=value)
 
     return report
 
@@ -2923,7 +2961,9 @@ def test_mode(condition):
 
 
 def walk_error_topic(ctx, agent, comp, actions, guarded, depth=0):
-    if depth > 50:
+    if depth > MAX_WALK_DEPTH:  # content deeper than this is already refused (too_deep); never a silent cutoff
+        STATE.skip(comp.file, "actions nested more than {} levels deep were not checked for error details".format(
+            MAX_WALK_DEPTH))
         return
     for action in as_list(actions):
         action = mapping(action)
@@ -3281,13 +3321,14 @@ def safe_inventory(agent):
 
 
 SCRUB_SKIP_KEYS = {"scanner", "generated_at", "summary", "rule_id", "severity", "category", "title", "why",
-                   "remediation", "reference", "tags", "format", "orchestration", "scanned_path", "scanned_root"}
+                   "remediation", "reference", "tags", "format", "orchestration"}
+DATA_KEYED = {"knowledge_sources"}  # dictionaries whose keys come from the reviewed content
 
 
 # Paths and schema names identify the file to open (--show-finding) and the agent: only values this long are masked in
 # them, so a short value such as 'test' does not also match 'test-bot/...'.
 PATH_MASK_MIN = 8
-PATH_KEYS = {"file", "location", "schema_name"}
+PATH_KEYS = {"file", "location", "schema_name", "scanned_path", "scanned_root"}
 
 
 class ValueMasker:
@@ -3313,6 +3354,16 @@ class ValueMasker:
         self.index = collections.defaultdict(set)
         for value in self.exact | self.pieces:
             self.index[value[:4]].add(len(value))
+
+    def found(self, text):
+        """The recorded values (or pieces of long ones) that occur in 'text'."""
+        out = set()
+        for i in range(len(text) - 3):
+            for n in self.index.get(text[i:i + 4], ()):
+                candidate = text[i:i + n]
+                if candidate in self.exact or candidate in self.pieces:
+                    out.add(candidate)
+        return out
 
     def __call__(self, text, min_length=None):
         if not text or not self.index or not isinstance(text, str):
@@ -3350,6 +3401,12 @@ class ValueMasker:
 def scrub_tree(node, key=None, mask=None):
     if key in SCRUB_SKIP_KEYS:
         return node
+    if isinstance(node, dict) and key in DATA_KEYED:
+        merged = collections.OrderedDict()
+        for k, v in node.items():
+            name = scrub_tree(k, None, mask)
+            merged[name] = merged.get(name, 0) + v if isinstance(v, int) else v  # masked names can collide
+        return dict(merged)
     if isinstance(node, dict):
         return {k: scrub_tree(v, k, mask) for k, v in node.items()}
     if isinstance(node, list):
@@ -3493,7 +3550,7 @@ class CredentialCollector:
         self.values.add(value)
 
     def add(self, _rule_id, _agent, _comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
-            limit=None, pieces=None):
+            limit=None, pieces=None, identity=None):
         line = line() if callable(line) else line
         if line:
             self.lines.add(line)
@@ -3727,6 +3784,126 @@ def pem_block_lines(lines):
     return out
 
 
+RE_ESCAPES = re.compile(r"\\[uUxN0-9]|\\\r?\n|&#|<!\[CDATA\[|<!--")  # for files that cannot be parsed
+
+
+def xml_plain(text):
+    """
+    The character data, CDATA content and attribute values of an XML document as written, separated by NUL: comments,
+    processing instructions, declarations and tag and attribute names are dropped. One pass in document order, so a
+    quote or '<' inside CDATA or a comment is never read as markup.
+    """
+    out, i, n = [], 0, len(text)
+    while i < n:
+        lt = text.find("<", i)
+        if lt < 0:
+            out.append(text[i:])
+            break
+        out.append(text[i:lt])
+        out.append("\x00")
+        if text.startswith("<!--", lt):
+            end = text.find("-->", lt + 4)
+            i = n if end < 0 else end + 3
+        elif text.startswith("<![CDATA[", lt):
+            end = text.find("]]>", lt + 9)
+            out.append(text[lt + 9:n if end < 0 else end])
+            out.append("\x00")
+            i = n if end < 0 else end + 3
+        elif text.startswith("<?", lt):
+            end = text.find("?>", lt + 2)
+            i = n if end < 0 else end + 2
+        else:  # a tag (attribute values kept) or a declaration (<!DOCTYPE ...>, nothing kept)
+            declaration, depth, j = text.startswith("<!", lt), 0, lt + 1
+            while j < n:
+                char = text[j]
+                if char in ("'", '"'):
+                    close = text.find(char, j + 1)
+                    close = n if close < 0 else close
+                    if not declaration:
+                        out.append(text[j + 1:close])
+                        out.append("\x00")
+                    j = close + 1
+                elif char == "[" and declaration:
+                    depth += 1
+                    j += 1
+                elif char == "]" and declaration:
+                    depth -= 1
+                    j += 1
+                elif char == ">" and depth <= 0:
+                    j += 1
+                    break
+                else:
+                    j += 1
+            i = j
+    return "".join(out)
+
+
+def without_comments(text, rel):
+    """
+    The raw text values are read from, where a plain copy can be counted: YAML without '#' comments, JSON as is, XML
+    with all markup (tags and their names, comments, CDATA markers, processing instructions) replaced by a separator.
+    """
+    low = rel.lower()
+    if low.endswith(".json"):
+        return text
+    if low.endswith(".xml"):
+        return xml_plain(text)
+    return "\n".join(strip_comment(line) for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+def xml_strings(raw):
+    """Every attribute value and every element's text (joined across child elements), as the parser decodes them."""
+    out, stack = [], [[]]
+    parser = new_expat()
+
+    def start(_tag, attrs):
+        out.extend(attrs.values())
+        stack.append([])
+
+    def end(_tag):
+        out.append("".join(stack.pop()))
+
+    def data(text):
+        stack[-1].append(text)
+
+    def doctype(*_args):
+        raise XmlRefused("document type declaration")  # agent XML has none; its subset is not counted reliably
+
+    parser.StartElementHandler, parser.EndElementHandler, parser.CharacterDataHandler = start, end, data
+    parser.StartDoctypeDeclHandler = doctype
+    parser.Parse(raw, True)
+    return out
+
+
+def decoded_strings(raw, text, rel):
+    """Every key and string of the file as its parser reads it (escapes and entities decoded), or None if unreadable."""
+    low = rel.lower()
+    try:
+        if low.endswith(".json"):
+            # Every key and value, also those of repeated keys (a plain dict would keep only the last one).
+            data = json.loads(text, object_pairs_hook=lambda pairs: [item for pair in pairs for item in pair],
+                              parse_int=str, parse_float=str, parse_constant=str)  # numbers are counted as written
+        elif low.endswith(".xml"):
+            return xml_strings(raw)
+        else:
+            data = load_yaml(text)
+    except (UnsupportedYaml, XmlRefused, ValueError, RecursionError, xml.parsers.expat.ExpatError):
+        return None
+    out, stack = [], [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str):
+                    out.append(key)
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            out.append(node)
+    return out
+
+
 def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     """
     Lines first..last of 'text' for display, failing closed. A line holds a credential when the scan finds one there, a
@@ -3748,6 +3925,26 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     if sum(len(v) - FRAGMENT + 1 for v in values if len(v) >= 8) + len(values) > MAX_WINDOWS:
         return ["Not shown: the file and report hold more credential text than the viewer can index safely. List this "
                 "finding as not verified."]
+    # A credential found anywhere in the scan can be reused here in escaped form (\\u0041, a folded or split quoted
+    # value, an XML entity): the parser decodes it, but the raw lines do not contain it, so it cannot be masked.
+    if values:
+        masker = ValueMasker(values)
+        decoded = decoded_strings(raw, text, rel)
+        # Every copy the parser reads must be written plainly: the decoded content cannot hold more occurrences of a
+        # value than the raw text outside comments (an escaped, CDATA- or comment-split copy is one more).
+        # XML can also split a value with any markup, so an XML file that cannot be decoded is never shown.
+        unsafe = decoded is None and (rel.lower().endswith(".xml") or RE_ESCAPES.search(text) is not None)
+        if decoded is not None:
+            joined = "\x00".join(decoded)
+            present = masker.found(joined)
+            plain = without_comments(text, rel) if present else ""
+            unsafe = any(joined.count(value) > plain.count(value) for value in present)
+        if unsafe and decoded is None:
+            return ["Not shown: this file could not be decoded and may hold an escaped or split form of a credential "
+                    "the scan found, which the viewer cannot mask line by line. List this finding as not verified."]
+        if unsafe:
+            return ["Not shown: a credential the scan found is written in this file in an escaped or split form that "
+                    "the viewer cannot mask line by line. List this finding as not verified."]
     # Every 6-character window of every value, whatever its characters, so a value split across lines is still found.
     windows = {v[i:i + FRAGMENT] for v in values if len(v) >= 8 for i in range(len(v) - FRAGMENT + 1)}
 
@@ -3794,6 +3991,9 @@ def contained(base, rel):
 def finding_text(result, where):
     """(text, rel) of the file or archive member a finding cites, read with the scanner's own limits and decoding."""
     root = result.get("scanned_root") or os.path.abspath(result.get("scanned_path") or ".")
+    if "[redacted" in root:
+        raise ScanError("the scanned path contains a credential value and is masked in the report, so the files cannot "
+                        "be located; list this finding as not verified")
     if " (unsafe entry name: " in where:
         raise ScanError("the archive entry has an unsafe name, so it is not shown; list this finding as not verified")
     copy = re.match(r"^(.*) \(copy (\d+)\)$", where)
@@ -3864,6 +4064,9 @@ def show_finding(report_path, number, context):
            one_line("{}{}".format(where or "(no file)", ":{}".format(line) if line else ""))]
     if not where or where == "(input)" or not isinstance(where, str):
         return "\n".join(out + ["This finding cites no file."])
+    if "[redacted" in str(result.get("scanned_root") or ""):
+        return "\n".join(out + ["Not shown: the scanned path contains a credential value and is masked in the report, "
+                                "so the files cannot be located. List this finding as not verified."])
     reported = [f for f in findings if isinstance(f, dict) and f.get("rule_id") == "SEC-004"]
     if any(not isinstance(f.get("file"), str) for f in reported):
         return "\n".join(out + ["Not shown: the report has more SEC-004 findings than it lists, so their values cannot be "
