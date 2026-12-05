@@ -1432,6 +1432,8 @@ class Component:
 
     @property
     def is_template(self):
+        if self.kind != "AdaptiveDialog":
+            return False  # tools and child agents named 'Search' or 'Greeting' still need routing descriptions
         tail = (self.schema.rsplit(".", 1)[-1] if self.schema else self.stem).lower()
         tail = re.sub(r"[^a-z0-9]", "", tail.split(".")[-1])
         return tail in TEMPLATE_TOPICS
@@ -1921,6 +1923,7 @@ def mcs_component(agent, tree, rel, tail, parts):
     if low == "connectionreferences.mcs.yml":
         if data is None:
             return  # SCN-001 reports it; a missing reference cannot be judged without this file
+        agent.sources.append((tree.display(rel), data, text, True))  # checked for credentials like the settings
         inv.has_connection_refs = True
         for ref in as_list(data.get("connectionReferences")):
             ref = mapping(ref)
@@ -1968,6 +1971,14 @@ def mcs_component(agent, tree, rel, tail, parts):
         agent.description = s(meta.get("description")) if "description" in meta else None
 
 
+def is_settings_component(tree, rel):
+    """A component named 'settings' in a clone's settings/ folder (its parent folder is itself a clone root)."""
+    parts = rel.split("/")
+    if len(parts) < 2 or parts[-2].lower() != "settings":
+        return False
+    return tree.find("/".join(parts[:-2] + ["settings.mcs.yml"])) is not None
+
+
 def discover(tree):
     """(agents, orphan components) in one tree."""
     agents, orphans = [], []
@@ -1981,7 +1992,7 @@ def discover(tree):
         agents += found
         orphans += lost
     settings = [rel for rel in tree.files if rel.lower().rsplit("/", 1)[-1] == "settings.mcs.yml"
-                and "/settings/" not in "/" + rel.lower()]
+                and not is_settings_component(tree, rel)]
     agents += mcs_agents(tree, settings)
     return agents, orphans
 
@@ -2324,11 +2335,16 @@ class Context:
     def __init__(self, max_per_rule=None):
         self.findings = Findings(max_per_rule)
         self.known = set()  # every component and agent schema seen anywhere in the scan (lower case)
+        self.collection = set()  # schemas of components that belong to no reviewed agent (component collections)
         self.values = set()  # every credential value SEC-004 recognized: masked wherever it appears in the report
         self.value_chars = 0
+        self.short_values = set()
         self._masker = None
 
     def record_value(self, value):
+        if 0 < len(value.strip()) < 4:
+            self.short_values.add(value.strip())  # masked as whole tokens only: a substring match would hit any word
+            self._masker = None
         if len(value) >= 4 and value not in self.values:
             self.values.add(value)
             self.value_chars += len(value)
@@ -2345,13 +2361,20 @@ class Context:
                 else text
         if self._masker is None:
             self._masker = ValueMasker(self.values)
+            self._short = short_value_pattern(self.short_values)
             self._masked = {}
         if not isinstance(text, str) or len(text) > 512:
-            return self._masker(text, min_length)
+            return self._mask(text, min_length)
         key = (text, min_length)  # agent labels and paths repeat on every finding
         if key not in self._masked:
-            self._masked[key] = self._masker(text, min_length)
+            self._masked[key] = self._mask(text, min_length)
         return self._masked[key]
+
+    def _mask(self, text, min_length):
+        text = self._masker(text, min_length)
+        if self._short is not None and min_length is None and isinstance(text, str):  # not in paths
+            text = self._short.sub("[redacted]", text)
+        return text
 
     def add(self, rule_id, agent, comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
             limit=240, pieces=None, identity=None):
@@ -2624,10 +2647,23 @@ def credential_reporter(ctx, agent, comp=None, file=None, text=None):
 
 
 def parsed_credentials(report, data):
-    """Credentials in parsed content: in any string, and as the value of any credential-named property."""
+    """
+    Credentials in parsed content: in any string (also unquoted 'client_secret=...' assignments, as in form-encoded
+    bodies), and as the value of any credential-named property.
+    """
     for path, value in iter_strings(data):
         for _start, label, secret in secret_hits(value):
             report(label, secret)
+        # In Power Fx ('=...') '=' compares: only a formula that is a plain string literal is text to search.
+        text = literal_value(value) if value.lstrip().startswith("=") else value
+        if text and "=" in text:
+            for match in RE_INLINE_ASSIGNMENT.finditer(text):
+                if "=" not in text[match.end(1):match.start(2)] or re.match(r"\w+\(", match.group(2)):
+                    continue  # 'key: value' in a message is prose; 'key=value' is an assignment (form body, URL)
+                literal = credential_literal(match.group(1), match.group(2)) if plausible_unquoted(match.group(2)) \
+                    else None
+                if literal:
+                    report("credential assignment '{}'".format(match.group(1)), literal)
     return [(path, value) for path, value in iter_strings(data) if path]
 
 
@@ -2905,6 +2941,9 @@ def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assi
                 prefix = target.split(".", 1)[0].lower()
                 if prefix == agent.schema.lower():
                     ctx.add("REF-001", agent, comp, evidence="dialog: " + target, line=line)
+                elif target.lower() in ctx.collection:
+                    STATE.skip(comp.file, "redirects to '{}' in a component collection, which was checked for "
+                                          "credentials only and not reviewed with this agent".format(target))
                 elif target.lower() not in ctx.known:
                     ctx.add("REF-002", agent, comp, evidence="dialog: " + target, line=line)
         elif kind == "GotoAction":
@@ -3250,6 +3289,7 @@ def scan(scan_path, max_per_rule=None):
             orphans_all += orphans
             for comp in orphans:
                 ctx.known.add(comp.schema.lower())
+                ctx.collection.add(comp.schema.lower())
             for agent in found:
                 key = agent.schema.lower()
                 # A package is skipped only when it holds the same agent as its unpacked source; an older or different
@@ -3410,6 +3450,14 @@ DATA_KEYED = {"knowledge_sources"}  # dictionaries whose keys come from the revi
 PATH_MASK_MIN = 8
 MAX_MASK_CHARS = 4000000  # recorded credential text the report masker indexes (about 250,000 pieces)
 PATH_KEYS = {"file", "location", "schema_name", "scanned_path", "scanned_root"}
+
+
+def short_value_pattern(values):
+    """Whole-token matcher for credential values shorter than 4 characters, or None."""
+    if not values:
+        return None
+    return re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True)) +
+                      r")(?![A-Za-z0-9])")
 
 
 class ValueMasker:
@@ -3956,6 +4004,9 @@ def xml_strings(raw):
     return out
 
 
+RE_QUOTED_KEY = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"\s*:")  # a double-quoted key (YAML or JSON)
+
+
 def decoded_strings(raw, text, rel):
     """Every key and string of the file as its parser reads it (escapes and entities decoded), or None if unreadable."""
     low = rel.lower()
@@ -4002,7 +4053,15 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     if any(value.strip() and value not in text for value in collector.values):
         return ["Not shown: a credential in this file is written in a form the viewer cannot match line by line "
                 "(escaped, folded or split), so it cannot be masked safely. List this finding as not verified."]
-    values = sorted((v for v in set(collector.values) | set(known) if len(v) >= 4), key=len, reverse=True)
+    every = set(collector.values) | set(known)
+    values = sorted((v for v in every if len(v) >= 4), key=len, reverse=True)
+    short = short_value_pattern({v.strip() for v in every if 0 < len(v.strip()) < 4})
+    decoded = decoded_strings(raw, text, rel)
+    # A 'headers' key written with escapes ("head\u0065rs") is a headers block the line scan cannot see.
+    if decoded is not None and any(item.strip().lower() == "headers" for item in decoded) and \
+            any("\\" in match.group(0) for match in RE_QUOTED_KEY.finditer(text)):
+        return ["Not shown: a headers block in this file is written in a form the viewer cannot locate line by line, "
+                "so its values cannot be masked safely. List this finding as not verified."]
     if sum(len(v) - FRAGMENT + 1 for v in values if len(v) >= 8) + len(values) > MAX_WINDOWS:
         return ["Not shown: the file and report hold more credential text than the viewer can index safely. List this "
                 "finding as not verified."]
@@ -4010,7 +4069,6 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     # value, an XML entity): the parser decodes it, but the raw lines do not contain it, so it cannot be masked.
     if values:
         masker = ValueMasker(values)
-        decoded = decoded_strings(raw, text, rel)
         # Every copy the parser reads must be written plainly: the decoded content cannot hold more occurrences of a
         # value than the raw text outside comments (an escaped, CDATA- or comment-split copy is one more).
         # XML can also split a value with any markup, so an XML file that cannot be decoded is never shown.
@@ -4030,7 +4088,7 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     windows = {v[i:i + FRAGMENT] for v in values if len(v) >= 8 for i in range(len(v) - FRAGMENT + 1)}
 
     def leaks(segment):
-        if any(value in segment for value in values) or secret_hits(segment):
+        if any(value in segment for value in values) or secret_hits(segment) or (short and short.search(segment)):
             return True
         return any(segment[i:i + FRAGMENT] in windows for i in range(len(segment) - FRAGMENT + 1))
 

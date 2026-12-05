@@ -1829,6 +1829,77 @@ class CopilotReviewTests(Base):
         self.assertTrue(all(f["evidence"] in (None, "[redacted: too much credential text to mask selectively]")
                             for f in result["findings"]))
 
+    def test_connection_references_file_is_checked_for_credentials(self):
+        refs = ("connectionReferences:\n  - connectionReferenceLogicalName: cr_test.shared_office365.abc\n"
+                "    connectorId: /providers/Microsoft.PowerApps/apis/shared_office365\n"
+                "    client_secret: \"{}\"\n").format(self.SECRET)
+        hits = self.of(self.mcs({"connectionreferences.mcs.yml": refs}), "SEC-004")
+        self.assertEqual([h["file"].rsplit("/", 1)[-1] for h in hits], ["connectionreferences.mcs.yml"])
+
+    def test_clone_under_a_folder_named_settings_is_reviewed(self):
+        self.write("settings/agent/settings.mcs.yml", settings())
+        self.write("settings/agent/agent.mcs.yml", AGENT)
+        self.write("settings/agent/settings/settings.mcs.yml", "kind: Feedback\n")
+        result = ag.scan(self.tmp)
+        self.assertEqual([a["location"] for a in result["agents"]], ["settings/agent/settings.mcs.yml"])
+
+    def test_short_credentials_are_masked_as_whole_tokens(self):
+        text = "mcs.metadata:\n  componentName: Lookup Q7p\n" + tool(
+            description="Uses key Q7p for the lookup service.", extra="inputs:\n  - kind: ManualTaskInput\n"
+                                                                     "    propertyName: password\n    value: Q7p\n")
+        result = self.mcs({"actions/A.mcs.yml": text})
+        self.assertIn("SEC-004", self.rules(result))
+        report = json.dumps(result)
+        self.assertNotIn("Q7p", report)
+        ctx = ag.Context()
+        ctx.record_value("Q7p")
+        self.assertEqual(ctx.mask("key Q7p, not Q7pX"), "key [redacted], not Q7pX")
+
+    def test_form_encoded_credentials_are_found(self):
+        actions = ("- kind: HttpRequestAction\n  id: h1\n  url: https://login.contoso.com/token\n"
+                   "  body: grant_type=client_credentials&client_secret={}&scope=x\n").format(self.SECRET)
+        self.assertEqual(len(self.of(self.mcs({"topics/A.mcs.yml": topic(actions=actions)}), "SEC-004")), 1)
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        prose = "- kind: SendActivity\n  id: s1\n  activity: \"Password: use the reset link we emailed you\"\n"
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=prose)})))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        condition = ("- kind: ConditionGroup\n  id: c1\n  conditions:\n    - id: c2\n"
+                     "      condition: =Topic.Password = Blank()\n")
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=condition)})))
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        literal = ("- kind: HttpRequestAction\n  id: h1\n  url: https://login.contoso.com/token\n  body:\n"
+                   "    kind: RawRequestContent\n    content: =\"grant_type=x&client_secret={}&scope=y\"\n").format(self.SECRET)
+        self.assertEqual(len(self.of(self.mcs({"topics/A.mcs.yml": topic(actions=literal)}), "SEC-004")), 1)
+
+    def test_redirect_into_a_component_collection_is_incomplete(self):
+        redirect = "- kind: BeginDialog\n  id: b1\n  dialog: cr_lib.topic.Shared\n"
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), topic(actions=redirect))}
+        files = solution_files(components=comps)
+        files["botcomponents/cr_lib.topic.Shared/botcomponent.xml"] = re.sub(  # a collection component has no parent bot
+            r"\s*<parentbotid>.*?</parentbotid>", "", component_xml("cr_lib.topic.Shared", name="Shared"), flags=re.S)
+        files["botcomponents/cr_lib.topic.Shared/data"] = topic(name="Shared")
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("component collection", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertFalse(result["complete"])
+
+    def test_viewer_refuses_an_escaped_headers_key(self):
+        text = ('kind: HttpRequestAction\n"head\\u0065rs":\n  SessionId: Zk3vTq9wLp44\nurl: http://api.contoso.com/x\n')
+        shown = "\n".join(ag.masked_lines(text.encode(), text, "topics/A.mcs.yml", 1, 9))
+        self.assertIn("headers block", shown)
+        self.assertNotIn("Zk3vTq9wLp44", shown)
+        http = {"type": "Http", "inputs": {"headers": {"Accept": "application/json"}, "uri": "http://x"}}
+        flows = (json.dumps({"a": http, "b": http}, separators=(",", ":")),
+                 json.dumps({"a": http, "schema": {"required": ["statusCode", "headers", "body"]}}, indent=2))
+        for text in flows:
+            self.assertNotIn("headers block", "\n".join(ag.masked_lines(text.encode(), text, "w.json", 1, 99)))
+
+    def test_only_topics_are_templates(self):
+        result = self.mcs({"actions/Search.mcs.yml": tool(description="")})
+        self.assertIn("ORC-001", self.rules(result))
+
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)
 
