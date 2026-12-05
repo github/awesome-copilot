@@ -1416,6 +1416,20 @@ class CoverageTests(Base):
         result = self.mcs({"actions/A.mcs.yml": tool()})
         self.assertNotIn("authentication mode", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
 
+    def test_an_archive_swapped_after_the_walk_is_not_read(self):
+        os.makedirs(os.path.join(self.tmp, "in"))
+        write_zip(os.path.join(self.tmp, "in", "p.zip"), solution_files())
+        real_fstat = os.fstat
+
+        def swapped(fd):
+            info = real_fstat(fd)
+            return os.stat_result((info.st_mode, info.st_ino + 1) + tuple(info)[2:])
+        with mock.patch.object(ag.os, "fstat", swapped):
+            result = ag.scan(os.path.join(self.tmp, "in"))
+        self.assertEqual(result["agents"], [])
+        self.assertIn("no longer a regular file", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertEqual(len(ag.scan(os.path.join(self.tmp, "in"))["agents"]), 1)
+
 
 class ViewerTests(Base):
     """--show-finding: shows cited lines with every recognized credential masked, and refuses what it cannot mask."""
@@ -2248,6 +2262,19 @@ class PerformanceTests(Base):
                     mock.patch.object(ag, "org_reach_component", lambda comp, reasons: reasons.append("tool {}".format(comp))):
                 self.assertEqual(len(ag.org_reach(agent)), n)
         assert_linear(self, run, lambda n: n, 1000)
+
+    def test_absent_folders_are_looked_up_in_linear_time(self):
+        def make(n):
+            tree = ag.Tree("", "folder")
+            for i in range(n):
+                tree.add("agent{}/topics/T.mcs.yml".format(i), 1)
+            return tree
+
+        def run(tree):
+            for i in range(len(tree.files)):
+                self.assertFalse(tree.has_dir("agent{}/workflows".format(i)))
+            self.assertTrue(tree.has_dir("agent0/topics") and tree.has_dir("AGENT0"))
+        assert_linear(self, run, make, 500)
 
 
 if __name__ == "__main__":

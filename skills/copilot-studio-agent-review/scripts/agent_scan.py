@@ -1125,6 +1125,7 @@ class Tree:
         self.kind = kind  # "folder" | "zip"
         self.base = base  # folder on disk (folder trees)
         self.archive = archive  # open ZipFile (zip trees)
+        self.handle = None  # the checked file handle an archive inside a folder was opened from
         self.files = {}  # rel -> size (folder) or ZipInfo (zip)
         self.lower = {}
         self.unreadable = set()  # rel paths that could not be read or parsed
@@ -1133,6 +1134,7 @@ class Tree:
         self.rejected_info = []  # their ZipInfo: never used as a path, only read in memory for the credential check
         self.unmodelled = []  # (rel, text or None) read or found but not modelled; still checked for credentials
         self.dirs = set()  # lower-case relative folder paths, including empty folders
+        self.parents = set()  # lower-case folder paths that hold an indexed file (has_dir in constant time)
         self.streamed = {}  # rel -> (line, label, value) credentials found while streaming a large file (read once)
 
     def add(self, rel, info):
@@ -1140,14 +1142,19 @@ class Tree:
             self.duplicates.append((rel, info))
             return
         self.files[rel] = info
-        self.lower[rel.lower()] = rel
+        low = rel.lower()
+        self.lower[low] = rel
+        cut = low.rfind("/")
+        while cut > 0 and low[:cut] not in self.parents:  # a parent already indexed has its own parents indexed
+            self.parents.add(low[:cut])
+            cut = low.rfind("/", 0, cut)
 
     def find(self, rel):
         return self.lower.get(rel.lower())
 
     def has_dir(self, rel):
         low = rel.lower().rstrip("/")
-        return low in self.dirs or any(path.startswith(low + "/") for path in self.lower)
+        return low in self.dirs or low in self.parents
 
     def display(self, rel):
         return "{}!/{}".format(self.label, rel) if self.kind == "zip" else rel
@@ -1230,15 +1237,21 @@ class Tree:
     def close(self):
         if self.archive is not None:
             self.archive.close()
+        if self.handle is not None:
+            self.handle.close()
 
 
-def zip_tree(path, label):
+def zip_tree(path, label, opened=None):
+    """The tree of one archive; 'opened' is a checked handle to it, which the tree then owns and closes."""
     try:
-        archive = open_zip(path)
+        archive = open_zip(path, opened)
     except ZIP_ERRORS as exc:
+        if opened is not None:
+            opened.close()
         STATE.skip(label, "cannot open as a zip file ({}: {}); not reviewed".format(exc.__class__.__name__, str(exc)[:80]))
         return None
     tree = Tree(label, "zip", archive=archive)
+    tree.handle = opened
     for info in archive.infolist():
         name = info.filename.replace("\\", "/").lstrip("/")
         if info.is_dir() or not name:
@@ -1399,7 +1412,11 @@ def folder_trees(base):
                 tree.add(rel, info.st_size)
     trees = [tree]
     for full, rel in zips:
-        sub = zip_tree(full, rel)
+        handle = open_contained(base, rel)  # the archive the walk listed, not a link swapped in since
+        if handle is None:
+            tree.skip(rel, "no longer a regular file inside the scanned folder; not reviewed")
+            continue
+        sub = zip_tree(full, rel, handle)
         if sub is None:
             continue
         if is_agent_archive(sub):

@@ -65,15 +65,17 @@ See [references/agent-formats.md](references/agent-formats.md) for where each se
 
 Run from any directory; `<skill-dir>` is the folder containing this file. Write the output to a **new, empty temporary folder
 for each review**, outside the reviewed repository, so it is never committed and parallel reviews cannot overwrite each other.
-Create it with Python so it works on every OS: `python -c "import tempfile; print(tempfile.mkdtemp(prefix='agent-review-'))"`
-(or `mktemp -d`), and use the printed folder as `<temp>`. Quote every path: agent folders and clone folders often contain spaces.
+Create it with Python so it works on every OS: `python -I -c "import tempfile; print(tempfile.mkdtemp(prefix='agent-review-'))"`
+(or `mktemp -d`), and use the printed folder as `<temp>`. Always run Python with `-I` (isolated mode): without it,
+`python -c` imports modules from the current folder, so a `tempfile.py` in a reviewed repository would run, and
+folders listed in `PYTHONPATH` would be searched first. Quote every path: agent folders and clone folders often contain spaces.
 Double quotes do not stop `$(...)` or `$name` from expanding in PowerShell or bash (or backticks in bash): if a path contains
 `$`, a backtick or `"`, use single quotes instead, and write each `'` inside it as `''` in PowerShell or as `'\''` in bash
 (single quotes cannot be escaped inside single quotes there). If you cannot quote a path safely, ask the user to rename it.
 
 ```bash
-python "<skill-dir>/scripts/agent_scan.py" "<path-to-agent-or-solution>" --output "<temp>/agent-scan.json" --markdown-output "<temp>/agent-scan.md"
-python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format markdown              # exported package, to stdout
+python -I "<skill-dir>/scripts/agent_scan.py" "<path-to-agent-or-solution>" --output "<temp>/agent-scan.json" --markdown-output "<temp>/agent-scan.md"
+python -I "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format markdown           # exported package, to stdout
 ```
 
 - One run writes both reports from the same scan, so the `#n` numbers in the Markdown are the `number` fields in the JSON
@@ -96,7 +98,7 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
   (`complete: false`, SCN-001) always fails the gate.
 - `--show-finding <n>` with the JSON report as the path prints the lines a finding cites, with credentials masked (step 3).
   `--max-findings-per-rule <n>` raises the cap of 25 findings per rule and agent when you need every location.
-- Use `python3` or `py -3` if `python` is not on the path. On Windows, `python` can be the Microsoft Store alias, which prints
+- Use `python3 -I` or `py -3 -I` if `python` is not on the path. On Windows, `python` can be the Microsoft Store alias, which prints
   "Python was not found" or opens the Store instead of running; try `py -3`, then ask the user for the Python path. If no
   Python is available, follow [Manual review without Python](#manual-review-without-python).
 
@@ -122,7 +124,7 @@ where it is a whole name or token, so `test` does not hide `tests/`). A finding 
 For each finding:
 
 1. Confirm the evidence with the scanner's viewer, which takes only finding numbers (the `#n` in the Markdown report):
-   `python "<skill-dir>/scripts/agent_scan.py" --show-finding <n> "<temp>/agent-scan.json"` (add `--context 40` to see
+   `python -I "<skill-dir>/scripts/agent_scan.py" --show-finding <n> "<temp>/agent-scan.json"` (add `--context 40` to see
    more lines). Pass up to 25 numbers in one call, for example `--show-finding 1-6,9,12`, to verify a group at once. It
    opens the cited file, or the exact archive entry including `(copy N)` entries, in memory within the scanner's 32 MB
    limit, and prints the lines with every credential the scanner recognizes masked, including values the scan reported in
