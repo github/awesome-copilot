@@ -456,6 +456,12 @@ def yaml_unescape(body):
     return re.sub(r"[\ud800-\udfff]", "\ufffd", text)
 
 
+def strip_comment(text):
+    """Text without a trailing ' # comment'. Linear: an unanchored \\s+# pattern retries every long whitespace run."""
+    match = re.search(r"\s#", text)
+    return text if match is None else text[:match.start()].rstrip()
+
+
 class MiniYaml:
     """Strict parser for block-style YAML. Anything outside the subset raises UnsupportedYaml (reported as SCN-001)."""
 
@@ -479,7 +485,11 @@ class MiniYaml:
         self.skip_blank()
         if self.i >= len(self.lines):
             return None
-        return self.parse_block(self.indent(self.lines[self.i]))
+        value = self.parse_block(self.indent(self.lines[self.i]))
+        self.skip_blank()
+        if self.i < len(self.lines):  # content the document structure did not take (for example a list after a mapping)
+            raise UnsupportedYaml("content after the end of the document (line {})".format(self.i + 1))
+        return value
 
     @staticmethod
     def is_seq(stripped):
@@ -596,7 +606,7 @@ class MiniYaml:
             raise UnsupportedYaml("flow collections, anchors and tags are not supported (line {})".format(self.i))
         # A ': ' inside a plain value is invalid YAML, but hand-written agents contain it ("Tell me: ...") and the
         # meaning is unambiguous (the first ': ' ended the key), so it is kept as text. Valid YAML never reaches this.
-        parts = [re.sub(r"\s+#.*$", "", first)]
+        parts = [strip_comment(first)]
         while self.i < len(self.lines):
             nxt = self.lines[self.i]
             if nxt.strip() == "" or self.indent(nxt) <= parent_ind:
@@ -604,7 +614,7 @@ class MiniYaml:
             self.i += 1
             if RE_YAML_ATTR_LINE.match(nxt):
                 continue  # Dataverse writes attributes ('@xsi:nil': true) under a scalar value; they are not part of it
-            parts.append(re.sub(r"\s+#.*$", "", nxt.strip()))
+            parts.append(strip_comment(nxt.strip()))
         value = " ".join(parts).strip()
         return None if value in ("", "~", "null", "Null", "NULL") else value
 
@@ -917,8 +927,11 @@ class Findings:
         return rule_id != "SCN-001"
 
     def add(self, rule_id, agent=None, file=None, line=None, component=None, evidence=None, detail=None,
-            severity=None):
+            severity=None, limit=240, pieces=None):
         rule = RULES[rule_id]
+        if pieces is not None:  # evidence listing several items, each shortened to 'limit' on its own
+            pieces = [scrub(p) for p in pieces]
+            evidence = "; ".join(pieces)
         evidence, detail, component = scrub(evidence), scrub(detail), scrub(component)
         key = (rule_id, agent, file, line, component, shorten(evidence or "", 120), shorten(detail or "", 120))
         if key in self._seen:
@@ -933,8 +946,11 @@ class Findings:
                 extra["severity"] = severity
             return
         self._count[bucket] += 1
-        self.items.append(self._item(rule_id, severity, agent, component, file, line,
-                                     shorten(evidence or "", 240) or None, detail))
+        # Evidence is shortened in finalize, after recognized credential values are masked, so a cut never leaves a
+        # partial value that the masking would no longer match. Rules pass the full text and a limit.
+        item = self._item(rule_id, severity, agent, component, file, line, evidence or None, detail)
+        item["_cut"] = (limit, pieces)
+        self.items.append(item)
 
     def capped(self, rule_id, agent):
         return self._bounded(rule_id) and self._count[(rule_id, agent)] >= self.cap
@@ -947,12 +963,24 @@ class Findings:
                 "detail": detail, "why": rule["why"], "remediation": rule["fix"], "reference": rule["reference"],
                 "tags": list(rule["tags"])}
 
-    def finalize(self):
+    def finalize(self, mask=None):
+        mask = mask or (lambda text, min_length=None: text)
+        for item in self.items:
+            limit, pieces = item.pop("_cut", (240, None))
+            for key in ("agent", "component", "file", "detail"):
+                if isinstance(item[key], str):
+                    item[key] = mask(item[key], PATH_MASK_MIN if key == "file" else None)
+            if pieces:
+                item["evidence"] = "; ".join(shorten(mask(p), limit) for p in pieces)
+            else:
+                item["evidence"] = shorten(mask(item["evidence"]), limit) if item["evidence"] else None
         for (rule_id, agent), extra in sorted(self._overflow.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
             item = self._item(rule_id, extra["severity"], agent, None, None, None, None,
                               "{} more occurrence(s) of {} {} were not listed.".format(
                                   extra["count"], rule_id, "in this agent" if agent else "outside any reviewed agent"))
             item["title"] += " (additional occurrences)"
+            if agent:
+                item["agent"] = mask(agent)
             self.items.append(item)
         self.items.sort(key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["rule_id"], f["agent"] or "",
                                        f["file"] or "", f["line"] or 0, f["component"] or ""))
@@ -1623,6 +1651,15 @@ def is_text_member(rel):
     return name == "data" or name.endswith((".yml", ".yaml", ".json", ".xml", ".txt", ".md"))
 
 
+# Component types whose behavior lives in 'data'. Translations (10) and uploaded files (14) are exported without one.
+BODY_REQUIRED = {"0", "1", "2", "3", "4", "5", "9", "11", "12", "13", "15", "16", "17", "18"}
+
+
+def is_upload_stub(parts):
+    """A clone's uploaded-file entry: knowledge/files/<Name>.mcs.yml (also in a child agent folder)."""
+    return len(parts) >= 3 and [p.lower() for p in parts[-3:-1]] == ["knowledge", "files"]
+
+
 def solution_component(tree, folder, rels, meta_rel):
     """(Component, metadata) for one botcomponents/<folder>, or None when its metadata cannot be read."""
     meta = load_meta(tree, meta_rel)
@@ -1632,6 +1669,9 @@ def solution_component(tree, folder, rels, meta_rel):
     data_rel = next((r for r in rels if r.rsplit("/", 1)[-1] == "data"), None)
     data, text = load_data(tree, data_rel) if data_rel else (None, None)
     ctype = s(meta.get("componenttype"))
+    if data_rel is None and ctype in BODY_REQUIRED:
+        tree.skip(meta_rel, "component of type {} ({}) has no data file, so its content was not reviewed".format(
+            ctype, COMPONENT_TYPES.get(ctype, "unknown")))
     kind = s(mapping(data).get("kind")) or COMPONENT_TYPES.get(ctype, "")
     if ctype == "10":
         kind = "Translation"  # a localized copy of a topic, not a separate topic
@@ -1817,6 +1857,11 @@ def mcs_component(agent, tree, rel, tail, parts):
         return
     if data is None and text is None:
         return
+    if data is None and is_comment_only(text) and not is_upload_stub(parts):
+        tree.skip(rel, "has only comments, so the component was not reviewed (only uploaded-file entries under "
+                       "knowledge/files/ are written that way)")
+        tree.unmodelled.append((rel, text))
+        return
     meta = mapping(mapping(data).get("mcs.metadata"))
     if not meta and text:
         meta = comment_metadata(text)
@@ -1838,7 +1883,7 @@ def mcs_component(agent, tree, rel, tail, parts):
     if folder == "translations":
         kind = "Translation"  # a localized copy of a topic, not a separate topic
     ctype = ""
-    if not kind and len(parts) >= 3 and [p.lower() for p in parts[-3:-1]] == ["knowledge", "files"]:
+    if not kind and is_upload_stub(parts):
         ctype, kind = "14", COMPONENT_TYPES["14"]  # an uploaded file: clones keep only its name and description
     # Files under agents/<child>/ (other than the child's agent.mcs.yml) belong to that child agent's orchestrator.
     owner = parts[1] if parts[0].lower() == "agents" and len(parts) >= 3 and parts[-1].lower() != "agent.mcs.yml" else ""
@@ -2031,7 +2076,7 @@ def raw_property(line):
         return match.group(2), (inner.replace("''", "'") if quote == "'" else inner)
     if value.startswith("="):
         return match.group(2), value.rstrip(",").strip()
-    value = re.sub(r"\s+#.*$", "", value).rstrip(",").strip()
+    value = strip_comment(value).rstrip(",").strip()
     if not plausible_unquoted(value):
         return None, None
     return match.group(2), value
@@ -2198,14 +2243,34 @@ class Context:
     def __init__(self, max_per_rule=None):
         self.findings = Findings(max_per_rule)
         self.known = set()  # every component and agent schema seen anywhere in the scan (lower case)
+        self.values = set()  # every credential value SEC-004 recognized: masked wherever it appears in the report
+        self._masker = None
 
-    def add(self, rule_id, agent, comp=None, evidence=None, detail=None, line=None, severity=None, file=None):
+    def record_value(self, value):
+        if len(value) >= 4:
+            self.values.add(value)
+            self._masker = None
+
+    def mask(self, text, min_length=None):
+        if self._masker is None:
+            self._masker = ValueMasker(self.values)
+            self._masked = {}
+        if not isinstance(text, str) or len(text) > 512:
+            return self._masker(text, min_length)
+        key = (text, min_length)  # agent labels and paths repeat on every finding
+        if key not in self._masked:
+            self._masked[key] = self._masker(text, min_length)
+        return self._masked[key]
+
+    def add(self, rule_id, agent, comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
+            limit=240, pieces=None):
         label = agent.label if agent else None
         if callable(line):  # line numbers are looked up only for findings that will be listed
             line = None if self.findings.capped(rule_id, label) else line()
         self.findings.add(rule_id, agent=label,
                           file=file or (comp.file if comp is not None else (agent.where if agent else None)),
-                          line=line, component=component_label(comp), evidence=evidence, detail=detail, severity=severity)
+                          line=line, component=component_label(comp), evidence=evidence, detail=detail, severity=severity,
+                          limit=limit, pieces=pieces)
 
 
 def resolve(agent, target):
@@ -2596,7 +2661,7 @@ def check_choices(ctx, agent, owner, choices):
             described.append((comp, desc))
             name = display_name(comp)
             if len(words(desc)) < 4 or norm_text(desc) == norm_text(name):
-                ctx.add("ORC-004", agent, comp, evidence=shorten(scrub(desc), 120),
+                ctx.add("ORC-004", agent, comp, evidence=desc, limit=120,
                         line=lambda: comp.line_of("modelDescription", "description"))
     check_duplicates(ctx, agent, described)
     if len(choices) > 40:
@@ -2626,14 +2691,14 @@ def check_duplicates(ctx, agent, described):
 
 def check_trigger_phrases(ctx, agent):
     phrases = collections.defaultdict(list)
-    originals = {}  # first phrase as written: evidence is redacted from it, not from the normalized key
+    originals = {}  # first phrase as written: the evidence, so credential values in it can be masked
     for comp in active(agent, "AdaptiveDialog"):
         with guard(agent, comp, "Trigger phrase check"):
             trigger_phrases_component(ctx, agent, comp, phrases, originals)
     for key, comps in sorted(phrases.items()):
         if len(comps) > 1:
             names = ", ".join("'{}'".format(display_name(c)) for c in comps[:4])
-            ctx.add("ORC-007", agent, comps[1], evidence=norm_text(scrub(originals[key])), detail="Used by topics {}.".format(names),
+            ctx.add("ORC-007", agent, comps[1], evidence=originals[key], detail="Used by topics {}.".format(names),
                     line=lambda: comps[1].line_of(key) or comps[1].line_of("triggerQueries"),
                     severity=None if not agent.generative else "Info")
 
@@ -2654,7 +2719,7 @@ def trigger_phrases_component(ctx, agent, comp, phrases, originals):
                 line=lambda: comp.line_of("triggerQueries"))
     odd = [q for q in queries if len(q.split()) == 1 or len(q.split()) > 10]
     if odd:
-        ctx.add("ORC-008", agent, comp, evidence="; ".join(shorten(scrub(q), 60) for q in odd[:5]),
+        ctx.add("ORC-008", agent, comp, pieces=odd[:5], limit=60,
                 detail="{} of {} phrases are single words or longer than 10 words.".format(len(odd), len(queries)),
                 line=lambda: comp.line_of(odd[0]))
 
@@ -2774,6 +2839,65 @@ def check_references(ctx, agent):
         ctx.add("REF-008", agent, comp)
 
 
+TEST_TERM = r"(?:system\.conversation\.)?intestmode"
+RE_TEST_ON = re.compile(r"^(?:{t}|{t}\s*=\s*true|true\s*=\s*{t}|{t}\s*<>\s*false)$".format(t=TEST_TERM))
+RE_TEST_OFF = re.compile(r"^(?:{t}\s*=\s*false|false\s*=\s*{t}|!\s*{t}|not\(\s*{t}\s*\)|{t}\s*<>\s*true)$".format(t=TEST_TERM))
+
+
+def without_literals(text):
+    """Power Fx text with "strings" replaced by "" and 'quoted names' by x (linear); None when a quote is not closed."""
+    out, i = [], 0
+    following = {'"': -1, "'": -1}  # next position of each quote, searched again only once passed (linear)
+    while True:
+        for quote in following:
+            if following[quote] != len(text) and following[quote] < i:
+                found = text.find(quote, i)
+                following[quote] = found if found >= 0 else len(text)
+        start = min(following.values())
+        if start >= len(text):
+            out.append(text[i:])
+            return "".join(out)
+        quote = text[start]
+        out.append(text[i:start])
+        j = start + 1
+        while True:
+            end = text.find(quote, j)
+            if end < 0:
+                return None
+            if text[end + 1:end + 2] == quote:  # doubled quote inside the literal
+                j = end + 2
+                continue
+            break
+        out.append('""' if quote == '"' else "x")
+        i = end + 1
+
+
+def test_mode(condition):
+    """
+    "test" when a Power Fx condition can only be true in the test pane, "production" when it is exactly "not in test
+    mode", else None. Mentioning InTestMode is not enough: 'InTestMode || true' also runs in production.
+    """
+    text = without_literals(condition.strip().lstrip("=").strip())
+    # A comment can hide the rest of the condition, so a commented condition is never treated as test-only.
+    if text is None or "//" in text or "/*" in text:
+        return None
+    text = re.sub(r"\s+", " ", text).lower()
+    while text.startswith("(") and text.endswith(")") and text.count("(") == 1 and text.count(")") == 1:
+        text = text[1:-1].strip()
+    if RE_TEST_OFF.match(text):
+        return "production"
+    if RE_TEST_ON.match(text):
+        return "test"
+    # Or/Not (as operators or functions), If and Switch can make the condition true outside the test pane.
+    if "||" in text or "!" in text or re.search(r"\b(?:or|not)\b|\b(?:if|switch)\s*\(", text):
+        return None
+    # A conjunction (&& or the And operator) is test-only when one of its terms is.
+    parts = re.split(r"&&|\band\b", text)
+    if len(parts) > 1 and any(RE_TEST_ON.match(part.strip()) for part in parts):
+        return "test"
+    return None
+
+
 def walk_error_topic(ctx, agent, comp, actions, guarded, depth=0):
     if depth > 50:
         return
@@ -2784,12 +2908,11 @@ def walk_error_topic(ctx, agent, comp, actions, guarded, depth=0):
             negated_test = False
             for item in as_list(action.get("conditions")):
                 item = mapping(item)
-                condition = s(item.get("condition"))
-                is_test = "intestmode" in condition.lower()
-                negated = is_test and bool(re.search(r"(?i)InTestMode\s*=\s*false|(?:!|Not\()\s*System\.Conversation\.InTestMode|"
-                                                     r"InTestMode\s*<>\s*true", condition))
-                negated_test = negated_test or negated
-                walk_error_topic(ctx, agent, comp, item.get("actions"), guarded or (is_test and not negated), depth + 1)
+                mode = test_mode(s(item.get("condition")))
+                negated_test = negated_test or mode == "production"
+                walk_error_topic(ctx, agent, comp, item.get("actions"), guarded or mode == "test", depth + 1)
+            # The else branch runs only when every condition is false: it is test-only when one condition is exactly
+            # "not in test mode".
             walk_error_topic(ctx, agent, comp, action.get("elseActions"), guarded or negated_test, depth + 1)
             continue
         if kind in ("SendActivity", "Question", "AdaptiveCardPrompt") and not guarded and \
@@ -2982,7 +3105,10 @@ def scan(scan_path, max_per_rule=None):
                 ctx.known.add(comp.schema.lower())
             for agent in found:
                 key = agent.schema.lower()
-                if key in seen and tree.kind == "zip" and seen[key].tree.kind == "folder":
+                # A package is skipped only when it holds the same agent as its unpacked source; an older or different
+                # export (other settings, components or flows) is reviewed on its own.
+                if key in seen and tree.kind == "zip" and seen[key].tree.kind == "folder" and \
+                        agent_fingerprint(agent) == agent_fingerprint(seen[key]):
                     duplicates.append({"file": tree.label, "agent": agent.label,
                                        "reviewed_from": seen[key].where})
                     agent.duplicate_of = seen[key]
@@ -3015,7 +3141,7 @@ def scan(scan_path, max_per_rule=None):
                               "settings.mcs.yml in a Copilot Studio clone), so nothing was reviewed")
     for where, reason in STATE.skipped:
         ctx.findings.add("SCN-001", file=where, detail=reason)
-    findings = ctx.findings.finalize()
+    findings = ctx.findings.finalize(ctx.mask)
     result = {
         "scanner": {"name": SCANNER_NAME, "version": SCANNER_VERSION},
         "generated_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
@@ -3031,7 +3157,20 @@ def scan(scan_path, max_per_rule=None):
         result["note"] = ("Only agent components (botcomponents) were found, without the agent definition (bots/<name>)."
                           if not agents else "{} component(s) belong to no reviewed agent (for example a component "
                           "collection); they were checked for credentials only.".format(len(orphans_all)))
-    return scrub_tree(result)
+    return scrub_tree(result, mask=ctx.mask)
+
+
+def agent_fingerprint(agent):
+    """What the review of an agent depends on, independent of where its files are."""
+    try:
+        comps = sorted(json.dumps([c.schema.lower(), c.kind, c.ctype, c.active, c.name, c.description, c.data],
+                                  sort_keys=True, default=str) for c in agent.components)
+        inv = agent.inventory
+        return json.dumps([agent.name, agent.auth_mode, agent.auth_trigger, agent.access_policy, agent.config, comps,
+                           sorted(inv.flows), inv.has_flows, sorted(inv.connection_refs.items()), inv.has_connection_refs],
+                          sort_keys=True, default=str)
+    except (TypeError, ValueError, RecursionError):
+        return object()  # never equal: review the package on its own
 
 
 def report_schema_clashes(agent):
@@ -3115,14 +3254,80 @@ SCRUB_SKIP_KEYS = {"scanner", "generated_at", "summary", "rule_id", "severity", 
                    "remediation", "reference", "tags", "format", "orchestration", "scanned_path", "scanned_root"}
 
 
-def scrub_tree(node, key=None):
+# Paths and schema names identify the file to open (--show-finding) and the agent: only values this long are masked in
+# them, so a short value such as 'test' does not also match 'test-bot/...'.
+PATH_MASK_MIN = 8
+PATH_KEYS = {"file", "location", "schema_name"}
+
+
+class ValueMasker:
+    """
+    Masks every occurrence of recognized credential values (at least 4 characters). Values longer than CHUNK are matched
+    as CHUNK-character pieces that together cover the value, so at most CHUNK - 3 lengths are tried at each
+    position whose first 4 characters start a value: the cost depends on the text, not on how many values were found.
+    A span made of one whole value keeps the usual redacted form; anything merged or matched in pieces is fully hidden.
+    """
+
+    CHUNK = 16
+
+    def __init__(self, values):
+        self.exact, self.pieces = set(), set()
+        for value in values:
+            if len(value) < 4:
+                continue
+            if len(value) <= self.CHUNK:
+                self.exact.add(value)
+                continue
+            for k in list(range(0, len(value) - self.CHUNK + 1, self.CHUNK)) + [len(value) - self.CHUNK]:
+                self.pieces.add(value[k:k + self.CHUNK])
+        self.index = collections.defaultdict(set)
+        for value in self.exact | self.pieces:
+            self.index[value[:4]].add(len(value))
+
+    def __call__(self, text, min_length=None):
+        if not text or not self.index or not isinstance(text, str):
+            return text
+        min_length = min_length or 4
+        exact, pieces, index = self.exact, self.pieces, self.index
+        spans = []  # [start, end, whole value]
+        for i in range(len(text) - 3):
+            lengths = index.get(text[i:i + 4])
+            if not lengths:
+                continue
+            for n in sorted(lengths, reverse=True):
+                candidate = text[i:i + n]
+                if n >= min_length and (candidate in exact or candidate in pieces):
+                    spans.append([i, i + n, candidate in exact])
+                    break
+        if not spans:
+            return text
+        merged = [spans[0]]
+        for start, end, whole in spans[1:]:
+            last = merged[-1]
+            if start <= last[1]:  # overlapping or adjacent: one span, fully hidden
+                last[1], last[2] = max(last[1], end), False
+            else:
+                merged.append([start, end, whole])
+        out, last_end = [], 0
+        for start, end, whole in merged:
+            out.append(text[last_end:start])
+            out.append(redact(text[start:end]) if whole else "[redacted]")
+            last_end = end
+        out.append(text[last_end:])
+        return "".join(out)
+
+
+def scrub_tree(node, key=None, mask=None):
     if key in SCRUB_SKIP_KEYS:
         return node
     if isinstance(node, dict):
-        return {k: scrub_tree(v, k) for k, v in node.items()}
+        return {k: scrub_tree(v, k, mask) for k, v in node.items()}
     if isinstance(node, list):
-        return [scrub_tree(v) for v in node]
-    return scrub(node) if isinstance(node, str) else node
+        return [scrub_tree(v, key if key in PATH_KEYS else None, mask) for v in node]
+    if not isinstance(node, str):
+        return node
+    node = scrub(node)
+    return mask(node, PATH_MASK_MIN if key in PATH_KEYS else None) if mask is not None else node
 
 
 # =============================================================================
@@ -3257,7 +3462,8 @@ class CredentialCollector:
     def record_value(self, value):
         self.values.add(value)
 
-    def add(self, _rule_id, _agent, _comp=None, evidence=None, detail=None, line=None, severity=None, file=None):
+    def add(self, _rule_id, _agent, _comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
+            limit=None, pieces=None):
         line = line() if callable(line) else line
         if line:
             self.lines.add(line)
@@ -3318,6 +3524,26 @@ def collect_credentials(raw, text, rel):
     return collector
 
 
+RE_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
+RE_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY")
+
+
+def pem_block_lines(lines):
+    """Line numbers of every private key block, from its BEGIN marker through its END marker (or the end of the file)."""
+    out, inside = set(), False
+    for number, line in enumerate(lines, 1):
+        if not inside:
+            begin = RE_PEM_BEGIN.search(line)
+            if begin is None:
+                continue
+            inside = RE_PEM_END.search(line, begin.end()) is None  # a key written on one line ends here
+            out.add(number)
+        else:
+            out.add(number)
+            inside = RE_PEM_END.search(line) is None
+    return out
+
+
 def masked_lines(raw, text, rel, first, last, cited=(), known=()):
     """
     Lines first..last of 'text' for display, failing closed. A line holds a credential when the scan finds one there, a
@@ -3330,6 +3556,11 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         collector = collect_credentials(raw, text, rel)
     except STRUCTURE_ERRORS:
         return ["Not shown: the content could not be checked for credentials, so it is not displayed."]
+    # A credential found in this file but not present in its text as written (escaped, folded or split across lines)
+    # cannot be located line by line, so no line of the file can be shown safely.
+    if any(value.strip() and value not in text for value in collector.values):
+        return ["Not shown: a credential in this file is written in a form the viewer cannot match line by line "
+                "(escaped, folded or split), so it cannot be masked safely. List this finding as not verified."]
     values = sorted((v for v in set(collector.values) | set(known) if len(v) >= 4), key=len, reverse=True)
     # Every 6-character window of every value, whatever its characters, so a value split across lines is still found.
     windows = {v[i:i + FRAGMENT] for v in values if len(v) >= 8 for i in range(len(v) - FRAGMENT + 1)}
@@ -3340,7 +3571,7 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         return any(segment[i:i + FRAGMENT] in windows for i in range(len(segment) - FRAGMENT + 1))
 
     lines = text.splitlines()
-    credential_lines = set(collector.lines) | set(cited)
+    credential_lines = set(collector.lines) | set(cited) | pem_block_lines(lines)
     out = []
     for number in range(max(first, 1), min(last, len(lines)) + 1):
         line = lines[number - 1][:20000]

@@ -1124,15 +1124,18 @@ class CoverageTests(Base):
         self.assertIn("treat this as SEC-001", self.of(result, "SEC-002")[0]["detail"])
 
     def test_package_reviewed_from_its_source_is_still_checked_for_credentials(self):
-        files = solution_files()
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), topic())}
+        files = solution_files(components=comps)
         for rel, text in files.items():
             self.write("src/" + rel, text)
-        files["bots/cr_sol/configuration.json"] = json.dumps(dict(CONFIG, publishing={"apiKey": self.SECRET}))
+        # A comment is not part of the agent model, so the package still matches its source and is deduplicated.
+        files["botcomponents/cr_sol.topic.A/data"] = "# apiKey: \"{}\"\n".format(self.SECRET) + topic()
         write_zip(os.path.join(self.tmp, "ContosoAgent.zip"), files)
         result = ag.scan(self.tmp)
         self.assertEqual(len(result["agents"]), 1)
+        self.assertEqual(len(result["duplicate_packages"]), 1)
         self.assertEqual([h["file"] for h in self.of(result, "SEC-004")],
-                         ["ContosoAgent.zip!/bots/cr_sol/configuration.json"])
+                         ["ContosoAgent.zip!/botcomponents/cr_sol.topic.A/data"])
 
 
 class SecurityReviewTests(Base):
@@ -1261,7 +1264,10 @@ class SecurityReviewTests(Base):
         self.assertEqual(len(hits), 3)
         for number in hits:
             text = self.show(report, number, 200)
-            self.assertIn("[credential masked", text)
+            split_file = "Split.mcs.yml" in findings[number - 1]["file"]
+            # A value split across lines cannot be located line by line: the viewer refuses that file.
+            self.assertIn("Not shown: a credential in this file is written in a form" if split_file else
+                          "[credential masked", text)
             for secret in (self.SECRET, self.SECRET[1:], self.SECRET[5:], token, token[:12]):
                 self.assertNotIn(secret, text)
 
@@ -1354,6 +1360,172 @@ class SecurityReviewTests(Base):
         text = self.show(report, number)
         self.assertIn("mode: Maker", text)
         self.assertNotIn("Invoker", text)
+
+
+class CopilotReviewTests(Base):
+    """Fixes for the automated review of github/awesome-copilot#6827 (one test per thread)."""
+
+    SECRET = "Sup3rS3cretValue1234567890"
+
+    def scan_report(self, path):
+        report = os.path.join(self.tmp, "scan.json")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ag.main([path, "--output", report])
+        with open(report, encoding="utf-8") as handle:
+            return report, json.load(handle)
+
+    def show(self, report, number):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ag.main(["--show-finding", str(number), report, "--context", "40"])
+        return out.getvalue()
+
+    def test_content_after_the_document_is_reported_and_checked(self):
+        result = self.mcs({"topics/A.mcs.yml": topic() + "- client_secret: {}\n".format(self.SECRET)})
+        self.assertIn("content after the end of the document", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+        self.assertFalse(result["complete"])
+
+    def test_recognized_credentials_are_masked_in_every_field(self):
+        value = "Q7pLx9Vb"
+        text = "mcs.metadata:\n  componentName: Lookup {0}\n".format(value) + tool(
+            description="Key " + value, extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n"
+                                              "    value: {}\n".format(value))
+        result = self.mcs({"actions/A.mcs.yml": text})
+        self.assertIn("SEC-004", self.rules(result))
+        self.assertNotIn(value, json.dumps(result))
+        self.assertNotIn(value, ag.render_markdown(result))
+
+    def test_missing_bodies_are_reported(self):
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), None),
+                 "cr_sol.file.Guide": (component_xml("cr_sol.file.Guide", ctype="14", name="Guide.pdf"), None)}
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), solution_files(components=comps)))
+        details = [f["detail"] for f in self.of(result, "SCN-001")]
+        self.assertEqual(len([d for d in details if "has no data file" in d]), 1)  # uploaded files have none
+        self.assertFalse(result["complete"])
+        shutil.rmtree(self.tmp)
+        os.makedirs(self.tmp)
+        result = self.mcs({"topics/A.mcs.yml": "# Name: A\n# password: \"{}\"\n".format(self.SECRET),
+                           "knowledge/files/Guide.mcs.yml": "# Name: Guide.pdf\n# Searches Guide.pdf\n"})
+        self.assertEqual(len([f for f in self.of(result, "SCN-001") if "has only comments" in f["detail"]]), 1)
+        self.assertEqual(len(self.of(result, "SEC-004")), 1)
+
+    def test_error_details_are_guarded_only_by_a_test_only_condition(self):
+        base = textwrap.dedent(ReliabilityTests.ERROR_TOPIC)
+        for condition, expected in (("=System.Conversation.InTestMode || true", 1), ("=System.Conversation.InTestMode", 0),
+                                    ("=System.Conversation.InTestMode && Topic.Debug = true", 0),
+                                    ("=System.Conversation.InTestMode And Topic.Debug", 0),
+                                    ("=System.Conversation.InTestMode && Topic.Debug Or true", 1),
+                                    ("=Not System.Conversation.InTestMode && Topic.Debug", 1),
+                                    ("=Topic.Debug // && System.Conversation.InTestMode", 1),
+                                    ("'=Topic.Code = \"x && System.Conversation.InTestMode && y\"'", 1),
+                                    ("'=Topic.Note = \"Hi! || 1\" && System.Conversation.InTestMode'", 0),
+                                    ("=Or(System.Conversation.InTestMode, Topic.Debug)", 1)):
+            text = base.replace("=System.Conversation.InTestMode = {test}", condition).replace("{{", "{").replace("}}", "}")
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            self.assertEqual(len(self.of(self.mcs({"topics/OnError.mcs.yml": text}), "REL-001")), expected, condition)
+
+    def test_a_different_package_is_reviewed_on_its_own(self):
+        for rel, text in solution_files().items():
+            self.write("src/" + rel, text)
+        comps = {"cr_sol.action.A": (component_xml("cr_sol.action.A", name="A"), tool())}
+        write_zip(os.path.join(self.tmp, "old.zip"), solution_files(auth="1", components=comps))
+        result = ag.scan(self.tmp)
+        self.assertEqual(len(result["agents"]), 2)
+        self.assertEqual(result["duplicate_packages"], [])
+        self.assertIn("old.zip", self.of(result, "SEC-001")[0]["agent"])
+
+    def test_viewer_refuses_credentials_it_cannot_locate_as_written(self):
+        escaped = "".join("\\u{:04X}".format(ord(c)) if i % 2 else c for i, c in enumerate(self.SECRET))
+        actions = ("- kind: HttpRequestAction\n  id: h1\n  url: https://api.contoso.com/v1\n  headers:\n"
+                   "    x-api-key: \"{}\"\n").format(escaped)
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        number = self.of(result, "SEC-004")[0]["number"]
+        text = self.show(report, number)
+        self.assertIn("cannot match line by line", text)
+        self.assertNotIn("u0075", text.lower())
+
+    def test_viewer_masks_the_whole_private_key_block(self):
+        body = ["MIIBxQ{}aZ9kPq".format(i) for i in range(6)]
+        actions = ("- kind: SetVariable\n  id: v1\n  variable: Topic.Key\n  value: |\n    -----BEGIN " + "PRIVATE KEY-----\n" +
+                   "".join("    {}\n".format(line) for line in body) + "    -----END " + "PRIVATE KEY-----\n")
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        text = self.show(report, self.of(result, "SEC-004")[0]["number"])
+        for line in body:
+            self.assertNotIn(line, text)
+
+    def test_credentials_are_masked_before_evidence_is_shortened(self):
+        value = "Q7pLx9Vb" * 25
+        phrases = ("submit expenses", "expense report help", "how do I claim expenses", "expense approval")
+        files = {
+            "actions/A.mcs.yml": tool(description="Key " + value, extra="inputs:\n  - kind: ManualTaskInput\n"
+                                      "    propertyName: apiKey\n    value: {}\n".format(value)),
+            "topics/A.mcs.yml": topic(name="A", phrases=phrases + (value,)),
+            "topics/B.mcs.yml": topic(name="B", description="Answers questions about travel bookings and hotels.",
+                                      phrases=("book travel", "travel booking help", "hotel booking", "flight change",
+                                               value))}
+        seen = set()
+        for generative in (True, False):  # ORC-004 applies to generative agents, ORC-008 to classic ones
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            result = self.mcs(files, settings(generative=generative))
+            seen |= set(self.rules(result))
+            for text in (json.dumps(result).lower(), ag.render_markdown(result).lower()):
+                for start in range(0, len(value) - 12, 3):
+                    self.assertNotIn(value[start:start + 12].lower(), text)
+        self.assertTrue({"SEC-004", "ORC-004", "ORC-007", "ORC-008"} <= seen)
+
+    def test_a_short_value_does_not_mask_paths(self):
+        tool_text = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: password\n    value: agent\n")
+        self.mcs({"actions/A.mcs.yml": tool_text}, scan=False)
+        report, result = self.scan_report(self.tmp)
+        finding = self.of(result, "SEC-004")[0]
+        self.assertEqual(finding["file"], "agent/actions/A.mcs.yml")
+        self.assertIn("[credential masked", self.show(report, finding["number"]))
+
+    def test_masking_cost_does_not_grow_with_the_number_of_values(self):
+        texts = ["topics/C{}.mcs.yml has only comments, so the component was not reviewed".format(i) for i in range(2000)]
+
+        def run(count):
+            ctx = ag.Context()
+            for i in range(count):
+                ctx.record_value("Zq9N{:07d}Kx".format(i))
+            ctx.mask("warm up")
+            start = time.perf_counter()
+            for text in texts:
+                ctx.mask(text)
+            return time.perf_counter() - start
+
+        small, large = min(run(100) for _ in range(3)), min(run(20000) for _ in range(3))
+        self.assertLess(large, max(small, 0.005) * 5, "{:.3f}s vs {:.3f}s".format(large, small))
+
+    def test_masking_cost_does_not_grow_with_the_number_of_value_lengths(self):
+        def run(count):
+            masker = ag.ValueMasker(["a" * n for n in range(4, 4 + count)])
+            start = time.perf_counter()
+            masker("a" * 3000 + "b" * 3000)
+            return time.perf_counter() - start
+
+        small, large = min(run(50) for _ in range(3)), min(run(1600) for _ in range(3))
+        self.assertLess(large, max(small, 0.005) * 5, "{:.3f}s vs {:.3f}s".format(large, small))
+
+    def test_adjacent_short_values_are_fully_hidden(self):
+        masker = ag.ValueMasker(["Q7pLx9Vb", "Zz9!Zz9!"])
+        self.assertEqual(masker("Q7pLx9VbQ7pLx9Vb"), "[redacted]")
+        self.assertEqual(masker("x Q7pLx9VbZz9!Zz9! y"), "x [redacted] y")
+        value = "Q7pLx9Vb" * 25
+        self.assertEqual(ag.ValueMasker([value])("key {} end".format(value)), "key [redacted] end")
+
+    def test_condition_literals_are_removed_in_linear_time(self):
+        self.assertEqual(ag.without_literals('=Topic.A = "x && y" && \'My Var\' = "b""c"'), '=Topic.A = "" && x = ""')
+        self.assertIsNone(ag.without_literals('=Topic.A = "open'))
+        assert_linear(self, ag.without_literals, lambda n: '="a" ' * n, 20000)
+
+    def test_long_whitespace_runs_parse_in_linear_time(self):
+        assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)
 
 
 if __name__ == "__main__":

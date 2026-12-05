@@ -25,7 +25,8 @@ that `kind`, not by folder name.
 
 Clones keep a component's display name and description in `mcs.metadata` (`componentName`, `description`). Older clones and
 hand-written files use two leading comments instead: `# Name: <name>` and `# <description>`. A file with only these comments is
-valid (clones describe uploaded files this way); an empty file, or YAML that is a list or a single value, is reported as SCN-001.
+valid under `knowledge/files/` (clones describe uploaded files this way); elsewhere, and for an empty file or YAML that is
+a list or a single value, it is reported as SCN-001.
 
 ## Component kinds
 
