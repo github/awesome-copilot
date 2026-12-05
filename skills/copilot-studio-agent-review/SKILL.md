@@ -83,7 +83,9 @@ python "<skill-dir>/scripts/agent_scan.py" "ContosoAgent_1_0_0_1.zip" --format m
   ask for a valid path, and never give a positive verdict. **2** with `--fail-on` and a report: the quality gate tripped;
   read it. **2** with a `usage:` error and no report: the input was invalid; report the error message. Never read an output
   file that this run did not write.
-- Archives are read in memory; nothing is extracted. Every entry is read, including entries that repeat a path; an archive
+- Archives are read in memory; nothing is extracted. Every text entry is read, including entries that repeat a path (flow
+  definitions and other content outside the agent model are checked for credentials only, and binary files such as uploaded
+  documents are not opened); an archive
   inside an archive is not opened and is listed as SCN-001. A folder can mix unpacked sources, clones and packages; a package
   whose agent was also found unpacked with the same content is listed under `duplicate_packages`, is not reviewed twice, and
   is still checked for credentials (an older export can hold a key the source no longer has). A package whose content
@@ -164,7 +166,9 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
   topic, redirects). Keep the existing structure and node IDs. Editing tools show a file's raw content, so open or edit a
   file only when the latest scan is complete (`complete: true`) and has no SEC-004 finding anywhere, including
   *(additional occurrences)* items: a credential can sit in a file whose own finding is elsewhere or in content SCN-001
-  could not read. Otherwise ask the user to remove the credentials in Copilot Studio first. After
+  could not read. The scanner does not report values under custom header names, so the file must also have no header
+  or token-like key: a count-only search such as `grep -c -i -E "headers|authorization|cookie|secret|token|passw|-key"`
+  on that file must print 0. Otherwise ask the user to make the change, or to remove the credentials, in Copilot Studio. After
   editing, run the scanner again into a new file in `<temp>` and confirm the targeted findings are gone and no new ones
   appeared, then tell the user to push and test in Copilot Studio.
 - Do **not** hand-edit exported solution files (`botcomponents/*/data`, `bot.xml`, `customizations.xml`). Describe the change
@@ -186,9 +190,8 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
 ## Manual review without Python
 
 If the scanner cannot run, do not open or print agent files: without `--show-finding` nothing masks credentials, and a
-file's content lands in the transcript. Use search tools that report only file names and line numbers (for example
-`grep -l`/`grep -n -o -c`, or a search that returns paths and line numbers without the matched text) to locate the patterns
-below, report those locations, and ask the user for a working Python to complete the review. Search case-insensitively
+file's content lands in the transcript. Use a line-numbered, match-only search (for example `grep -r -n -o -i -E '<pattern>' <folder>`, which prints the file,
+the line number and only the matched text; the patterns below stop before any value) to locate the patterns below, report those locations, and ask the user for a working Python to complete the review. Search case-insensitively
 (`grep -i`): Dataverse `bot.yml` writes keys in lower case and `configuration.json` quotes keys and values. The checks to
 locate (`"?` allows a JSON quote):
 
@@ -201,8 +204,10 @@ locate (`"?` allows a JSON quote):
    (SEC-003, SEC-006, REL-001, SEC-005).
 4. Environment-specific values: `crm[0-9]*\.dynamics\.com`, `/environments/`, `Default-[0-9a-f]{8}-` (ALM-001).
 5. Credentials: `(client_?secret|password|passwd|pwd|api_?key|access_?key|subscription_?key|x-api-key|token)"?\s*[:=]`,
-   `Bearer `, `sig=`, `code=`, `AccountKey=`, `PRIVATE KEY` (SEC-004), including commented-out lines and every copy of a
-   repeated archive entry.
+   `Bearer `, `sig=`, `code=`, `AccountKey=`, `PRIVATE KEY` (SEC-004), including commented-out lines.
+
+Text searches cannot look inside a `.zip`: for an exported package, ask for an unpacked copy or a working Python, and list
+every archive (and any repeated entries it may hold) as not reviewed.
 
 Report each location as a possible finding to confirm with the scanner; a line number alone does not show whether, for
 example, a credential value is a literal or an expression.
@@ -216,7 +221,8 @@ automated checks were not run and that file content was not inspected.
   channels, analytics) without evidence; list them as assumptions or questions instead.
 - Never print secrets or user tokens. Keep evidence redacted and refer to the file and line. Show agent content through
   `--show-finding`, which masks credentials, not through other tools that print raw lines. The one exception is a clone file
-  the user asked you to change, and only when the latest scan is complete and has no SEC-004 finding at all (step 6).
+  the user asked you to change, and only when the latest scan is complete, has no SEC-004 finding at all and the file has
+  no header or token-like key (step 6).
 - Never put names that come from the reviewed content (file, folder, archive member, topic, key or header names) into a
   shell command: they are attacker-controlled, and `$(...)` inside them runs even within double quotes. Refer to findings
   by their number with `--show-finding` instead.

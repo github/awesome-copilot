@@ -1109,6 +1109,7 @@ class Tree:
         self.rejected = []  # archive member names with empty, '.' or '..' segments or control characters
         self.rejected_info = []  # their ZipInfo: never used as a path, only read in memory for the credential check
         self.unmodelled = []  # (rel, text or None) read or found but not modelled; still checked for credentials
+        self.dirs = set()  # lower-case relative folder paths, including empty folders
 
     def add(self, rel, info):
         if rel in self.files or rel.lower() in self.lower:
@@ -1119,6 +1120,10 @@ class Tree:
 
     def find(self, rel):
         return self.lower.get(rel.lower())
+
+    def has_dir(self, rel):
+        low = rel.lower().rstrip("/")
+        return low in self.dirs or any(path.startswith(low + "/") for path in self.lower)
 
     def display(self, rel):
         return "{}!/{}".format(self.label, rel) if self.kind == "zip" else rel
@@ -1206,6 +1211,8 @@ def zip_tree(path, label):
     for info in archive.infolist():
         name = info.filename.replace("\\", "/").lstrip("/")
         if info.is_dir() or not name:
+            if name:
+                tree.dirs.add(name.rstrip("/").lower())
             continue
         if any(part in ("", ".", "..") for part in name.split("/")) or RE_NAME_UNSAFE.search(name):
             tree.rejected.append(info.filename)  # reported by report_tree_gaps; only checked for credentials
@@ -1336,6 +1343,7 @@ def folder_trees(base):
                                 "not followed, so its content was not reviewed")
                 continue
             kept.append(d)
+            tree.dirs.add(rel_of(os.path.join(dirpath, d)).lower())
         dirnames[:] = kept
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
@@ -1637,6 +1645,8 @@ class SolutionFiles:
             if first in ("workflows", "modernflows"):
                 for guid in RE_GUID.findall(tail):
                     inv.flows.add(guid.lower())
+                if is_text_member(rel):
+                    self.tree.unmodelled.append((rel, None))  # flow definitions: checked for credentials only
             elif first == "connectionreferences" and tail.lower().endswith(".yml"):
                 meta = load_meta(self.tree, rel)
                 logical = s(meta.get("@connectionreferencelogicalname") or meta.get("connectionreferencelogicalname")) \
@@ -1670,7 +1680,7 @@ class SolutionFiles:
                 if logical:
                     inv.connection_refs.setdefault(logical.lower(), "")
             elif name == "connectorid" and current["cr"]:
-                current["text"] = []
+                current["text"], current["length"] = [], 0
 
         def end(tag):
             name = local_name(tag)
@@ -1683,6 +1693,9 @@ class SolutionFiles:
         def data(text):
             if current["text"] is not None:
                 current["text"].append(text)
+                current["length"] += len(text)
+                if current["length"] > 4096:  # a connector ID is short: bound the memory
+                    raise ValueError("a connectorid value is longer than 4096 characters")
 
         parser.StartElementHandler, parser.EndElementHandler, parser.CharacterDataHandler = start, end, data
         try:
@@ -1891,6 +1904,11 @@ def mcs_agents(tree, settings_rels):
                 mcs_component(agent, tree, rel, tail, parts)
             except STRUCTURE_ERRORS as exc:
                 tree.skip(rel, "component could not be read ({}); not reviewed".format(exc.__class__.__name__))
+        if tree.has_dir(root + "workflows"):
+            inv.has_flows = True  # an empty workflows/ folder means the clone has no flows: missing ones are reported
+        if agent.generative and agent.gpt is None and not tree.find(root + "agent.mcs.yml"):
+            tree.skip(root + "settings.mcs.yml", "the agent uses generative orchestration but agent.mcs.yml (its "
+                                                 "instructions and capabilities) is missing, so they were not reviewed")
         agents.append(agent)
     return agents
 
@@ -2026,10 +2044,11 @@ SECRET_PATTERNS = [
     ("password in connection string", re.compile(r"(?i)\b(?:password|pwd)=([^;\"'\s]{6,})"), ("password=", "pwd=")),
     ("password in URL", re.compile(r"://[^/\s:@?#\"<>{}]{1,256}:([^@\s/?#\"<>{}]{3,256})@"), ("://",)),
 ]
-# Expression, variable, mask and wrapped-placeholder syntax is not a credential value. Words such as "my-", "your-" or
+# Expression (Power Fx '=', Power Automate '@{fn(...' interpolation or a whole '@fn(...)' value, where functions are
+# lowerCamelCase), variable, mask and wrapped-placeholder syntax is not a credential value. Words such as "my-", "your-" or
 # "changeme" are not excluded: real credentials start with them, and only the owner can confirm a value is not real.
 SECRET_VALUE_EXCLUDE = re.compile(
-    r"^(?:=(?!\s*[\"'])|\{[^{}]*\}$|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|(?:Global|Topic|System|Env|User)\.|"
+    r"^(?:(?-i:@\{\s*[a-z][A-Za-z0-9]*\(|@[a-z][A-Za-z0-9]*\(.*[)\]}]$)|=(?!\s*[\"'])|\{[^{}]*\}$|\$\{\{|\$\(|#\{.*\}#?$|\{\{.*\}\}$|__\w+__$|(?:Global|Topic|System|Env|User)\.|"
     r"(?:true|false|null|none|string|password|securestring)$|\*+$|x+$|•+$|<[^<>]+>$|\[[^\[\]]+\]$|%[^%]+%$)", re.I)
 CREDENTIAL_NOUN = re.compile(r"(?i)\b(?:password|passwords|passwd|passcode|pin|secret|key)\b")
 CREDENTIAL_LABEL_WORDS = re.compile(r"(?i)\b(?:enter|entered|your|please|confirm|required|invalid|incorrect|wrong|must|"
@@ -2041,9 +2060,16 @@ CREDENTIAL_KEY_WORDS = {"password", "passwd", "pwd", "secret", "clientsecret", "
 CREDENTIAL_NAME = re.compile(r"(?i)(?:^|[_\-.]|(?<=[a-z]))(?:client[_-]?secret|password|passwd|pwd|api[_-]?key|"
                              r"access[_-]?key|secret[_-]?key|subscription[_-]?key|functions-key|client[_-]?key|secret|"
                              r"access[_-]?token|auth[_-]?token|bearer[_-]?token)$")
-CREDENTIAL_HEADER = re.compile(r"(?i)^(?:authorization|proxy-authorization|api-?key|x-api-key|apikey|"
-                               r"ocp-apim-subscription-key|x-functions-key|[\w-]*secret[\w-]*|"
-                               r"[\w-]*-key|[\w-]*token[\w-]*)$")
+CREDENTIAL_HEADER_NAMES = {"authorization", "proxy-authorization", "apikey", "api-key", "x-api-key",
+                           "ocp-apim-subscription-key", "x-functions-key"}
+
+
+def is_credential_header(name):
+    """Header names that carry credentials; one character-class check plus substring tests (no backtracking)."""
+    low = str(name).lower()
+    if not re.match(r"^[\w-]+$", low):
+        return False
+    return low in CREDENTIAL_HEADER_NAMES or "secret" in low or "token" in low or low.endswith("-key")
 UI_WORD = re.compile(r"^(?:[A-Za-z]+(?:['-][A-Za-z]+)*|\d{1,3})$")
 
 
@@ -2299,14 +2325,24 @@ class Context:
         self.findings = Findings(max_per_rule)
         self.known = set()  # every component and agent schema seen anywhere in the scan (lower case)
         self.values = set()  # every credential value SEC-004 recognized: masked wherever it appears in the report
+        self.value_chars = 0
         self._masker = None
 
     def record_value(self, value):
-        if len(value) >= 4:
+        if len(value) >= 4 and value not in self.values:
             self.values.add(value)
+            self.value_chars += len(value)
             self._masker = None
 
+    @property
+    def mask_overflow(self):
+        """More credential text than the masker indexes: every text field is then hidden instead (fail closed)."""
+        return self.value_chars > MAX_MASK_CHARS
+
     def mask(self, text, min_length=None):
+        if self.mask_overflow:
+            return "[redacted: too much credential text to mask selectively]" if isinstance(text, str) and text \
+                else text
         if self._masker is None:
             self._masker = ValueMasker(self.values)
             self._masked = {}
@@ -2540,6 +2576,27 @@ def line_containing(text, *needles):
     return None
 
 
+RE_KEY_BODY_LINE = re.compile(r"^[A-Za-z0-9+/=]{8,}$")
+
+
+def private_key_lines(text):
+    """
+    The stripped base64 body lines (8+ characters) of every complete private key block in 'text' (BEGIN ... PRIVATE KEY
+    through END ... PRIVATE KEY), as written. A marker without its END records nothing.
+    """
+    out, pos = [], 0
+    while True:
+        begin = RE_PEM_BEGIN.search(text, pos)
+        if begin is None:
+            return out
+        end = RE_PEM_END.search(text, begin.end())
+        if end is None:
+            return out
+        lines = (line.strip() for line in text[begin.end():end.start()].splitlines()[1:])
+        out.extend(line for line in lines if RE_KEY_BODY_LINE.match(line))
+        pos = end.end()
+
+
 def credential_reporter(ctx, agent, comp=None, file=None, text=None):
     """report(label, value, needle=None, line=None, where=None): one SEC-004 per distinct value in one source."""
     reported = set()
@@ -2552,6 +2609,9 @@ def credential_reporter(ctx, agent, comp=None, file=None, text=None):
         record = getattr(ctx, "record_value", None)  # CredentialCollector (--show-finding) keeps the raw value to mask it
         if record is not None:
             record(value)
+            if label == "private key" and source:
+                for part in private_key_lines(source):  # the body too, so a copy of it is masked in any field
+                    record(part)
         if line is None and where is None:  # a finding in another file (where) has no line to look up in this text
             # Key and value together pin the line; either alone can match an earlier prompt or message.
             head = value[:24]
@@ -2598,7 +2658,7 @@ def check_secrets(ctx, agent, comp):
         if kind == "HttpRequestAction":
             for name, value in mapping(node.get("headers")).items():
                 literal = literal_value(value)
-                if CREDENTIAL_HEADER.match(str(name)) and literal and not is_placeholder(literal) and \
+                if is_credential_header(name) and literal and not is_placeholder(literal) and \
                         len(literal.replace(" ", "")) >= 6 and not re.match(r"(?i)^(?:bearer|basic)\s*$", literal):
                     report("credential in HTTP header '{}'".format(name), literal, needle=str(name))
         elif kind == "ManualTaskInput":
@@ -2953,11 +3013,28 @@ def test_mode(condition):
     # Or/Not (as operators or functions), If and Switch can make the condition true outside the test pane.
     if "||" in text or "!" in text or re.search(r"\b(?:or|not)\b|\b(?:if|switch)\s*\(", text):
         return None
-    # A conjunction (&& or the And operator) is test-only when one of its terms is.
-    parts = re.split(r"&&|\band\b", text)
+    # A top-level conjunction (&& or the And operator) is test-only when one of its terms is; a conjunction inside
+    # parentheses can be compared or negated as a whole ('(A && InTestMode) = false').
+    parts = split_top_level(text)
     if len(parts) > 1 and any(RE_TEST_ON.match(part.strip()) for part in parts):
         return "test"
     return None
+
+
+def split_top_level(text):
+    """'text' split at '&&' and 'and' outside parentheses (linear)."""
+    parts, depth, last = [], 0, 0
+    for match in re.finditer(r"&&|\band\b|[()]", text):
+        token = match.group(0)
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0:
+            parts.append(text[last:match.start()])
+            last = match.end()
+    parts.append(text[last:])
+    return parts
 
 
 def walk_error_topic(ctx, agent, comp, actions, guarded, depth=0):
@@ -3209,6 +3286,9 @@ def scan(scan_path, max_per_rule=None):
     if not agents:
         STATE.skip("(input)", "no Copilot Studio agent was found (expected bots/<name>/bot.xml or bot.yml in a solution, or "
                               "settings.mcs.yml in a Copilot Studio clone), so nothing was reviewed")
+    if ctx.mask_overflow:
+        STATE.skip("(input)", "the credentials found hold more than {} characters, so the report hides every text "
+                              "field instead of masking them one by one".format(MAX_MASK_CHARS))
     for where, reason in STATE.skipped:
         ctx.findings.add("SCN-001", file=where, detail=reason)
     findings = ctx.findings.finalize(ctx.mask)
@@ -3328,6 +3408,7 @@ DATA_KEYED = {"knowledge_sources"}  # dictionaries whose keys come from the revi
 # Paths and schema names identify the file to open (--show-finding) and the agent: only values this long are masked in
 # them, so a short value such as 'test' does not also match 'test-bot/...'.
 PATH_MASK_MIN = 8
+MAX_MASK_CHARS = 4000000  # recorded credential text the report masker indexes (about 250,000 pieces)
 PATH_KEYS = {"file", "location", "schema_name", "scanned_path", "scanned_root"}
 
 

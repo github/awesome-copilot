@@ -1421,6 +1421,7 @@ class CopilotReviewTests(Base):
                                     ("=System.Conversation.InTestMode And Topic.Debug", 0),
                                     ("=System.Conversation.InTestMode && Topic.Debug Or true", 1),
                                     ("=Not System.Conversation.InTestMode && Topic.Debug", 1),
+                                    ("=(Topic.Debug && System.Conversation.InTestMode && Topic.Enabled) = false", 1),
                                     ("=Topic.Debug // && System.Conversation.InTestMode", 1),
                                     ("'=Topic.Code = \"x && System.Conversation.InTestMode && y\"'", 1),
                                     ("'=Topic.Note = \"Hi! || 1\" && System.Conversation.InTestMode'", 0),
@@ -1744,6 +1745,89 @@ class CopilotReviewTests(Base):
         result = self.mcs({"topics/OnError.mcs.yml": "\n".join(lines) + "\n"})
         self.assertNotIn("SCN-001", self.rules(result))
         self.assertEqual(len(self.of(result, "REL-001")), 1)
+
+    def test_solution_flow_definitions_are_checked_for_credentials(self):
+        flow = "1b2c3d4e-0000-4000-8000-000000000001"
+        files = solution_files(workflows=(flow,))
+        files["Workflows/F-{}.json".format(flow.upper())] = (
+            '{{"definition": {{"client_secret": "{}",\n "uri": "Password=@{{variables(\'Pwd\')}};User=x",\n'
+            ' "password": "@parameters(\'p\')"}}}}').format(self.SECRET)
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertEqual([h["file"].rsplit("/", 1)[-1] for h in self.of(result, "SEC-004")],
+                         ["F-{}.json".format(flow.upper())])
+
+    def test_long_connector_id_is_bounded(self):
+        files = solution_files(connection_refs=("cr_sol.ref",))
+        files["customizations.xml"] = files["customizations.xml"].replace(
+            "/providers/Microsoft.PowerApps/apis/shared_office365", "x" * 10000)
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("could not be listed", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+
+    def test_empty_workflows_folder_means_no_flows(self):
+        actions = "- kind: InvokeFlowAction\n  id: f1\n  flowId: 99999999-2222-3333-4444-555555555555\n"
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
+        os.makedirs(os.path.join(self.tmp, "agent", "workflows"))
+        self.assertEqual(len(self.of(ag.scan(self.tmp), "REF-004")), 1)
+
+    def test_generative_clone_without_agent_file_is_incomplete(self):
+        result = self.mcs({"topics/A.mcs.yml": topic()}, agent=None)
+        self.assertIn("agent.mcs.yml", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertFalse(result["complete"])
+        self.assertTrue(self.mcs({"topics/A.mcs.yml": topic()}, settings(generative=False), agent=None)["complete"])
+
+    def test_private_key_body_is_masked_wherever_it_is_reused(self):
+        body = ["MIIEvQ{}BADANBgkqhkiG9w0B".format(i) for i in range(3)]
+        key = "    -----BEGIN " + "PRIVATE KEY-----\n" + "".join("    {}\n".format(line) for line in body) + \
+              "    -----END " + "PRIVATE KEY-----\n"
+        actions = "- kind: SetVariable\n  id: v1\n  variable: Topic.Key\n  value: |\n" + "".join("  " + l + "\n" for l in key.splitlines())
+        phrases = ("expense report help", "how do I claim expenses", "expense approval", "submit expenses", body[1])
+        result = self.mcs({"topics/K.mcs.yml": topic(name="K", actions=actions),
+                           "topics/A.mcs.yml": topic(name="A", phrases=phrases),
+                           "topics/B.mcs.yml": topic(name="B", description="Answers travel questions for employees.",
+                                                     phrases=("book travel", "travel help", "hotel booking", "flights",
+                                                              body[1]))})
+        self.assertIn("ORC-007", self.rules(result))
+        for report in (json.dumps(result), ag.render_markdown(result)):
+            self.assertNotIn(body[1], report)
+
+    def test_connector_id_cap_is_linear(self):
+        def make(n):
+            files = solution_files(connection_refs=("cr_sol.ref",))
+            files["customizations.xml"] = files["customizations.xml"].replace(
+                "/providers/Microsoft.PowerApps/apis/shared_office365", "&#65;" * n)
+            return write_zip(os.path.join(self.tmp, "p{}.zip".format(n)), files)
+        assert_linear(self, ag.scan, make, 500)
+
+    def test_only_flow_function_calls_are_expressions(self):
+        self.assertEqual(ag.text_credentials('auth: "Password=@{variables(\'Pwd\')};"'), [])
+        for value in ("@decodeBase64(variables('pwd'))", "@toLower(parameters('ApiKey'))", "@trigger()['inputs']['p']"):
+            self.assertIsNone(ag.credential_literal("password", value), value)
+        for value in ("@Summer(2024)!", "@{x}RealSecretValue123", "@Pa55(word)#x", "@Summer(2024)", "@{Admin(2024)}xyz"):
+            self.assertTrue(ag.text_credentials('password: "{}"'.format(value)), value)
+
+    def test_private_key_lines_need_a_complete_block(self):
+        guardrail = "If a user pastes -----BEGIN " + "PRIVATE KEY-----, refuse.\nAnswer politely and cite the policy.\n"
+        self.assertEqual(ag.private_key_lines(guardrail), [])
+        block = "-----BEGIN " + "PRIVATE KEY-----\nMIIBxQaZ9kPqWv12\nnot base64 text here\n-----END " + "PRIVATE KEY-----\n"
+        self.assertEqual(ag.private_key_lines(guardrail + block), ["MIIBxQaZ9kPqWv12"])
+
+    def test_credential_header_names_are_checked_in_linear_time(self):
+        self.assertTrue(ag.is_credential_header("X-Tenant-Token"))
+        self.assertFalse(ag.is_credential_header("Content-Type"))
+        assert_linear(self, ag.is_credential_header, lambda n: "token" * n + "!", 2000)
+
+    def test_too_much_credential_text_hides_every_text_field(self):
+        saved = ag.MAX_MASK_CHARS
+        ag.MAX_MASK_CHARS = 10
+        try:
+            result = self.mcs({"actions/A.mcs.yml": tool(description="Uses " + self.SECRET, extra=(
+                "inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: {}\n").format(self.SECRET))})
+        finally:
+            ag.MAX_MASK_CHARS = saved
+        self.assertFalse(result["complete"])
+        self.assertNotIn(self.SECRET[:8], json.dumps(result))
+        self.assertTrue(all(f["evidence"] in (None, "[redacted: too much credential text to mask selectively]")
+                            for f in result["findings"]))
 
     def test_long_whitespace_runs_parse_in_linear_time(self):
         assert_linear(self, ag.load_yaml, lambda n: "a: b" + " " * n + "c\n", 5000)
