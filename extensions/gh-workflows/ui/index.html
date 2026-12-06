@@ -233,6 +233,7 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 .art:last-child { border-bottom: 0; }
 .art .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .callout { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; background: var(--blue-m); margin-bottom: 12px; font-size: 13px; }
+.schema-error { background: var(--red-m); color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); }
 
 /* toasts */
 .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
@@ -299,7 +300,7 @@ const state = {
   selected: null, filter: "all", mineOnly: false, showDispatch: false, form: {}, ref: "",
   drawerRun: null, drawerData: null, logs: null, pendingRerun: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {},
   runsGeneration: 0, prefsGeneration: 0, workflowSchemaGeneration: 0,
-  schemaRef: null, schemaLoadingRef: null, schemaPromise: null,
+  schemaRef: null, schemaLoadingRef: null, schemaPromise: null, schemaError: null,
 };
 
 async function api(path, opts = {}) {
@@ -476,7 +477,15 @@ async function selectWorkflow(wf) {
     if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id)) return;
     const savedRef = prefs?.ref || state.ref;
     if (savedRef) state.ref = savedRef;
-    if (!await refreshWorkflowSchema(savedRef)) return;
+    if (!await refreshWorkflowSchema(savedRef)) {
+      if (prefsGeneration === state.prefsGeneration && String(state.selected?.id) === String(wf.id)) {
+        state.showDispatch = true;
+        renderSidebar();
+        renderMain();
+        await loadRuns();
+      }
+      return;
+    }
     if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id) || state.ref !== savedRef) return;
     state.form = formForInputs(state.selected.inputs, prefs?.inputs || {});
     state.lastUsed = !!prefs;
@@ -506,6 +515,7 @@ function formForInputs(inputs, values) {
 function refreshPending(ref) {
   state.schemaRef = null;
   state.schemaLoadingRef = ref;
+  state.schemaError = null;
   const submit = $("#submitDispatch");
   if (submit) {
     submit.disabled = true;
@@ -534,16 +544,31 @@ function refreshWorkflowSchema(requestedRef = state.ref) {
       const currentForm = { ...state.form };
       state.workflows = workflows;
       const selected = workflows.find((workflow) => String(workflow.id) === selectedId);
-      state.selected = selected || null;
-      if (selected?.dispatchable) state.form = formForInputs(selected.inputs, currentForm);
-      else { state.form = {}; state.showDispatch = false; }
+      if (!selected?.dispatchable) {
+        state.schemaError = selected
+          ? "This workflow is not manually runnable at the selected ref."
+          : "This workflow is not present at the selected ref.";
+        state.schemaRef = null;
+        state.schemaLoadingRef = null;
+        state.showDispatch = true;
+        if ($("#content")) renderMain();
+        return false;
+      }
+      state.selected = selected;
+      state.form = formForInputs(selected.inputs, currentForm);
       state.schemaRef = ref;
       state.schemaLoadingRef = null;
+      state.schemaError = null;
       renderSidebar();
       if ($("#content")) renderMain();
       return true;
     } catch (e) {
-      if (generation === state.workflowSchemaGeneration && ref === state.ref) toast(e.message, true);
+      if (generation === state.workflowSchemaGeneration && ref === state.ref) {
+        state.schemaError = e.message;
+        state.schemaRef = null;
+        state.showDispatch = true;
+        if ($("#content")) renderMain();
+      }
       return false;
     } finally {
       if (generation === state.workflowSchemaGeneration) state.schemaLoadingRef = null;
@@ -674,6 +699,7 @@ function renderDispatch(wf) {
           <div class="help">Workflow definition and code are taken from this ref.</div></div>
         ${fields}
       </div>
+      ${state.schemaError ? `<div class="callout schema-error" role="alert">${esc(state.schemaError)}<span class="hint">Correct the Branch / tag value, then try again.</span></div>` : ""}
       <div class="cli"><code id="cliCmd">${esc(cliCommand(wf))}</code><button class="btn ghost icon" id="copyCli" title="Copy CLI command">${ICON.copy}</button></div>
       <div class="form-foot">
         <button class="btn primary" id="submitDispatch" ${state.dispatching || state.schemaRef !== state.ref ? "disabled" : ""}>${state.dispatching ? statusIcon({ status: "in_progress" }, 14) + " Dispatching…" : state.schemaLoadingRef ? "Loading schema…" : ICON.play + " Run workflow"}</button>
@@ -797,7 +823,17 @@ function mdInline(t) {
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/~~([^~]+)~~/g, "<del>$1</del>");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
-function renderMarkdown(src) {
+const MAX_BLOCKQUOTE_DEPTH = 16;
+function tableSeparator(line) {
+  const trimmed = line.trim();
+  const withoutEdges = trimmed.startsWith("|") && trimmed.endsWith("|")
+    ? trimmed.slice(1, -1)
+    : trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  const cells = withoutEdges.split("|");
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
+}
+
+function renderMarkdown(src, depth = 0) {
   const lines = src.replace(/\r/g, "").split("\n");
   let html = "", i = 0;
   const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
@@ -811,7 +847,7 @@ function renderMarkdown(src) {
     const h = l.match(/^(#{1,6})\s+(.*)/);
     if (h) { html += `<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`; i++; continue; }
     if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(l)) { html += "<hr>"; i++; continue; }
-    if (/^\s*\|/.test(l) && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] || "")) {
+    if (/^\s*\|/.test(l) && tableSeparator(lines[i + 1] || "")) {
       const head = cells(l), aligns = cells(lines[i + 1]).map((c) => c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : "left");
       i += 2; let rows = "";
       while (i < lines.length && /^\s*\|/.test(lines[i])) rows += "<tr>" + cells(lines[i++]).map((c, k) => `<td style="text-align:${aligns[k] || "left"}">${mdInline(c)}</td>`).join("") + "</tr>";
@@ -819,7 +855,11 @@ function renderMarkdown(src) {
     }
     if (/^>/.test(l)) {
       const buf = []; while (i < lines.length && /^>/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-      html += `<blockquote>${renderMarkdown(buf.join("\n"))}</blockquote>`; continue;
+      const nested = buf.join("\n");
+      html += depth >= MAX_BLOCKQUOTE_DEPTH
+        ? `<pre><code>${esc(nested)}</code></pre>`
+        : `<blockquote>${renderMarkdown(nested, depth + 1)}</blockquote>`;
+      continue;
     }
     const li = l.match(/^\s*([-*+]|\d+\.)\s+(.*)/);
     if (li) {
@@ -852,7 +892,8 @@ async function loadSummary(run) {
 const HTML_TAGS = new Set("TABLE THEAD TBODY TFOOT TR TD TH CAPTION B STRONG I EM U SPAN DIV P BR HR UL OL LI CODE PRE H1 H2 H3 H4 H5 H6 A SMALL SUB SUP BLOCKQUOTE".split(" "));
 const STATUS_COLORS = { green: "var(--true-color-green, #1a7f37)", red: "var(--true-color-red, #cf222e)", yellow: "var(--true-color-yellow, #9a6700)", orange: "var(--true-color-orange, #bc4c00)", gray: "var(--text-color-muted, #656d76)", grey: "var(--text-color-muted, #656d76)", blue: "var(--true-color-blue, #0969da)" };
 function sanitizeHtml(html) {
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  const template = document.createElement("template");
+  template.innerHTML = `<div>${html}</div>`;
   const clean = (node) => {
     const out = document.createDocumentFragment();
     for (const n of node.childNodes) {
@@ -875,7 +916,7 @@ function sanitizeHtml(html) {
     return out;
   };
   const wrap = document.createElement("div");
-  wrap.append(clean(doc.body.firstChild));
+  wrap.append(clean(template.content.firstElementChild));
   return wrap.innerHTML;
 }
 function renderSummaryTab(r) {

@@ -71,12 +71,29 @@ export async function resolveRepo({ cwd, repo }) {
 
 export async function listWorkflows(ctx, { ref = ctx.currentBranch || ctx.defaultBranch } = {}) {
     const wfs = await json("gh", ["workflow", "list", "--all", "-R", ctx.nameWithOwner, "--json", "id,name,path,state", "-L", "200"], ctx.root || process.cwd());
-    const enriched = await mapLimit(wfs, WORKFLOW_READ_CONCURRENCY, async (wf) => {
-        let dispatch = null;
-        try { dispatch = parseDispatch(await readWorkflowFile(ctx, wf.path, ref)); } catch { /* unreadable */ }
-        return { ...wf, dispatchable: !!dispatch, inputs: dispatch?.inputs || [] };
-    });
+    const enriched = await readWorkflowDefinitions(
+        wfs,
+        ref,
+        (workflow) => readWorkflowFile(ctx, workflow.path, ref),
+    );
     return enriched.sort((a, b) => Number(b.dispatchable) - Number(a.dispatchable) || a.name.localeCompare(b.name));
+}
+
+export async function readWorkflowDefinitions(workflows, ref, reader) {
+    let failures = 0;
+    const enriched = await mapLimit(workflows, WORKFLOW_READ_CONCURRENCY, async (workflow) => {
+        try {
+            const dispatch = parseDispatch(await reader(workflow));
+            return { ...workflow, dispatchable: !!dispatch, inputs: dispatch?.inputs || [] };
+        } catch {
+            failures++;
+            return { ...workflow, dispatchable: false, inputs: [] };
+        }
+    });
+    if (workflows.length > 0 && failures === workflows.length) {
+        throw new Error(`Could not read workflow definitions for ref ${ref}`);
+    }
+    return enriched;
 }
 
 async function readWorkflowFile(ctx, path, ref) {

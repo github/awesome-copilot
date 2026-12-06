@@ -23,6 +23,50 @@ test("Markdown link parsing remains linear for unmatched opening brackets", () =
     assert.ok(performance.now() - started < 1_000, "unmatched brackets took too long to render");
 });
 
+test("Markdown table separator matching remains linear on whitespace-heavy misses", () => {
+    const start = html.indexOf("const MAX_BLOCKQUOTE_DEPTH");
+    const end = html.indexOf("const fmtBytes", start);
+    const source = html.slice(start, end);
+    const mdInline = (value) => value;
+    const esc = (value) => String(value);
+    const renderMarkdown = vm.runInNewContext(`${source}\nrenderMarkdown`, {
+        mdInline,
+        esc,
+    });
+    const input = `| column |\n${" ".repeat(200_000)}x`;
+    const started = performance.now();
+    const output = renderMarkdown(input);
+    assert.ok(output.includes("column"));
+    assert.ok(performance.now() - started < 1_000, "table separator took too long to render");
+});
+
+test("Markdown blockquote nesting is bounded and rendered as escaped text", () => {
+    const start = html.indexOf("const MAX_BLOCKQUOTE_DEPTH");
+    const end = html.indexOf("const fmtBytes", start);
+    const source = html.slice(start, end);
+    const mdInline = (value) => value;
+    const esc = (value) => String(value).replaceAll("<", "&lt;");
+    const renderMarkdown = vm.runInNewContext(`${source}\nrenderMarkdown`, {
+        mdInline,
+        esc,
+    });
+    const input = `${"> ".repeat(5_000)}<img src=x>`;
+    const started = performance.now();
+    const output = renderMarkdown(input);
+    assert.ok(output.includes("&lt;img src=x>"));
+    assert.ok((output.match(/<blockquote>/g) || []).length <= 16);
+    assert.ok(performance.now() - started < 1_000, "deep blockquotes took too long to render");
+});
+
+test("HTML reports are parsed in an inert template instead of DOMParser", () => {
+    const sanitizeStart = html.indexOf("function sanitizeHtml");
+    const sanitizeEnd = html.indexOf("\nfunction renderSummaryTab", sanitizeStart);
+    const sanitize = html.slice(sanitizeStart, sanitizeEnd);
+    assert.match(sanitize, /document\.createElement\("template"\)/);
+    assert.match(sanitize, /template\.content\.firstElementChild/);
+    assert.doesNotMatch(sanitize, /DOMParser/);
+});
+
 test("closed drawers are hidden from keyboard navigation and accessibility tools", () => {
     assert.match(html, /id="drawer" aria-hidden="true" inert/);
     assert.match(html, /#drawer/);
@@ -49,5 +93,7 @@ test("workflow switches render loading immediately and ref input begins schema l
     assert.match(html, /if \(t\.id === "refInput"\)[\s\S]{0,400}refreshWorkflowSchema\(state\.ref\)/);
     assert.match(html, /if \(!await refreshWorkflowSchema\(submittedRef\)/);
     assert.match(html, /const requestedRef = state\.ref;[\s\S]{0,500}if \(generation !== state\.workflowSchemaGeneration \|\| requestedRef !== state\.ref\) return;/);
+    assert.match(html, /state\.schemaError = e\.message/);
+    assert.match(select, /if \(!await refreshWorkflowSchema\(savedRef\)\)[\s\S]{0,300}state\.showDispatch = true/);
 });
 

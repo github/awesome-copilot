@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { writeFile } from "node:fs/promises";
-import { mapLimit, runReports, selectDispatchedRun } from "./gh.mjs";
+import { mapLimit, readWorkflowDefinitions, runReports, selectDispatchedRun } from "./gh.mjs";
 
 const run = (databaseId, headBranch = "main", event = "workflow_dispatch", createdAt = "2026-01-01T00:00:00Z") =>
     ({ databaseId, headBranch, event, createdAt });
@@ -68,4 +68,22 @@ test("runReports uses the executor and keys cache entries by run attempt", async
         assert.deepEqual(result.reports, []);
     }
     assert.equal(downloads, 2);
+});
+
+test("workflow definitions reject a ref when every schema read fails", async () => {
+    const workflows = [{ id: 1, path: ".github/workflows/a.yml" }, { id: 2, path: ".github/workflows/b.yml" }];
+    await assert.rejects(
+        readWorkflowDefinitions(workflows, "feature/", async () => { throw new Error("ref not found"); }),
+        /Could not read workflow definitions for ref feature\//,
+    );
+});
+
+test("workflow definitions preserve partial reads for valid refs", async () => {
+    const workflows = [{ id: 1, path: "a.yml" }, { id: 2, path: "b.yml" }];
+    const result = await readWorkflowDefinitions(workflows, "main", async (workflow) => {
+        if (workflow.id === 2) throw new Error("not present on this ref");
+        return "on:\n  workflow_dispatch:";
+    });
+    assert.equal(result[0].dispatchable, true);
+    assert.equal(result[1].dispatchable, false);
 });
