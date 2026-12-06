@@ -23,6 +23,7 @@ import codecs
 import collections
 import contextlib
 import datetime
+import hashlib
 import html
 import io
 import json
@@ -151,6 +152,13 @@ RULES = {
                      "Confirm who operates the server or connector, how changes to it are approved, and how it authenticates "
                      "(OAuth 2.0 per user is preferred over shared API keys).",
                      "mcp", (TAG_SECURITY,)),
+    "SEC-011": _rule("Warning", "Security", "Sign-in is optional but the agent can reach organizational data or actions",
+                     "With 'Authenticate manually' and 'Require users to sign in' turned off, users can chat without signing "
+                     "in: the agent asks for sign-in only when a topic requires it, so tools, flows, HTTP calls and non-public "
+                     "knowledge that no sign-in step guards run for users who have not signed in.",
+                     "Turn on 'Require users to sign in' (Settings > Security > Authentication), or make sure every listed "
+                     "item runs only after sign-in (an authentication node or the sign-in system topic comes first).",
+                     "auth", (TAG_SECURITY,)),
     # ---------------------------------------------------------------- Instructions and grounding
     "RAI-001": _rule("Info", "Instructions and grounding", "Agent may answer from the model's general knowledge",
                      "With 'Allow ungrounded responses' (previously 'Use general knowledge') turned on, the agent can answer "
@@ -1014,10 +1022,15 @@ class Findings:
                 "detail": detail, "why": rule["why"], "remediation": rule["fix"], "reference": rule["reference"],
                 "tags": list(rule["tags"])}
 
-    def finalize(self, mask=None):
+    def finalize(self, mask=None, digests=None):
         mask = mask or (lambda text, min_length=None: text)
+        digests = digests or {}
         for item in self.items:
             limit, pieces = item.pop("_cut", (240, None))
+            # The fingerprint of the cited file as the scan read it: --show-finding refuses a file that has changed.
+            item["sha256"] = digests.get(item["file"]) if isinstance(item["file"], str) else None
+            if "related" in item:
+                item["related"]["sha256"] = digests.get(item["related"]["file"])
             for key in ("agent", "component", "file", "detail"):
                 if isinstance(item[key], str):
                     item[key] = mask(item[key], PATH_MASK_MIN if key == "file" else None)
@@ -1032,6 +1045,7 @@ class Findings:
                               "{} more occurrence(s) of {} {} were not listed.".format(
                                   extra["count"], rule_id, "in this agent" if agent else "outside any reviewed agent"))
             item["title"] += " (additional occurrences)"
+            item["sha256"] = None
             if agent:
                 item["agent"] = mask(agent)
             self.items.append(item)
@@ -1058,6 +1072,7 @@ class ScanState:
         self.skipped = []
         self._skipped = set()  # constant-time duplicate check: one archive can produce many entries
         self.bytes_read = 0
+        self.digests = {}  # display path -> SHA-256 of the bytes read: --show-finding shows only unchanged files
         self.unmasked = False  # credentials were found that could not be recorded for masking: hide every text field
 
     def skip(self, where, reason):
@@ -1074,47 +1089,94 @@ def open_zip(path, opened=None):
     """
     zipfile.ZipFile after a preflight of the central directory (located exactly as zipfile does it): an archive whose
     member list is over 64 MB or has more records than the budget is rejected before zipfile builds one object per record.
-    With 'opened' (a checked handle, which the caller closes), that same handle is read instead of the path.
+    With 'opened' (a checked handle, which the caller closes), that same handle is read instead of the path; without it
+    the path is opened once as a regular file (never a link), and the archive keeps and closes that handle.
     """
-    with (open(long_path(path), "rb") if opened is None else contextlib.nullcontext(opened)) as handle:
-        handle.seek(0, os.SEEK_END)
-        size = handle.tell()
-        handle.seek(max(0, size - 65557))
-        tail = handle.read()
-        pos = tail.rfind(b"PK\x05\x06")
-        if pos < 0 or len(tail) - pos < 22:
-            raise zipfile.BadZipFile("no end-of-central-directory record")
-        eocd = size - len(tail) + pos
-        cd_size = int.from_bytes(tail[pos + 12:pos + 16], "little")
-        cd_offset = int.from_bytes(tail[pos + 16:pos + 20], "little")
-        concat = eocd - cd_size - cd_offset
-        if eocd >= 76:
-            handle.seek(eocd - 20)
-            if handle.read(4) == b"PK\x06\x07":
-                handle.seek(eocd - 76)
-                record = handle.read(56)
-                if record[:4] == b"PK\x06\x06":
-                    cd_size = int.from_bytes(record[40:48], "little")
-                    cd_offset = int.from_bytes(record[48:56], "little")
-                    concat = eocd - 76 - cd_size - cd_offset
-        if cd_size > MAX_CENTRAL_DIRECTORY_BYTES:
-            raise zipfile.LargeZipFile("member list of {} MB is over the scan budget".format(cd_size // (1024 * 1024)))
-        handle.seek(max(0, cd_offset + concat))
-        consumed, records = 0, 0
-        while consumed < cd_size:
-            header = handle.read(46)
-            if len(header) < 46 or header[:4] != b"PK\x01\x02":
-                break  # zipfile reports the damage itself
-            extra = sum(int.from_bytes(header[i:i + 2], "little") for i in (28, 30, 32))
-            handle.seek(extra, os.SEEK_CUR)
-            consumed += 46 + extra
-            records += 1
-            if records > MAX_ZIP_ENTRIES:
-                raise zipfile.LargeZipFile("archive has more than {} members".format(MAX_ZIP_ENTRIES))
-    if opened is not None:
-        opened.seek(0)
-        return zipfile.ZipFile(opened)
-    return zipfile.ZipFile(long_path(path))
+    if opened is None:
+        handle = open_regular(path)
+        try:
+            preflight_zip(handle)
+            handle.seek(0)
+            return HandleZipFile(handle)
+        except BaseException:
+            handle.close()
+            raise
+    preflight_zip(opened)
+    opened.seek(0)
+    return zipfile.ZipFile(opened)
+
+
+class HandleZipFile(zipfile.ZipFile):
+    """A ZipFile read from a handle it owns: closing the archive closes the handle."""
+
+    def __init__(self, handle):
+        super().__init__(handle)
+        self.owned_handle = handle
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            handle, self.owned_handle = getattr(self, "owned_handle", None), None
+            if handle is not None:
+                handle.close()
+
+
+def open_regular(path):
+    """A handle to the regular file 'path' itself: a link, or a file swapped in between the check and the open, is refused
+    with OSError."""
+    if is_link_root(path):
+        raise OSError("the path is a symbolic link or junction")
+    before = os.lstat(long_path(path))
+    if not stat.S_ISREG(before.st_mode):
+        raise OSError("not a regular file")
+    handle = open(long_path(path), "rb")
+    try:
+        after = os.fstat(handle.fileno())
+        if stat.S_ISREG(after.st_mode) and (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino):
+            return handle
+    except OSError:
+        pass
+    handle.close()
+    raise OSError("the file changed while it was opened")
+
+
+def preflight_zip(handle):
+    """Reject an archive whose member list is over the budget, from its end-of-central-directory record."""
+    handle.seek(0, os.SEEK_END)
+    size = handle.tell()
+    handle.seek(max(0, size - 65557))
+    tail = handle.read()
+    pos = tail.rfind(b"PK\x05\x06")
+    if pos < 0 or len(tail) - pos < 22:
+        raise zipfile.BadZipFile("no end-of-central-directory record")
+    eocd = size - len(tail) + pos
+    cd_size = int.from_bytes(tail[pos + 12:pos + 16], "little")
+    cd_offset = int.from_bytes(tail[pos + 16:pos + 20], "little")
+    concat = eocd - cd_size - cd_offset
+    if eocd >= 76:
+        handle.seek(eocd - 20)
+        if handle.read(4) == b"PK\x06\x07":
+            handle.seek(eocd - 76)
+            record = handle.read(56)
+            if record[:4] == b"PK\x06\x06":
+                cd_size = int.from_bytes(record[40:48], "little")
+                cd_offset = int.from_bytes(record[48:56], "little")
+                concat = eocd - 76 - cd_size - cd_offset
+    if cd_size > MAX_CENTRAL_DIRECTORY_BYTES:
+        raise zipfile.LargeZipFile("member list of {} MB is over the scan budget".format(cd_size // (1024 * 1024)))
+    handle.seek(max(0, cd_offset + concat))
+    consumed, records = 0, 0
+    while consumed < cd_size:
+        header = handle.read(46)
+        if len(header) < 46 or header[:4] != b"PK\x01\x02":
+            break  # zipfile reports the damage itself
+        extra = sum(int.from_bytes(header[i:i + 2], "little") for i in (28, 30, 32))
+        handle.seek(extra, os.SEEK_CUR)
+        consumed += 46 + extra
+        records += 1
+        if records > MAX_ZIP_ENTRIES:
+            raise zipfile.LargeZipFile("archive has more than {} members".format(MAX_ZIP_ENTRIES))
 
 
 class Tree:
@@ -1136,6 +1198,7 @@ class Tree:
         self.dirs = set()  # lower-case relative folder paths, including empty folders
         self.parents = set()  # lower-case folder paths that hold an indexed file (has_dir in constant time)
         self.streamed = {}  # rel -> (line, label, value) credentials found while streaming a large file (read once)
+        self.streamed_bodies = {}  # rel -> private key body lines of that file, masked once a private key is reported
 
     def add(self, rel, info):
         if rel in self.files or rel.lower() in self.lower:
@@ -1193,6 +1256,7 @@ class Tree:
             self.skip(rel, "larger than its recorded size and over the per-file limit; not read", where)
             return None
         STATE.bytes_read += len(raw)
+        STATE.digests[where or self.display(rel)] = hashlib.sha256(raw).hexdigest()
         return raw
 
     def read_text(self, rel, info=None, where=None):
@@ -1209,7 +1273,7 @@ class Tree:
     def chunks(self, rel, limit=None):
         """Stream a (possibly large) member in 1 MB chunks, charged to the scan-wide read budget."""
         limit = limit or MAX_STREAMED_XML_BYTES
-        total = 0
+        total, digest = 0, hashlib.sha256()
         if self.kind == "zip":
             handle = self.archive.open(self.files[rel])
         else:
@@ -1218,7 +1282,9 @@ class Tree:
             while True:
                 chunk = handle.read(1024 * 1024)
                 if not chunk:
+                    STATE.digests[self.display(rel)] = digest.hexdigest()  # only a file read to its end
                     return
+                digest.update(chunk)
                 total += len(chunk)
                 STATE.bytes_read += len(chunk)
                 if total > limit:
@@ -1432,7 +1498,7 @@ def folder_trees(base):
 
 class Component:
     __slots__ = ("schema", "kind", "ctype", "name", "description", "active", "data", "file", "text", "folder", "stem",
-                 "meta_file", "owner", "_lines")
+                 "meta_file", "meta", "meta_text", "owner", "_lines")
 
     def __init__(self, schema, kind, ctype, name, description, active, data, file, text, folder="", stem="", meta_file=None,
                  owner=""):
@@ -1440,6 +1506,7 @@ class Component:
         self.description, self.active, self.data, self.file, self.text = description, active, data, file, text
         self.folder, self.stem = folder, stem
         self.meta_file = meta_file  # display path of botcomponent.xml / .yml (solution formats)
+        self.meta = self.meta_text = None  # that file parsed (root unwrapped) and as text: checked for credentials too
         self.owner = owner  # child agent whose orchestrator uses this component ('' = the agent itself)
         self._lines = None
 
@@ -1643,34 +1710,39 @@ def load_data(tree, rel):
 
 def load_meta(tree, rel):
     """botcomponent.xml / botcomponent.yml / bot.xml / bot.yml as a flat dict (root element unwrapped)."""
+    return load_meta_text(tree, rel)[0]
+
+
+def load_meta_text(tree, rel):
+    """(load_meta result, the file's text): (None, ...) when it cannot be read or parsed."""
     text = None
     try:
         if rel.lower().endswith(".xml"):
             raw = tree.read_bytes(rel)
             if raw is None:
-                return None
+                return None, None
             text = decode_bytes(raw)
             doc = xml_to_dict(raw)
         else:
             text = tree.read_text(rel)
             if text is None:
-                return None
+                return None, None
             doc = load_yaml(text)
     except (UnsupportedYaml, XmlRefused, xml.parsers.expat.ExpatError, RecursionError) as exc:
         tree.skip(rel, "could not be parsed ({}); not reviewed".format(str(exc)[:120]))
         tree.unmodelled.append((rel, text))  # still checked for credentials
-        return None
+        return None, text
     if isinstance(doc, dict) and len(doc) == 1 and isinstance(next(iter(doc.values())), dict):
         doc = next(iter(doc.values()))
     if not isinstance(doc, dict) or not doc:
         tree.skip(rel, "has no 'key: value' content (empty, a single value or a list); not reviewed")
         tree.unmodelled.append((rel, text))
-        return None
+        return None, text
     if too_deep(doc):
         tree.skip(rel, DEEP_REASON)
         tree.unmodelled.append((rel, text))
-        return None
-    return doc
+        return None, text
+    return doc, text
 
 
 def meta_schema(meta):
@@ -1776,6 +1848,7 @@ class SolutionFiles:
         parser.StartElementHandler, parser.EndElementHandler, parser.CharacterDataHandler = start, end, data
         lines = StreamCredentials()  # the credential check of this file, in the same single read
         self.tree.streamed[rel] = lines.hits
+        self.tree.streamed_bodies[rel] = lines.bodies
         parse_error = None
         try:
             try:
@@ -1800,6 +1873,10 @@ class SolutionFiles:
             STATE.unmasked = True
             STATE.skip(self.tree.display(rel), "holds more than {:,} distinct credential values; only the first {:,} "
                                                "are listed".format(lines.MAX_HITS, lines.MAX_HITS))
+        if lines.body_overflow:
+            STATE.unmasked = True
+            STATE.skip(self.tree.display(rel), "holds more than {} MB of private key text, more than the scan keeps for "
+                                               "masking".format(lines.MAX_BODY_CHARS // 1048576))
 
 
 MAX_INVENTORY_RECORDS = 100000  # flows and connection references kept from one customizations.xml
@@ -1811,10 +1888,13 @@ class StreamCredentials:
 
     MAX_LINE = 1 << 20
     MAX_HITS = 10000
+    MAX_BODY_CHARS = 1 << 20  # private key body text kept for masking; past it the report hides every text field
 
     def __init__(self):
         self.hits, self.decoder, self.pending, self.number = [], None, "", 0
         self.seen, self.state, self.truncated = set(), {}, False
+        self.bodies, self.block, self.body_chars = [], None, 0  # body lines of complete private key blocks
+        self.body_overflow = False
 
     def feed(self, chunk):
         if self.decoder is None:
@@ -1840,6 +1920,7 @@ class StreamCredentials:
             self.pending = self.pending[-300:]
 
     def _scan(self, line, number):
+        self._key_body(line)
         for hit_line, label, value in line_credentials(line.rstrip("\r"), number, self.state):
             if value in self.seen:  # the report lists each value once: repeats do not use up the limit
                 continue
@@ -1848,6 +1929,34 @@ class StreamCredentials:
                 continue
             self.seen.add(value)
             self.hits.append((hit_line, label, value))
+
+    def _key_body(self, line):
+        """Collect the body lines of complete private key blocks, as private_key_lines does for text in memory."""
+        if self.block is None:
+            begin = RE_PEM_BEGIN.search(line)
+            if begin is None:
+                return
+            if RE_PEM_END.search(line, begin.end()) is None:
+                self.block = []
+                return
+            for body in private_key_lines(line[begin.start():]):  # a whole key on one line (escaped \n breaks)
+                self.body_chars += len(body)
+                if self.body_chars > self.MAX_BODY_CHARS:
+                    self.body_overflow = True
+                    return
+                self.bodies.append(body)
+            return
+        if RE_PEM_END.search(line):
+            self.bodies.extend(self.block)
+            self.block = None
+            return
+        body = key_body(line)
+        if body:
+            self.body_chars += len(body)
+            if self.body_chars > self.MAX_BODY_CHARS:
+                self.body_overflow, self.block = True, None  # cannot record every body line: fail closed
+                return
+            self.block.append(body)
 
 
 def is_text_member(rel):
@@ -1866,7 +1975,7 @@ def is_upload_stub(parts):
 
 def solution_component(tree, folder, rels, meta_rel):
     """(Component, metadata) for one botcomponents/<folder>, or None when its metadata cannot be read."""
-    meta = load_meta(tree, meta_rel)
+    meta, meta_text = load_meta_text(tree, meta_rel)
     if meta is None:
         return None
     schema = meta_schema(meta) or folder
@@ -1887,6 +1996,7 @@ def solution_component(tree, folder, rels, meta_rel):
     comp = Component(schema, kind, ctype, s(meta.get("name")), s(meta.get("description")), state in ("", "0"),
                      data, tree.display(data_rel or meta_rel), text, stem=schema.rsplit(".", 1)[-1],
                      meta_file=tree.display(meta_rel))
+    comp.meta, comp.meta_text = meta, meta_text
     return comp, meta
 
 
@@ -2406,8 +2516,23 @@ def line_credentials(line, number, state):
         literal = credential_literal(match.group(1), match.group(2)) if plausible_unquoted(match.group(2)) else None
         if literal:
             out.append((number, "credential assignment '{}'".format(match.group(1)), literal))
+    for comment in RE_XML_COMMENT_TEXT.finditer(line) if "<!--" in line else ():  # <!--accessToken: ...-->
+        key, value = raw_property(comment.group(1))
+        literal = credential_literal(key, value) if key else None
+        if literal:
+            out.append((number, "credential in property '{}'".format(key), literal))
+        for match in RE_INLINE_ASSIGNMENT.finditer(comment.group(1)):
+            literal = credential_literal(match.group(1), match.group(2)) if plausible_unquoted(match.group(2)) else None
+            if literal:
+                out.append((number, "credential assignment '{}'".format(match.group(1)), literal))
+    out.extend(open_element_value(line, state))
     if "<" in line:
         out.extend(xml_credentials(line, number))
+        opened = RE_XML_OPEN_AT_END.search(line)
+        if opened and CREDENTIAL_NAME.search(opened.group(2)) and not opened.group(0)[:opened.start(3) -
+                                                                                      opened.start()].endswith("/>"):
+            # <clientsecret> with its value or closing tag on the next lines
+            state["xml"] = [number, opened.group(1), opened.group(2), [opened.group(3)], len(opened.group(3))]
     marker = state.pop("key", None)
     if marker is not None and marker[0] == number - 1 and RE_KEY_MATERIAL_LINE.match(line):
         out.append((marker[0], "private key", marker[1]))
@@ -2424,6 +2549,35 @@ RE_XML_CREDENTIAL_ELEMENT = re.compile(r"<((?:[A-Za-z_][\w.-]{0,50}:)?([A-Za-z_]
 RE_XML_START_TAG = re.compile(r"<[A-Za-z_][^<>]{0,8192}>")
 RE_XML_ATTRIBUTE = re.compile(r"(?<![\w.:-])(?:[A-Za-z_][\w.-]{0,50}:)?([A-Za-z_][\w.-]{0,100})\s*=\s*"
                               r"(?:\"([^\"<]{1,4096})\"|'([^'<]{1,4096})')")
+
+
+RE_XML_COMMENT_TEXT = re.compile(r"<!--(.*?)(?:-->|$)")
+RE_XML_OPEN_AT_END = re.compile(r"<((?:[A-Za-z_][\w.-]{0,50}:)?([A-Za-z_][\w.-]{0,100}))(?:\s[^<>]{0,4096})?>"
+                                r"([^<]{0,4096})$")
+MAX_ELEMENT_TEXT = 4096  # a credential element's text kept across lines; a longer text is not a credential value
+
+
+def open_element_value(line, state):
+    """
+    The credential of a credential-named XML element opened on an earlier line (see line_credentials), once this line
+    closes it: [(opening line, label, value)]. Other markup inside it, or a longer text, ends the search.
+    """
+    opened = state.pop("xml", None)
+    if opened is None:
+        return []
+    number, full, local, parts, size = opened
+    lt = line.find("<")
+    if lt >= 0:
+        if re.match(r"</" + re.escape(full) + r"\s*>", line[lt:]):
+            parts.append(line[:lt])
+            literal = xml_credential(local, "\n".join(parts).strip())
+            return [(number, "credential in XML element '{}'".format(local), literal)] if literal else []
+        return []
+    opened[4] = size + len(line) + 1  # the line break counts: blank lines cannot keep it open forever
+    if opened[4] <= MAX_ELEMENT_TEXT:
+        parts.append(line)  # in place: each line is added once
+        state["xml"] = opened
+    return []
 
 
 def xml_credentials(line, number):
@@ -2744,6 +2898,13 @@ def check_security(ctx, agent):
                 "information.".format(len(files), ", ".join(files[:3])) if files else "") + (
                 " Part of the agent could not be read or checked (SCN-001), so it may still reach organizational data or "
                 "actions: treat this as SEC-001 until those items are checked." if agent.incomplete else ""))
+    if agent.auth_mode in ("CustomAzureActiveDirectory", "GenericOAuth2") and agent.auth_trigger == "AsNeeded":
+        reach = org_reach(agent)
+        if reach:
+            ctx.add("SEC-011", agent, line=agent.line_of("authenticationtrigger"),
+                    detail="Authentication is manual and 'Require users to sign in' is off; without signing in, users can "
+                           "reach: " + "; ".join(reach[:6]) + (" and {} more".format(len(reach) - 6) if len(reach) > 6
+                                                                else "") + ".")
     if agent.access_policy == "AnyMultiTenant" and agent.auth_mode != "None":
         ctx.add("SEC-008", agent, detail="Access control policy is 'Any (multi-tenant)'.",
                 line=agent.line_of("accesscontrolpolicy"))
@@ -2815,29 +2976,110 @@ def url_head(url):
     literal = literal_value(url)
     if literal is not None:
         return literal
-    if url.lstrip().startswith("="):
-        parts, pos = [], url.index("=") + 1
-        while True:
-            match = RE_FORMULA_STRING.match(url, pos)
-            if match is None:
-                break
-            parts.append(match.group(1).replace('""', '"'))
-            pos = match.end()
-            if not match.group(2):
-                break
-        if parts:
-            return "".join(parts)
+    prefix = formula_prefix(url)
+    if prefix is not None:
+        return prefix
     return (re.findall(r'"([^"]*)"', url) or [url])[0]
+
+
+def formula_prefix(url):
+    """The string literals a Power Fx formula starts with, joined (="http://" & "a.com" & Topic.X), or None."""
+    if not url.lstrip().startswith("="):
+        return None
+    parts, pos = [], url.index("=") + 1
+    while True:
+        match = RE_FORMULA_STRING.match(url, pos)
+        if match is None:
+            break
+        parts.append(match.group(1).replace('""', '"'))
+        pos = match.end()
+        if not match.group(2):
+            break
+    return "".join(parts) if parts else None
+
+
+# Functions whose result can be one of their arguments as written: a URL literal there can start the request URL.
+URL_RESULT_FUNCTIONS = {"if", "switch", "coalesce", "iferror", "trim", "trimends", "lower", "upper", "proper", "text"}
+
+
+def formula_strings(formula):
+    """
+    (text, whether it can start the formula's result) of each string literal of a Power Fx formula ("" escapes a
+    quote). A literal can start the result at the very start, as an argument of a function that can return it
+    (URL_RESULT_FUNCTIONS: If, Switch, Coalesce, IfError, Trim...), or as the first part of Concatenate, when that call
+    can itself start the result. Function calls are tracked on a stack; one linear pass.
+    """
+    out, stack, name, previous, i, n = [], [], [], "", 0, len(formula)
+
+    def at_start():
+        if not stack:
+            return previous in ("", "=")
+        function, starts = stack[-1]
+        return starts and (function in URL_RESULT_FUNCTIONS and previous in "(," or
+                           function == "concatenate" and previous == "(")
+    while i < n:
+        char = formula[i]
+        if char == '"':
+            parts, j = [], i + 1
+            while True:
+                close = formula.find('"', j)
+                if close < 0:
+                    return out  # unterminated: not a literal
+                parts.append(formula[j:close])
+                if formula[close + 1:close + 2] != '"':
+                    break
+                parts.append('"')
+                j = close + 2
+            out.append(("".join(parts), at_start()))
+            previous, name, i = '"', [], close + 1
+            continue
+        if char.isalnum() or char in "_.":
+            name.append(char)
+        elif not char.isspace():
+            if char == "(":
+                stack.append(("".join(name).lower(), at_start()))
+            elif char == ")" and stack:
+                stack.pop()
+            name = []
+            previous = char
+        elif name and formula[i + 1:i + 2] != "(":
+            name = []  # 'If (' still names the call
+        i += 1
+    return out
+
+
+def url_branches(url):
+    """
+    The URL starts a request can take: the literal URL; for a formula, the literals it starts with, plus every string
+    literal that can start its result and begins a URL: a branch of If or Switch (If(c, "https://a", "http://b")), a
+    fallback (Coalesce(Global.Base, "http://localhost")) or the first part of Concatenate. A URL passed to a function that
+    embeds it (EncodeUrl, Substitute) or added after '&' is a value inside the URL, not its start.
+    """
+    literal = literal_value(url)
+    if literal is not None:
+        return [literal]
+    if not url.lstrip().startswith("="):
+        return [url]  # text with {interpolation}: its scheme and host are written out
+    prefix = formula_prefix(url)
+    heads = [prefix] if prefix else []
+    heads += [text for text, starts in formula_strings(url) if starts and re.match(r"(?i)^\s*https?://", text)]
+    return heads
 
 
 def check_http(ctx, agent, comp, node):
     url = s(node.get("url"))
     head = url_head(url)
     line = (lambda: comp.line_of_id(s(node.get("id"))) or comp.line_of("url:"))
-    plain_http = bool(re.match(r"(?i)^\s*http://", head or ""))  # also when the host comes from a variable
-    host_match = re.match(r"(?i)^\s*(https?)://(\[[^\]]+\]|[^/:\s?#]+)", head or "")
-    if plain_http or (host_match and RE_LOCAL_HOST.match(host_match.group(2))):
-        ctx.add("SEC-005", agent, comp, evidence="url: " + head, line=line)
+    plain_http = local = None
+    for branch in url_branches(url):  # also when the host comes from a variable
+        if plain_http is None and re.match(r"(?i)^\s*http://", branch or ""):
+            plain_http = branch
+        host_match = re.match(r"(?i)^\s*(https?)://(\[[^\]]+\]|[^/:\s?#]+)", branch or "")
+        if local is None and host_match and RE_LOCAL_HOST.match(host_match.group(2)):
+            local = branch
+    if plain_http is not None or local is not None:
+        ctx.add("SEC-005", agent, comp, evidence="url: " + (head if head in (plain_http, local) else
+                                                            plain_http if plain_http is not None else local), line=line)
     text = node_text(node)
     if RE_ACCESS_TOKEN.search(url):
         ctx.add("SEC-006", agent, comp, evidence="User.AccessToken in the request URL",
@@ -2878,10 +3120,16 @@ def line_containing(text, *needles):
 RE_KEY_BODY_LINE = re.compile(r"^[A-Za-z0-9+/=]{8,}$")
 
 
+def key_body(line):
+    """A private key body line without the comment, list or quote marks around it (# MIIE..., "MIIE...",), or None."""
+    body = line.strip().lstrip("#\"'- \t").rstrip(" \t\"',")
+    return body if RE_KEY_BODY_LINE.match(body) else None
+
+
 def private_key_lines(text):
     """
-    The stripped base64 body lines (8+ characters) of every complete private key block in 'text' (BEGIN ... PRIVATE KEY
-    through END ... PRIVATE KEY), as written. A marker without its END records nothing.
+    The base64 body lines (8+ characters, see key_body) of every complete private key block in 'text' (BEGIN ... PRIVATE
+    KEY through END ... PRIVATE KEY). A marker without its END records nothing.
     """
     out, pos = [], 0
     while True:
@@ -2891,15 +3139,16 @@ def private_key_lines(text):
         end = RE_PEM_END.search(text, begin.end())
         if end is None:
             return out
-        lines = (line.strip() for line in text[begin.end():end.start()].splitlines()[1:])
-        out.extend(line for line in lines if RE_KEY_BODY_LINE.match(line))
+        # Real line breaks or escaped ones (a key inside a JSON string); comment and quote marks around a line are dropped.
+        lines = re.split(r"\r?\n|\\r\\n|\\n", text[begin.end():end.start()])[1:]
+        out.extend(body for body in map(key_body, lines) if body)
         pos = end.end()
 
 
 def credential_reporter(ctx, agent, comp=None, file=None, text=None):
     """report(label, value, needle=None, line=None, where=None): one SEC-004 per distinct value in one source."""
     reported = set()
-    source = comp.text if comp is not None else text
+    source = text if text is not None else (comp.text if comp is not None else None)
 
     def report(label, value, needle=None, line=None, where=None):
         if value in reported:
@@ -3064,10 +3313,13 @@ def check_secrets(ctx, agent, comp):
     property_credentials(report, strings)
     if comp.data is not None or is_comment_only(comp.text):  # unparsed text gets a raw-text pass (Tree.unmodelled)
         comment_credentials(report, comp.text)
-    if comp.meta_file:  # solution components keep their name and description in botcomponent.xml / .yml
-        for value in (comp.name, comp.description):
-            for _start, label, secret in secret_hits(value or ""):
-                report(label, secret, where=comp.meta_file)
+    if comp.meta_file and comp.meta is not None:  # botcomponent.xml / .yml: every property, and its comments
+        meta_report = credential_reporter(ctx, agent, comp, file=comp.meta_file, text=comp.meta_text or "")
+        property_credentials(meta_report, parsed_credentials(meta_report, comp.meta))
+        if comp.meta_file.lower().endswith(".xml"):
+            xml_comment_credentials(meta_report, comp.meta_text)
+        else:
+            comment_credentials(meta_report, comp.meta_text)
 
 
 def check_agent_secrets(ctx, agent, sources=None):
@@ -3077,6 +3329,24 @@ def check_agent_secrets(ctx, agent, sources=None):
         property_credentials(report, parsed_credentials(report, data))
         if is_yaml:
             comment_credentials(report, text)
+        elif where.lower().endswith(".xml"):
+            xml_comment_credentials(report, text)
+
+
+def xml_comment_credentials(report, text):
+    """Commented-out XML (<!-- ... -->): the parser drops comments, so they get the raw-text check. Linear."""
+    text, pos, line, counted = text or "", 0, 1, 0
+    while True:
+        start = text.find("<!--", pos)
+        if start < 0:
+            return
+        end = text.find("-->", start + 4)
+        stop = len(text) if end < 0 else end
+        line += text.count("\n", counted, start)
+        counted = start
+        for number, label, value in text_credentials(text[start + 4:stop]):
+            report(label + " in a comment", value, line=line + number - 1)
+        pos = stop + 3
 
 
 def check_raw_credentials(ctx, agent, where, text, rel="", stem=""):
@@ -3216,9 +3486,11 @@ def trigger_phrases_component(ctx, agent, comp, phrases, originals):
     if comp.trigger_kind != "OnRecognizedIntent":
         return
     queries = [s(q) for q in as_list(dig(comp.trigger, "intent", "triggerQueries")) if s(q)]
+    seen = set()  # each component is read once, so a phrase repeated in it is listed for it once (linear)
     for query in queries:
         key = norm_text(query)
-        if key and comp not in phrases[key]:
+        if key and key not in seen:
+            seen.add(key)
             phrases[key].append(comp)
             originals.setdefault(key, query)
     if agent.generative or comp.is_template:
@@ -3679,11 +3951,11 @@ def scan(scan_path, max_per_rule=None):
                               "settings.mcs.yml in a Copilot Studio clone), so nothing was reviewed")
     if ctx.mask_overflow:
         STATE.skip("(input)", "{}, so the report hides every text field instead of masking them one by one".format(
-            "more credential values were found than the scan lists" if STATE.unmasked else
+            "more credential text was found than the scan keeps for masking" if STATE.unmasked else
             "the credentials found hold more than {} characters".format(MAX_MASK_CHARS)))
     for where, reason in STATE.skipped:
         ctx.findings.add("SCN-001", file=where, detail=reason)
-    findings = ctx.findings.finalize(ctx.mask)
+    findings = ctx.findings.finalize(ctx.mask, STATE.digests)
     result = {
         "scanner": {"name": SCANNER_NAME, "version": SCANNER_VERSION},
         "generated_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
@@ -3814,6 +4086,9 @@ def check_other_text_files(ctx, found_by_tree, orphans):
                 report = credential_reporter(ctx, owner_of(tree, rel, found), file=tree.display(rel), text="")
                 for number, label, value in tree.streamed[rel]:
                     report(label, value, line=number)
+                if any(label == "private key" for _number, label, _value in tree.streamed[rel]):
+                    for part in tree.streamed_bodies.get(rel, ()):  # so a copy of the body is masked in any field
+                        ctx.record_value(part)
                 continue
             if rel in tree.unreadable and rel not in first_copies:
                 continue
@@ -3898,6 +4173,16 @@ class ValueMasker:
                 candidate = text[i:i + n]
                 if candidate in self.exact or candidate in self.pieces:
                     out.add(candidate)
+        return out
+
+    def counts(self, text, wanted):
+        """How often each value or piece in 'wanted' occurs in 'text' (overlapping), in one indexed pass."""
+        out = collections.Counter()
+        for i in range(len(text) - 3):
+            for n in self.index.get(text[i:i + 4], ()):
+                candidate = text[i:i + n]
+                if candidate in wanted:
+                    out[candidate] += 1
         return out
 
     def __call__(self, text, min_length=None, whole_below=0):
@@ -4261,6 +4546,29 @@ def continues(line, yaml):
     return any(char in value for char in "'\"[{|>&*!")
 
 
+def quote_after(text, quote):
+    """The YAML quote still open after 'text', which starts inside a 'quote'-quoted scalar; None once it closes. Linear."""
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote == '"' and char == "\\":
+            i += 2
+            continue
+        if char == quote:
+            if quote == "'" and text[i + 1:i + 2] == "'":
+                i += 2
+                continue
+            return None
+        i += 1
+    return quote
+
+
+def opened_quote(value):
+    """The quote a masked YAML value leaves open (a quoted scalar that goes on to the next lines), or None."""
+    value = value.strip()
+    return quote_after(value[1:], value[0]) if value[:1] in ("'", '"') else None
+
+
 def header_lines(lines):
     """
     Lines that may hold an authentication header value the scan does not report (any custom header name): lines of a
@@ -4272,8 +4580,13 @@ def header_lines(lines):
     yaml_block, child_indent = None, None  # indentation of the open YAML 'headers:' key and of its first entry
     json_depth, yaml_quotes = 0, False  # brace depth inside an open "headers" object; whether it is a YAML flow map
     tainted = False  # after a masked value that can continue (an open quote), the rest of the block is masked
+    quote = None  # a masked quoted scalar still open: its next lines are masked at any indentation until it closes
     for number, line in enumerate(lines, 1):
         stripped = line.strip()
+        if quote is not None:
+            out.add(number)
+            quote = quote_after(line, quote)
+            continue
         if json_depth > 0:
             if tainted or not (json_depth == 1 and shown_header_entry(line)):
                 out.add(number)
@@ -4296,6 +4609,8 @@ def header_lines(lines):
                     out.add(number)
                     # A value line below its key can open a quote too; other continuation lines do not taint.
                     tainted = tainted or (continues(line, True) if indent == child_indent else may_continue(stripped))
+                    entry = RE_HEADER_ENTRY.match(line)
+                    quote = opened_quote(line[entry.end():] if entry and indent == child_indent else stripped)
                 continue
             yaml_block = None
         opened = RE_HEADERS_KEY.match(line)
@@ -4316,6 +4631,8 @@ def header_lines(lines):
                 out.add(number)  # any other inline value
         elif is_auth_header_key(line):
             out.add(number)
+            entry = RE_HEADER_ENTRY.match(line)
+            quote = opened_quote(line[entry.end():]) if entry else None
     return out
 
 
@@ -4426,16 +4743,68 @@ def xml_strings(raw):
     return out
 
 
-RE_QUOTED_KEY = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"\s*:")  # a double-quoted key (YAML or JSON)
+RE_YAML_HEADERS_KEY = re.compile(r"(?im)^[ \t]*(?:-[ \t]+)?[\"']?headers[\"']?[ \t]*:")  # a plain YAML 'headers' key
 
 
-def decoded_strings(raw, text, rel):
-    """Every key and string of the file as its parser reads it (escapes and entities decoded), or None if unreadable."""
+def json_key_count(text, name):
+    """How many keys of a valid JSON text are written exactly as 'name' (any letter case, no escapes). Linear."""
+    count, i, n = 0, 0, len(text)
+    while True:
+        quote = text.find('"', i)
+        if quote < 0:
+            return count
+        j = quote + 1
+        while j < n and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        if j >= n:
+            return count
+        k = j + 1
+        while k < n and text[k] in " \t\r\n":
+            k += 1
+        if k < n and text[k] == ":" and text[quote + 1:j].lower() == name:
+            count += 1
+        i = j + 1
+
+
+def hidden_headers_key(text, rel, keys):
+    """
+    Whether the parser read a 'headers' key that is not written plainly. JSON: more decoded 'headers' keys than plain
+    ones (strings followed by ':', so a "headers: none" value is no key). YAML: the same count over keys at line starts,
+    and any line with an escape before a '":' (an escaped double-quoted key), whatever a block of text holds. Linear.
+    """
+    wanted = sum(1 for key in keys if key.strip().lower() == "headers")
+    if not wanted:
+        return False
+    if rel.lower().endswith(".json"):
+        return wanted > json_key_count(text, "headers")
+    if wanted > len(RE_YAML_HEADERS_KEY.findall(without_comments(text, rel))):
+        return True
+    for line in text.splitlines():
+        escape = line.find("\\")
+        if escape >= 0 and RE_QUOTE_COLON.search(line, escape):
+            return True
+    return False
+
+
+RE_QUOTE_COLON = re.compile(r'"[ \t]*:')
+MAX_SEARCH_WORK = 400000000  # characters the viewer may compare when it looks for each credential of the file as written
+
+
+def decoded_strings(raw, text, rel, keys=None):
+    """
+    Every key and string of the file as its parser reads it (escapes and entities decoded), or None if unreadable.
+    'keys' (a list) also receives every mapping key, repeated ones included.
+    """
     low = rel.lower()
+    keys = [] if keys is None else keys
+
+    def pairs_hook(pairs):
+        keys.extend(key for key, _value in pairs)
+        return [item for pair in pairs for item in pair]
     try:
         if low.endswith(".json"):
             # Every key and value, also those of repeated keys (a plain dict would keep only the last one).
-            data = json.loads(text, object_pairs_hook=lambda pairs: [item for pair in pairs for item in pair],
+            data = json.loads(text, object_pairs_hook=pairs_hook,
                               parse_int=str, parse_float=str, parse_constant=str)  # numbers are counted as written
         elif low.endswith(".xml"):
             return xml_strings(raw)
@@ -4450,6 +4819,7 @@ def decoded_strings(raw, text, rel):
             for key, value in node.items():
                 if isinstance(key, str):
                     out.append(key)
+                    keys.append(key)
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(node)
@@ -4472,16 +4842,19 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         return ["Not shown: the content could not be checked for credentials, so it is not displayed."]
     # A credential found in this file but not present in its text as written (escaped, folded or split across lines)
     # cannot be located line by line, so no line of the file can be shown safely.
+    if len(collector.values) * len(text) > MAX_SEARCH_WORK:
+        return ["Not shown: the file holds more credentials than the viewer can check in its time budget. List this "
+                "finding as not verified."]
     if any(value.strip() and value not in text for value in collector.values):
         return ["Not shown: a credential in this file is written in a form the viewer cannot match line by line "
                 "(escaped, folded or split), so it cannot be masked safely. List this finding as not verified."]
     every = set(collector.values) | set(known)
     values = sorted((v for v in every if len(v) >= 4), key=len, reverse=True)
     short = short_value_pattern({v.strip() for v in every if 0 < len(v.strip()) < 4})
-    decoded = decoded_strings(raw, text, rel)
+    decoded_keys = []
+    decoded = decoded_strings(raw, text, rel, decoded_keys)
     # A 'headers' key written with escapes ("head\u0065rs") is a headers block the line scan cannot see.
-    if decoded is not None and any(item.strip().lower() == "headers" for item in decoded) and \
-            any("\\" in match.group(0) for match in RE_QUOTED_KEY.finditer(text)):
+    if decoded is not None and not rel.lower().endswith(".xml") and hidden_headers_key(text, rel, decoded_keys):
         return ["Not shown: a headers block in this file is written in a form the viewer cannot locate line by line, "
                 "so its values cannot be masked safely. List this finding as not verified."]
     if sum(len(v) - FRAGMENT + 1 for v in values if len(v) >= 8) + len(values) > MAX_WINDOWS:
@@ -4504,8 +4877,10 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         if decoded is not None:
             joined = "\x00".join(decoded)
             present = masker.found(joined)
-            plain = without_comments(text, rel) if present else ""
-            unsafe = any(joined.count(value) > plain.count(value) for value in present)
+            if present:
+                decoded_counts = masker.counts(joined, present)
+                plain_counts = masker.counts(without_comments(text, rel), present)
+                unsafe = any(decoded_counts[value] > plain_counts[value] for value in present)
         if unsafe and decoded is None:
             return ["Not shown: this file could not be decoded and may hold an escaped or split form of a credential "
                     "the scan found, which the viewer cannot mask line by line. List this finding as not verified."]
@@ -4594,9 +4969,15 @@ def finding_text(result, where):
         if "!/" not in where:
             raise ScanError("this finding cites the whole archive, not a line in it")
         archive_path, member = root, where.split("!/", 1)[1]
-        handle = open(long_path(root), "rb")  # the input itself (a linked input is never scanned)
+        try:
+            handle = open_regular(root)  # the input itself; a link swapped in since the scan is refused
+        except OSError:
+            raise ScanError("the scanned archive is no longer the regular file the scan read; list this finding as not "
+                            "verified")
     else:
         base = root if os.path.isdir(root) else os.path.dirname(root)
+        if is_link_root(base):
+            raise ScanError("the scanned folder is now a symbolic link or junction; list this finding as not verified")
         # 'x.zip!/member' names an archive entry. The scan never reads folders whose name ends in '.zip!', so such a
         # location is never resolved as a folder path (a decoy folder cannot stand in for the archive).
         match = re.match(r"(?i)^(.+?\.zip)!/(.+)$", where)
@@ -4644,10 +5025,13 @@ def reported_values(result, reported):
     those files cannot be re-read (then nothing can be shown safely)."""
     if any(not isinstance(f.get("file"), str) for f in reported):
         return None  # an unlisted SEC-004 summary: its values are unknown
+    expected = {f["file"]: f.get("sha256") for f in reported}
     known = set()
-    for source in sorted({f["file"] for f in reported}):
+    for source in sorted(expected):
         try:
             source_raw, source_rel = finding_text(result, source)
+            if source_raw is None or not unchanged(source_raw, expected[source]):
+                raise ScanError("changed since the scan")  # its values now may differ from the ones reported
             source_text = None if source_raw is None or len(source_raw) > MAX_FILE_BYTES or (
                 b"\x00" in source_raw and not source_raw.startswith((b"\xff\xfe", b"\xfe\xff"))) else decode_bytes(source_raw)
             if source_text is None:
@@ -4690,14 +5074,15 @@ def show_finding(report_path, number, context, cache=None):
         return "\n".join(out + ["Not shown: the scanned path contains a credential value and is masked in the report, "
                                 "so the files cannot be located. List this finding as not verified."])
     reported = [f for f in findings if isinstance(f, dict) and f.get("rule_id") == "SEC-004"]
-    out += location_lines(result, where, line, context, reported, cache)
+    out += location_lines(result, where, line, context, reported, cache, item.get("sha256"))
     related = item.get("related")
     if isinstance(related, dict) and isinstance(related.get("file"), str) and related["file"] != "(input)":
         # ORC-003: the earlier choice it is compared with, so both sides can be checked.
         out.append("Related location (a name from the reviewed content, untrusted): " + one_line("{}{}".format(
             related["file"], ":{}".format(related["line"]) if isinstance(related.get("line"), int) else "")))
         try:
-            out += location_lines(result, related["file"], related.get("line"), context, reported, cache)
+            out += location_lines(result, related["file"], related.get("line"), context, reported, cache,
+                                  related.get("sha256"))
         except (ScanError,) + ZIP_ERRORS as exc:
             out.append("Not shown: {}. List this finding as not verified.".format(
                 one_line(exc) if isinstance(exc, ScanError) else "cannot read the related file ({})".format(
@@ -4705,7 +5090,12 @@ def show_finding(report_path, number, context, cache=None):
     return "\n".join(out)
 
 
-def location_lines(result, where, line, context, reported, cache):
+def unchanged(raw, digest):
+    """Whether 'raw' is the content the scan read (its SHA-256 is the fingerprint the report recorded)."""
+    return isinstance(digest, str) and hashlib.sha256(raw).hexdigest() == digest
+
+
+def location_lines(result, where, line, context, reported, cache, digest=None):
     """The masked lines around 'line' of one file for --show-finding, or a one-line reason why they are not shown."""
     if "[redacted" in where:
         return ["Not shown: the file path contains a credential value and is masked in the report, so the file cannot "
@@ -4724,11 +5114,15 @@ def location_lines(result, where, line, context, reported, cache):
         cache["known"] = reported_values(result, reported)
     known = cache["known"]
     if known is None:
-        return ["Not shown: a file with a reported credential could not be re-read, so its values cannot be masked "
-                "here. List this finding as not verified."]
+        return ["Not shown: a file with a reported credential could not be re-read as the scan read it (missing, over "
+                "the limit or changed since the scan), so its values cannot be masked here. List this finding as not "
+                "verified."]
     raw, rel = finding_text(result, where)
     if raw is None or len(raw) > MAX_FILE_BYTES:
         return ["Not shown: over the {} MB limit.".format(MAX_FILE_BYTES // 1048576)]
+    if not unchanged(raw, digest):
+        return ["Not shown: the file is not the content the scan read (it changed after the scan, or the report has no "
+                "fingerprint for it). Scan again into a new report, or list this finding as not verified."]
     if b"\x00" in raw and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return ["Not shown: binary content."]
     text = decode_bytes(raw)

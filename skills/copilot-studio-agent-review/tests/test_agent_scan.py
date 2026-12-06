@@ -600,6 +600,36 @@ class SecurityTests(Base):
         self.assertNotIn("SEC-005", self.rules(safe))
         self.assertNotIn("SEC-006", self.rules(safe))
 
+    def test_optional_sign_in_with_reachable_tools_is_a_warning(self):
+        optional = settings(auth="GenericOAuth2").replace("authenticationTrigger: Always", "authenticationTrigger: AsNeeded")
+        result = self.mcs({"actions/A.mcs.yml": tool()}, optional)
+        self.assertIn("tool", " ".join(f["detail"] for f in self.of(result, "SEC-011")))
+        self.assertNotIn("SEC-011", self.rules(self.mcs({"actions/A.mcs.yml": tool()}, settings(auth="GenericOAuth2"))))
+        shutil.rmtree(os.path.join(self.tmp, "agent"))
+        self.assertNotIn("SEC-011", self.rules(self.mcs({}, optional)))  # nothing non-public to reach
+        integrated = settings().replace("authenticationTrigger: Always", "authenticationTrigger: AsNeeded")
+        self.assertNotIn("SEC-011", self.rules(self.mcs({"actions/A.mcs.yml": tool()}, integrated)))
+
+    def test_every_url_branch_is_checked(self):
+        actions = ("- kind: HttpRequestAction\n  id: h1\n  method: Get\n  url: =If(Topic.Secure, \"https://api.contoso.com/x\""
+                   ", \"http://api.contoso.com/x\")\n  headers:\n    Authorization: =\"Bearer \" & User.AccessToken\n")
+        for url in ('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")',
+                    'Coalesce(Global.ApiBase, "http://localhost:7071/api") & "/orders"',
+                    'IfError(Global.ApiBase, "http://api.contoso.com") & "/orders"', 'Trim("http://api.contoso.com/orders")'):
+            unsafe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
+            result = self.mcs({"topics/A.mcs.yml": topic(actions=unsafe)})
+            self.assertIn("SEC-005", self.rules(result), url)
+            self.assertIn("sent over http://", " ".join(f["evidence"] for f in self.of(result, "SEC-006")), url)
+        for url in ('Substitute(Topic.Url, "http://", "https://")',
+                    'Substitute(Topic.Url, "http://api.contoso.com", "https://api.contoso.com")',
+                    '"https://api.contoso.com/subscribe?cb=" & EncodeUrl("http://hooks.partner.example/cb")',
+                    '"a" & If(Topic.X, "http://b.example")'):
+            safe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
+            self.assertNotEqual(safe, actions)
+            result = self.mcs({"topics/A.mcs.yml": topic(actions=safe)})
+            self.assertNotIn("SEC-005", self.rules(result), url)
+            self.assertNotIn("SEC-006", self.rules(result), url)
+
 
 class GroundingTests(Base):
     def test_generative_agent_without_instructions(self):
@@ -1122,6 +1152,16 @@ class RobustnessTests(Base):
         self.assertEqual(result["agents"][0]["topics"]["active"], 0)
         self.assertIn("symbolic link", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
         self.assertFalse(result["complete"])
+
+    def test_an_archive_is_read_through_the_one_handle_that_was_checked(self):
+        path = write_zip(os.path.join(self.tmp, "p.zip"), solution_files())
+        with mock.patch.object(ag, "open", wraps=open, create=True) as opened:
+            archive = ag.open_zip(path)
+            names = archive.namelist()
+            archive.close()
+        self.assertEqual(opened.call_count, 1)  # preflight and parsing share one handle
+        self.assertIn("bots/cr_sol/bot.xml", names)
+        self.assertIsNone(archive.owned_handle)
 
 
 class CoverageTests(Base):
@@ -1693,6 +1733,12 @@ class ViewerTests(Base):
                  json.dumps({"a": http, "schema": {"required": ["statusCode", "headers", "body"]}}, indent=2))
         for text in flows:
             self.assertNotIn("headers block", "\n".join(ag.masked_lines(text.encode(), text, "w.json", 1, 99)))
+        decoys = ('{\n  "note": "headers: none",\n  "head\\u0065rs": {\n    "Tenant-Code": "Qw7Zx9Lm2Pk4"\n  }\n}\n',
+                  'description: |\n  headers: none\n"head\\u0065rs":\n  Tenant-Code: Qw7Zx9Lm2Pk4\n')
+        for text, rel in zip(decoys, ("a.json", "topics/A.mcs.yml")):
+            shown = "\n".join(ag.masked_lines(text.encode(), text, rel, 1, 9))
+            self.assertIn("headers block", shown)
+            self.assertNotIn("Qw7Zx9Lm2Pk4", shown)
 
     def test_viewer_refuses_a_file_swapped_after_the_check(self):
         self.write("a.txt", "hello\n")
@@ -1719,7 +1765,8 @@ class ViewerTests(Base):
         self.mcs({"actions/A.mcs.yml": tool(), "actions/B.mcs.yml": second}, scan=False)
         report, result = self.scan_report(os.path.join(self.tmp, "agent"))
         finding = self.of(result, "ORC-003")[0]
-        self.assertEqual(finding["related"], {"file": "actions/A.mcs.yml", "line": 3})
+        self.assertEqual((finding["related"]["file"], finding["related"]["line"]), ("actions/A.mcs.yml", 3))
+        self.assertEqual(len(finding["related"]["sha256"]), 64)
         text = self.show(report, finding["number"])
         self.assertIn("Related location (a name from the reviewed content, untrusted): actions/A.mcs.yml:3", text)
         self.assertEqual(text.count("Looks up the status of an expense report"), 2)
@@ -1752,6 +1799,74 @@ class ViewerTests(Base):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(ag.main(["--show-finding", "1-{}".format(count), report]), 0)
         self.assertEqual(spy.call_count, 1)
+
+    def test_viewer_refuses_content_changed_after_the_scan(self):
+        extra = "inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: {}\n".format(self.SECRET)
+        reuse = tool(description="").replace("modelDisplayName: Expense status",
+                                             "modelDisplayName: Lookup {}".format(self.SECRET))
+        self.mcs({"actions/A.mcs.yml": tool(extra=extra), "actions/B.mcs.yml": reuse}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        other = [f for f in result["findings"] if f["file"] == "actions/B.mcs.yml" and f["rule_id"] != "SEC-004"][0]
+        self.assertIn("[credential masked", self.show(report, other["number"]) + self.show(
+            report, self.of(result, "SEC-004")[0]["number"]))
+        self.write("agent/actions/A.mcs.yml", tool(extra=extra.replace(self.SECRET, "Rotated-Value-123")))
+        self.assertIn("could not be re-read as the scan read it", self.show(report, other["number"]))
+        self.assertNotIn(self.SECRET, self.show(report, other["number"]))
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        other = [f for f in result["findings"] if f["file"] == "actions/B.mcs.yml"][0]
+        self.write("agent/actions/B.mcs.yml", reuse + "# edited after the scan\n")
+        self.assertIn("not the content the scan read", self.show(report, other["number"]))
+
+    def test_viewer_refuses_a_root_that_is_no_longer_what_was_scanned(self):
+        write_zip(os.path.join(self.tmp, "p.zip"), solution_files())
+        report, result = self.scan_report(os.path.join(self.tmp, "p.zip"))
+        number = next(f["number"] for f in result["findings"] if "!/" in (f["file"] or ""))
+        real_fstat = os.fstat
+
+        def swapped(fd):
+            info = real_fstat(fd)
+            return os.stat_result((info.st_mode, info.st_ino + 1) + tuple(info)[2:])
+        err = io.StringIO()
+        with mock.patch.object(ag.os, "fstat", swapped), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            ag.main(["--show-finding", str(number), report])
+        self.assertIn("no longer the regular file the scan read", err.getvalue())
+        self.mcs({"actions/A.mcs.yml": tool(description="")}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        number = result["findings"][0]["number"]
+        os.rename(os.path.join(self.tmp, "agent"), os.path.join(self.tmp, "real"))
+        link = os.path.join(self.tmp, "agent")
+        try:
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(os.path.join(self.tmp, "real"), link)
+            else:
+                os.symlink(os.path.join(self.tmp, "real"), link)
+        except (OSError, AttributeError, ImportError):
+            self.skipTest("cannot create a link here")
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                ag.main(["--show-finding", str(number), report])
+            self.assertIn("now a symbolic link or junction", err.getvalue())
+        finally:
+            os.rmdir(link) if os.name == "nt" else os.unlink(link)  # the link itself, never its target
+
+    def test_a_quoted_header_value_continuing_below_the_block_is_masked(self):
+        lines = ["headers:", '  X-Tenant-Auth: "Abc123', 'Def456Ghi"', "other: 1", "  more: 2"]
+        self.assertEqual(sorted(ag.header_lines(lines)), [2, 3])
+        self.assertEqual(sorted(ag.header_lines(["X-Api-Auth: 'Abc''1", "  # still value", "tail'", "next: 1"])), [1, 2, 3])
+
+    def test_viewer_masks_every_copy_of_an_xml_comment_credential(self):
+        meta = component_xml("cr_sol.topic.A", name="A").replace(
+            "<statecode>", "<!--accessToken: Abc123Xyz789Qwe-->\n  <componentnote/><!--accessToken: Abc123Xyz789Qwe-->\n  <statecode>")
+        files = solution_files(components={"cr_sol.topic.A": (meta, topic(name="A"))})
+        report, result = self.scan_report(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        hits = self.of(result, "SEC-004")
+        self.assertEqual(len(hits), 1)
+        shown = self.show(report, hits[0]["number"])
+        self.assertIn("[credential masked", shown)
+        self.assertNotIn("Abc123Xyz789Qwe", shown)
 
 
 class MaskingTests(Base):
@@ -1891,6 +2006,31 @@ class MaskingTests(Base):
         ctx = ag.Context()
         ctx.record_value("Q7p")
         self.assertEqual(ctx.mask("key Q7p, not Q7pX"), "key [redacted], not Q7pX")
+
+    def test_commented_and_streamed_private_key_bodies_are_masked_everywhere(self):
+        body = ["MIIEvQ{}BADANBgkqhkiG9w0B".format(i) for i in range(3)]
+        block = ["-----BEGIN " + "PRIVATE KEY-----"] + body + ["-----END " + "PRIVATE KEY-----"]
+        reuse = topic(name="R", description="Answers questions about travel bookings and hotels.",
+                      phrases=("book travel", "travel help", "hotel booking", "flights", body[1]))
+        commented = "".join("# {}\n".format(line) for line in block) + topic(name="K")
+        result = self.mcs({"topics/K.mcs.yml": commented, "topics/R.mcs.yml": reuse})
+        self.assertIn("SEC-004", self.rules(result))
+        for report in (json.dumps(result), ag.render_markdown(result)):
+            self.assertNotIn(body[1], report)
+        for joined in ("\n", "\\n"):  # a key on separate lines, or on one line with escaped line breaks
+            files = solution_files(connection_refs=("cr_sol.ref",))
+            files["bots/cr_sol/bot.xml"] = files["bots/cr_sol/bot.xml"].replace(
+                "Solution Agent", "Agent " + body[1])  # the body reused in a name every report shows
+            files["customizations.xml"] = files["customizations.xml"].replace(
+                "</connectorid>", "</connectorid>\n<certificate>" + joined.join(block) + "</certificate>\n")
+            unmasked = ag.scan(write_zip(os.path.join(self.tmp, "q.zip"), solution_files()))
+            self.assertNotIn(body[1], json.dumps(unmasked))
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+            self.assertIn("p.zip!/customizations.xml", [f["file"] for f in self.of(result, "SEC-004")])
+            self.assertIn("Agent ", json.dumps(result["agents"]))
+            for report in (json.dumps(result), ag.render_markdown(result)):
+                self.assertNotIn(body[1], report)
+        self.assertEqual(ag.private_key_lines('{"k": "' + "\\n".join(block) + '"}'), body)  # escaped line breaks
 
 
 class CredentialTests(Base):
@@ -2129,6 +2269,38 @@ class CredentialTests(Base):
         result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
         self.assertEqual([f["file"] for f in self.of(result, "SEC-004")], ["p.zip!/other/connector.xml"])
 
+    def test_xml_credential_elements_split_across_lines_are_found(self):
+        files = solution_files(connection_refs=("cr_sol.ref",))
+        files["customizations.xml"] = files["customizations.xml"].replace(
+            "</connectorid>", "</connectorid>\n<clientsecret>\n  {}\n</clientsecret>\n".format(self.SECRET))
+        files["other/connector.xml"] = "<cfg>\n  <client_secret>Multi{}\n  </client_secret>\n</cfg>\n".format(self.SECRET)
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        hits = sorted((f["file"], f["line"]) for f in self.of(result, "SEC-004"))
+        self.assertEqual(hits, [("p.zip!/customizations.xml", 2), ("p.zip!/other/connector.xml", 2)])
+        self.assertNotIn(self.SECRET[:10], json.dumps(result))
+        self.assertEqual(ag.text_credentials("<clientsecret>\n  <value>x</value>\n</clientsecret>"), [])
+        self.assertEqual(ag.text_credentials("<clientsecret />\nAbc123Secret!\n</x>"), [])
+
+    def test_every_metadata_property_is_checked(self):
+        meta = component_xml("cr_sol.topic.A", name="A").replace(
+            "<statecode>", "<clientsecret>{}</clientsecret>\n  <!-- <apikey>Old{}</apikey> -->\n  <statecode>".format(
+                self.SECRET, self.SECRET))
+        files = solution_files(components={"cr_sol.topic.A": (meta, topic(name="A"))})
+        files["bots/cr_sol/bot.xml"] = files["bots/cr_sol/bot.xml"].replace(
+            "<name>", "<!-- <password>Bot{}</password> -->\n  <name>".format(self.SECRET))
+        files["botcomponents/cr_sol.topic.B/botcomponent.yml"] = (
+            "schemaname: cr_sol.topic.B\ncomponenttype: 9\nname: B\naccessToken: Yml{}\n"
+            "# apiKey: \"Cmt{}\"\nparentbotid:\n  schemaname: cr_sol\n").format(self.SECRET, self.SECRET)
+        files["botcomponents/cr_sol.topic.B/data"] = topic(name="B")
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        hits = sorted((f["file"], f["line"]) for f in self.of(result, "SEC-004"))
+        self.assertEqual(hits, [("p.zip!/botcomponents/cr_sol.topic.A/botcomponent.xml", 8),
+                                ("p.zip!/botcomponents/cr_sol.topic.A/botcomponent.xml", 9),
+                                ("p.zip!/botcomponents/cr_sol.topic.B/botcomponent.yml", 4),
+                                ("p.zip!/botcomponents/cr_sol.topic.B/botcomponent.yml", 5),
+                                ("p.zip!/bots/cr_sol/bot.xml", 4)])
+        self.assertNotIn(self.SECRET[:10], json.dumps(result))
+
 
 class ReportTests(Base):
     """Report output: finding caps, Markdown safety, output paths and the two report formats."""
@@ -2275,6 +2447,36 @@ class PerformanceTests(Base):
                 self.assertFalse(tree.has_dir("agent{}/workflows".format(i)))
             self.assertTrue(tree.has_dir("agent0/topics") and tree.has_dir("AGENT0"))
         assert_linear(self, run, make, 500)
+
+    def test_shared_trigger_phrases_are_grouped_in_linear_time(self):
+        agent = mock.Mock(generative=True)
+
+        def make(n):
+            return [mock.Mock(trigger_kind="OnRecognizedIntent", is_template=False,
+                              trigger={"intent": {"triggerQueries": ["same phrase", "Same phrase!"]}}) for _ in range(n)]
+
+        def run(comps):
+            phrases, originals = collections.defaultdict(list), {}
+            for comp in comps:
+                ag.trigger_phrases_component(None, agent, comp, phrases, originals)
+            self.assertEqual(len(phrases["same phrase"]), len(comps))
+        assert_linear(self, run, make, 1000)
+
+    def test_viewer_checks_escaped_quotes_and_many_values_in_linear_time(self):
+        def escaped(n):
+            text = '{"headers": {"Accept": "x"}, "v": "' + '\\"' * n + '"}'
+            return text
+        assert_linear(self, lambda text: ag.masked_lines(text.encode(), text, "a.json", 1, 3), escaped, 2000)
+
+        def values(n):
+            items = ["Val{:06d}Xyz".format(i) for i in range(n)]
+            return json.dumps({"a": items}), set(items)
+        assert_linear(self, lambda made: ag.masked_lines(made[0].encode(), made[0], "a.json", 1, 3, known=made[1]),
+                      values, 300)
+
+    def test_blank_lines_in_an_open_xml_element_are_linear(self):
+        assert_linear(self, ag.text_credentials, lambda n: "<password>\n" + "\n" * n + "Abc123Secret\n</password>\n", 10000)
+        self.assertEqual(ag.text_credentials("<password>\n\n  Abc123Secret\n</password>\n")[0][2], "Abc123Secret")
 
 
 if __name__ == "__main__":

@@ -13,12 +13,13 @@ Severity: **C** Critical, **W** Warning, **I** Info. Tags: `sec` security, `blk`
 | SEC-002 | W `sec` | *No authentication* and nothing non-public reachable. Uploaded files are named in the detail. When part of the agent could not be read or checked (SCN-001), the detail says so: it may still reach non-public data. | Acceptable only for deliberately public agents with public content. Uploaded files must contain only public information. Treat it as SEC-001 until every SCN-001 item for the agent is checked. |
 | SEC-003 | W `sec` | A tool or connector node has `connectionProperties.mode: Maker` (maker-provided credentials). | Confirm the connection is a least-privilege service account that every user may use; otherwise switch to end-user credentials. |
 | SEC-004 | C `sec` | A literal credential: a recognized secret pattern in any string, the literal value of a credential-named property, XML element, header, tool input or variable, also in comments and in content the review did not model. See [SEC-004 detection](#sec-004-detection). One finding per distinct value per component, at its first line. | Verify without printing the value (see SKILL.md). Search the component for other occurrences of the same key. Never downgrade because the value "looks fake". |
-| SEC-005 | W `sec` | `HttpRequestAction.url` starts with `http://` or targets `localhost`, `127.x.x.x`, `[::1]` or `0.0.0.0`. | Expressions are judged by the string literals they start with (`="http://" & "api.contoso.com"`), or else by their first string literal; check computed URLs by hand. |
+| SEC-005 | W `sec` | `HttpRequestAction.url` starts with `http://` or targets `localhost`, `127.x.x.x`, `[::1]` or `0.0.0.0`. | Expressions are judged by every URL they can start with: the string literals they start with (`="http://" & "api.contoso.com"`), each literal URL that a function can return (`If(c, "https://a", "http://b")`, `Coalesce(Global.Base, "http://localhost")`, `Trim`, `IfError`) and the first part of `Concatenate`; a URL embedded by another function (`Substitute`, `EncodeUrl`) or added after `&` is not a start. Check computed URLs by hand. |
 | SEC-006 | C `sec` | `User.AccessToken` (also written with quoted names, `User.'AccessToken'`) appears in a message, question, adaptive card, survey or telemetry node, in the agent or a child agent's instructions, in an HTTP request URL, or anywhere in an HTTP request to an `http://` URL. Passing it in a header over HTTPS is not reported. | Confirm the node is reachable. Tokens in URLs are logged by servers and proxies even over HTTPS. |
 | SEC-007 | W `sec` | `aISettings.contentModeration` (agent or instructions settings) or a generative answers node's `moderationLevel` is `Low`, `Minimum` or `Lowest`. | Ask whether the lower level was chosen deliberately after testing; record the reason if so. |
 | SEC-008 | W `sec` | `accesscontrolpolicy` 3 / `AnyMultiTenant` on an authenticated agent. | Valid only for agents deliberately offered to other organizations. |
 | SEC-009 | I `sec` | `gptCapabilities.webBrowsing: true`, or `webBrowsing: true` on a generative answers node. | Promote to Warning when answers must come only from internal sources. |
 | SEC-010 | I `sec` | A tool uses a custom connector or custom MCP server (connector API name contains `-5f`, the encoding custom connectors use). One finding per connector, listing its tools. | Ask who operates the server, how it authenticates and how changes are approved. |
+| SEC-011 | W `sec` | *Authenticate manually* with *Require users to sign in* off (`authenticationTrigger` 0 / `AsNeeded`) and the agent can reach the same items as SEC-001; the detail lists them. Not reported for *Authenticate with Microsoft*, which has no such setting. | Users can chat without signing in until a topic asks for sign-in. Confirm each listed item runs only after sign-in (an authentication node or the sign-in system topic first), or turn the setting on. |
 
 ### SEC-004 detection
 
@@ -37,14 +38,16 @@ Credential-named values:
 
 - The literal value of any credential-named property in any node (`client_secret`, `apiKey`, `password`, `pwd`,
   `subscriptionKey`, `accessToken`…, for example inside an HTTP body).
-- Credential-named XML elements and attributes (`<clientsecret>...</clientsecret>`, `accessToken="..."`), in XML files
-  and in `customizations.xml`. Values shorter than 4 characters (0/1 flags such as `IsDataSourceSecret`) are ignored.
+- Credential-named XML elements and attributes (`<clientsecret>...</clientsecret>`, also with the value or closing tag
+  on later lines, and `accessToken="..."`), in XML files and in `customizations.xml`. Values shorter than 4 characters
+  (0/1 flags such as `IsDataSourceSecret`) are ignored.
 - Literal values in credential-named HTTP headers (`Authorization`, `x-api-key`, `*-key`, `*token*`, `*secret*`), tool
   inputs, `SetVariable` targets and global variable defaults. Copilot Studio reads these fields without `=` as text, so a
   bare `Global.ApiKey` there is reported.
 
-Also checked: YAML comments (commented-out lines), the agent's own files (`settings.mcs.yml`, `bot.xml`/`bot.yml`,
-`configuration.json`), solution component names and descriptions, and content the review did not model (extra copies of
+Also checked: YAML and XML comments (commented-out lines), the agent's own files (`settings.mcs.yml`,
+`bot.xml`/`bot.yml`, `configuration.json`), every property of solution component metadata (`botcomponent.xml`/`.yml`),
+and content the review did not model (extra copies of
 an archive entry, files that could not be parsed, component folders without metadata, components of no reviewed agent,
 packages reviewed from their unpacked source).
 
