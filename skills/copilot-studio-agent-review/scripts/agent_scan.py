@@ -48,6 +48,8 @@ MAX_FILE_BYTES = 32 * 1024 * 1024  # agent definitions are small; bigger members
 MAX_STREAMED_XML_BYTES = 1024 * 1024 * 1024  # customizations.xml is streamed for flow / connection reference names
 MAX_TOTAL_BYTES = 2 * 1024 ** 3  # scan-wide read budget
 MAX_ZIP_ENTRIES = 200000
+MAX_OPEN_ARCHIVES = 256  # agent archives one folder scan keeps open until the report is written
+MAX_OPEN_ARCHIVE_ENTRIES = 400000  # members of those archives together (each is held in memory)
 MAX_CENTRAL_DIRECTORY_BYTES = 64 * 1024 * 1024
 MAX_FINDINGS_PER_RULE_PER_AGENT = 25
 MAX_WALK_DEPTH = 200
@@ -1225,6 +1227,17 @@ class Tree:
         self.streamed = {}  # rel -> (line, label, value) credentials found while streaming a large file (read once)
         self.streamed_bodies = {}  # rel -> private key body lines of that file, masked once a private key is reported
 
+    def unreadable_under(self, root):
+        """The unreadable paths below 'root' ("" or ending in "/"): a range of the sorted paths (sorted again only
+        when paths were added), so asking for every agent root stays linear."""
+        if getattr(self, "_unreadable_sorted", (None, -1))[1] != len(self.unreadable):
+            self._unreadable_sorted = (sorted(self.unreadable), len(self.unreadable))
+        paths = self._unreadable_sorted[0]
+        if not root:
+            return paths
+        start = bisect.bisect_left(paths, root)
+        return paths[start:bisect.bisect_left(paths, root[:-1] + chr(ord(root[-1]) + 1), start)]
+
     def add(self, rel, info):
         if rel in self.files or rel.lower() in self.lower:
             self.duplicates.append((rel, info))
@@ -1527,7 +1540,7 @@ def folder_trees(base):
             else:
                 tree.add(rel, info.st_size)
                 tree.ids[rel] = (info.st_dev, info.st_ino)
-    trees = [tree]
+    trees, kept_entries = [tree], 0
     for full, rel in zips:
         handle = open_contained(base, rel)  # the archive the walk listed, not a link swapped in since
         if handle is None:
@@ -1537,10 +1550,17 @@ def folder_trees(base):
         sub = zip_tree(full, rel, handle)
         if sub is None:
             continue
-        if is_agent_archive(sub):
-            trees.append(sub)
-        else:
+        if not is_agent_archive(sub):
             sub.close()
+            continue
+        entries = len(sub.archive.infolist())
+        if len(trees) > MAX_OPEN_ARCHIVES or kept_entries + entries > MAX_OPEN_ARCHIVE_ENTRIES:
+            sub.close()  # one archive at a time is read; the ones kept stay within the scan-wide budget
+            STATE.skip(rel, "not reviewed: the scan already holds as many archives ({}) or archive members ({:,}) as "
+                            "one scan keeps; scan this archive on its own".format(MAX_OPEN_ARCHIVES, MAX_OPEN_ARCHIVE_ENTRIES))
+            continue
+        kept_entries += entries
+        trees.append(sub)
     return trees
 
 
@@ -1650,7 +1670,7 @@ class Agent:
     @property
     def incomplete(self):
         """True when a file or folder of the agent (or its solution) could not be read or parsed, or a check stopped."""
-        return self.check_errors or any(rel.startswith(self.root) for rel in self.tree.unreadable)
+        return self.check_errors or bool(self.tree.unreadable_under(self.root))
 
     @staticmethod
     def _line(text, needles):
@@ -3174,8 +3194,8 @@ def formula_strings(formula):
     """
     (text, whether it can start the formula's result) of each string literal of a Power Fx formula ("" escapes a
     quote). A literal can start the result at the very start, as an argument of a function that can return it
-    (URL_RESULT_FUNCTIONS: If, Switch, Coalesce, IfError, Trim...), or as the first part of Concatenate, when that call
-    can itself start the result. Literals joined by '&' at the same call level, or passed one after the other to
+    (URL_RESULT_FUNCTIONS: If, Switch, Coalesce, IfError, Trim...), as the first part of Concatenate or of a grouping
+    parenthesis (="http://a"), when that call can itself start the result. Literals joined by '&' at the same call level, or passed one after the other to
     Concatenate, are one text ("ht" & "tp://a.com", Concatenate("http", "://a.com")). Function calls are tracked on a
     stack; one linear pass.
     """
@@ -3187,7 +3207,7 @@ def formula_strings(formula):
             return previous in ("", "=")
         function, starts = stack[-1]
         return starts and (function in URL_RESULT_FUNCTIONS and previous in "(," or
-                           function == "concatenate" and previous == "(")
+                           function in ("concatenate", "") and previous == "(")  # "": a grouping parenthesis
     while i < n:
         char = formula[i]
         if char == '"':
@@ -3341,18 +3361,23 @@ def private_key_lines(text):
 
 def credential_reporter(ctx, agent, comp=None, file=None, text=None):
     """report(label, value, needle=None, line=None, where=None): one SEC-004 per distinct value in one source."""
-    reported = set()
+    reported, decoded = set(), set()
     source = text if text is not None else (comp.text if comp is not None else None)
 
-    def report(label, value, needle=None, line=None, where=None):
+    def report(label, value, needle=None, line=None, where=None, context=None):
+        """'context': the decoded string the value was found in, when the source writes it escaped."""
+        record = getattr(ctx, "record_value", None)  # CredentialCollector (--show-finding) keeps the raw value to mask it
+        if record is not None and label == "private key" and context and context not in decoded:
+            decoded.add(context)  # every decoded string once: each key's body, also when its marker was reported
+            for part in private_key_lines(context):
+                record(part)
         if value in reported:
             return
         reported.add(value)
-        record = getattr(ctx, "record_value", None)  # CredentialCollector (--show-finding) keeps the raw value to mask it
         if record is not None:
             record(value)
-            if label == "private key" and source:
-                for part in private_key_lines(source):  # the body too, so a copy of it is masked in any field
+            if label == "private key":  # the body too, so a copy of it is masked in any field
+                for part in private_key_lines(source or ""):
                     record(part)
         if line is None and where is None:  # a finding in another file (where) has no line to look up in this text
             # Key and value together pin the line; either alone can match an earlier prompt or message.
@@ -3372,7 +3397,7 @@ def parsed_credentials(report, data):
     """
     for path, value in iter_strings(data):
         for _start, label, secret in secret_hits(value):
-            report(label, secret)
+            report(label, secret, context=value)
         # In Power Fx ('=...') '=' compares: only a formula that is a plain string literal is text to search.
         text = literal_value(value) if value.lstrip().startswith("=") else value
         if text and ("=" in text or ":" in text):
@@ -3718,27 +3743,52 @@ def trigger_phrases_component(ctx, agent, comp, phrases, originals):
                 line=lambda: comp.line_of(odd[0]))
 
 
+class UnreadableKeys:
+    """
+    Whether a (lower-case) schema name may be a component of the agent that could not be read: a solution component
+    folder, a clone file's own schema-prefixed name, or <agent schema>.<folder word>.<file stem>. The parts that do not
+    depend on the agent are computed once per root, so agents that share a solution root do not repeat the work.
+    """
+
+    def __init__(self, shared, stems, word_stems, schema):
+        self.shared, self.stems, self.word_stems = shared, stems, word_stems
+        self.prefix = fold_name(schema) + "."
+
+    def __contains__(self, key):
+        key = fold_name(key)
+        return key in self.shared or (key.startswith(self.prefix) and
+                                      (key in self.stems or key[len(self.prefix):] in self.word_stems))
+
+
+def fold_name(text):
+    """Lower case that does not depend on where a name is cut: Python lower-cases a final Greek sigma to its final form,
+    the only context-dependent rule, so both forms compare as one."""
+    return text.lower().replace("\u03c2", "\u03c3")
+
+
 def unreadable_components(agent):
     """(schema names of the agent's components that could not be read, whether a whole folder could not be listed)."""
-    keys, folder_gap = set(), False
-    for rel in agent.tree.unreadable:
-        if not rel.startswith(agent.root):
-            continue
-        tail = rel[len(agent.root):]
-        parts = [p for p in tail.split("/") if p]
-        if tail.endswith("/") or not parts:
-            folder_gap = True
-        elif len(parts) >= 2 and parts[0].lower() == "botcomponents":
-            keys.add(parts[1].lower())
-        elif parts[-1].lower().endswith(".mcs.yml"):
-            stem = parts[-1][:-len(".mcs.yml")]
-            folder = parts[0].lower() if len(parts) > 1 else ""
-            if folder == "agents" and len(parts) >= 3 and parts[-1].lower() == "agent.mcs.yml":
-                stem = parts[1]
-            if stem.lower().startswith(agent.schema.lower() + "."):
-                keys.add(stem.lower())
-            keys.add("{}.{}.{}".format(agent.schema, MCS_FOLDER_WORDS.get(folder, folder or "component"), stem).lower())
-    return keys, folder_gap
+    cache = agent.tree.__dict__.setdefault("_unreadable_keys", {})
+    key = (agent.root, len(agent.tree.unreadable))
+    if key not in cache:
+        shared, stems, word_stems, folder_gap = set(), set(), set(), False
+        for rel in agent.tree.unreadable_under(agent.root):
+            tail = rel[len(agent.root):]
+            parts = [p for p in tail.split("/") if p]
+            if tail.endswith("/") or not parts:
+                folder_gap = True
+            elif len(parts) >= 2 and parts[0].lower() == "botcomponents":
+                shared.add(fold_name(parts[1]))
+            elif parts[-1].lower().endswith(".mcs.yml"):
+                stem = parts[-1][:-len(".mcs.yml")]
+                folder = parts[0].lower() if len(parts) > 1 else ""
+                if folder == "agents" and len(parts) >= 3 and parts[-1].lower() == "agent.mcs.yml":
+                    stem = parts[1]
+                stems.add(fold_name(stem))
+                word_stems.add(fold_name("{}.{}".format(MCS_FOLDER_WORDS.get(folder, folder or "component"), stem)))
+        cache[key] = (shared, stems, word_stems, folder_gap)
+    shared, stems, word_stems, folder_gap = cache[key]
+    return UnreadableKeys(shared, stems, word_stems, agent.schema), folder_gap
 
 
 def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assigned_globals, global_reads, texts):
@@ -4256,10 +4306,31 @@ def report_schema_clashes(agent):
                                "resolved to the first.".format(later.schema, first.file))
 
 
-def owner_of(tree, rel, found):
-    """The agent whose folder (or solution root) holds 'rel', preferring the deepest root."""
-    owners = [a for a in found if rel.startswith(a.root)]
-    return max(owners, key=lambda a: len(a.root)) if owners else None
+class RootIndex:
+    """
+    The agents of one tree by root folder (a tree of path segments, built once), so the owner of a file is found in time
+    linear in its path, however many agents the tree holds.
+    """
+
+    def __init__(self, agents):
+        self.top = [{}, None]  # [children by segment, first agent with this root]
+        for agent in agents:
+            node = self.top
+            for part in agent.root.split("/")[:-1]:  # a root is "" or ends with "/"
+                node = node[0].setdefault(part, [{}, None])
+            if node[1] is None:
+                node[1] = agent
+
+    def owner(self, rel):
+        """The agent whose folder (or solution root) holds 'rel': the deepest root, the first agent on a shared one."""
+        node, best = self.top, self.top[1]
+        for part in rel.split("/")[:-1]:
+            node = node[0].get(part)
+            if node is None:
+                break
+            if node[1] is not None:
+                best = node[1]
+        return best
 
 
 def check_unreviewed_content(ctx, found_by_tree, orphans):
@@ -4269,6 +4340,7 @@ def check_unreviewed_content(ctx, found_by_tree, orphans):
     unpacked source. Credentials must be reported wherever they are, even when the rest of the review is incomplete.
     """
     for tree, found in found_by_tree:
+        owners = RootIndex(found)
         copies = collections.Counter()
         for rel, info in tree.duplicates:
             copies[rel.lower()] += 1
@@ -4279,7 +4351,7 @@ def check_unreviewed_content(ctx, found_by_tree, orphans):
             with guard(None, None, "Credential check", where):
                 text = tree.read_text(rel, info=info, where=where)
                 if text is not None:
-                    check_raw_credentials(ctx, owner_of(tree, rel, found), where, text, rel)
+                    check_raw_credentials(ctx, owners.owner(rel), where, text, rel)
         for info in tree.rejected_info:
             name = info.filename.replace("\\", "/").lstrip("/")
             if not is_text_member(name):
@@ -4288,12 +4360,12 @@ def check_unreviewed_content(ctx, found_by_tree, orphans):
             with guard(None, None, "Credential check", where):
                 text = tree.read_text(name, info=info, where=where)
                 if text is not None:
-                    check_raw_credentials(ctx, owner_of(tree, name, found), where, text, name)
+                    check_raw_credentials(ctx, owners.owner(name), where, text, name)
         for rel, text in tree.unmodelled:
             with guard(None, None, "Credential check", tree.display(rel)):
                 text = tree.read_text(rel) if text is None else text
                 if text is not None:
-                    check_raw_credentials(ctx, owner_of(tree, rel, found), tree.display(rel), text, rel)
+                    check_raw_credentials(ctx, owners.owner(rel), tree.display(rel), text, rel)
         for agent in found:
             if agent.duplicate_of is None:
                 continue
@@ -4336,13 +4408,14 @@ def check_other_text_files(ctx, found_by_tree, orphans):
     for comp in orphans:
         covered.update((comp.file, comp.meta_file))
     for tree, found in found_by_tree:
+        owners = RootIndex(found)
         queued = {rel for rel, _text in tree.unmodelled}
         first_copies = {tree.find(rel) for rel, _info in tree.duplicates}  # read fine; marked only for the SCN-001
         for rel in sorted(tree.files):
             if not is_text_member(rel) or rel in queued or tree.display(rel) in covered:
                 continue
             if rel in tree.streamed:  # also when the file could not be parsed: what was read is reported
-                report = credential_reporter(ctx, owner_of(tree, rel, found), file=tree.display(rel), text="")
+                report = credential_reporter(ctx, owners.owner(rel), file=tree.display(rel), text="")
                 for number, label, value in tree.streamed[rel]:
                     report(label, value, line=number)
                 if any(label == "private key" for _number, label, _value in tree.streamed[rel]):
@@ -4351,7 +4424,7 @@ def check_other_text_files(ctx, found_by_tree, orphans):
                 continue
             if rel in tree.unreadable and rel not in first_copies:
                 continue
-            owner = owner_of(tree, rel, found)
+            owner = owners.owner(rel)
             # In a folder, repository files and other solution components (canvas apps, tables) are not agent
             # content; an archive is the package under review, so every text entry in it is checked.
             if tree.kind != "zip" and (owner is None or not agent_content(owner, rel)):

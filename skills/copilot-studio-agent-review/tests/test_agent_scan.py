@@ -287,6 +287,18 @@ class FormatTests(Base):
         self.assertEqual([(f, "control characters" in d) for f, d in found], [("bin", True)])
         self.assertNotIn("\x9b", json.dumps(found, ensure_ascii=False))
 
+    def test_archives_kept_open_stay_within_a_scan_wide_budget(self):
+        for name, schema in (("a.zip", "cr_a"), ("b.zip", "cr_b")):
+            write_zip(os.path.join(self.tmp, name), {"settings.mcs.yml": settings().replace("cr_test", schema),
+                                                     "agent.mcs.yml": AGENT})
+        self.assertEqual(len(ag.scan(self.tmp)["agents"]), 2)
+        for limit in ("MAX_OPEN_ARCHIVES", "MAX_OPEN_ARCHIVE_ENTRIES"):
+            with mock.patch.object(ag, limit, 1 if limit == "MAX_OPEN_ARCHIVES" else 3):
+                result = ag.scan(self.tmp)
+            self.assertEqual([a["schema_name"] for a in result["agents"]], ["cr_a"], limit)
+            self.assertEqual([(f["file"], "on its own" in f["detail"]) for f in self.of(result, "SCN-001")],
+                             [("b.zip", True)], limit)
+
     def test_build_folder_names_do_not_hide_a_child_agent(self):
         child = "kind: AgentDialog\nbeginDialog:\n  kind: OnToolSelected\n  id: main\n  description: Builds orders.\n"
         files = {"agents/obj/agent.mcs.yml": child,
@@ -692,7 +704,8 @@ class SecurityTests(Base):
                     'If(Topic.Secure, "https://api.contoso.com/x", "ht" & "tp://api.contoso.com/x")',
                     'Coalesce(Global.ApiBase, "http://localhost:7071/api") & "/orders"',
                     'IfError(Global.ApiBase, "http://api.contoso.com") & "/orders"', 'Trim("http://api.contoso.com/orders")',
-                    'Concatenate("http", "://api.contoso.com/x")', 'If(Topic.X, Concatenate("ht", "tp://a.example", "/b"))'):
+                    'Concatenate("http", "://api.contoso.com/x")', 'If(Topic.X, Concatenate("ht", "tp://a.example", "/b"))',
+                    '("http://api.contoso.com/x")', 'If(Topic.X, ("http://a.example") & "/b")'):
             unsafe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
             result = self.mcs({"topics/A.mcs.yml": topic(actions=unsafe)})
             self.assertIn("SEC-005", self.rules(result), url)
@@ -701,7 +714,8 @@ class SecurityTests(Base):
                     'Substitute(Topic.Url, "http://api.contoso.com", "https://api.contoso.com")',
                     '"https://api.contoso.com/subscribe?cb=" & EncodeUrl("http://hooks.partner.example/cb")',
                     '"a" & If(Topic.X, "http://b.example")', 'Concatenate(Topic.Base, "http://b.example")',
-                    'Concatenate("https://a.example", "http://b.example")', 'Concatenate("http", Topic.Host, "://b")'):
+                    'Concatenate("https://a.example", "http://b.example")', 'Concatenate("http", Topic.Host, "://b")',
+                    '"https://a.example/" & ("http://b.example")', 'EncodeUrl(("http://b.example"))'):
             safe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
             self.assertNotEqual(safe, actions)
             result = self.mcs({"topics/A.mcs.yml": topic(actions=safe)})
@@ -2259,6 +2273,24 @@ class MaskingTests(Base):
         for report in (json.dumps(result), ag.render_markdown(result)):
             self.assertNotIn("Lm9Vx42Rt", report)
 
+    def test_an_escaped_private_key_is_masked_where_its_body_is_reused(self):
+        first = ["MIIEvQ{}BADANBgkqhkiG9w0B".format(i) for i in range(3)]
+        second = ["Zr8Tp3Wq{}Ky7Hn2Ux5Lj4Vc".format(i) for i in range(3)]  # no 6-character piece shared with the first
+        dash = "\\u002d" * 5  # the markers written with escapes, so the file never holds them as text
+
+        def key(body):
+            return dash + "BEGIN PRIVATE KEY" + dash + "\\n" + "\\n".join(body) + "\\n" + dash + "END PRIVATE KEY" + dash
+        for bodies in ([first], [first, second]):  # one key; a second key with the same marker in the same component
+            actions = "".join('- kind: SetVariable\n  id: v{}\n  variable: Topic.Cert{}\n  value: "{}"\n'.format(i, i, key(b))
+                              for i, b in enumerate(bodies))
+            reused = bodies[-1][1]
+            named = settings().replace("displayName: Test Agent", "displayName: Agent " + reused)  # in every finding
+            result = self.mcs({"topics/K.mcs.yml": topic(name="K", actions=actions)}, named)
+            self.assertIn("private key", " ".join(f["evidence"] for f in self.of(result, "SEC-004")))
+            self.assertIn("Agent ", json.dumps(result["agents"]))
+            for report in (json.dumps(result), ag.render_markdown(result)):
+                self.assertNotIn(reused, report)
+
     def test_a_private_key_folded_into_spaces_is_masked_where_it_is_reused(self):
         body = ["MIIEvQ{}BADANBgkqhkiG9w0B".format(i) for i in range(3)]
         folded = "-----BEGIN " + "PRIVATE KEY----- " + " ".join(body) + " -----END " + "PRIVATE KEY-----"
@@ -2849,6 +2881,36 @@ class PerformanceTests(Base):
         self.assertEqual(ag.SolutionFiles.rels(type("S", (), {"tree": tree, "root": "s1/"})()),
                          ["s1/botcomponents/c/data", "s1/workflows/f.json"])
         assert_linear(self, run, make, 300)
+
+    def test_file_owners_and_unreadable_paths_are_found_in_linear_time(self):
+        def agents(n, shared=False):
+            tree = ag.Tree("", "folder")
+            found = []
+            for i in range(n):
+                agent = ag.Agent("mcs", tree, "x")
+                agent.root, agent.schema = ("sol/" if shared else "c{}/".format(i)), "cr_{}".format(i)
+                tree.unreadable.add("{}botcomponents/cr_{}.topic.T/data".format(agent.root, i))
+                found.append(agent)
+            return found
+
+        def run(found):
+            owners = ag.RootIndex(found)
+            for i in range(len(found)):
+                owners.owner(found[i].root + "notes{}.md".format(i))
+            for agent in found:
+                self.assertTrue(agent.incomplete)
+                ag.unreadable_components(agent)
+        found = agents(3)
+        owners = ag.RootIndex(found)
+        self.assertIs(owners.owner("c1/a/b.md"), found[1])
+        self.assertIsNone(owners.owner("other/b.md"))
+        keys, gap = ag.unreadable_components(found[1])
+        self.assertTrue("cr_1.topic.t" in keys and "cr_0.topic.t" not in keys and not gap)
+        found[2].schema = "cr\u03a3"  # a name ending in a Greek capital sigma lower-cases by its position
+        found[2].tree.unreadable.add("c2/topics/Orders.mcs.yml")
+        self.assertIn("cr\u03a3.topic.Orders".lower(), ag.unreadable_components(found[2])[0])
+        assert_linear(self, run, agents, 200)
+        assert_linear(self, run, lambda n: agents(n, shared=True), 200)  # many agents of one solution root
 
 
 if __name__ == "__main__":
