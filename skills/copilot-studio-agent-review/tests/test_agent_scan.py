@@ -619,6 +619,7 @@ class SecurityTests(Base):
         actions = ("- kind: HttpRequestAction\n  id: h1\n  method: Get\n  url: =If(Topic.Secure, \"https://api.contoso.com/x\""
                    ", \"http://api.contoso.com/x\")\n  headers:\n    Authorization: =\"Bearer \" & User.AccessToken\n")
         for url in ('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")',
+                    'If(Topic.Secure, "https://api.contoso.com/x", "ht" & "tp://api.contoso.com/x")',
                     'Coalesce(Global.ApiBase, "http://localhost:7071/api") & "/orders"',
                     'IfError(Global.ApiBase, "http://api.contoso.com") & "/orders"', 'Trim("http://api.contoso.com/orders")'):
             unsafe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
@@ -634,6 +635,14 @@ class SecurityTests(Base):
             result = self.mcs({"topics/A.mcs.yml": topic(actions=safe)})
             self.assertNotIn("SEC-005", self.rules(result), url)
             self.assertNotIn("SEC-006", self.rules(result), url)
+
+    def test_optional_sign_in_with_only_uploaded_files_is_a_warning(self):
+        optional = settings(auth="GenericOAuth2").replace("authenticationTrigger: Always", "authenticationTrigger: AsNeeded")
+        stub = "mcs.metadata:\n  componentName: Policy.pdf\n  description: HR policy for employees\n"
+        result = self.mcs({"knowledge/files/Policy.mcs.yml": stub}, optional)
+        self.assertIn("uploaded file 'Policy.pdf'", " ".join(f["detail"] for f in self.of(result, "SEC-011")))
+        self.assertNotIn("SEC-001", self.rules(self.mcs({"knowledge/files/Policy.mcs.yml": stub},
+                                                         settings(auth="None"))))  # SEC-001 is unchanged (SEC-002 names files)
 
 
 class GroundingTests(Base):
@@ -848,6 +857,17 @@ class ReferenceTests(Base):
         self.assertEqual([h["evidence"] for h in hits], ["instructions: 'cr_test.topic.Gone'"])
         self.assertEqual(hits[0]["line"], 4)
 
+    def test_a_mention_after_text_that_grows_when_lowered_counts(self):
+        other, redirect = object(), object()
+        index = ag.MentionIndex([(other, "\u0130" * 8 + "Zeta"), (redirect, "no")])  # each \u0130 lowers to 2 characters
+        self.assertTrue(index.elsewhere("zeta", redirect))
+
+    def test_unused_redirect_topics_past_the_cap_are_counted(self):
+        files = {"topics/Helper{}.mcs.yml".format(i): topic(name="Helper{}".format(i), trigger="OnRedirect")
+                 for i in range(30)}
+        details = [f["detail"] or "" for f in self.of(self.mcs(files), "REF-008")]
+        self.assertIn("5 more occurrence(s) of REF-008", " ".join(details))
+
     def test_unused_topic_is_not_hidden_by_its_own_name(self):
         text = "mcs.metadata:\n  componentName: Refund\n" + topic(name="Refund", trigger="OnRedirect")
         self.assertIn("REF-008", self.rules(self.mcs({"topics/Refund.mcs.yml": text})))
@@ -869,6 +889,18 @@ class ReferenceTests(Base):
         self.mcs({"topics/A.mcs.yml": topic(actions=actions)}, scan=False)
         os.makedirs(os.path.join(self.tmp, "agent", "workflows"))
         self.assertEqual(len(self.of(ag.scan(self.tmp), "REF-004")), 1)
+
+    def test_an_input_binding_reads_a_global_variable(self):
+        actions = ("- kind: BeginDialog\n  id: b1\n  input:\n    binding:\n      Department: Global.Department\n"
+                   "  dialog: cr_test.topic.Other\n- kind: SendActivity\n  id: s1\n  activity: \"{Global.Department}\"\n")
+        other = topic(name="Other", description="Handles other requests for employees in every region.",
+                      phrases=("other help", "something else", "another question", "misc request", "general help"))
+        result = self.mcs({"topics/A.mcs.yml": topic(actions=actions), "topics/Other.mcs.yml": other})
+        self.assertEqual([f["evidence"] for f in self.of(result, "REF-006")], ["Global.Department"])
+        output = actions.replace("input:", "output:")
+        shutil.rmtree(os.path.join(self.tmp, "agent"))
+        self.assertNotIn("REF-006", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=output),
+                                                         "topics/Other.mcs.yml": other})))
 
 
 class ReliabilityTests(Base):
@@ -1174,6 +1206,23 @@ class RobustnessTests(Base):
         self.assertEqual(opened.call_count, 1)  # preflight and parsing share one handle
         self.assertIn("bots/cr_sol/bot.xml", names)
         self.assertIsNone(archive.owned_handle)
+
+    def test_a_file_opened_outside_the_root_is_refused(self):
+        self.write("in/a.txt", "hello\n")
+        if os.name == "nt":
+            with mock.patch.object(ag, "handle_final_path", lambda handle: os.path.join(self.tmp, "elsewhere", "a.txt")):
+                self.assertIsNone(ag.open_contained(os.path.join(self.tmp, "in"), "a.txt"))
+        else:
+            os.makedirs(os.path.join(self.tmp, "outside"))
+            self.write("outside/a.txt", "secret\n")
+            os.makedirs(os.path.join(self.tmp, "in", "sub"))
+            os.rmdir(os.path.join(self.tmp, "in", "sub"))
+            os.symlink(os.path.join(self.tmp, "outside"), os.path.join(self.tmp, "in", "sub"))
+            with mock.patch.object(ag, "contained", lambda base, rel: os.path.join(base, *rel.split("/"))):
+                self.assertIsNone(ag.open_contained(os.path.join(self.tmp, "in"), "sub/a.txt"))
+        handle = ag.open_contained(os.path.join(self.tmp, "in"), "a.txt")
+        self.assertIsNotNone(handle)
+        handle.close()
 
 
 class CoverageTests(Base):
@@ -1499,6 +1548,15 @@ class CoverageTests(Base):
         shutil.rmtree(os.path.join(self.tmp, "agent"))
         stub = self.mcs({"knowledge/files/Policy.mcs.yml": "mcs.metadata:\n  componentName: Policy.pdf\n  description: HR policy\n"})
         self.assertNotIn("has no 'kind'", " ".join(f["detail"] for f in self.of(stub, "SCN-001")))
+
+    def test_deeply_nested_xml_metadata_is_refused_before_it_is_built(self):
+        deep = "<a>" * (ag.MAX_WALK_DEPTH + 5) + "</a>" * (ag.MAX_WALK_DEPTH + 5)
+        with self.assertRaises(ag.XmlRefused):
+            ag.xml_to_dict(deep.encode())
+        self.assertEqual(ag.xml_to_dict(b"<a><b>1</b></a>"), {"a": {"b": "1"}})
+        files = solution_files(components={"cr_sol.topic.A": (deep, topic(name="A"))})
+        result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("nested more than", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
 
 
 class ViewerTests(Base):
@@ -2080,12 +2138,13 @@ class MaskingTests(Base):
         self.assertIn("SEC-004", self.rules(result))
         for report in (json.dumps(result), ag.render_markdown(result)):
             self.assertNotIn(body[1], report)
-        for joined in ("\n", "\\n"):  # a key on separate lines, or on one line with escaped line breaks
+        for joined in ("\n", "\\n", "\n "):  # on lines, on one line with escaped breaks, parts on the BEGIN line
             files = solution_files(connection_refs=("cr_sol.ref",))
             files["bots/cr_sol/bot.xml"] = files["bots/cr_sol/bot.xml"].replace(
                 "Solution Agent", "Agent " + body[1])  # the body reused in a name every report shows
             files["customizations.xml"] = files["customizations.xml"].replace(
-                "</connectorid>", "</connectorid>\n<certificate>" + joined.join(block) + "</certificate>\n")
+                "</connectorid>", "</connectorid>\n<certificate>" + (joined.join(block) if joined != "\n " else
+                                     block[0] + " " + " ".join(body) + "\n" + block[-1]) + "</certificate>\n")
             unmasked = ag.scan(write_zip(os.path.join(self.tmp, "q.zip"), solution_files()))
             self.assertNotIn(body[1], json.dumps(unmasked))
             result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
@@ -2103,6 +2162,20 @@ class MaskingTests(Base):
         self.assertIn("SEC-004", self.rules(result))
         for report in (json.dumps(result), ag.render_markdown(result)):
             self.assertNotIn("Lm9Vx42Rt", report)
+
+    def test_a_private_key_folded_into_spaces_is_masked_where_it_is_reused(self):
+        body = ["MIIEvQ{}BADANBgkqhkiG9w0B".format(i) for i in range(3)]
+        folded = "-----BEGIN " + "PRIVATE KEY----- " + " ".join(body) + " -----END " + "PRIVATE KEY-----"
+        self.assertEqual(ag.private_key_lines(folded), body)
+        guardrail = "If a user pastes -----BEGIN " + "PRIVATE KEY-----, refuse politely.\n"
+        self.assertEqual(ag.private_key_lines(guardrail + folded), body)  # no prose word between the markers
+        agent = "kind: GptComponentMetadata\ninstructions: >\n  Key:\n  " + folded + "\n"
+        reuse = topic(name="R", description="Answers questions about travel bookings and hotels.",
+                      phrases=("book travel", "travel help", "hotel booking", "flights", body[1]))
+        result = self.mcs({"topics/R.mcs.yml": reuse}, agent=agent)
+        self.assertIn("SEC-004", self.rules(result))
+        for report in (json.dumps(result), ag.render_markdown(result)):
+            self.assertNotIn(body[1], report)
 
 
 class CredentialTests(Base):
@@ -2380,6 +2453,30 @@ class CredentialTests(Base):
         result = self.mcs({"actions/A.mcs.yml": tool(extra=extra)})
         self.assertIn("refreshToken", " ".join(f["evidence"] for f in self.of(result, "SEC-004")))
 
+    def test_a_quoted_variable_name_in_a_parsed_property_is_literal_text(self):
+        body = ("- kind: HttpRequestAction\n  id: h1\n  method: Post\n  url: https://api.contoso.com/x\n  body:\n"
+                "    kind: JsonRequestContent\n    content:\n      apiKey: {}\n")
+        for value in ('"Global.ApiKey"', "Global.ApiKey"):
+            shutil.rmtree(os.path.join(self.tmp, "agent"), ignore_errors=True)
+            self.assertIn("credential in property 'apiKey'", " ".join(
+                f["evidence"] for f in self.of(self.mcs({"topics/A.mcs.yml": topic(actions=body.format(value))}), "SEC-004")))
+        shutil.rmtree(os.path.join(self.tmp, "agent"))
+        self.assertNotIn("SEC-004", self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=body.format("=Global.ApiKey"))})))
+
+    def test_repeated_json_keys_with_an_escaped_value_are_decoded(self):
+        value = "Zq8Wx" + "Vb3Nm5Lk7Jh9"
+        escaped = "".join("\\u{:04x}".format(ord(c)) for c in value[:5]) + value[5:]
+        files = solution_files()
+        files["other/connector.json"] = ('{{"client_secret": "{}", "client_secret": "@parameters(\'p\')",\n'
+                                         ' "note": "{}"}}\n').format(escaped, value)
+        report, result = self.scan_report(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        hits = [f for f in self.of(result, "SEC-004") if f["file"] == "p.zip!/other/connector.json"]
+        self.assertTrue(hits)
+        self.assertNotIn(value[5:], json.dumps(result))
+        shown = self.show(report, hits[0]["number"])
+        self.assertNotIn(value[5:], shown)
+        self.assertIn("Not shown", shown)
+
 
 class ReportTests(Base):
     """Report output: finding caps, Markdown safety, output paths and the two report formats."""
@@ -2601,6 +2698,32 @@ class PerformanceTests(Base):
                 self.assertIsNone(ag.resolve(agent, "cr_test.topic.Missing{}".format(i)))
             self.assertIs(ag.resolve(agent, "cr_test.topic.T1"), agent.components[1])
         assert_linear(self, run, make, 1000)
+
+    def test_unused_redirect_topics_are_checked_within_a_work_budget(self):
+        owner, other = object(), object()
+        index = ag.MentionIndex([(owner, "uses CR_TEST.TOPIC.X"), (owner, "again cr_test.topic.x"), (other, "no")])
+        self.assertFalse(index.elsewhere("cr_test.topic.x", owner))  # only its own texts name it
+        self.assertTrue(index.elsewhere("cr_test.topic.x", other))
+        text = "tpc_" * 250000  # hostile: every name shares the prefix and is absent
+        index = ag.MentionIndex([(other, text)])
+        start = time.perf_counter()
+        self.assertFalse(any(index.elsewhere("tpc_" + "q" * k, owner) for k in range(1, 201)))
+        self.assertLess(time.perf_counter() - start, 5)
+        topics = {"topics/R{}.mcs.yml".format(i): topic(name="R{}".format(i), trigger="OnRedirect") for i in range(4)}
+        with mock.patch.object(ag, "MAX_SEARCH_WORK", 1):
+            result = self.mcs(topics)
+        self.assertIn("stopped at its work budget", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertNotIn("REF-008", self.rules(result))
+
+    def test_streamed_key_markers_are_read_in_linear_time(self):
+        begin, end = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+
+        def stream(text):
+            collector = ag.StreamCredentials()
+            collector.feed(text.encode())
+            collector.close()
+        assert_linear(self, stream, lambda n: (begin + " x " + end + " ") * n, 2000)
+        assert_linear(self, stream, lambda n: (begin + " ") * n, 2000)
 
 
 if __name__ == "__main__":

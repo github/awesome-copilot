@@ -806,6 +806,8 @@ def xml_to_dict(raw):
     parser = new_expat()
 
     def start(tag, attrs):
+        if len(stack) > MAX_WALK_DEPTH:  # refused before the node is allocated: memory stays bounded
+            raise XmlRefused("elements are nested more than {} levels deep".format(MAX_WALK_DEPTH))
         node = {"@" + local_name(k): v for k, v in attrs.items()}
         stack.append((local_name(tag), node, []))
 
@@ -1966,32 +1968,38 @@ class StreamCredentials:
             self.hits.append((hit_line, label, value))
 
     def _key_body(self, line):
-        """Collect the body lines of complete private key blocks, as private_key_lines does for text in memory."""
-        if self.block is None:
-            begin = RE_PEM_BEGIN.search(line)
-            if begin is None:
-                return
-            if RE_PEM_END.search(line, begin.end()) is None:
+        """
+        Collect the body parts of complete private key blocks, as private_key_lines does for text in memory: from the
+        last BEGIN before each END, including parts on the BEGIN and END lines themselves, and keys written on one line
+        with escaped line breaks. One forward pass over the line (positions, no re-slicing), so the work is linear.
+        """
+        pos = 0
+        while pos < len(line):
+            end = RE_PEM_END.search(line, pos)
+            stop = end.start() if end is not None else len(line)
+            last = None
+            for last in RE_PEM_BEGIN.finditer(line, pos, stop):
+                pass
+            if last is not None:  # a (later) BEGIN starts the block
                 self.block = []
+                self._add(line[last.end():stop])
+            elif self.block is not None:
+                self._add(line[pos:stop])
+            if end is None:
                 return
-            for body in private_key_lines(line[begin.start():]):  # a whole key on one line (escaped \n breaks)
+            if self.block is not None:
+                self.bodies.extend(self.block)
+                self.block = None
+            pos = end.end()
+
+    def _add(self, text):
+        for part in re.split(r"\\r\\n|\\n", text) if "\\" in text else (text,):  # escaped line breaks
+            for body in key_bodies(part):
                 self.body_chars += len(body)
                 if self.body_chars > self.MAX_BODY_CHARS:
-                    self.body_overflow = True
+                    self.body_overflow, self.block = True, None  # cannot record every body line: fail closed
                     return
-                self.bodies.append(body)
-            return
-        if RE_PEM_END.search(line):
-            self.bodies.extend(self.block)
-            self.block = None
-            return
-        body = key_body(line)
-        if body:
-            self.body_chars += len(body)
-            if self.body_chars > self.MAX_BODY_CHARS:
-                self.body_overflow, self.block = True, None  # cannot record every body line: fail closed
-                return
-            self.block.append(body)
+                self.block.append(body)
 
 
 def is_text_member(rel):
@@ -2473,7 +2481,7 @@ TYPE_NAMES = re.compile(r"(?i)^(?:string|text|number|int|integer|float|decimal|b
                         r"table|object|array|any|blank|guid|choice|securestring|password)$")
 
 
-def credential_literal(key, value):
+def credential_literal(key, value, references=True):
     """The literal stored under a credential-named property (apiKey, client_secret, password...), or None."""
     if not isinstance(key, str) or not CREDENTIAL_NAME.search(key.strip("'\"@ ")):
         return None
@@ -2481,7 +2489,8 @@ def credential_literal(key, value):
     if literal is None:
         return None
     literal = literal.strip()
-    if not literal or is_placeholder(literal) or is_ui_label(literal) or TYPE_NAMES.match(literal) or \
+    placeholder = is_placeholder(literal) if references else is_value_placeholder(literal)
+    if not literal or placeholder or is_ui_label(literal) or TYPE_NAMES.match(literal) or \
             RE_KEYVAULT_REF.match(literal) or not re.search(r"[A-Za-z0-9]", literal):
         return None
     return literal
@@ -2957,7 +2966,8 @@ def check_security(ctx, agent):
                 " Part of the agent could not be read or checked (SCN-001), so it may still reach organizational data or "
                 "actions: treat this as SEC-001 until those items are checked." if agent.incomplete else ""))
     if agent.auth_mode in ("CustomAzureActiveDirectory", "GenericOAuth2") and agent.auth_trigger == "AsNeeded":
-        reach = org_reach(agent)
+        # Uploaded files are non-public knowledge that users who have not signed in could query.
+        reach = org_reach(agent) + ["uploaded file '{}'".format(display_name(c)) for c in active(agent) if c.ctype == "14"]
         if reach:
             ctx.add("SEC-011", agent, line=agent.line_of("authenticationtrigger"),
                     detail="Authentication is manual and 'Require users to sign in' is off; without signing in, users can "
@@ -3065,9 +3075,11 @@ def formula_strings(formula):
     (text, whether it can start the formula's result) of each string literal of a Power Fx formula ("" escapes a
     quote). A literal can start the result at the very start, as an argument of a function that can return it
     (URL_RESULT_FUNCTIONS: If, Switch, Coalesce, IfError, Trim...), or as the first part of Concatenate, when that call
-    can itself start the result. Function calls are tracked on a stack; one linear pass.
+    can itself start the result. Literals joined by '&' at the same call level are one text ("ht" & "tp://a.com").
+    Function calls are tracked on a stack; one linear pass.
     """
     out, stack, name, previous, i, n = [], [], [], "", 0, len(formula)
+    last, join = None, None  # (call depth, index in out) of the literal just read, and of one followed by '&'
 
     def at_start():
         if not stack:
@@ -3082,18 +3094,27 @@ def formula_strings(formula):
             while True:
                 close = formula.find('"', j)
                 if close < 0:
-                    return out  # unterminated: not a literal
+                    return [("".join(texts), starts) for texts, starts in out]  # unterminated: not a literal
                 parts.append(formula[j:close])
                 if formula[close + 1:close + 2] != '"':
                     break
                 parts.append('"')
                 j = close + 2
-            out.append(("".join(parts), at_start()))
-            previous, name, i = '"', [], close + 1
+            text = "".join(parts)
+            if join is not None and join[0] == len(stack):
+                out[join[1]][0].append(text)  # parts are joined once at the end (linear)
+                last = join
+            else:
+                out.append(([text], at_start()))
+                last = (len(stack), len(out) - 1)
+            join, previous, name, i = None, '"', [], close + 1
             continue
         if char.isalnum() or char in "_.":
             name.append(char)
+            last = join = None
         elif not char.isspace():
+            join = last if char == "&" and previous == '"' else None
+            last = None
             if char == "(":
                 stack.append(("".join(name).lower(), at_start()))
             elif char == ")" and stack:
@@ -3103,7 +3124,7 @@ def formula_strings(formula):
         elif name and formula[i + 1:i + 2] != "(":
             name = []  # 'If (' still names the call
         i += 1
-    return out
+    return [("".join(texts), starts) for texts, starts in out]
 
 
 def url_branches(url):
@@ -3184,10 +3205,22 @@ def key_body(line):
     return body if RE_KEY_BODY_LINE.match(body) else None
 
 
+def key_bodies(line):
+    """
+    The private key body parts of one line: the whole line when it is one body line, else (a key folded into spaces)
+    each part that is key material (base64 with a digit, '+' or '/', as for key detection), never plain words.
+    """
+    body = key_body(line)
+    if body:
+        return [body]
+    return [part for part in filter(None, map(key_body, line.split())) if re.search(r"[0-9+/]", part)]
+
+
 def private_key_lines(text):
     """
-    The base64 body lines (8+ characters, see key_body) of every complete private key block in 'text' (BEGIN ... PRIVATE
-    KEY through END ... PRIVATE KEY). A marker without its END records nothing.
+    The base64 body parts (8+ characters, see key_bodies) of every complete private key block in 'text': from the last
+    BEGIN ... PRIVATE KEY marker before an END ... PRIVATE KEY marker, written on lines, on one line with escaped line
+    breaks, or folded into spaces. A marker without its END records nothing.
     """
     out, pos = [], 0
     while True:
@@ -3197,9 +3230,10 @@ def private_key_lines(text):
         end = RE_PEM_END.search(text, begin.end())
         if end is None:
             return out
-        # Real line breaks or escaped ones (a key inside a JSON string); comment and quote marks around a line are dropped.
-        lines = re.split(r"\r?\n|\\r\\n|\\n", text[begin.end():end.start()])[1:]
-        out.extend(body for body in map(key_body, lines) if body)
+        for later in RE_PEM_BEGIN.finditer(text, begin.end(), end.start()):  # a marker quoted earlier is not the key
+            begin = later
+        for line in re.split(r"\r?\n|\\r\\n|\\n", text[begin.end():end.start()]):
+            out.extend(key_bodies(line))
         pos = end.end()
 
 
@@ -3255,7 +3289,9 @@ def property_credentials(report, strings):
     for path, value in strings:
         if len(path) >= 3 and path[-2].lower() == "binding" and path[-3].lower() == "output":
             continue  # an output binding names the variable that receives the value; it is never a literal
-        literal = credential_literal(path[-1], value)
+        # A parsed value without '=' is text: 'Global.ApiKey' there is the literal sent, not a variable (output
+        # bindings, the only place a bare name is a reference, are skipped above).
+        literal = credential_literal(path[-1], value, references=False)
         if literal:
             report("credential in property '{}'".format(path[-1]), literal, needle=path[-1])
 
@@ -3407,6 +3443,22 @@ def xml_comment_credentials(report, text):
         pos = stop + 3
 
 
+def json_every_pair(text):
+    """
+    JSON that strict_json refuses for a repeated key, with every pair kept and its escapes decoded: an object with
+    repeated keys becomes {"repeated keys": [{key: value}, ...]}, so each value is checked under its own key. None when
+    the text is not JSON at all.
+    """
+    def pairs(items):
+        keys = [key for key, _value in items]
+        return dict(items) if len(set(keys)) == len(keys) else {"repeated keys": [{key: value} for key, value in items]}
+    try:
+        data = json.loads(text, object_pairs_hook=pairs)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else {"content": data}
+
+
 def check_raw_credentials(ctx, agent, where, text, rel="", stem=""):
     """
     Credentials in content that was read but not modelled (extra copies of an entry, files that could not be parsed,
@@ -3417,7 +3469,7 @@ def check_raw_credentials(ctx, agent, where, text, rel="", stem=""):
         try:
             data = strict_json(text) if rel.lower().endswith(".json") else load_yaml(text)
         except (ValueError, RecursionError):  # UnsupportedYaml is a ValueError
-            data = None
+            data = json_every_pair(text) if rel.lower().endswith(".json") else None
     if isinstance(data, dict) and not too_deep(data):
         comp = Component("", s(data.get("kind")), "", "unreviewed content", "", True, data, where, text, stem=stem)
         check_secrets(ctx, agent, comp)
@@ -3593,7 +3645,9 @@ def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assi
             ids.add(s(node.get("id")))
     for path, value in iter_strings(comp.data):
         target = RE_GLOBAL_TARGET.match(value)
-        if target and path and (path[-1] == "variable" or (len(path) >= 2 and path[-2] in ("binding", "output", "outputs"))):
+        # Assigned: a 'variable' target or an output binding. An input binding passes a value in (it is a read).
+        if target and path and (path[-1] == "variable" or (len(path) >= 2 and path[-2] in ("output", "outputs")) or
+                                (len(path) >= 3 and path[-2] == "binding" and path[-3] in ("output", "outputs"))):
             assigned_globals.add(target.group(1).lower())
             continue
         for match in RE_GLOBAL_READ.finditer(value):
@@ -3669,16 +3723,57 @@ def check_references(ctx, agent):
     for name, (comp, original) in sorted(global_reads.items()):
         if name not in defined_globals and name not in assigned_globals:
             ctx.add("REF-006", agent, comp, evidence="Global." + original, line=lambda: comp.line_of("Global." + original))
-    lowered = [(owner, text.lower()) for owner, text in texts]
-    for comp in active(agent, "AdaptiveDialog"):
-        if comp.trigger_kind not in ("OnSystemRedirect", "OnRedirect") or comp.is_template:
-            continue
-        if comp.schema.lower() in inbound:
-            continue
-        mentions = [m for m in (comp.schema.lower(), comp.stem.lower()) if m and len(m) > 3]
-        if any(m in text for owner, text in lowered if owner is not comp for m in mentions):
-            continue
-        ctx.add("REF-008", agent, comp)
+    unused = [comp for comp in active(agent, "AdaptiveDialog") if comp.trigger_kind in ("OnSystemRedirect", "OnRedirect")
+              and not comp.is_template and comp.schema.lower() not in inbound]
+    if not unused:
+        return
+    mentioned = MentionIndex(texts)
+    for comp in unused:
+        names = [m for m in (comp.schema.lower(), comp.stem.lower()) if m and len(m) > 3]
+        used = [mentioned.elsewhere(m, comp) for m in names]
+        if None in used:
+            STATE.skip(agent.where, "the 'redirect topic never used' check (REF-008) stopped at its work budget; '{}' and "
+                                    "the topics after it were not checked".format(display_name(comp)))
+            break
+        if not any(used):
+            ctx.add("REF-008", agent, comp)
+
+
+class MentionIndex:
+    """
+    Whether a name occurs in the text of any owner other than a given one (texts as (owner, text), each owner's texts
+    together). All texts are lowered and joined once; each lookup is a C-level search that skips the given owner's
+    texts and stops at the first other owner. Lookups share a work budget (MAX_SEARCH_WORK characters), so many names
+    over a large agent cannot stall the scan; past it, lookups return None.
+    """
+
+    def __init__(self, texts):
+        self.owners, self.starts, parts, size = [], [], [], 0
+        for owner, text in texts:
+            lowered = text.lower()  # can be longer than text ('\u0130' lowers to two characters)
+            self.owners.append(owner)
+            self.starts.append(size)
+            parts.append(lowered)
+            size += len(lowered) + 1
+        self.text = "\x00".join(parts)
+        self.work = 0
+
+    def elsewhere(self, name, owner):
+        """True or False, or None once the work budget is used up."""
+        self.work += len(self.text) + 1
+        if self.work > MAX_SEARCH_WORK:
+            return None
+        pos = self.text.find(name)
+        while pos >= 0:
+            k = bisect.bisect_right(self.starts, pos) - 1
+            if self.owners[k] is not owner:
+                return True
+            while k + 1 < len(self.owners) and self.owners[k + 1] is owner:
+                k += 1  # skip every text of the given owner at once
+            if k + 1 >= len(self.owners):
+                return False
+            pos = self.text.find(name, self.starts[k + 1])
+        return False
 
 
 TEST_TERM = r"(?:system\.conversation\.)?intestmode"
@@ -5068,26 +5163,88 @@ def contained(base, rel):
 def open_contained(base, rel):
     """
     An open handle to 'rel' below 'base' (see contained), or None. The opened object must be the regular file that was
-    checked: a file or folder swapped for a link between the check and the open is refused.
+    checked, and it must be inside 'base' as opened, not only by its path before and after: on POSIX every folder of
+    the path is opened without following links, relative to its parent's handle; on Windows the handle's own final
+    path is checked. A file or a parent folder swapped for a link at any moment is refused.
     """
     path = contained(base, rel)
     if path is None:
         return None
     try:
         before = os.lstat(long_path(path))
-        handle = open(long_path(path), "rb")
+        handle = open_beneath(base, rel) if NO_FOLLOW_OPEN else open(long_path(path), "rb")
     except OSError:
         return None
     try:
         after = os.fstat(handle.fileno())
         real_base = os.path.realpath(base).rstrip(os.sep) + os.sep
         if stat.S_ISREG(after.st_mode) and (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino) and \
-                (os.path.realpath(path) + os.sep).startswith(real_base):
+                (os.path.realpath(path) + os.sep).startswith(real_base) and handle_inside(handle, real_base):
             return handle
     except OSError:
         pass
     handle.close()
     return None
+
+
+# POSIX: open path components relative to their parent folder's handle, never following a link.
+NO_FOLLOW_OPEN = os.name != "nt" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and \
+    os.open in getattr(os, "supports_dir_fd", set())
+
+
+def open_beneath(base, rel):
+    """POSIX: 'rel' opened from 'base' one component at a time with O_NOFOLLOW (a link anywhere fails with OSError)."""
+    parts = rel.split("/")
+    folder = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=folder)
+    finally:
+        os.close(folder)
+    return os.fdopen(fd, "rb")
+
+
+def handle_inside(handle, real_base):
+    """
+    Windows: whether the file the handle refers to is below 'real_base' (realpath of the root plus a separator), from
+    the handle's own final path, so a parent folder swapped for a link and back cannot move it. Elsewhere the
+    component-wise open already ensures it. Fails closed when the path cannot be read.
+    """
+    if os.name != "nt":
+        return True
+    final = handle_final_path(handle)
+    return final is not None and os.path.normcase(final + os.sep).startswith(os.path.normcase(plain_path(real_base)))
+
+
+def plain_path(path):
+    """A Windows path without the extended-length prefix (\\\\?\\C:\\x is C:\\x, \\\\?\\UNC\\s\\x is \\\\s\\x)."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
+def handle_final_path(handle):
+    """Windows: the normalized path of an open file (GetFinalPathNameByHandleW), or None."""
+    try:
+        import ctypes
+        import msvcrt
+        get_final = ctypes.windll.kernel32.GetFinalPathNameByHandleW
+        get_final.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+        get_final.restype = ctypes.c_uint32
+        os_handle = msvcrt.get_osfhandle(handle.fileno())
+        size = get_final(os_handle, None, 0, 0)
+        if not size:
+            return None
+        buffer = ctypes.create_unicode_buffer(size + 1)
+        if not get_final(os_handle, buffer, size + 1, 0):
+            return None
+        final = buffer.value
+    except (OSError, AttributeError, ImportError, ValueError):
+        return None
+    return plain_path(final)
 
 
 def finding_text(result, where):
