@@ -1,3 +1,5 @@
+import { imageDimensions } from "./image-dimensions.mjs";
+
 export class DeckError extends Error {
     constructor(code, message) { super(message); this.code = code; this.name = "DeckError"; }
 }
@@ -9,10 +11,13 @@ export const DEFAULT_THEME = Object.freeze({
 export const isDefaultTheme = (theme) => Object.entries(DEFAULT_THEME).every(([key, value]) => theme[key] === value);
 const fail = (message) => { throw new DeckError("invalid_deck", message); };
 export const MAX_DECK_BYTES = 20_000_000;
+const MAX_SAVE_VERSION = Number.MAX_SAFE_INTEGER;
 const tooLarge = () => fail("Deck exceeds the 20 MB limit.");
+const invalidXml = /[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u;
 const str = (v, max, fallback = "") => {
     v ??= fallback;
     if (typeof v !== "string" || v.length > max) fail(`Text exceeds ${max} characters or is not text.`);
+    if (invalidXml.test(v)) fail("Text contains characters XML 1.0 cannot represent.");
     return v;
 };
 const color = (v, fallback) => {
@@ -93,6 +98,8 @@ export function validateDeck(input, id, resolveImageSrc = (src) => src) {
                     imageBytes += out.src.length;
                     if (imageBytes > MAX_DECK_BYTES) tooLarge();
                     if (!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(out.src)) fail("Images must be embedded PNG or JPEG files.");
+                    try { imageDimensions(out.src); }
+                    catch (error) { fail(error.message); }
                     out.alt = str(e.alt, 500);
                 }
                 if (e.type === "table") {
@@ -122,13 +129,15 @@ export function validateDeck(input, id, resolveImageSrc = (src) => src) {
     });
     const title = str(input.title, 120);
     if (!title.trim()) fail("Deck title is required.");
-    if (!Number.isSafeInteger(input.version) || input.version < 0) fail("Invalid version.");
+    if (!Number.isSafeInteger(input.version) || input.version < 0 || input.version >= MAX_SAVE_VERSION) fail("Invalid version.");
     const result = {
         schemaVersion: 1, id, title, version: input.version, theme, slides: normalized,
         openQuestions: array(input.openQuestions ?? [], 100).map((q) => str(q, 1000)),
         comments: normalizedComments, updatedAt: input.updatedAt ?? null,
     };
-    if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_DECK_BYTES) tooLarge();
+    const nextVersion = input.version + 1;
+    const saveReady = { ...result, version: nextVersion, updatedAt: "9999-12-31T23:59:59.999Z" };
+    if (new TextEncoder().encode(JSON.stringify(saveReady)).byteLength > MAX_DECK_BYTES) tooLarge();
     return result;
 }
 export function emptyDeck(id) {

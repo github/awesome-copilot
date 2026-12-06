@@ -174,7 +174,7 @@ export const JA = {
     "Couldn't import the JSON file. {message}": "読み込めません。{message}",
     "Image descriptions longer than 500 characters were shortened.": "500文字を超える画像の説明を短縮しました。",
     "Embedded images exceed the deck's 20 MB limit.": "埋め込み画像だけでデッキの上限（20 MB）を超えています。",
-    "Couldn't read the embedded image dimensions.": "埋め込み画像の寸法を読み取れませんでした。",
+    "Image dimensions exceed the safe decoding limit or could not be read.": "画像の寸法が安全な上限を超えているか、読み取れませんでした。",
     "The theme font list was shortened to fit the deck.": "デッキに保存できる長さに合わせて、テーマのフォント一覧を短縮しました。",
     "The PPTX has no theme to extract.": "PPTXに抽出できるテーマがありません。",
     "Apply the theme extracted from the PPTX?": "PPTXから抽出したテーマを適用しますか？",
@@ -187,6 +187,8 @@ export const JA = {
     "Replace deck": "資料を置き換える",
     "Imported deck": "読み込んだ資料",
     "Couldn't import the PPTX. {message}": "PPTXを読み込めません。{message}",
+    "Color brightness transforms were not reproduced.": "色の明るさ変換は再現されませんでした。",
+    "Speaker notes longer than 20,000 characters were shortened.": "20,000文字を超える発表者ノートを短縮しました。",
     // app.js: export
     "There are no slides to export.": "書き出すスライドがありません。",
     "Choose a slide that is not excluded to export a PNG.": "PNGを書き出すには、除外されていないスライドを選んでください。",
@@ -209,7 +211,7 @@ export const JA = {
     "No speaker notes.": "発表者ノートはありません。",
     "Elapsed {minutes}m {seconds}s": "経過 {minutes}分 {seconds}秒",
     // app.js: startup
-    "Only requests you send with the button go to Chat.": "送信ボタンを押した依頼だけをChatに送ります。",
+    "Slide text, notes, comments and theme values return to Copilot through actions; image bytes stay local.": "スライドのテキスト、ノート、コメント、テーマ値はアクションを通じてCopilotに返されます。画像データ自体はローカルに保持されます。",
     "Browser preview mode. Sending to Chat is available only inside Copilot.": "ブラウザ検証モードです。Chat送信はCopilot内でのみ利用できます。",
     "Couldn't load the deck. {message}": "読み込めません。{message}",
     "Couldn't read the update. {message}": "更新データを読み込めません。{message}",

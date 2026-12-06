@@ -1,10 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDeckStore, emptyDeck } from "./store.mjs";
-import { DEFAULT_THEME, validateDeck } from "./model.mjs";
+import { DEFAULT_THEME, MAX_DECK_BYTES, validateDeck } from "./model.mjs";
 
 const sampleDeck = () => ({
     ...emptyDeck("main"),
@@ -22,7 +22,7 @@ const sampleDeck = () => ({
 
 async function withStore(run) {
     const directory = await mkdtemp(join(tmpdir(), "copilot-slides-"));
-    try { await run(createDeckStore(directory)); }
+    try { await run(createDeckStore(directory), directory); }
     finally { await rm(directory, { recursive: true, force: true }); }
 }
 
@@ -107,6 +107,50 @@ test("legacy and explicit themes survive reads and replacements with theme omitt
         assert.deepEqual(await store.get("main"), updated);
         const custom = { background: "#101010", foreground: "#fafafa", accent: "#ffaa00", fontFamily: "Georgia" };
         assert.deepEqual((await store.replace("main", updated.version, { ...updated, theme: custom })).theme, custom);
+    });
+});
+
+test("replace preserves omitted comments and honors an explicit comments array", async () => {
+        await withStore(async (store) => {
+            const input = sampleDeck();
+            input.comments = [{ id: "review", slideId: "opening", text: "Keep this thread" }];
+            const first = await store.replace("main", 0, input);
+            const { comments, ...withoutComments } = first;
+            const preserved = await store.replace("main", first.version, withoutComments);
+            assert.deepEqual(preserved.comments, comments);
+            const cleared = await store.replace("main", preserved.version, { ...preserved, comments: [] });
+            assert.deepEqual(cleared.comments, []);
+        });
+    });
+
+test("a deck near the serialized limit remains savable with next-version metadata", async () => {
+        await withStore(async (store) => {
+            const deck = sampleDeck(), prefix = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII";
+            const src = `${prefix}${"A".repeat(3_300_000)}=`;
+            deck.slides[0].elements = Array.from({ length: 6 }, (_, index) => ({
+                id: `image-${index}`, type: "image", x: 0, y: 0, w: 1, h: 1, src,
+            }));
+            const encoded = Buffer.byteLength(JSON.stringify(deck));
+            assert.ok(encoded < MAX_DECK_BYTES && encoded > MAX_DECK_BYTES - 250_000);
+            const saved = await store.replace("main", 0, deck);
+            assert.equal(saved.version, 1);
+            assert.ok(saved.updatedAt);
+            assert.equal((await store.get("main")).version, 1);
+        });
+    });
+
+test("brief lock contention retries while a persistent lock times out without writing", async () => {
+        await withStore(async (store, directory) => {
+            const first = sampleDeck();
+            await mkdir(join(directory, "main.json.lock"));
+            const release = setTimeout(() => rm(join(directory, "main.json.lock"), { recursive: true, force: true }), 35);
+            const saved = await store.replace("main", 0, first);
+            clearTimeout(release);
+            assert.equal(saved.version, 1);
+            await mkdir(join(directory, "main.json.lock"));
+            await assert.rejects(store.replace("main", 1, first), { code: "busy" });
+            await rm(join(directory, "main.json.lock"), { recursive: true, force: true });
+            assert.equal((await store.get("main")).version, 1);
     });
 });
 

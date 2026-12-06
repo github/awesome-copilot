@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { DeckError, emptyDeck, isValidDeckId, validateDeck } from "./model.mjs";
 export { DeckError, emptyDeck, isValidDeckId } from "./model.mjs";
 
@@ -63,11 +64,15 @@ export function createDeckStore(directory) {
         const file = deckPath(id);
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const lock = `${file}.lock`;
-        try {
-            await mkdir(lock);
-        } catch (error) {
-            if (error.code === "EEXIST") throw new DeckError("busy", `Deck lock ${id}.json.lock is held. Retry shortly. If it persists, verify no writer is active before removing the leftover lock.`);
-            throw error;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                await mkdir(lock);
+                break;
+            } catch (error) {
+                if (error.code !== "EEXIST") throw error;
+                if (attempt === 5) throw new DeckError("busy", `Deck lock ${id}.json.lock is held. Retry shortly. If it persists, verify no writer is active before removing the leftover lock.`);
+                await delay(20 * 2 ** attempt);
+            }
         }
         try {
             const current = await get(id);
@@ -92,6 +97,7 @@ export function createDeckStore(directory) {
 
     const replace = (id, version, input, options) => change(id, version, (current) => ({
         ...input, theme: input.theme === undefined ? current.theme : input.theme,
+        comments: input.comments === undefined ? current.comments : input.comments,
     }), options);
     async function updateSlides(id, version, slides) {
         return change(id, version, (deck) => {

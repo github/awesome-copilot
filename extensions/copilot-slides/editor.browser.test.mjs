@@ -132,15 +132,17 @@ browserTest("Space, theme spacing, word wrapping and image-target races in the e
     await table.focus(); await page.keyboard.press("Space");
     assert.equal(await page.locator("#element-picker").inputValue(), "table");
     assert.equal(await table.evaluate((e) => e === document.activeElement), true);
-    assert.deepEqual(await page.locator("#slide [data-element=text] tspan").allTextContents(), ["Customer satisfaction", "improved significantly"]);
+    assert.deepEqual(await page.locator("#slide [data-element=text] tspan").allTextContents(), ["Customer satisfaction"]);
+    assert.equal(await page.locator("#slide [data-element=text]").getAttribute("aria-label"),
+        "Text: Customer satisfaction improved significantly");
     await checkCellClip(page.locator(".thumbnail.active [role=cell] svg").first());
     await page.locator("summary").filter({ hasText: /^Theme$/ }).click();
-    const before = await page.locator("#slide [data-element=text] tspan").nth(1).getAttribute("y");
+    const before = await page.locator("#slide [data-element=text] tspan").first().getAttribute("y");
     await page.locator("#theme").selectOption("digital");
     await page.locator("#save").click();
     await page.getByText("Saved v2", { exact: true }).waitFor();
     assert.equal((await state()).slides[1].elements[0].lineHeight, 1.2);
-    assert.equal(await page.locator("#slide [data-element=text] tspan").nth(1).getAttribute("y"), before);
+    assert.equal(await page.locator("#slide [data-element=text] tspan").first().getAttribute("y"), before);
 
     await page.evaluate(() => {
         const decode = Image.prototype.decode;
@@ -407,6 +409,7 @@ browserTest("PowerPoint import shows all warnings before replacement, discloses 
     assert.equal((await state()).version, 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement === document.getElementById("import-pptx"));
     assert.equal(await input.evaluate((e) => e === document.activeElement), true);
     assert.equal(await page.locator("#slide-title").inputValue(), "Opening");
     await openReport();

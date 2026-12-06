@@ -3,6 +3,7 @@ import { validateDeck, DEFAULT_THEME, isDefaultTheme } from "./model.mjs";
 import { createPowerPoint, writePowerPoint } from "./export.mjs";
 import { renderDataEditor } from "./data-editor.mjs";
 import { readPowerPoint } from "./import.mjs";
+import { imageDimensions } from "./image-dimensions.mjs";
 import { buildSteps, navigateBuild, reconcileSelection, showBuild } from "./presentation.mjs";
 import { contrastRatio, exportTheme, importTheme, shapeLabelColor, themeFromPixels } from "./brand.mjs";
 import { applyLocale, resolveLocale, t } from "./i18n.mjs";
@@ -433,6 +434,7 @@ $("image").onchange = async () => {
     const target = slideId, revision = sequence, version = deck.version;
     try {
         if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4000000) throw new Error(t("Choose a PNG or JPEG image of 4 MB or less."));
+        imageDimensions(await file.slice(0, 48000).arrayBuffer(), file.type);
         const src = await new Promise((resolve, reject) => {
             const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error(t("Couldn't read the image."))); reader.readAsDataURL(file);
         });
@@ -583,6 +585,7 @@ for (const id of ["import-theme", "import-logo"]) $(id).onchange = async () => {
             theme = importTheme(await file.text());
         } else {
             if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4000000) throw new Error(t("Choose a PNG or JPEG logo of 4 MB or less."));
+            imageDimensions(await file.slice(0, 48000).arrayBuffer(), file.type);
             const url = URL.createObjectURL(file);
             try {
                 const image = new Image(); image.src = url; await image.decode();
@@ -885,7 +888,7 @@ try {
     [deck, capabilities] = await Promise.all([request("/state"), request("/capabilities")]);
     if (!deck.version && deck.title === "Untitled presentation") deck.title = t("Untitled presentation");
     accept(deck);
-    $("chat-hint").textContent = capabilities.chat ? t("Only requests you send with the button go to Chat.") : t("Browser preview mode. Sending to Chat is available only inside Copilot.");
+    $("chat-hint").textContent = capabilities.chat ? t("Slide text, notes, comments and theme values return to Copilot through actions; image bytes stay local.") : t("Browser preview mode. Sending to Chat is available only inside Copilot.");
     if (presenterMode) channel.postMessage({ request: true });
     if (presentWindow && slideId) channel.postMessage({ slideId, build });
     if (presentWindow || presenterMode) readyLaunchId = viewParams.get("launch");

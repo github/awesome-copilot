@@ -96,7 +96,7 @@ Conversion runs in a local browser worker, not on the editor thread. Files are l
 
 - Decks are JSON files in `$COPILOT_HOME/extensions/copilot-slides/artifacts/decks/` (`~/.copilot` when `COPILOT_HOME` is not set). The panel ID is never a storage key, and the location does not change when the extension is updated.
 - Saves use a per-deck lock and an atomic rename. On POSIX, the temporary and renamed deck files are owner-only (`0600`); on Windows, access follows the directory's ACL. If a lock persists after a crash, check that no writer is active before removing the named `.json.lock` folder.
-- Nothing is sent to Copilot unless you press **Send to Copilot** or Copilot calls an action itself. Images, themes and decks are never uploaded.
+- The extension makes no outbound network requests. Calling a Copilot Slides action returns deck content to Copilot; image data is represented by same-deck references, so image bytes stay local. Slide text, notes, comments and theme values are included in `get_deck` results.
 - The model holds up to 60 slides, 80 elements per slide, 200 comments and 100 open questions per deck. The normalized deck's compact JSON must fit in 20 MB (20,000,000 UTF-8 bytes), including embedded images.
 
 ## Security

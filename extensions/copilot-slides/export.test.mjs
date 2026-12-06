@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { emptyDeck, validateDeck } from "./model.mjs";
-import { createPowerPoint } from "./export.mjs";
-import { exportHtml, slideSvg } from "./render.mjs";
+import { createPowerPoint, writePowerPoint } from "./export.mjs";
+import { escapeXml, exportHtml, slideSvg } from "./render.mjs";
 
 function fixture() {
     return validateDeck({ ...emptyDeck("export-test"), slides: [
@@ -27,6 +27,24 @@ test("SVG and standalone HTML escape user content and omit skipped slides", () =
     const html = exportHtml(deck);
     assert.equal((html.match(/<section /g) || []).length, 1);
     assert.ok(!html.includes("Excluded"));
+});
+
+test("SVG omits clipped text lines while retaining the complete accessible label", () => {
+    const deck = validateDeck({ ...emptyDeck("clip-test"), slides: [{
+        id: "slide", title: "Clipped", elements: [
+            { id: "text", type: "text", x: 0, y: 0, w: 500, h: 40, fontSize: 24, text: "Visible\nHidden line" },
+        ],
+    }] }, "clip-test");
+    const svg = slideSvg(deck, deck.slides[0]);
+    assert.equal((svg.match(/<tspan\b/g) || []).length, 1);
+    assert.ok(svg.includes('aria-label="Text: Visible\nHidden line"'));
+    assert.ok(!svg.includes(">Hidden line</tspan>"));
+    deck.slides[0].elements[0].h = 20;
+    assert.ok(!slideSvg(deck, deck.slides[0]).includes("<tspan"));
+});
+
+test("XML serialization removes forbidden control characters", () => {
+    assert.equal(escapeXml("Before\u0000After\uD800"), "BeforeAfter");
 });
 test("PPTX contains editable text, shapes, table, chart, notes and one unskipped slide", async () => {
     const pptx = createPowerPoint(fixture(), PptxGenJS);
@@ -65,6 +83,50 @@ test("default typography survives SVG, HTML and editable PowerPoint export", asy
     deck.theme = { background: "#ffffff", foreground: "#1f2328", accent: "#0969da", fontFamily: "Arial" };
     delete deck.slides[0].elements[0].lineHeight;
     assert.match(slideSvg(deck, deck.slides[0]), /y="76.4">Second/);
+});
+
+test("PowerPoint font names are XML escaped without escaping script-font insertion twice", async () => {
+    const deck = validateDeck({ ...emptyDeck("font-escape"), theme: {
+        background: "#ffffff", foreground: "#1f2328", accent: "#0969da", fontFamily: "A&B, 東アジア",
+    }, slides: [{ id: "slide", title: "Fonts", elements: [
+        { id: "text", type: "text", x: 0, y: 0, w: 500, h: 100, text: "Text" },
+    ] }] }, "font-escape");
+    const zip = await JSZip.loadAsync(await createPowerPoint(deck, PptxGenJS).write({ outputType: "arraybuffer" }));
+    const slide = await zip.file("ppt/slides/slide1.xml").async("string");
+    const theme = await zip.file("ppt/theme/theme1.xml").async("string");
+    assert.ok(slide.includes('typeface="A&amp;B"') || theme.includes('typeface="A&amp;B"'));
+    assert.ok(!slide.includes("&amp;amp;") && !theme.includes("&amp;amp;"));
+});
+
+test("PowerPoint export normalizes duplicate shape IDs before adding animation targets", async () => {
+    const deck = validateDeck({ ...emptyDeck("shape-ids"), slides: [{
+        id: "slide", title: "IDs", elements: ["first", "second"].map((id, index) => ({
+            id, type: "text", x: 80, y: 80 + index * 100, w: 600, h: 80, text: id,
+            animation: { effect: "appear", step: index + 1 },
+        })),
+    }] }, "shape-ids");
+    const pptx = createPowerPoint(deck, PptxGenJS);
+    const input = await JSZip.loadAsync(await pptx.write({ outputType: "arraybuffer" }));
+    const path = "ppt/slides/slide1.xml";
+    const original = await input.file(path).async("string");
+    const ids = [...original.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"[^>]*>/g)].map((match) => match[1]);
+    assert.ok(ids.length >= 3);
+    const second = /<p:cNvPr\b(?=[^>]*\bname="copilot-second")[^>]*>/.exec(original)?.[0];
+    assert.ok(second);
+    input.file(path, original.replace(second, second.replace(/\bid="\d+"/, `id="${ids[1]}"`)));
+    pptx.write = async () => input.generateAsync({ type: "arraybuffer" });
+
+    const result = await JSZip.loadAsync(await writePowerPoint(deck, pptx, JSZip));
+    const xml = await result.file(path).async("string");
+    const finalIds = [...xml.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"[^>]*>/g)].map((match) => match[1]);
+    assert.equal(finalIds[0], "1");
+    assert.equal(new Set(finalIds).size, finalIds.length);
+    for (const name of ["copilot-first", "copilot-second"]) {
+        const tag = new RegExp(`<p:cNvPr\\b(?=[^>]*\\bname="${name}")[^>]*>`).exec(xml)?.[0];
+        const id = /\bid="(\d+)"/.exec(tag)?.[1];
+        assert.ok(id);
+        assert.ok(xml.includes(`<p:spTgt spid="${id}"/>`));
+    }
 });
 
 test("editable PowerPoint shape labels stay legible on dark and light fills", async () => {

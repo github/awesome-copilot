@@ -79,6 +79,9 @@ export async function readPowerPoint(buffer, Parser) {
         foreground: colors.dk1 || DEFAULT_THEME.foreground, accent: colors.accent1 || DEFAULT_THEME.accent,
         fontFamily: font || DEFAULT_THEME.fontFamily };
     const colorOf = (node, fallback) => {
+        if (["lumMod", "lumOff", "tint", "shade"].some((name) => all(node, name).length)) {
+            warn(t("Color brightness transforms were not reproduced."));
+        }
         const rgb = first(node, "srgbClr"), scheme = attr(first(node, "schemeClr"), "val");
         if (rgb && /^[0-9a-f]{6}$/i.test(attr(rgb, "val"))) return `#${attr(rgb, "val")}`;
         return colors[({ tx1: "dk1", bg1: "lt1", tx2: "dk2", bg2: "lt2" })[scheme] || scheme] || fallback;
@@ -129,6 +132,7 @@ export async function readPowerPoint(buffer, Parser) {
         };
         async function visit(node, sourceRelations, parent = identity, fromSlide = false, depth = 0) {
             if (["nvGrpSpPr", "grpSpPr"].includes(node.localName) || (!fromSlide && placeholder(node))) return;
+            if (["1", "true"].includes(attr(first(node, "cNvPr"), "hidden"))) return;
             const start = elements.length;
             if (node.localName === "grpSp") {
                 if (depth >= 16) { note(t("Groups nested deeper than 16 levels were skipped.")); return; }
@@ -157,7 +161,7 @@ export async function readPowerPoint(buffer, Parser) {
                 const body = first(node, "txBody"), content = body ? text(body) : "";
                 const textRuns = all(body, "r"), firstRunStyle = direct(textRuns[0], "rPr");
                 const textType = attr(placeholder(sources[1] || node), "type");
-                const masterStyle = direct(first(master, "txStyles"), ["title", "ctrTitle"].includes(textType) ? "titleStyle" : textType === "body" ? "bodyStyle" : "otherStyle");
+                const masterStyle = direct(direct(master, "txStyles"), ["title", "ctrTitle"].includes(textType) ? "titleStyle" : textType === "body" ? "bodyStyle" : "otherStyle");
                 const styleSources = [body, ...sources.slice(1).map((s) => first(s, "txBody")), masterStyle].filter(Boolean);
                 const styles = [firstRunStyle, ...styleSources.map((s) => first(s, "defRPr"))].filter(Boolean);
                 const style = styles[0];
@@ -171,8 +175,9 @@ export async function readPowerPoint(buffer, Parser) {
                 else if (!content || fill?.localName === "solidFill" || (shape && !["rect", "ellipse"].includes(shape))) note(t("Some shape fills, outlines and special shapes were not reproduced."));
                 if (content) {
                     if (content.length > 8000 || sz < 8 || sz > 96) { note(t("Text exceeding the character or font-size limits was skipped.")); return; }
-                    const spacing = Number(attr(first(body, "spcPct"), "val")) / 100000;
-                    add({ ...box, type: "text", text: content, fontSize: sz, bold: attr(style, "b") === "1",
+                    const spacing = Number(attr(first(direct(first(body, "pPr"), "lnSpc"), "spcPct"), "val")) / 100000;
+                    const boldValue = styles.map((s) => attr(s, "b")).find((value) => value !== null);
+                    add({ ...box, type: "text", text: content, fontSize: sz, bold: ["1", "true"].includes(boldValue),
                         align: ({ ctr: "center", r: "right" })[attr(first(body, "pPr"), "algn")] || "left",
                         lineHeight: spacing >= 1 && spacing <= 3 ? spacing : 1.2,
                         color: styles.map((s) => colorOf(direct(s, "solidFill"))).find(Boolean) || theme.foreground });
@@ -229,10 +234,14 @@ export async function readPowerPoint(buffer, Parser) {
             } else note(t("Unsupported elements such as SmartArt, video and OLE were skipped."));
             if (fromSlide) slideTargets.set(attr(first(node, "cNvPr"), "id"), elements.slice(start));
         }
-        if (![doc.documentElement, layout?.documentElement].some((root) => ["0", "false"].includes(attr(root, "showMasterSp")))) {
+        const slideHidesBackground = ["0", "false"].includes(attr(doc.documentElement, "showMasterSp"));
+        const layoutHidesMaster = ["0", "false"].includes(attr(layout?.documentElement, "showMasterSp"));
+        if (!slideHidesBackground && !layoutHidesMaster) {
             for (const node of children(first(master, "spTree"))) await visit(node, masterRelations);
         }
-        for (const node of children(first(layout, "spTree"))) await visit(node, layoutRelations);
+        if (!slideHidesBackground) {
+            for (const node of children(first(layout, "spTree"))) await visit(node, layoutRelations);
+        }
         const ownStart = elements.length;
         for (const node of children(first(doc, "spTree"))) await visit(node, relations, identity, true);
         if (elements.slice(0, ownStart).length) note(t("Master and layout decoration was expanded into editable elements on this slide."));
@@ -266,7 +275,11 @@ export async function readPowerPoint(buffer, Parser) {
         }
         const noteRel = [...relations.values()].find((r) => r.type === "notesSlide");
         const notesDoc = noteRel && await xml(noteRel.path);
-        const notes = all(notesDoc, "sp").filter((sp) => attr(first(sp, "ph"), "type") === "body").map((sp) => text(first(sp, "txBody"))).join("\n");
+        let notes = all(notesDoc, "sp").filter((sp) => attr(first(sp, "ph"), "type") === "body").map((sp) => text(first(sp, "txBody"))).join("\n");
+        if (notes.length > 20000) {
+            note(t("Speaker notes longer than 20,000 characters were shortened."));
+            notes = notes.slice(0, 20000).replace(/[\uD800-\uDBFF]$/, "");
+        }
         const title = elements.slice(ownStart).find((e) => e.type === "text")?.text.split("\n")[0]?.slice(0, 160) || t("Slide {n}", { n: index + 1 });
         slides.push({ id: `slide-${index + 1}`, title, notes, elements, skipped: ["0", "false"].includes(attr(doc.documentElement, "show")),
             transition: transition && first(transition, "fade") ? "fade" : "none",

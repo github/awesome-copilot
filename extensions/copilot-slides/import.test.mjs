@@ -199,7 +199,47 @@ test("PPTX resolves placeholder geometry, expands nested groups and imports mast
     zip.file("ppt/slides/slide1.xml", slideXml.replace("<p:sld ", '<p:sld showMasterSp="0" '));
     const noMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
     assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.color === "#123456"));
-    assert.ok(noMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
+    assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
+    zip.file("ppt/slides/slide1.xml", slideXml);
+    zip.file("ppt/slideLayouts/slideLayout1.xml", (await zip.file("ppt/slideLayouts/slideLayout1.xml").async("string"))
+        .replace("<p:sldLayout ", '<p:sldLayout showMasterSp="0" '));
+    const noLayoutMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
+    assert.ok(!noLayoutMaster.deck.slides[0].elements.some((e) => e.color === "#123456"));
+    assert.ok(noLayoutMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
+});
+
+test("hidden objects are skipped and color transforms produce an import warning", async () => {
+    const deck = source();
+    deck.slides[0].elements.push({ id: "colored", type: "shape", shape: "rect", x: 100, y: 100, w: 200, h: 80, color: "#123456" });
+    const zip = await JSZip.loadAsync(await output(deck));
+    const path = "ppt/slides/slide1.xml";
+    let xml = await zip.file(path).async("string");
+    const shape = xml.match(/<p:sp>[\s\S]*?<\/p:sp>/)[0];
+    const hidden = shape.replace(/<p:cNvPr\b/, '<p:cNvPr hidden="true"');
+    xml = xml.replace(shape, hidden).replace('<a:srgbClr val="123456"/>', '<a:srgbClr val="123456"><a:lumMod val="50000"/></a:srgbClr>');
+    zip.file(path, xml);
+    const result = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
+    assert.ok(!result.deck.slides[0].elements.some((element) => element.text === "日本語の資料"));
+    assert.ok(result.warnings.some((warning) => warning.includes("Color brightness transforms")));
+});
+
+test("line spacing ignores paragraph spacing, explicit bold false is retained, and notes are capped", async () => {
+    const zip = await JSZip.loadAsync(await output(source()));
+    const path = "ppt/slides/slide1.xml";
+    let xml = await zip.file(path).async("string");
+    const shape = xml.match(/<p:sp>[\s\S]*?<\/p:sp>/)[0];
+    const body = `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:spcBef><a:spcPct val="250000"/></a:spcBef><a:spcAft><a:spcPct val="250000"/></a:spcAft><a:lnSpc><a:spcPct val="150000"/></a:lnSpc><a:defRPr b="0"/></a:pPr><a:r><a:rPr/><a:t>Spacing</a:t></a:r></a:p></p:txBody>`;
+    xml = xml.replace(shape, shape.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, body));
+    zip.file(path, xml);
+    const notesPath = "ppt/notesSlides/notesSlide1.xml";
+    const notesXml = (await zip.file(notesPath).async("string")).replace("ノートを保持", "x".repeat(20001));
+    zip.file(notesPath, notesXml);
+    const result = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
+    const imported = result.deck.slides[0].elements.find((element) => element.text === "Spacing");
+    assert.equal(imported.bold, false);
+    assert.equal(imported.lineHeight, 1.5);
+    assert.equal(result.deck.slides[0].notes.length, 20000);
+    assert.ok(result.warnings.some((warning) => warning.includes("Speaker notes longer than 20,000")));
 });
 
 test("import warnings and errors follow the active locale", async () => {

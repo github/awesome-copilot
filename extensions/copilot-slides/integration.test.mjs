@@ -228,8 +228,8 @@ test("partial actions preserve other slides and comments; reorder is an exact pe
 test("action results omit image bytes; references round-trip without changing stored or browser JSON", async (t) => {
     const { store, server, send, directory } = await setup(t);
     const invoke = actions(store);
-    const png = "data:image/png;base64,c3ludGhldGljUE5H";
-    const jpeg = "data:image/jpeg;base64,c3ludGhldGljSlBFRw==";
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII=";
+    const jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA3PEY8MlBGQUZaVVBfeMiCeG5uePWvuZHI////////////////////////////////////////////////////2wBDAVVaWnhpeOuCguv/////////////////////////////////////////////////////////////////////////wAARCAACAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AIgAf//Z";
     const assertCompact = (result) => assert.doesNotMatch(JSON.stringify(result), /base64|c3ludGhldGlj/);
     const write = async (name, expectedVersion, input, affected) => {
         const result = await invoke(name, { expectedVersion, ...input });
@@ -280,7 +280,7 @@ test("action results omit image bytes; references round-trip without changing st
 
 test("writes check the version before resolving references against the current deck only", async (t) => {
     const { store } = await setup(t);
-    const image = { id: "photo", type: "image", x: 0, y: 0, w: 2, h: 2, src: "data:image/png;base64,QUJD" };
+    const image = { id: "photo", type: "image", x: 0, y: 0, w: 2, h: 2, src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII=" };
     const deck = sample();
     deck.slides[0].elements.push(image);
     await store.replace("other", 0, { ...deck, id: "other" });
@@ -309,7 +309,7 @@ test("reusing a short reference cannot bypass the expanded deck byte limit", asy
     const { store } = await setup(t);
     const invoke = actions(store), deck = sample();
     deck.slides[0].elements = [{ id: "image", type: "image", x: 0, y: 0, w: 1, h: 1,
-        src: `data:image/png;base64,${"A".repeat(1_000_000)}` }];
+        src: `data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII${"A".repeat(999_900)}=` }];
     await invoke("replace_deck", { expectedVersion: 0, deck });
     const [slide] = (await invoke("get_deck")).slides;
     slide.elements = Array.from({ length: 20 }, (_, i) => ({ ...slide.elements[0], id: `copy-${i}` }));
@@ -450,7 +450,7 @@ test("Canvas input can force the UI language and the language modules are served
     const url = new URL(japanese.url);
     assert.match(url.hash, /^#[0-9a-f]{48}$/);
     assert.equal(new URL((await open("auto", "ja")).url).origin, new URL(auto.url).origin);
-    for (const path of ["/i18n.mjs", "/locale-ja.mjs"]) {
+    for (const path of ["/i18n.mjs", "/locale-ja.mjs", "/image-dimensions.mjs"]) {
         const response = await fetch(`${url.origin}${path}`);
         assert.equal(response.status, 200);
         assert.match(response.headers.get("content-type"), /javascript/);

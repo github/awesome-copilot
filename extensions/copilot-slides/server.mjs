@@ -23,6 +23,7 @@ export async function startServer({ store, deckId, sendPrompt, log = console.err
         ["/", ["index.html", "text/html"]], ["/app.js", ["app.js", "text/javascript"]],
         ["/style.css", ["style.css", "text/css"]], ["/render.mjs", ["render.mjs", "text/javascript"]],
         ["/export.mjs", ["export.mjs", "text/javascript"]], ["/model.mjs", ["model.mjs", "text/javascript"]],
+        ["/image-dimensions.mjs", ["image-dimensions.mjs", "text/javascript"]],
         ["/data-editor.mjs", ["data-editor.mjs", "text/javascript"]],
         ["/presentation.mjs", ["presentation.mjs", "text/javascript"]],
         ["/brand.mjs", ["brand.mjs", "text/javascript"]],

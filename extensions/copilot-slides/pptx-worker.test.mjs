@@ -82,7 +82,7 @@ test("extra result data is limited in UTF-8 bytes before it crosses the worker b
 test("the server exposes only the intended worker assets with same-origin script and worker policies", async (t) => {
     const server = await startServer({ store: {}, deckId: "synthetic-import" });
     t.after(() => server.close());
-    for (const path of ["/pptx-import-worker.mjs", "/pptx-worker-channel.mjs", "/pptx-xml.mjs", "/vendor/slimdom.esm.js"]) {
+    for (const path of ["/pptx-import-worker.mjs", "/pptx-worker-channel.mjs", "/pptx-xml.mjs", "/image-dimensions.mjs", "/vendor/slimdom.esm.js"]) {
         const response = await fetch(server.origin + path);
         assert.equal(response.status, 200);
         assert.match(response.headers.get("content-type"), /^text\/javascript\b/);

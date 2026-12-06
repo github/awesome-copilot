@@ -2,7 +2,8 @@ import { shapeLabelColor } from "./brand.mjs";
 import { buildSteps, navigateBuild, showBuild } from "./presentation.mjs";
 import { getLocale, t } from "./i18n.mjs";
 
-export const escapeXml = (value) => String(value).replace(/[&<>"']/g, (c) =>
+const invalidXml = /[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu;
+export const escapeXml = (value) => String(value).replace(invalidXml, "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 let measureContext;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -34,7 +35,9 @@ export function textLines(text, width, size, font, bold = false) {
 function textSvg(e, theme, text = e.text, width = e.w, height = e.h) {
     const lines = textLines(text, Math.max(1, width - 12), e.fontSize, theme.fontFamily, e.bold);
     const x = e.align === "center" ? width / 2 : e.align === "right" ? width - 6 : 6;
-    return `<svg width="${width}" height="${height}" overflow="hidden"><text font-family="${escapeXml(theme.fontFamily)}" font-size="${e.fontSize}" font-weight="${e.bold ? 700 : 400}" fill="${e.color}" text-anchor="${e.align === "center" ? "middle" : e.align === "right" ? "end" : "start"}">${lines.map((line, i) => `<tspan x="${x}" y="${6 + e.fontSize + i * e.fontSize * (e.lineHeight ?? 1.2)}">${escapeXml(line)}</tspan>`).join("")}</text></svg>`;
+    const lineHeight = e.fontSize * (e.lineHeight ?? 1.2);
+    const visibleLines = Math.max(0, Math.floor((height - 6 - e.fontSize) / lineHeight) + 1);
+    return `<svg width="${width}" height="${height}" overflow="hidden"><text font-family="${escapeXml(theme.fontFamily)}" font-size="${e.fontSize}" font-weight="${e.bold ? 700 : 400}" fill="${e.color}" text-anchor="${e.align === "center" ? "middle" : e.align === "right" ? "end" : "start"}">${lines.slice(0, visibleLines).map((line, i) => `<tspan x="${x}" y="${6 + e.fontSize + i * lineHeight}">${escapeXml(line)}</tspan>`).join("")}</text></svg>`;
 }
 function elementSvg(e, theme) {
     if (e.type === "text") return textSvg(e, theme);

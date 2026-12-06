@@ -2,40 +2,12 @@ import { chartPalette, escapeXml } from "./render.mjs";
 import { buildSteps } from "./presentation.mjs";
 import { DEFAULT_THEME } from "./model.mjs";
 import { shapeLabelColor } from "./brand.mjs";
+import { imageDimensions } from "./image-dimensions.mjs";
 import { t } from "./i18n.mjs";
 
 // PptxGenJS exposes only a Latin theme face. Retain the alternate script face
 // for the existing OOXML post-processing pass without changing the library.
 const scriptFonts = new WeakMap();
-
-// Read just the PNG header or JPEG segment headers, not another decoded copy of the picture.
-function imageSize(src) {
-    const start = src.indexOf(",") + 1, end = Math.floor((src.length - start) * .75);
-    const slice = (offset, n) => {
-        const group = Math.floor(offset / 3), skip = offset % 3;
-        return atob(src.slice(start + group * 4, start + Math.ceil((offset + n) / 3) * 4)).slice(skip, skip + n);
-    };
-    const number = (s) => Array.from(s).reduce((v, c) => v * 256 + c.charCodeAt(0), 0);
-    const header = slice(0, 24);
-    if (header.startsWith("\x89PNG\r\n\x1a\n") && header.slice(12, 16) === "IHDR") {
-        const w = number(header.slice(16, 20)), h = number(header.slice(20, 24));
-        if (header.length === 24 && w && h) return { w, h };
-    } else if (header.startsWith("\xff\xd8")) {
-        for (let at = 2; at + 4 <= end;) {
-            const segment = slice(at, 9), marker = segment.charCodeAt(1), length = number(segment.slice(2, 4));
-            if (segment.charCodeAt(0) !== 255 || marker === 0xda || marker === 0xd9) break;
-            if (marker === 255) { at++; continue; }
-            if (length < 2 || at + 2 + length > end) break;
-            if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-                const h = number(segment.slice(5, 7)), w = number(segment.slice(7, 9));
-                if (length >= 7 && h && w) return { w, h };
-                break;
-            }
-            at += 2 + length;
-        }
-    }
-    throw new Error(t("Couldn't read the embedded image dimensions."));
-}
 
 export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
     const pptx = new PptxGenJS();
@@ -47,10 +19,11 @@ export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
     pptx.lang = "ja-JP";
     const faces = deck.theme.fontFamily.split(",").map((face) => face.trim().replace(/^(["'])(.*)\1$/, "$2"))
         .filter((face) => face && !/^(?:sans-serif|serif|monospace|system-ui|cursive|fantasy|math|emoji|fangsong|ui-(?:sans-serif|serif|monospace|rounded))$/i.test(face));
-    const fontFace = basicFonts ? "Arial" : faces[0] || "Arial";
+    const rawFontFace = basicFonts ? "Arial" : faces[0] || "Arial";
+    const fontFace = escapeXml(rawFontFace);
     const eastAsian = !basicFonts && deck.theme.fontFamily !== DEFAULT_THEME.fontFamily &&
         faces[1];
-    scriptFonts.set(pptx, eastAsian || fontFace);
+    scriptFonts.set(pptx, eastAsian || rawFontFace);
     pptx.theme = { headFontFace: fontFace, bodyFontFace: fontFace, lang: "ja-JP" };
     const hex = (color) => color.slice(1);
     for (const source of deck.slides.filter((s) => !s.skipped)) {
@@ -70,9 +43,9 @@ export function createPowerPoint(deck, PptxGenJS, basicFonts = false) {
                 if (e.text) slide.addText(e.text, { ...text, color: hex(shapeLabelColor(e.color, deck.theme.foreground)) });
             }
             if (e.type === "image") {
-                if (!dimensions.has(e.src)) dimensions.set(e.src, imageSize(e.src));
-                const natural = dimensions.get(e.src), scale = Math.min(box.w / natural.w, box.h / natural.h);
-                const w = natural.w * scale, h = natural.h * scale;
+                if (!dimensions.has(e.src)) dimensions.set(e.src, imageDimensions(e.src));
+                const natural = dimensions.get(e.src), scale = Math.min(box.w / natural.width, box.h / natural.height);
+                const w = natural.width * scale, h = natural.height * scale;
                 slide.addImage({ ...box, x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h, data: e.src, altText: e.alt });
             }
             if (e.type === "table") slide.addTable(e.rows.map((row, i) => row.map((text) => ({
@@ -140,6 +113,25 @@ function insertSlideChild(xml, content, before) {
     throw new Error("Cannot locate the generated PowerPoint slide root.");
 }
 
+function normalizeShapeIds(xml) {
+    let nextId = 2;
+    const firstId = new Map();
+    let rootShape = true;
+    xml = xml.replace(/<p:cNvPr\b[^>]*>/g, (tag) => tag.replace(/\bid="(\d+)"/, (_, oldId) => {
+        if (rootShape) {
+            rootShape = false;
+            firstId.set(oldId, "1");
+            return 'id="1"';
+        }
+        const id = String(nextId++);
+        if (!firstId.has(oldId)) firstId.set(oldId, id);
+        return `id="${id}"`;
+    }));
+    return xml.replace(/<(?:a:stCxn|a:endCxn|p:spTgt)\b[^>]*>/g, (tag) =>
+        tag.replace(/\b(id|spid)="(\d+)"/, (reference, name, oldId) =>
+            firstId.has(oldId) ? `${name}="${firstId.get(oldId)}"` : reference));
+}
+
 export async function writePowerPoint(deck, pptx, JSZip) {
     const bytes = await pptx.write({ outputType: "arraybuffer", compression: true });
     const slides = deck.slides.filter((slide) => !slide.skipped);
@@ -178,7 +170,7 @@ export async function writePowerPoint(deck, pptx, JSZip) {
     }
     for (const [index, slide] of slides.entries()) {
         const name = `ppt/slides/slide${index + 1}.xml`;
-        let xml = await zip.file(name).async("string");
+        let xml = normalizeShapeIds(await zip.file(name).async("string"));
         xml = xml.replace(/(<a:ea typeface=")[^"]*/g, (_, prefix) => prefix + eastAsianFace);
         const timing = slideTiming(slide, xml);
         if (timing) {
