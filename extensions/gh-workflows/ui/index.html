@@ -816,9 +816,49 @@ $("#content").addEventListener("keydown", (e) => {
 
 // ---------- markdown ----------
 function mdInline(t) {
+  const renderLinks = (value) => {
+    let output = "";
+    let index = 0;
+    while (index < value.length) {
+      const opening = value.indexOf("[", index);
+      if (opening < 0) return output + value.slice(index);
+      output += value.slice(index, opening);
+      let labelEnd = opening + 1;
+      while (labelEnd < value.length && value[labelEnd] !== "]" && value[labelEnd] !== "[") labelEnd++;
+      if (labelEnd === value.length || value[labelEnd] !== "]" || labelEnd === opening + 1 ||
+          value[labelEnd + 1] !== "(") {
+        output += "[";
+        index = opening + 1;
+        continue;
+      }
+      const urlStart = labelEnd + 2;
+      const protocolLength = value.startsWith("https://", urlStart) ? 8 : value.startsWith("http://", urlStart) ? 7 : 0;
+      if (!protocolLength) {
+        output += "[";
+        index = opening + 1;
+        continue;
+      }
+      let urlEnd = urlStart + protocolLength;
+      while (urlEnd < value.length && value[urlEnd] !== ")" && !/\s/.test(value[urlEnd])) urlEnd++;
+      if (urlEnd === value.length) return output + value.slice(opening);
+      if (/\s/.test(value[urlEnd])) {
+        output += value.slice(opening, urlEnd);
+        index = urlEnd;
+        continue;
+      }
+      if (urlEnd === urlStart + protocolLength) {
+        output += value.slice(opening, urlEnd + 1);
+        index = urlEnd + 1;
+        continue;
+      }
+      output += `<a href="${value.slice(urlStart, urlEnd)}" target="_blank" rel="noopener">${value.slice(opening + 1, labelEnd)}</a>`;
+      index = urlEnd + 1;
+    }
+    return output;
+  };
   const codes = [];
   t = esc(t).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  t = t.replace(/\[([^\[\]]+)\]\((https?:[^)\s]+)\)/g, (_, l, u) => `<a href="${u}" target="_blank" rel="noopener">${l}</a>`)
+  t = renderLinks(t)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/~~([^~]+)~~/g, "<del>$1</del>");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);

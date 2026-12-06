@@ -23,6 +23,20 @@ test("Markdown link parsing remains linear for unmatched opening brackets", () =
     assert.ok(performance.now() - started < 1_000, "unmatched brackets took too long to render");
 });
 
+test("Markdown link parsing consumes repeated incomplete URLs linearly", () => {
+    const source = extractFunction("mdInline", "const MAX_BLOCKQUOTE_DEPTH");
+    const esc = (value) => String(value);
+    const mdInline = vm.runInNewContext(`${source}\nmdInline`, { esc });
+    const incomplete = "[x](https://x";
+    const input = incomplete.repeat(15_000);
+    const started = performance.now();
+    const output = mdInline(input);
+    assert.equal(output, input);
+    assert.ok(input.length < 200_000);
+    assert.ok(performance.now() - started < 1_000, "incomplete links took too long to render");
+    assert.match(mdInline("[docs](https://example.test)"), /^<a href="https:\/\/example\.test".*>docs<\/a>$/);
+});
+
 test("Markdown table separator matching remains linear on whitespace-heavy misses", () => {
     const start = html.indexOf("const MAX_BLOCKQUOTE_DEPTH");
     const end = html.indexOf("const fmtBytes", start);
