@@ -3177,6 +3177,33 @@
     }
   },
   {
+    "name": "ultrafast",
+    "description": "Lets Copilot make and edit videos as JSON scene documents rendered on the GPU (Metal or Vulkan) with no browser: the ultrafast skill teaches the document format and the check, look, review and export loop, and the local MCP server (uf mcp) adds 20 tools.",
+    "version": "0.2.0",
+    "author": {
+      "name": "ultrafast",
+      "url": "https://ultrafast.mov"
+    },
+    "repository": "https://github.com/ultrafastmov/ultrafast",
+    "homepage": "https://ultrafast.mov",
+    "license": "Apache-2.0 OR MIT",
+    "keywords": [
+      "video",
+      "video-generation",
+      "motion-graphics",
+      "rendering",
+      "gpu",
+      "mcp",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ultrafastmov/ultrafast",
+      "ref": "v0.2.0",
+      "sha": "b5a8c0ee91b8fcfc0e7cea89bcbe1906ee932edf"
+    }
+  },
+  {
     "name": "upgrade-agent",
     "description": "AI-powered upgrade assistant for upgrading and migrating applications. Helps modernize legacy code and upgrade .NET applications to current frameworks.",
     "version": "1.1.866",
