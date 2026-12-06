@@ -3175,8 +3175,9 @@ def formula_strings(formula):
     (text, whether it can start the formula's result) of each string literal of a Power Fx formula ("" escapes a
     quote). A literal can start the result at the very start, as an argument of a function that can return it
     (URL_RESULT_FUNCTIONS: If, Switch, Coalesce, IfError, Trim...), or as the first part of Concatenate, when that call
-    can itself start the result. Literals joined by '&' at the same call level are one text ("ht" & "tp://a.com").
-    Function calls are tracked on a stack; one linear pass.
+    can itself start the result. Literals joined by '&' at the same call level, or passed one after the other to
+    Concatenate, are one text ("ht" & "tp://a.com", Concatenate("http", "://a.com")). Function calls are tracked on a
+    stack; one linear pass.
     """
     out, stack, name, previous, i, n = [], [], [], "", 0, len(formula)
     last, join = None, None  # (call depth, index in out) of the literal just read, and of one followed by '&'
@@ -3213,7 +3214,8 @@ def formula_strings(formula):
             name.append(char)
             last = join = None
         elif not char.isspace():
-            join = last if char == "&" and previous == '"' else None
+            join = last if previous == '"' and (char == "&" or char == "," and stack and stack[-1][0] == "concatenate") \
+                else None
             last = None
             if char == "(":
                 stack.append(("".join(name).lower(), at_start()))
@@ -3493,7 +3495,8 @@ def check_secrets(ctx, agent, comp):
             if CREDENTIAL_NAME.search(name) and literal and not is_value_placeholder(literal) and not is_ui_label(literal):
                 report("credential in tool input '{}'".format(name), literal, needle=name)
         elif kind in ("SetVariable", "SetTextVariable"):
-            target = s(node.get("variable")).split(".")[-1]
+            # The name without the first-assignment prefix and scope (init:Topic.) and Power Fx identifier quotes ('ApiKey').
+            target = re.sub(r"^\s*(?:init:)?[A-Za-z]+\.", "", s(node.get("variable"))).strip().strip("'")
             literal = literal_value(node.get("value"))
             if CREDENTIAL_NAME.search(target) and literal and not is_value_placeholder(literal) and not is_ui_label(literal):
                 report("credential assigned to variable '{}'".format(target), literal, needle=target)

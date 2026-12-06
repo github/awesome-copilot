@@ -446,6 +446,22 @@ class SecurityTests(Base):
         self.assertNotIn("Winter2026!", json.dumps(result))
         self.assertNotIn(token, json.dumps(result))
 
+    def test_a_quoted_variable_name_is_a_credential_name(self):
+        for target in ("init:Topic.'ApiKey'", "init:Global.ApiKey", "Global.ApiKey"):
+            set_key = "- kind: SetVariable\n  id: v1\n  variable: {}\n  value: \"{}\"\n".format(target, self.SECRET)
+            result = self.mcs({"topics/A.mcs.yml": topic(actions=set_key)})
+            self.assertEqual([f["evidence"].split(":")[0] for f in self.of(result, "SEC-004")],
+                             ["credential assigned to variable 'ApiKey'"], target)
+        actions = "- kind: SetVariable\n  id: v1\n  variable: Topic.'ApiKey'\n  value: \"{}\"\n".format(self.SECRET)
+        reuse = topic(name="R", description="Answers questions about travel bookings and hotels.",
+                      phrases=("book travel", "travel help", "hotel booking", "flights", self.SECRET))
+        self.mcs({"topics/A.mcs.yml": topic(actions=actions), "topics/R.mcs.yml": reuse}, scan=False)
+        report, result = self.scan_report(os.path.join(self.tmp, "agent"))
+        self.assertEqual([f["evidence"].split(":")[0] for f in self.of(result, "SEC-004")],
+                         ["credential assigned to variable 'ApiKey'"])
+        for number in range(1, len(result["findings"]) + 1):  # every finding's lines, the neighbors too
+            self.assertNotIn(self.SECRET, self.show(report, number))
+
     def test_form_labels_are_not_credentials(self):
         actions = """\
             - kind: SetVariable
@@ -675,7 +691,8 @@ class SecurityTests(Base):
         for url in ('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")',
                     'If(Topic.Secure, "https://api.contoso.com/x", "ht" & "tp://api.contoso.com/x")',
                     'Coalesce(Global.ApiBase, "http://localhost:7071/api") & "/orders"',
-                    'IfError(Global.ApiBase, "http://api.contoso.com") & "/orders"', 'Trim("http://api.contoso.com/orders")'):
+                    'IfError(Global.ApiBase, "http://api.contoso.com") & "/orders"', 'Trim("http://api.contoso.com/orders")',
+                    'Concatenate("http", "://api.contoso.com/x")', 'If(Topic.X, Concatenate("ht", "tp://a.example", "/b"))'):
             unsafe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
             result = self.mcs({"topics/A.mcs.yml": topic(actions=unsafe)})
             self.assertIn("SEC-005", self.rules(result), url)
@@ -683,7 +700,8 @@ class SecurityTests(Base):
         for url in ('Substitute(Topic.Url, "http://", "https://")',
                     'Substitute(Topic.Url, "http://api.contoso.com", "https://api.contoso.com")',
                     '"https://api.contoso.com/subscribe?cb=" & EncodeUrl("http://hooks.partner.example/cb")',
-                    '"a" & If(Topic.X, "http://b.example")'):
+                    '"a" & If(Topic.X, "http://b.example")', 'Concatenate(Topic.Base, "http://b.example")',
+                    'Concatenate("https://a.example", "http://b.example")', 'Concatenate("http", Topic.Host, "://b")'):
             safe = actions.replace('If(Topic.Secure, "https://api.contoso.com/x", "http://api.contoso.com/x")', url)
             self.assertNotEqual(safe, actions)
             result = self.mcs({"topics/A.mcs.yml": topic(actions=safe)})
