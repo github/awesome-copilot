@@ -110,6 +110,10 @@ def tool(description="Looks up the status of an expense report by its number.", 
         """).format(desc=description, kind=action_kind, ref=reference, mode=mode) + extra
 
 
+REFS = ("connectionReferences:\n  - connectionReferenceLogicalName: cr_test.shared_office365.abc\n"
+        "    connectorId: /providers/Microsoft.PowerApps/apis/shared_office365\n")  # the reference tool() uses
+
+
 class Base(unittest.TestCase):
     SECRET = "Sup3rS3cretValue1234567890"  # a literal credential the fixtures plant; masked wherever it is reported
 
@@ -1003,6 +1007,26 @@ class ReferenceTests(Base):
         self.assertEqual(len(result["duplicate_packages"]), 1)
         self.assertNotIn("REF-002", self.rules(result))
 
+    def test_flows_and_references_without_an_inventory_are_not_passed_silently(self):
+        call = "- kind: InvokeFlowAction\n  id: f1\n  flowId: 11111111-2222-3333-4444-555555555555\n"
+        for files, gaps, missing in (({"topics/A.mcs.yml": topic(actions=call)}, ["REF-004"], False),
+                                     ({"actions/T.mcs.yml": tool()}, ["REF-005"], False),
+                                     ({"topics/A.mcs.yml": topic(actions=call), "workflows/Other/workflow.json": "{}"}, [], True),
+                                     ({"actions/T.mcs.yml": tool(), "connectionreferences.mcs.yml": REFS}, [], False)):
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            result = self.mcs(files)
+            self.assertEqual([re.search(r"REF-00\d", f["detail"]).group(0) for f in self.of(result, "SCN-001")], gaps, files)
+            self.assertEqual(result["complete"], not gaps)
+            self.assertEqual("REF-004" in self.rules(result), missing)  # with an inventory, a missing flow is reported
+
+    def test_solution_redirects_do_not_use_clone_file_names(self):
+        comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), topic(actions=self.redirect("cr_sol.action.Status"))),
+                 "cr_sol.topic.Status": (component_xml("cr_sol.topic.Status", name="Status"), topic(name="Status"))}
+        for rel, text in solution_files(components=comps).items():
+            self.write(rel, text)
+        self.assertEqual([f["evidence"] for f in self.of(ag.scan(self.tmp), "REF-001")], ["dialog: cr_sol.action.Status"])
+
     def test_redirect_to_disabled_topic(self):
         comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), topic(actions=self.redirect("cr_sol.topic.Off"))),
                  "cr_sol.topic.Off": (component_xml("cr_sol.topic.Off", state="1", name="Off"), topic(name="Off"))}
@@ -1338,7 +1362,8 @@ class RobustnessTests(Base):
     def test_scalar_connector_input_does_not_stop_alm_checks(self):
         actions = ("- kind: InvokeFlowAction\n  id: f1\n  flowId: 11111111-2222-3333-4444-555555555555\n  input: =Topic.Payload\n"
                    "- kind: SetVariable\n  id: v1\n  variable: Topic.Url\n  value: https://payroll-dev.contoso.com/api\n")
-        rules = self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=actions)}))
+        flow = "workflows/Payload-11111111-2222-3333-4444-555555555555/workflow.json"  # the flow inventory
+        rules = self.rules(self.mcs({"topics/A.mcs.yml": topic(actions=actions), flow: "{}"}))
         self.assertIn("ALM-001", rules)
         self.assertNotIn("SCN-001", rules)
 
@@ -1746,8 +1771,9 @@ class CoverageTests(Base):
             result = self.mcs({"actions/A.mcs.yml": tool()}, text)
             self.assertFalse(result["complete"])
             self.assertIn("(authenticationTrigger) is " + reason, " ".join(f["detail"] for f in self.of(result, "SCN-001")))
-        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool()}, settings(auth="GenericOAuth2"))["complete"])
-        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool()},
+        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool(), "connectionreferences.mcs.yml": REFS},
+                                 settings(auth="GenericOAuth2"))["complete"])
+        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool(), "connectionreferences.mcs.yml": REFS},
                                  settings().replace("authenticationTrigger: Always\n", ""))["complete"])
 
     def test_a_clone_component_without_kind_is_incomplete(self):

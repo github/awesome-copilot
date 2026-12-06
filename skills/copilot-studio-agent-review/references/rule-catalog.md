@@ -104,8 +104,8 @@ Fallback, On Error, Start Over…) are not asked for descriptions; tools and chi
 | REF-001 | C `blk` | A `BeginDialog`/`ReplaceDialog` target (literal, or string literals inside a `=` expression) that starts with the agent's schema name matches no component. Clone files are matched by file name too. Not reported when the target's file exists but could not be read (SCN-001 reports it). | Check whether the component exists in Copilot Studio but was not exported or cloned. |
 | REF-002 | W `blk` | A redirect target with another schema prefix that no agent or component collection in the same scanned folder or archive contains (a component in another archive is another deployment, so it does not resolve the target). | Scan the solution that holds the component collection together with the agent (unpacked in the same folder, or in the same package) to resolve it. A target found in a scanned collection is checked for credentials only and reported as SCN-001 (not reviewed with this agent). |
 | REF-003 | W | A redirect target exists but is turned off (`statecode` 1). | |
-| REF-004 | C `blk` | `InvokeFlowAction`/`InvokeFlowTaskAction` `flowId` is not among the flows of the scanned solution (`Workflows/`, `modernflows/`, `customizations.xml`) or the clone's `workflows/` folder. Only checked when the input is a complete solution (has a manifest) or the clone has a `workflows/` folder, and skipped when a folder of the agent or solution could not be listed. | Dataverse lists the same flow in `missingdependencies` when it is missing. |
-| REF-005 | C `blk` | A tool's `connectionReference` is not in the solution (`customizations.xml`, `connectionreferences/`) or the clone's `connectionreferences.mcs.yml`. Only checked when that inventory exists and every file of it could be read, and skipped when a folder could not be listed. | |
+| REF-004 | C `blk` | `InvokeFlowAction`/`InvokeFlowTaskAction` `flowId` is not among the flows of the scanned solution (`Workflows/`, `modernflows/`, `customizations.xml`) or the clone's `workflows/` folder. Only checked when the input is a complete solution (has a manifest) or the clone has a `workflows/` folder, and skipped when a folder of the agent or solution could not be listed. An agent that calls a flow without such an inventory, or with one that could not be read in full, gets SCN-001 (not checked). | Dataverse lists the same flow in `missingdependencies` when it is missing. |
+| REF-005 | C `blk` | A tool's `connectionReference` is not in the solution (`customizations.xml`, `connectionreferences/`) or the clone's `connectionreferences.mcs.yml`. Only checked when that inventory exists and every file of it could be read, and skipped when a folder could not be listed. An agent whose tools use a connection reference without such an inventory, or with one that could not be read in full, gets SCN-001 (not checked). | |
 | REF-006 | W | `Global.<Name>` is read but no global variable defines it and no node assigns it (`variable:`, output bindings). Skipped when any file of the agent could not be read or a check stopped on one of its components. | Names are compared case-insensitively. |
 | REF-007 | W | A `GotoAction.actionId` matches no node `id` in the same topic. | |
 | REF-008 | I | An active non-template topic with an `OnRedirect`/`OnSystemRedirect` trigger is never the target of a redirect and its name appears nowhere else in the agent. Skipped when any file could not be read or a check stopped on a component; stops with SCN-001 past its work budget. | Topics called from another agent or a component collection that was not scanned are reported too. |
@@ -167,8 +167,9 @@ Agent structure and settings:
 - A generative clone without `agent.mcs.yml`, a solution agent without its `configuration.json`, an authentication mode
   that is not set or not a known value (who can use the agent cannot be judged), manual authentication without a known
   *Require users to sign in* setting (`authenticationTrigger`, so SEC-011 cannot be judged), a clone component without
-  `kind` in a component folder (`topics/`, `actions/`...), a check that stopped on unexpected content
-  in one component, and an input with no agent at all.
+  `kind` in a component folder (`topics/`, `actions/`...), flow calls or connection references without a complete,
+  readable inventory to check them against (REF-004, REF-005), a check that stopped on unexpected content in one component, and an input with
+  no agent at all.
 
 Limits:
 

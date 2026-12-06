@@ -3025,7 +3025,7 @@ def resolve(agent, target):
     if comp is not None:
         return comp
     parts = target.strip().split(".", 2)
-    if len(parts) == 3 and parts[0].lower() == agent.schema.lower():
+    if agent.format == "mcs" and len(parts) == 3 and parts[0].lower() == agent.schema.lower():  # clone file names only
         by_word, by_stem = alias_index(agent)
         found = [hit for hit in (by_word.get((parts[1].lower(), parts[2].lower())), by_stem.get(parts[2].lower())) if hit]
         return min(found, key=lambda hit: hit[0])[1] if found else None  # the first match, as a scan in order finds
@@ -3894,7 +3894,8 @@ def unreadable_components(agent):
     return UnreadableKeys(shared, stems, word_stems, agent.schema), folder_gap
 
 
-def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assigned_globals, global_reads, texts):
+def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assigned_globals, global_reads, texts,
+                          unverified):
     ids = set()
     for node in iter_dicts(comp.data):
         if "id" in node:
@@ -3942,16 +3943,22 @@ def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assi
             if target and target not in ids:
                 ctx.add("REF-007", agent, comp, evidence="actionId: " + target, line=lambda: comp.line_of(target))
         # A folder that could not be listed may hold the flow or connection reference, so absence is not proven.
-        if kind in FLOW_ACTIONS and agent.inventory.has_flows and not folder_gap:
-            flow = s(node.get("flowId"))
-            if flow and RE_GUID.fullmatch(flow) and flow.lower() not in agent.inventory.flows:
+        # Without an inventory (no workflows/ or connectionreferences.mcs.yml in a clone, no solution.xml in a solution)
+        # the reference cannot be checked: that is reported once per agent (SCN-001), not passed silently.
+        flow = s(node.get("flowId")) if kind in FLOW_ACTIONS and not folder_gap else ""
+        if flow and RE_GUID.fullmatch(flow):
+            if not agent.inventory.has_flows:
+                unverified.setdefault("flow", comp)
+            elif flow.lower() not in agent.inventory.flows:
                 ctx.add("REF-004", agent, comp, evidence="flowId: " + flow, line=lambda: comp.line_of(flow))
         reference = s(node.get("connectionReference"))
-        if reference and agent.inventory.has_connection_refs and not folder_gap and \
-                reference.lower() not in agent.inventory.connection_refs and \
+        if reference and not folder_gap and \
                 kind in ("InvokeConnectorTaskAction", "InvokeConnectorAction", "InvokeExternalAgentTaskAction"):
-            ctx.add("REF-005", agent, comp, evidence="connectionReference: " + reference,
-                    line=lambda: comp.line_of(reference))
+            if not agent.inventory.has_connection_refs:
+                unverified.setdefault("reference", comp)
+            elif reference.lower() not in agent.inventory.connection_refs:
+                ctx.add("REF-005", agent, comp, evidence="connectionReference: " + reference,
+                        line=lambda: comp.line_of(reference))
 
 
 def check_references(ctx, agent):
@@ -3968,9 +3975,22 @@ def check_references(ctx, agent):
     texts = []  # (component or None, text) for the "never used" check
     if agent.gpt is not None:
         texts.append((None, s(mapping(agent.gpt.data).get("instructions"))))
+    unverified = {}  # "flow" / "reference" -> first component that uses one when the agent has no inventory of them
     for comp in active(agent):
         with guard(agent, comp, "Reference check"):
-            references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assigned_globals, global_reads, texts)
+            references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assigned_globals, global_reads, texts,
+                                 unverified)
+    if "flow" in unverified:
+        STATE.skip(unverified["flow"].file, "calls a flow, but the input has no complete, readable flow inventory (a "
+                                            "clone's workflows/ folder, or a solution's solution.xml and "
+                                            "customizations.xml; see any item about them), so missing flows (REF-004) "
+                                            "could not be checked for this agent")
+    if "reference" in unverified:
+        STATE.skip(unverified["reference"].file, "uses a connection reference, but the input has no complete, readable "
+                                                 "connection reference inventory (a clone's connectionreferences.mcs.yml, "
+                                                 "or a solution's solution.xml, customizations.xml and "
+                                                 "connectionreferences/; see any item about them), so missing references "
+                                                 "(REF-005) could not be checked for this agent")
     # Rules that prove an absence (never set, never used) are unsafe when part of the agent could not be read.
     # Comment-only clone files (uploaded files) are fully read, so they do not count.
     if agent.incomplete or any(c.data is None and (c.text or "").strip() and not is_comment_only(c.text)

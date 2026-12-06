@@ -56,9 +56,11 @@ See [references/agent-formats.md](references/agent-formats.md) for where each se
   or a `bots` folder (a solution); the scanner itself only widens a file to the folder that directly contains it. A named
   `.zip` is the package to review: scan it directly. Then lead the report with
   findings in the changed files and keep agent-wide findings.
-- Confirm the content is cleared for review: credentials removed or rotated, or an export made for the review. The viewer
-  masks only the credentials the scanner recognizes (step 3), so if the user has not said so, ask, and state the answer
-  under limitations.
+- Confirm the content is cleared for review: the owner confirms that its credentials were removed or rotated (a
+  sanitized copy), or explicitly accepts that credentials the scanner does not recognize may be shown to you. An export
+  made for the review is not enough by itself, because it can still hold live credentials. The viewer masks only the
+  credentials the scanner recognizes (step 3), so if the user has not said so, ask, and state the answer under
+  limitations.
 - Note what the user told you about audience (employees, customers, public), channels (Teams, Microsoft 365 Copilot, web) and
   data sensitivity. Ask only when the answer changes a verdict; otherwise state your assumption.
 - If the user asked a specific question (for example "why does the orchestrator pick the wrong topic?" or "is it secure?"),
@@ -141,8 +143,8 @@ For each finding:
 
    **The masking is pattern-based, not a guarantee.** A credential the scanner does not recognize (for example a short
    literal in a variable whose name does not look like a credential) can still appear in the lines it prints. So review
-   only content the owner has cleared for review (credentials removed or rotated, or an export made for the review; ask
-   in step 1 when you do not know), never copy viewer lines into the report (refer to the file and line), and if a printed
+   only content the owner has cleared for review (credentials confirmed removed or rotated, or the owner's explicit
+   acceptance that unrecognized ones may be shown; ask in step 1 when you do not know), never copy viewer lines into the report (refer to the file and line), and if a printed
    line looks like a secret, stop quoting that file and tell the owner to remove and rotate it.
 
    If the viewer cannot show a finding, list it under limitations as **not verified**, or scan again into a new report
@@ -221,13 +223,15 @@ skill's references. Do not compose new Microsoft Learn URLs from memory; describ
 
 If the scanner cannot run, do not open or print agent files: without `--show-finding` nothing masks credentials, and a
 file's content lands in the transcript. File and folder names can hold a credential too, so do not list them either. Use
-a quiet search that only reports whether a pattern occurs (for example `grep -r -q -s -i -E '<pattern>' "<folder>"`; `-s`
-keeps error messages, which can name files, out of the transcript; `<folder>` is the path the user gave) to check the
-patterns below. Search only the agent's own folder (the clone folder or the unpacked solution), never a workspace that also
+a search that prints nothing and only reports, by its exit code, whether a pattern occurs (for example
+`grep -r -s -i -E '<pattern>' "<folder>" > /dev/null`, or `> $null` in PowerShell; `-s` keeps error messages, which can
+name files, out of the transcript; `<folder>` is the path the user gave) to check the patterns below. Do not use `-q`: it
+can exit 0 after a match even when another file could not be read. Search only the agent's own folder (the clone folder or the unpacked solution), never a workspace that also
 holds this skill or other projects: this skill's own files contain the patterns (for example `http://`). If the only
 folder you can search holds other content, report its matches as **unscoped pattern matches**, not as possible findings
-of the agent. Exit code 0 means the pattern occurs, 1 that it does not, and 2 that the search failed (for example an
-unreadable file): report a failed search as a check that was not completed, never as no match. Report which checks
+of the agent. Exit code 0 means the pattern occurs and every file was read, 1 that it does not, and 2 that the search
+failed (for example an unreadable file, also when a match was found elsewhere): report a failed search as a check that
+was not completed, never as no match. Report which checks
 matched, and ask the user for a working Python to complete the review. Search case-insensitively (`grep -i`): Dataverse `bot.yml`
 writes keys in lower case, `configuration.json` quotes keys and values, and YAML may quote them with `'` or `"`. The
 checks (`[[:punct:]]?` allows a single or double quote and stays valid inside a single-quoted shell argument):
