@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { writeFile } from "node:fs/promises";
-import { mapLimit, readWorkflowDefinitions, runReports, selectDispatchedRun } from "./gh.mjs";
+import { dispatch, mapLimit, readWorkflowDefinitions, run, runReports, selectDispatchedRun } from "./gh.mjs";
 
-const run = (databaseId, headBranch = "main", event = "workflow_dispatch", createdAt = "2026-01-01T00:00:00Z") =>
+const workflowRun = (databaseId, headBranch = "main", event = "workflow_dispatch", createdAt = "2026-01-01T00:00:00Z") =>
     ({ databaseId, headBranch, event, createdAt });
 
 test("selects only a newly created workflow_dispatch run on the target ref", () => {
     const before = new Set(["1", "2"]);
-    const target = run("3");
+    const target = workflowRun("3");
     const selected = selectDispatchedRun([
-        run("1"),
+        workflowRun("1"),
         target,
-        run("4", "feature"),
+        workflowRun("4", "feature"),
     ], { before, ref: "main", since: Date.parse("2026-01-01T00:00:00Z") });
     assert.equal(selected.run, target);
     assert.equal(selected.ambiguous, false);
@@ -20,12 +20,12 @@ test("selects only a newly created workflow_dispatch run on the target ref", () 
 
 test("does not attribute an old or concurrent ambiguous dispatch", () => {
     const since = Date.parse("2026-01-01T00:00:01Z");
-    const old = run("2", "main", "workflow_dispatch", "2025-12-31T23:59:00Z");
+    const old = workflowRun("2", "main", "workflow_dispatch", "2025-12-31T23:59:00Z");
     assert.equal(selectDispatchedRun([old], { before: new Set(["1"]), ref: "main", since }).run, null);
 
     const ambiguous = selectDispatchedRun([
-        run("2", "main"),
-        run("3", "main"),
+        workflowRun("2", "main"),
+        workflowRun("3", "main"),
     ], { before: new Set(["1"]), ref: "main", since: Date.parse("2025-12-31T23:59:59Z") });
     assert.equal(ambiguous.run, null);
     assert.equal(ambiguous.ambiguous, true);
@@ -86,4 +86,49 @@ test("workflow definitions preserve partial reads for valid refs", async () => {
     });
     assert.equal(result[0].dispatchable, true);
     assert.equal(result[1].dispatchable, false);
+});
+
+test("run forwards command input over standard input", async () => {
+    const output = await run(
+        process.execPath,
+        ["-e", "let data=''; process.stdin.on('data', chunk => data += chunk); process.stdin.on('end', () => process.stdout.write(data));"],
+        process.cwd(),
+        { stdin: "sensitive-value" },
+    );
+    assert.equal(output, "sensitive-value");
+});
+
+test("dispatch sends raw inputs as JSON over stdin instead of argv", async () => {
+    let invocation;
+    await dispatch(
+        { nameWithOwner: "owner/repo", defaultBranch: "main", root: process.cwd() },
+        {
+            workflowId: 123,
+            ref: "feature/test",
+            inputs: {
+                token: "sensitive-value",
+                dryRun: true,
+                count: 7,
+                empty: "",
+                absent: null,
+            },
+        },
+        {
+            execute: async (command, args, cwd, options) => {
+                invocation = { command, args, cwd, options };
+            },
+        },
+    );
+    assert.equal(invocation.command, "gh");
+    assert.deepEqual(invocation.args, [
+        "workflow", "run", "123", "-R", "owner/repo", "--ref", "feature/test", "--json",
+    ]);
+    assert.equal(invocation.args.some((value) => value.includes("sensitive-value")), false);
+    assert.equal(invocation.args.includes("-f"), false);
+    assert.equal(invocation.args.includes("--field"), false);
+    assert.deepEqual(JSON.parse(invocation.options.stdin), {
+        token: "sensitive-value",
+        dryRun: true,
+        count: 7,
+    });
 });

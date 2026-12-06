@@ -689,6 +689,7 @@ function renderDispatch(wf) {
       ${i.description ? `<div class="help">${esc(i.description)}</div>` : ""}
     </div>`;
   }).join("");
+  const command = cliCommand(wf);
   return `<div class="card dispatch">
     <div class="card-head">${ICON.play} Run “${esc(wf.name)}” ${state.lastUsed ? '<span class="pill gray" title="Restored from your last run">last used values</span>' : ""}<div class="spacer"></div>
       <button class="btn ghost" id="resetForm" title="Reset to workflow defaults">Reset</button></div>
@@ -700,7 +701,7 @@ function renderDispatch(wf) {
         ${fields}
       </div>
       ${state.schemaError ? `<div class="callout schema-error" role="alert">${esc(state.schemaError)}<span class="hint">Correct the Branch / tag value, then try again.</span></div>` : ""}
-      <div class="cli"><code id="cliCmd">${esc(cliCommand(wf))}</code><button class="btn ghost icon" id="copyCli" title="Copy CLI command">${ICON.copy}</button></div>
+      <div class="cli"><code id="cliCmd">${esc(command || "Command unavailable: this workflow has no numeric ID.")}</code><button class="btn ghost icon" id="copyCli" title="Copy CLI command" ${command ? "" : "disabled"}>${ICON.copy}</button></div>
       <div class="form-foot">
         <button class="btn primary" id="submitDispatch" ${state.dispatching || state.schemaRef !== state.ref ? "disabled" : ""}>${state.dispatching ? statusIcon({ status: "in_progress" }, 14) + " Dispatching…" : state.schemaLoadingRef ? "Loading schema…" : ICON.play + " Run workflow"}</button>
         <button class="btn" id="cancelDispatch">Cancel</button>
@@ -711,17 +712,26 @@ function renderDispatch(wf) {
 }
 
 function cliCommand(wf) {
-  const q = (s) => /^[\w./:@-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`;
-  let cmd = `gh workflow run ${q(wf.path.split("/").pop())} -R ${state.ctx.nameWithOwner} --ref ${q(state.ref || state.ctx.defaultBranch)}`;
+  const rawId = String(wf?.id ?? "");
+  if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(Number(rawId))) return "";
+  const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+  const inputs = {};
   for (const i of wf.inputs) {
     const v = state.form[i.name];
     if (v === "" || v === undefined || v === null) continue;
-    cmd += ` \\\n  -f ${q(`${i.name}=${String(v)}`)}`;
+    inputs[i.name] = v;
   }
-  return cmd;
+  return `printf '%s' ${q(JSON.stringify(inputs))} | gh workflow run ${rawId} -R ${q(state.ctx.nameWithOwner)} --ref ${q(state.ref || state.ctx.defaultBranch)} --json`;
 }
 
-function updateCli() { const el = $("#cliCmd"); if (el && state.selected) el.textContent = cliCommand(state.selected); }
+function updateCli() {
+  const el = $("#cliCmd");
+  const button = $("#copyCli");
+  if (!el || !state.selected) return;
+  const command = cliCommand(state.selected);
+  el.textContent = command || "Command unavailable: this workflow has no numeric ID.";
+  if (button) button.disabled = !command;
+}
 
 async function submitDispatch() {
   if (state.dispatching) return;
@@ -771,7 +781,11 @@ $("#content").addEventListener("click", (e) => {
     state.form = Object.fromEntries(state.selected.inputs.map((i) => [i.name, i.default ?? (i.type === "boolean" ? false : "")]));
     state.lastUsed = false; renderMain(); return;
   }
-  if (t.closest("#copyCli")) { navigator.clipboard?.writeText(cliCommand(state.selected)).then(() => toast("Command copied")); return; }
+  if (t.closest("#copyCli")) {
+    const command = cliCommand(state.selected);
+    if (command) navigator.clipboard?.writeText(command).then(() => toast("Command copied"));
+    return;
+  }
   const seg = t.closest("[data-seg]");
   if (seg) {
     state.form[seg.dataset.seg] = seg.dataset.val;

@@ -7,9 +7,9 @@ import { readArtifactReports } from "./artifact-zip.mjs";
 const MAX_BUFFER = 32 * 1024 * 1024;
 const WORKFLOW_READ_CONCURRENCY = 6;
 
-export function run(cmd, args, cwd, { timeout = 60_000 } = {}) {
+export function run(cmd, args, cwd, { timeout = 60_000, stdin } = {}) {
     return new Promise((resolve, reject) => {
-        execFile(cmd, args, { cwd, maxBuffer: MAX_BUFFER, timeout, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
+        const child = execFile(cmd, args, { cwd, maxBuffer: MAX_BUFFER, timeout, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
             (err, stdout, stderr) => {
                 if (err) {
                     const e = new Error((stderr || err.message || "").trim() || `${cmd} failed`);
@@ -18,6 +18,10 @@ export function run(cmd, args, cwd, { timeout = 60_000 } = {}) {
                 }
                 resolve(stdout);
             });
+        child.stdin?.on("error", () => {
+            // The exec callback reports the authoritative process failure.
+        });
+        if (stdin !== undefined) child.stdin?.end(stdin);
     });
 }
 
@@ -134,13 +138,14 @@ export async function getRun(ctx, runId) {
     return json("gh", ["run", "view", String(runId), "-R", ctx.nameWithOwner, "--json", `${RUN_FIELDS},jobs`], ctx.root || process.cwd());
 }
 
-export async function dispatch(ctx, { workflowId, ref, inputs = {} }) {
-    const args = ["workflow", "run", String(workflowId), "-R", ctx.nameWithOwner, "--ref", ref || ctx.defaultBranch];
+export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute = run } = {}) {
+    const args = ["workflow", "run", String(workflowId), "-R", ctx.nameWithOwner, "--ref", ref || ctx.defaultBranch, "--json"];
+    const payload = {};
     for (const [k, v] of Object.entries(inputs)) {
         if (v === undefined || v === null || v === "") continue;
-        args.push("-f", `${k}=${typeof v === "boolean" ? String(v) : v}`);
+        payload[k] = v;
     }
-    await run("gh", args, ctx.root || process.cwd());
+    await execute("gh", args, ctx.root || process.cwd(), { stdin: `${JSON.stringify(payload)}\n` });
 }
 
 export async function cancelRun(ctx, runId) {

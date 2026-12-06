@@ -111,3 +111,25 @@ test("workflow switches render loading immediately and ref input begins schema l
     assert.match(select, /if \(!await refreshWorkflowSchema\(savedRef\)\)[\s\S]{0,300}state\.showDispatch = true/);
 });
 
+test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
+    const source = extractFunction("cliCommand", "async function submitDispatch");
+    const state = {
+        ref: "feature/it's-safe",
+        ctx: { nameWithOwner: "owner/repo", defaultBranch: "main" },
+        form: { token: "sensitive-value", dryRun: true },
+    };
+    const cliCommand = vm.runInNewContext(`${source}\ncliCommand`, { state });
+    const workflow = {
+        id: 12345,
+        path: ".github/workflows/-dangerous.yml",
+        inputs: [{ name: "token" }, { name: "dryRun" }],
+    };
+    const command = cliCommand(workflow);
+    assert.match(command, /^printf '%s' /);
+    assert.match(command, / \| gh workflow run 12345 -R 'owner\/repo' --ref 'feature\/it'\\''s-safe' --json$/);
+    assert.doesNotMatch(command, /-dangerous\.yml| -f /);
+    assert.equal(command.includes("sensitive-value"), true);
+    assert.equal(cliCommand({ ...workflow, id: "-dangerous" }), "");
+    assert.equal(cliCommand({ ...workflow, id: null }), "");
+});
+
