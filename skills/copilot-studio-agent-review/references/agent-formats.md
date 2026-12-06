@@ -55,7 +55,7 @@ Topic nodes that matter most: `BeginDialog` / `ReplaceDialog` (`dialog`), `Invok
 | `bot.accesscontrolpolicy` / `accessControlPolicy` | 0 Any, 1 Agent readers (`ChatbotReaders`), 2 Group membership, 3 Any multi-tenant (`AnyMultiTenant`) |
 | `botcomponent.componenttype` | 0 Topic, 1 Skill, 2 Bot variable, 3 Bot entity, 9 Topic (V2), 10 Bot translations (V2), 11 Bot entity (V2), 12 Bot variable (V2), 13 Skill (V2), 14 Bot file attachment, 15 Custom GPT, 16 Knowledge source, 17 External trigger, 18 Copilot settings, 19 Test case |
 | `botcomponent.statecode` | 0 Active, 1 Inactive (turned off) |
-| `contentModeration` / `moderationLevel` | Copilot Studio: levels from Low to High (default High). Newer agent settings also offer Minimum and Maximum |
+| `contentModeration` / `moderationLevel` | Copilot Studio: levels from Low to High (default High); newer agent settings also offer Minimum and Maximum. The scanner reports `Low`, `Minimum` and `Lowest` (any case) as lowered moderation (SEC-007) |
 
 Sources: [bot table](https://learn.microsoft.com/power-apps/developer/data-platform/reference/entities/bot),
 [botcomponent table](https://learn.microsoft.com/power-apps/developer/data-platform/reference/entities/botcomponent),

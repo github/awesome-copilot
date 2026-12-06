@@ -155,10 +155,12 @@ For each finding:
    - the cited file, or a file with a reported credential, changed after the scan (it shows only content that matches the
      scan's fingerprint).
 2. Apply the **Verify / common false positives** guidance for the rule in [references/rule-catalog.md](references/rule-catalog.md).
-   Some findings list items the viewer does not show: SEC-001 and SEC-011 cite the authentication setting and list the
-   tools, flows and knowledge the agent can reach. Verify a listed item with its own finding when it has one; otherwise ask
-   the owner to confirm what it reaches and whether sign-in guards it. Without that evidence, keep the finding at its
-   severity and mark the listed reach **not verified**; never dismiss or downgrade it for lack of evidence.
+   Some findings list or count items the viewer does not show: SEC-001 and SEC-011 cite the authentication setting and
+   list the tools, flows and knowledge the agent can reach; ORC-005 cites the agent definition and counts one
+   orchestrator's choices. Verify a listed item with its own finding when it has one; otherwise ask the owner to confirm (what it reaches
+   and whether sign-in guards it, or the number of topics, tools and agents the named orchestrator offers). Without that
+   evidence, keep the finding at its severity and mark the listed reach or count **not verified**; never dismiss or
+   downgrade it for lack of evidence.
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded under
    limitations). Never dismiss or downgrade a credential finding because a comment or label says it is fake (see [Guardrails](#guardrails)).
 4. Group repeated occurrences (same rule, several components) into one report item that lists every location. SEC-004 reports
@@ -224,17 +226,19 @@ folder you can search holds other content, report its matches as **unscoped patt
 of the agent. Exit code 0 means the pattern occurs, 1 that it does not, and 2 that the search failed (for example an
 unreadable file): report a failed search as a check that was not completed, never as no match. Report which checks
 matched, and ask the user for a working Python to complete the review. Search case-insensitively (`grep -i`): Dataverse `bot.yml`
-writes keys in lower case and `configuration.json` quotes keys and values. The checks (`"?` allows a JSON quote):
+writes keys in lower case, `configuration.json` quotes keys and values, and YAML may quote them with `'` or `"`. The
+checks (`[[:punct:]]?` allows a single or double quote and stays valid inside a single-quoted shell argument):
 
-1. No sign-in: `authenticationMode"?:\s*"?(None|1)\b` or `<authenticationmode>1<` in `settings.mcs.yml`, `bot.xml` or
-   `bot.yml` (SEC-001/002).
+1. No sign-in: `authenticationMode[[:punct:]]?:\s*[[:punct:]]?(None|1)\b` or `<authenticationmode>1<` in
+   `settings.mcs.yml`, `bot.xml` or `bot.yml` (SEC-001/002).
 2. Multi-tenant access, lowered moderation, ungrounded answers, web search: `AnyMultiTenant`, `<accesscontrolpolicy>3<`,
-   `accessControlPolicy"?:\s*"?3\b`, `contentModeration"?:\s*"?(Low|Minimum|Lowest)`, `moderationLevel"?:\s*"?Low`,
-   `useModelKnowledge"?:\s*"?true`, `webBrowsing"?:\s*"?true` (SEC-008, SEC-007, RAI-001, SEC-009).
-3. Maker credentials and exposed details: `mode"?:\s*"?Maker`, `User[[:punct:][:space:]]*AccessToken`, `System\.Error\.Message`, `http://`
-   (SEC-003, SEC-006, REL-001, SEC-005).
+   `accessControlPolicy[[:punct:]]?:\s*[[:punct:]]?3\b`, `contentModeration[[:punct:]]?:\s*[[:punct:]]?(Low|Minimum|Lowest)`,
+   `moderationLevel[[:punct:]]?:\s*[[:punct:]]?(Low|Minimum|Lowest)`, `useModelKnowledge[[:punct:]]?:\s*[[:punct:]]?true`,
+   `webBrowsing[[:punct:]]?:\s*[[:punct:]]?true` (SEC-008, SEC-007, RAI-001, SEC-009).
+3. Maker credentials and exposed details: `mode[[:punct:]]?:\s*[[:punct:]]?Maker`, `User[[:punct:][:space:]]*AccessToken`,
+   `System\.Error\.Message`, `http://` (SEC-003, SEC-006, REL-001, SEC-005).
 4. Environment-specific values: `crm[0-9]*\.dynamics\.com`, `/environments/`, `Default-[0-9a-f]{8}-` (ALM-001).
-5. Credentials: `(client_?secret|password|passwd|pwd|api_?key|access_?key|subscription_?key|x-api-key|token)"?\s*[:=]`,
+5. Credentials: `(client_?secret|password|passwd|pwd|api_?key|access_?key|subscription_?key|x-api-key|token)[[:punct:]]?\s*[:=]`,
    `Bearer `, `sig=`, `code=`, `AccountKey=`, `PRIVATE KEY` (SEC-004), including commented-out lines.
 
 Text searches cannot look inside a `.zip`: for an exported package, ask for an unpacked copy or a working Python, and say

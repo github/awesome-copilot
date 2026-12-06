@@ -261,6 +261,32 @@ class FormatTests(Base):
         self.assertEqual(len(result["agents"]), 1)
         self.assertEqual(result["duplicate_packages"][0]["file"], "ContosoAgent.zip")
 
+    def test_build_folders_holding_agent_files_are_reported(self):
+        def gaps():
+            result = ag.scan(self.tmp)
+            self.assertEqual(result["complete"], not self.of(result, "SCN-001"))
+            return [(f["file"], f["detail"]) for f in self.of(result, "SCN-001")]
+        self.mcs({"topics/A.mcs.yml": topic()}, scan=False)
+        self.write("node_modules/pkg/settings.mcs.yml", "a: 1\n")  # tool-managed folders are not searched
+        self.write(".git/config", "[core]\n")
+        os.makedirs(os.path.join(self.tmp, "bin", "Debug"))
+        write_zip(os.path.join(self.tmp, "bin", "Debug", "fixture.zip"), {"readme.txt": "not an agent\n"})
+        self.assertEqual(gaps(), [])  # nor is an archive that holds no agent
+        write_zip(os.path.join(self.tmp, "bin", "Debug", "Solution.zip"), solution_files())
+        self.assertEqual([(f, "'Solution.zip'" in d) for f, d in gaps()], [("bin", True)])
+        os.remove(os.path.join(self.tmp, "bin", "Debug", "Solution.zip"))
+        self.write("obj/Old/settings.mcs.yml", settings(auth="None"))
+        self.assertEqual([(f, "'settings.mcs.yml'" in d) for f, d in gaps()], [("obj", True)])
+        with mock.patch.object(ag, "MAX_BUILD_ENTRIES", 1):  # one budget for every build folder of the scan
+            self.assertEqual([(f, "too large" in d) for f, d in gaps()], [("bin", True), ("obj", True)])
+        shutil.rmtree(os.path.join(self.tmp, "obj"))
+        name = "x\x9b2J\u2028y.zip"  # control characters: never opened or printed
+        with open(os.path.join(self.tmp, "bin", "Debug", name), "w") as handle:
+            handle.write("not a zip")
+        found = gaps()
+        self.assertEqual([(f, "control characters" in d) for f, d in found], [("bin", True)])
+        self.assertNotIn("\x9b", json.dumps(found, ensure_ascii=False))
+
     def test_build_folder_names_do_not_hide_a_child_agent(self):
         child = "kind: AgentDialog\nbeginDialog:\n  kind: OnToolSelected\n  id: main\n  description: Builds orders.\n"
         files = {"agents/obj/agent.mcs.yml": child,
@@ -277,6 +303,17 @@ class FormatTests(Base):
         self.assertEqual(len(result["agents"]), 2)
         self.assertEqual(result["duplicate_packages"], [])
         self.assertIn("old.zip", self.of(result, "SEC-001")[0]["agent"])
+
+    def test_a_package_that_moves_a_tool_to_another_orchestrator_is_reviewed_on_its_own(self):
+        child = "kind: AgentDialog\nbeginDialog:\n  kind: OnToolSelected\n  id: main\n  description: Handles payments.\n"
+        base = {"settings.mcs.yml": settings(), "agent.mcs.yml": AGENT, "agents/Payments/agent.mcs.yml": child}
+        for rel, text in dict(base, **{"agents/Payments/actions/Status.mcs.yml": tool()}).items():
+            self.write("src/" + rel, text)
+        for layout, duplicates in (("agents/Payments/actions/Status.mcs.yml", 1), ("actions/Status.mcs.yml", 0)):
+            write_zip(os.path.join(self.tmp, "Agent.zip"), dict(base, **{layout: tool()}))
+            result = ag.scan(self.tmp)
+            self.assertEqual(len(result["duplicate_packages"]), duplicates, layout)
+            self.assertEqual(len(result["agents"]), 2 - duplicates, layout)
 
     def test_clone_under_a_folder_named_settings_is_reviewed(self):
         self.write("settings/agent/settings.mcs.yml", settings())
@@ -300,6 +337,14 @@ class FormatTests(Base):
         self.assertEqual(len(result["agents"]), 1)
         self.assertIn("SEC-001", self.rules(result))
 
+    def test_a_clone_in_a_subfolder_of_a_component_folder_is_its_own_agent(self):
+        other = settings(auth="None").replace("schemaName: cr_test", "schemaName: cr_other")
+        result = self.mcs({"translations/other/settings.mcs.yml": other, "translations/other/agent.mcs.yml": AGENT,
+                           "translations/other/actions/A.mcs.yml": tool(), "topics/settings.mcs.yml": topic(name="S"),
+                           "agents/Child/settings.mcs.yml": "kind: Feedback\n"})
+        self.assertEqual(sorted(a["schema_name"] for a in result["agents"]), ["cr_other", "cr_test"])
+        self.assertEqual(len(self.of(result, "SEC-001")), 1)
+
 
 class YamlTests(unittest.TestCase):
     def test_folded_scalar_keeps_paragraph_breaks(self):
@@ -321,6 +366,15 @@ class YamlTests(unittest.TestCase):
     def test_flow_collection_is_refused(self):
         with self.assertRaises(ag.UnsupportedYaml):
             ag.load_yaml("a: {b: c}\n")
+
+    def test_tab_indentation_is_refused_and_tabs_in_values_are_kept(self):
+        for text, value in (("a: x\tb\n", {"a": "x\tb"}), ("a: one\n  \ttwo\n", {"a": "one two"}),
+                            ("a: |\n  x\n  \ty\n", {"a": "x\n\ty\n"}), ("a:\n\t# note\n  b: 1\n", {"a": {"b": "1"}}),
+                            ("a:\n  - \tx\n", {"a": ["x"]})):
+            self.assertEqual(ag.load_yaml(text), value, text)
+        for text in ("c:\n\t- d\n", "a:\n\tb: 1\n", "a: one\n\ttwo\n", "a: |\n\ty\n", "a:\n  b: 1\n \tc: 2\n", "\ta: 1\n"):
+            with self.assertRaises(ag.UnsupportedYaml, msg=text):
+                ag.load_yaml(text)
 
     def test_a_tab_may_follow_a_quoted_key(self):
         self.assertEqual(ag.load_yaml("'key':\tvalue\n"), {"key": "value"})
@@ -793,6 +847,30 @@ class ReferenceTests(Base):
     def test_target_in_another_collection(self):
         result = self.mcs({"topics/A.mcs.yml": topic(actions=self.redirect("cr_lib.topic.Shared"))})
         self.assertIn("REF-002", self.rules(result))
+
+    def test_a_target_only_in_another_archive_is_still_outside(self):
+        lib = {"settings.mcs.yml": settings().replace("schemaName: cr_test", "schemaName: cr_lib"), "agent.mcs.yml": AGENT,
+               "topics/Shared.mcs.yml": topic(name="Shared", trigger="OnRedirect")}
+        self.mcs({"topics/A.mcs.yml": topic(actions=self.redirect("cr_lib.topic.Shared"))}, scan=False)
+        write_zip(os.path.join(self.tmp, "lib.zip"), lib)
+        self.assertEqual(len(self.of(ag.scan(self.tmp), "REF-002")), 1)  # another package is another deployment
+        os.remove(os.path.join(self.tmp, "lib.zip"))
+        for rel, text in lib.items():
+            self.write("lib/" + rel, text)
+        self.assertNotIn("REF-002", self.rules(ag.scan(self.tmp)))  # in the same scanned folder
+
+    def test_a_target_in_a_package_skipped_as_a_duplicate_resolves_in_that_package(self):
+        lib = {"settings.mcs.yml": settings().replace("schemaName: cr_test", "schemaName: cr_lib"), "agent.mcs.yml": AGENT,
+               "topics/Shared.mcs.yml": topic(name="Shared", trigger="OnRedirect")}
+        app = {"settings.mcs.yml": settings(), "agent.mcs.yml": AGENT,
+               "topics/A.mcs.yml": topic(actions=self.redirect("cr_lib.topic.Shared"))}
+        for rel, text in lib.items():
+            self.write("lib/" + rel, text)
+        files = dict({"lib/" + rel: text for rel, text in lib.items()}, **{"app/" + rel: text for rel, text in app.items()})
+        write_zip(os.path.join(self.tmp, "release.zip"), files)
+        result = ag.scan(self.tmp)
+        self.assertEqual(len(result["duplicate_packages"]), 1)
+        self.assertNotIn("REF-002", self.rules(result))
 
     def test_redirect_to_disabled_topic(self):
         comps = {"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A"), topic(actions=self.redirect("cr_sol.topic.Off"))),
@@ -2155,7 +2233,7 @@ class MaskingTests(Base):
         self.assertEqual(ag.private_key_lines('{"k": "' + "\\n".join(block) + '"}'), body)  # escaped line breaks
 
     def test_a_credential_with_a_tab_is_masked_where_it_is_reused_escaped(self):
-        self.assertEqual(ag.load_yaml("a: x\tb\nc:\n\t- d\n"), {"a": "x\tb", "c": ["d"]})
+        self.assertEqual(ag.load_yaml("a: x\tb\n"), {"a": "x\tb"})
         extra = "inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: Qz7\tLm9Vx42Rt\n"
         reuse = "mcs.metadata:\n  componentName: \"Lookup Qz7\\tLm9Vx42Rt\"\n" + tool(description="")
         result = self.mcs({"actions/A.mcs.yml": tool(extra=extra), "actions/B.mcs.yml": reuse})
@@ -2477,6 +2555,19 @@ class CredentialTests(Base):
         self.assertNotIn(value[5:], shown)
         self.assertIn("Not shown", shown)
 
+    def test_this_skill_installed_in_an_agent_folder_raises_no_finding(self):
+        skill = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for folder, _, names in os.walk(skill):
+            for name in names:
+                if ag.is_text_member(name):  # the files the scan checks for credentials
+                    rel = os.path.relpath(os.path.join(folder, name), skill).replace(os.sep, "/")
+                    with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                        self.write("agent/.github/skills/copilot-studio-agent-review/" + rel, handle.read())
+        result = self.mcs({})
+        self.assertEqual([f["rule_id"] for f in result["findings"] if ".github/" in (f["file"] or "")], [])
+        self.write("agent/.github/notes.md", 'password: "{}"\n'.format(self.SECRET))  # the folder is checked
+        self.assertEqual([f["file"] for f in self.of(ag.scan(self.tmp), "SEC-004")], ["agent/.github/notes.md"])
+
 
 class ReportTests(Base):
     """Report output: finding caps, Markdown safety, output paths and the two report formats."""
@@ -2724,6 +2815,22 @@ class PerformanceTests(Base):
             collector.close()
         assert_linear(self, stream, lambda n: (begin + " x " + end + " ") * n, 2000)
         assert_linear(self, stream, lambda n: (begin + " ") * n, 2000)
+
+    def test_solution_files_are_indexed_once_for_many_roots(self):
+        def make(n):
+            return n, {"s{}/{}".format(i, tail): 0 for i in range(n)
+                       for tail in ("botcomponents/c/data", "workflows/f.json", "notes/x.md")}
+
+        def run(arg):
+            n, files = arg
+            tree = type("T", (), {"files": files})()  # a fresh tree: the index is built in the timed run
+            for i in range(n):
+                ag.SolutionFiles.rels(type("S", (), {"tree": tree, "root": "s{}/".format(i)})())
+            return tree
+        tree = run(make(3))
+        self.assertEqual(ag.SolutionFiles.rels(type("S", (), {"tree": tree, "root": "s1/"})()),
+                         ["s1/botcomponents/c/data", "s1/workflows/f.json"])
+        assert_linear(self, run, make, 300)
 
 
 if __name__ == "__main__":

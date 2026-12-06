@@ -54,6 +54,10 @@ MAX_WALK_DEPTH = 200
 ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError, NotImplementedError,
               RuntimeError, zlib.error)
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", ".vs", ".vscode", "__pycache__", ".idea", ".venv", "venv"}
+# Of those, build and editor output folders are still searched (by file name, then archive content) for agent files that
+# would otherwise go unreviewed; the others hold content managed by tools (version control, packages, environments).
+BUILD_DIRS = {"bin", "obj", ".vs", ".vscode", ".idea"}
+MAX_BUILD_ENTRIES = 20000  # entries of build folders searched per scan for agent files
 
 LEARN = "https://learn.microsoft.com/microsoft-copilot-studio/"
 DOCS = {
@@ -484,10 +488,18 @@ class MiniYaml:
     """Strict parser for block-style YAML. Anything outside the subset raises UnsupportedYaml (reported as SCN-001)."""
 
     def __init__(self, text):
-        # Tabs in a line's indentation and list markers count as spaces; tabs inside values are kept as written, so a
-        # value is the text the file holds (a credential with a tab is recognized and masked as it is).
-        self.lines = [RE_LINE_PREFIX.sub(lambda m: m.group(0).replace("\t", "    "), line) for line in text.splitlines()]
+        # YAML indents with spaces only: a key, list entry or plain value line indented with a tab is refused (see
+        # check_tab). Tabs after a list marker count as spaces; tabs inside values (also block scalars, which read the
+        # raw lines) are kept as written, so a value is the text the file holds.
+        self.raw = text.splitlines()
+        self.lines = [RE_LINE_PREFIX.sub(lambda m: m.group(0).replace("\t", "    "), line) for line in self.raw]
+        self.tabbed = {i for i, line in enumerate(self.raw) if "\t" in line[:len(line) - len(line.lstrip(" \t"))]
+                       and line.strip() and not line.strip().startswith("#")}
         self.i = 0
+
+    def check_tab(self):
+        if self.i in self.tabbed:
+            raise UnsupportedYaml("tab in the indentation of line {} (YAML indents with spaces)".format(self.i + 1))
 
     @staticmethod
     def indent(line):
@@ -554,6 +566,7 @@ class MiniYaml:
             self.skip_blank()
             if self.i >= len(self.lines):
                 break
+            self.check_tab()
             line = self.lines[self.i]
             stripped = line.strip()
             if self.indent(line) != ind or not self.is_seq(stripped):
@@ -581,6 +594,7 @@ class MiniYaml:
             self.skip_blank()
             if self.i >= len(self.lines):
                 break
+            self.check_tab()
             line = self.lines[self.i]
             cur = self.indent(line)
             stripped = line.strip()
@@ -632,6 +646,8 @@ class MiniYaml:
             nxt = self.lines[self.i]
             if nxt.strip() == "" or self.indent(nxt) <= parent_ind:
                 break
+            if self.indent(self.raw[self.i]) <= parent_ind:
+                self.check_tab()  # only a tab indents it (a tab after the indentation spaces is allowed)
             self.i += 1
             if RE_YAML_ATTR_LINE.match(nxt):
                 continue  # Dataverse writes attributes ('@xsi:nil': true) under a scalar value; they are not part of it
@@ -721,7 +737,7 @@ class MiniYaml:
         chomp = "keep" if "+" in header else "strip" if "-" in header else "clip"
         block = []
         while self.i < len(self.lines):
-            nxt = self.lines[self.i]
+            nxt = self.raw[self.i]  # as written: only spaces indent, a tab after them is content
             if nxt.strip() != "" and self.indent(nxt) <= parent_ind:
                 break
             block.append(nxt)
@@ -1450,6 +1466,7 @@ def folder_trees(base):
         except ValueError:
             return path
 
+    budget = [MAX_BUILD_ENTRIES]
     for dirpath, dirnames, filenames in os.walk(walk_root, onerror=onerror):
         try:
             here = os.stat(dirpath)
@@ -1468,7 +1485,10 @@ def folder_trees(base):
                 STATE.skip(one_line(rel), "folder name contains control characters; its content was not read")
                 continue
             # Build and tool folders are skipped, except a child agent that happens to have such a name (agents/obj/).
+            # A build folder that holds agent files or agent archives is reported: what it holds was not reviewed.
             if d in SKIP_DIRS and os.path.basename(dirpath).lower() != "agents":
+                if d in BUILD_DIRS:
+                    report_build_folder(base, os.path.join(dirpath, d), rel_of, budget)
                 continue
             if d.lower().endswith(".zip!"):
                 rel = rel_of(os.path.join(dirpath, d))
@@ -1793,6 +1813,10 @@ def parent_schema(meta):
     return s(parent)
 
 
+SOLUTION_HEADS = {"solution.xml", "other", "solutions", "workflows", "modernflows", "connectionreferences",
+                  "customizations.xml", "botcomponents"}
+
+
 class SolutionFiles:
     """Solution-level facts for agents found under one solution root (unpacked or packaged)."""
 
@@ -1802,7 +1826,21 @@ class SolutionFiles:
         self._load()
 
     def rels(self):
-        return [rel for rel in self.tree.files if rel.startswith(self.root)]
+        """The files below the root that solution checks read (their first folder or name below the root is one of
+        SOLUTION_HEADS), in scan order. Indexed once per tree, so many solution roots stay linear."""
+        index = getattr(self.tree, "solution_index", None)
+        if index is None:
+            index = self.tree.solution_index = collections.defaultdict(list)
+            for rel in self.tree.files:
+                start = 0
+                while True:
+                    end = rel.find("/", start)
+                    if rel[start:None if end < 0 else end].lower() in SOLUTION_HEADS:
+                        index[rel[:start]].append(rel)
+                    if end < 0:
+                        break
+                    start = end + 1
+        return index.get(self.root, [])
 
     def _load(self):
         inv = self.inventory
@@ -2000,6 +2038,59 @@ class StreamCredentials:
                     self.body_overflow, self.block = True, None  # cannot record every body line: fail closed
                     return
                 self.block.append(body)
+
+
+AGENT_FILE_NAMES = {"settings.mcs.yml", "agent.mcs.yml", "bot.xml", "bot.yml", "botcomponent.xml", "botcomponent.yml"}
+
+
+def report_build_folder(base, folder, rel_of, budget):
+    """
+    SCN-001 when a skipped build folder holds agent files (clone settings, agent or component definitions) or an archive
+    that holds an agent (checked as the walk checks archives), or when it is too large to search within the scan's
+    budget of build folder entries. Links are never followed; tool folders inside it are not searched.
+    """
+    rel = rel_of(folder)
+    if is_linked_dir(folder):
+        return
+    found, zips, unlisted = [], [], []
+
+    def onerror(error):
+        unlisted.append(error)
+
+    for dirpath, dirnames, filenames in os.walk(long_path(folder, force=True), onerror=onerror):
+        budget[0] -= len(dirnames) + len(filenames)
+        if budget[0] < 0 and (dirnames or filenames):
+            STATE.skip(rel, "build or tool folder, not scanned, and too large to search for agent files (more than {:,} "
+                            "entries); scan it on its own if it holds an agent".format(MAX_BUILD_ENTRIES))
+            return
+        if any(RE_NAME_UNSAFE.search(name) for name in dirnames + filenames):
+            found.append("a name with control characters")  # never entered, opened or printed, as in the walk
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not RE_NAME_UNSAFE.search(d)
+                       and not is_linked_dir(os.path.join(dirpath, d))]
+        for name in filenames:
+            if RE_NAME_UNSAFE.search(name):
+                continue
+            if name.lower() in AGENT_FILE_NAMES:
+                found.append(name)
+            elif name.lower().endswith(".zip"):
+                zips.append(os.path.join(dirpath, name))
+    for full in zips:
+        if len(found) >= 3:
+            break
+        handle = open_contained(base, rel_of(full))
+        if handle is None:
+            continue  # not a regular file (any more): never opened
+        record_input(handle)
+        sub = zip_tree(full, rel_of(full), handle)
+        if sub is not None:
+            if is_agent_archive(sub):
+                found.append(os.path.basename(full))
+            sub.close()
+    if unlisted:
+        found.append("a folder that could not be listed")
+    if found:
+        STATE.skip(rel, "build or tool folder, not scanned, but it holds agent files or agent archives ({}); scan it on "
+                        "its own if it is part of the review".format(examples(found)))
 
 
 def is_text_member(rel):
@@ -2287,14 +2378,23 @@ def mcs_component(agent, tree, rel, tail, parts):
         agent.description = s(meta.get("description")) if "description" in meta else None
 
 
+def is_component_position(tail):
+    """Whether a clone file at 'tail' (parts below the clone root) is where a component file lives: <folder>/<file>,
+    knowledge/files/<file>, agents/<child>/<file> or the same inside a child agent folder."""
+    low = [p.lower() for p in tail]
+    if low[:1] == ["agents"] and len(low) >= 3:
+        low = low[2:] if len(low) > 3 else ["agents", low[-1]]
+    return (len(low) == 2 and low[0] in MCS_FOLDER_WORDS) or (len(low) == 3 and low[:2] == ["knowledge", "files"])
+
+
 def is_settings_component(tree, rel):
     """
-    A component file named settings.mcs.yml (settings/, actions/, topics/...: any component folder of a clone whose own
-    folder is a clone root), not the settings record of another clone.
+    A component file named settings.mcs.yml (settings/, actions/, topics/...: a component position of a clone root
+    above it), not the settings record of another clone (one in any other folder, such as translations/other/).
     """
     parts = rel.split("/")
-    return any(parts[i].lower() in MCS_FOLDER_WORDS and tree.find("/".join(parts[:i] + ["settings.mcs.yml"])) is not None
-               for i in range(len(parts) - 1))
+    return any(parts[i].lower() in MCS_FOLDER_WORDS and is_component_position(parts[i:])
+               and tree.find("/".join(parts[:i] + ["settings.mcs.yml"])) is not None for i in range(len(parts) - 1))
 
 
 def discover(tree):
@@ -2790,7 +2890,7 @@ def description_of(comp):
 class Context:
     def __init__(self, max_per_rule=None):
         self.findings = Findings(max_per_rule)
-        self.known = set()  # every component and agent schema seen anywhere in the scan (lower case)
+        self.known = collections.defaultdict(set)  # tree -> component and agent schemas in it (lower case)
         self.collection = set()  # schemas of components that belong to no reviewed agent (component collections)
         self.values = set()  # every credential value SEC-004 recognized: masked wherever it appears in the report
         self.value_chars = 0
@@ -3679,7 +3779,7 @@ def references_component(ctx, agent, comp, unreadable, folder_gap, inbound, assi
                 elif target.lower() in ctx.collection:
                     STATE.skip(comp.file, "redirects to '{}' in a component collection, which was checked for "
                                           "credentials only and not reviewed with this agent".format(target))
-                elif target.lower() not in ctx.known:
+                elif target.lower() not in ctx.known.get(agent.tree, ()):  # another archive is another deployment
                     ctx.add("REF-002", agent, comp, evidence="dialog: " + target, line=line)
         elif kind == "GotoAction":
             target = s(node.get("actionId"))
@@ -4067,9 +4167,11 @@ def scan(scan_path, max_per_rule=None):
             record_agent_files(tree, found, orphans)
             orphans_all += orphans
             for comp in orphans:
-                ctx.known.add(comp.schema.lower())
+                ctx.known[tree].add(comp.schema.lower())
                 ctx.collection.add(comp.schema.lower())
             for agent in found:
+                ctx.known[tree].add(agent.schema.lower())  # also a package skipped below: its components are in the tree
+                ctx.known[tree].update(agent.by_schema)
                 key = agent.schema.lower()
                 # A package is skipped only when it holds the same agent as its unpacked source; an older or different
                 # export (other settings, components or flows) is reviewed on its own.
@@ -4085,9 +4187,6 @@ def scan(scan_path, max_per_rule=None):
         for agent in agents:
             if names[agent.label] > 1:
                 agent.suffix = " [{}]".format(agent.where)
-        for agent in agents:
-            ctx.known.add(agent.schema.lower())
-            ctx.known.update(agent.by_schema)
         for agent in agents:
             report_schema_clashes(agent)
             for check in CHECKS:
@@ -4133,7 +4232,8 @@ def scan(scan_path, max_per_rule=None):
 def agent_fingerprint(agent):
     """What the review of an agent depends on, independent of where its files are."""
     try:
-        comps = sorted(json.dumps([c.schema.lower(), c.kind, c.ctype, c.active, c.name, c.description, c.data],
+        comps = sorted(json.dumps([c.schema.lower(), c.owner.lower(), c.kind, c.ctype, c.active, c.name, c.description,
+                                   c.data],
                                   sort_keys=True, default=str) for c in agent.components)
         inv = agent.inventory
         return json.dumps([agent.name, agent.auth_mode, agent.auth_trigger, agent.access_policy, agent.config, comps,
