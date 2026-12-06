@@ -250,6 +250,7 @@ export const JA = {
     "Individual fonts were unified to the deck's theme font.": "個別フォントはデッキのテーマ書体に統一しました。",
     "Images other than embedded PNG/JPEG were skipped.": "埋め込みPNG/JPEG以外の画像を省略しました。",
     "Images larger than 4 MB were skipped.": "4 MBを超える画像を省略しました。",
+    "Images exceeding safe decoding limits were skipped.": "安全に読み込める上限を超える画像を省略しました。",
     "Image cropping was not reproduced.": "画像のトリミングは再現していません。",
     "Tables with merged cells or exceeding the size limits were skipped.": "結合セルまたはサイズ上限を超える表を省略しました。",
     "Table cell widths, heights and formatting were converted to even default formatting.": "表のセル幅・高さ・書式は均等な標準書式へ変換しました。",

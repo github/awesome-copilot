@@ -1,4 +1,5 @@
 import { DEFAULT_THEME, MAX_DECK_BYTES, validateDeck } from "./model.mjs";
+import { imageDimensions } from "./image-dimensions.mjs";
 import { t } from "./i18n.mjs";
 import { openPptxArchive } from "./pptx-archive.mjs";
 import { importInWorker } from "./pptx-worker-channel.mjs";
@@ -161,7 +162,7 @@ export async function readPowerPoint(buffer, Parser) {
                 const body = first(node, "txBody"), content = body ? text(body) : "";
                 const textRuns = all(body, "r"), firstRunStyle = direct(textRuns[0], "rPr");
                 const textType = attr(placeholder(sources[1] || node), "type");
-                const masterStyle = direct(direct(master, "txStyles"), ["title", "ctrTitle"].includes(textType) ? "titleStyle" : textType === "body" ? "bodyStyle" : "otherStyle");
+                const masterStyle = direct(direct(master?.documentElement, "txStyles"), ["title", "ctrTitle"].includes(textType) ? "titleStyle" : textType === "body" ? "bodyStyle" : "otherStyle");
                 const styleSources = [body, ...sources.slice(1).map((s) => first(s, "txBody")), masterStyle].filter(Boolean);
                 const styles = [firstRunStyle, ...styleSources.map((s) => first(s, "defRPr"))].filter(Boolean);
                 const style = styles[0];
@@ -188,8 +189,25 @@ export async function readPowerPoint(buffer, Parser) {
                 const file = relation && zip.entry(relation.path);
                 if (!file || !/\.(png|jpe?g)$/i.test(relation.path)) { note(t("Images other than embedded PNG/JPEG were skipped.")); return; }
                 if (file.size > 4_000_000) { note(t("Images larger than 4 MB were skipped.")); return; }
+                if (elements.length >= 80) {
+                    try {
+                        const mediaType = /\.png$/i.test(relation.path) ? "image/png" : "image/jpeg";
+                        imageDimensions(await zip.read(relation.path), mediaType);
+                    } catch (error) {
+                        if (error.code !== "invalid_image_dimensions") throw error;
+                        note(t("Images exceeding safe decoding limits were skipped."));
+                        return;
+                    }
+                    checkRoom();
+                }
+                let src;
+                try { src = await readImage(relation.path, file.size); }
+                catch (error) {
+                    if (error.code !== "invalid_image_dimensions") throw error;
+                    note(t("Images exceeding safe decoding limits were skipped."));
+                    return;
+                }
                 checkRoom();
-                const src = await readImage(relation.path, file.size);
                 if (first(node, "srcRect")) note(t("Image cropping was not reproduced."));
                 const alt = attr(first(node, "cNvPr"), "descr") || "";
                 if (alt.length > 500) note(t("Image descriptions longer than 500 characters were shortened."));
@@ -280,7 +298,7 @@ export async function readPowerPoint(buffer, Parser) {
             note(t("Speaker notes longer than 20,000 characters were shortened."));
             notes = notes.slice(0, 20000).replace(/[\uD800-\uDBFF]$/, "");
         }
-        const title = elements.slice(ownStart).find((e) => e.type === "text")?.text.split("\n")[0]?.slice(0, 160) || t("Slide {n}", { n: index + 1 });
+        const title = elements.slice(ownStart).find((e) => e.type === "text")?.text.split("\n")[0]?.slice(0, 160).replace(/[\uD800-\uDBFF]$/, "") || t("Slide {n}", { n: index + 1 });
         slides.push({ id: `slide-${index + 1}`, title, notes, elements, skipped: ["0", "false"].includes(attr(doc.documentElement, "show")),
             transition: transition && first(transition, "fade") ? "fade" : "none",
             background: colorOf(first(doc, "bg") || first(layout, "bg") || first(master, "bg"), theme.background) });
@@ -294,11 +312,17 @@ export async function readPowerPoint(buffer, Parser) {
 export function createImportImageReader(zip, remaining = MAX_DECK_BYTES) {
     const cache = new Map();
     return async (path, size) => {
-        const prefix = `data:image/${/\.png$/i.test(path) ? "png" : "jpeg"};base64,`;
+        const mediaType = /\.png$/i.test(path) ? "image/png" : "image/jpeg";
+        const prefix = `data:${mediaType};base64,`;
         // A shared image is encoded once, but its data URL appears at every use in saved JSON.
-        remaining -= prefix.length + 4 * Math.ceil(size / 3);
-        if (remaining < 0) throw new Error(t("Embedded images exceed the deck's 20 MB limit."));
-        if (!cache.has(path)) cache.set(path, prefix + asBase64(await zip.read(path)));
+        const dataLength = prefix.length + 4 * Math.ceil(size / 3);
+        if (remaining < dataLength) throw new Error(t("Embedded images exceed the deck's 20 MB limit."));
+        if (!cache.has(path)) {
+            const bytes = await zip.read(path);
+            imageDimensions(bytes, mediaType);
+            cache.set(path, prefix + asBase64(bytes));
+        }
+        remaining -= dataLength;
         return cache.get(path);
     };
 }

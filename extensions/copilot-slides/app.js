@@ -254,7 +254,7 @@ function renderThumbnails() {
         }
         const { button, preview, caption } = entry, key = drawingInputs(slide);
         if (!sameDrawing(key, entry.key)) {
-            preview.innerHTML = slideSvg(deck, slide);
+            preview.innerHTML = slideSvg(deck, slide, { thumbnail: true });
             entry.key = clone(key);
         }
         button.className = `thumbnail${slide.id === slideId ? " active" : ""}${slide.skipped ? " skipped" : ""}`;
@@ -434,7 +434,7 @@ $("image").onchange = async () => {
     const target = slideId, revision = sequence, version = deck.version;
     try {
         if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4000000) throw new Error(t("Choose a PNG or JPEG image of 4 MB or less."));
-        imageDimensions(await file.slice(0, 48000).arrayBuffer(), file.type);
+        imageDimensions(await file.arrayBuffer(), file.type);
         const src = await new Promise((resolve, reject) => {
             const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error(t("Couldn't read the image."))); reader.readAsDataURL(file);
         });
@@ -585,7 +585,7 @@ for (const id of ["import-theme", "import-logo"]) $(id).onchange = async () => {
             theme = importTheme(await file.text());
         } else {
             if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4000000) throw new Error(t("Choose a PNG or JPEG logo of 4 MB or less."));
-            imageDimensions(await file.slice(0, 48000).arrayBuffer(), file.type);
+            imageDimensions(await file.arrayBuffer(), file.type);
             const url = URL.createObjectURL(file);
             try {
                 const image = new Image(); image.src = url; await image.decode();

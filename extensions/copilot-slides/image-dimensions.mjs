@@ -2,21 +2,24 @@ import { t } from "./i18n.mjs";
 
 const MAX_IMAGE_DIMENSION = 8192;
 const MAX_IMAGE_PIXELS = 16_000_000;
-const invalid = () => new Error(t("Image dimensions exceed the safe decoding limit or could not be read."));
+const MAX_IMAGE_BYTES = 4_000_000;
+const invalid = () => Object.assign(new Error(t("Image dimensions exceed the safe decoding limit or could not be read.")),
+    { code: "invalid_image_dimensions" });
 
 function bytesOf(source, mediaType) {
     if (typeof source === "string") {
         const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(source);
         if (!match) throw invalid();
         mediaType = `image/${match[1]}`;
-        source = match[2];
-        const encoded = source.slice(0, 4 * Math.ceil(48_000 / 3));
+        const encoded = match[2];
+        if (encoded.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) throw invalid();
         const binary = atob(encoded);
+        if (binary.length > MAX_IMAGE_BYTES) throw invalid();
         return { bytes: Uint8Array.from(binary, (char) => char.charCodeAt(0)), mediaType };
     }
     if (source instanceof ArrayBuffer) source = new Uint8Array(source);
-    if (!(source instanceof Uint8Array)) throw invalid();
-    return { bytes: source.subarray(0, 48_000), mediaType };
+    if (!(source instanceof Uint8Array) || source.length > MAX_IMAGE_BYTES) throw invalid();
+    return { bytes: source, mediaType };
 }
 
 export function imageDimensions(source, mediaType) {

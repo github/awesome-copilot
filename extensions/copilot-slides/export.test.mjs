@@ -43,6 +43,25 @@ test("SVG omits clipped text lines while retaining the complete accessible label
     assert.ok(!slideSvg(deck, deck.slides[0]).includes("<tspan"));
 });
 
+test("thumbnails bound element work and omit expanded tables and embedded image bytes", () => {
+    const deck = emptyDeck("thumbnail-budget");
+    deck.slides.push({ id: "slide", title: "Bounded", elements: [
+        { id: "image", type: "image", x: 0, y: 0, w: 200, h: 100, alt: "Synthetic image",
+            src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII=" },
+        ...Array.from({ length: 79 }, (_, index) => ({
+            id: `table-${index}`, type: "table", x: 0, y: 0, w: 200, h: 100,
+            rows: Array.from({ length: 20 }, () => Array(10).fill("")),
+        })),
+    ] });
+    const valid = validateDeck(deck, deck.id);
+    const thumbnails = Array.from({ length: 60 }, (_, index) =>
+        slideSvg(valid, { ...valid.slides[0], id: `slide-${index}` }, { thumbnail: true })).join("");
+    assert.equal((thumbnails.match(/<g\b/g) || []).length, 60 * 16);
+    assert.doesNotMatch(thumbnails, /role="(?:cell|columnheader)"|data:image/);
+    assert.ok((thumbnails.match(/<(?:g|rect|path|ellipse)\b/g) || []).length <= 60 * (1 + 16 * 3));
+    assert.ok(thumbnails.length < 1_000_000);
+});
+
 test("XML serialization removes forbidden control characters", () => {
     assert.equal(escapeXml("Before\u0000After\uD800"), "BeforeAfter");
 });

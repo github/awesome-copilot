@@ -19,9 +19,27 @@ function jpeg(width, height) {
     ]);
 }
 
+function jpegWithLargeMetadata(width, height) {
+    const app1 = new Uint8Array(65_537);
+    app1.set([0xff, 0xe1, 0xff, 0xff]);
+    const frame = jpeg(width, height), bytes = new Uint8Array(2 + app1.length * 2 + frame.length - 2);
+    bytes.set([0xff, 0xd8]);
+    bytes.set(app1, 2);
+    bytes.set(app1, 2 + app1.length);
+    bytes.set(frame.subarray(2), 2 + app1.length * 2);
+    return bytes;
+}
+
 test("reads PNG and JPEG headers without decoding image pixels", () => {
     assert.deepEqual(imageDimensions(png(4000, 4000)), { width: 4000, height: 4000 });
     assert.deepEqual(imageDimensions(jpeg(1280, 720), "image/jpeg"), { width: 1280, height: 720 });
+});
+
+test("finds JPEG dimensions after large metadata segments in bytes and data URLs", () => {
+    const bytes = jpegWithLargeMetadata(1280, 720);
+    assert.ok(bytes.length > 48_000);
+    assert.deepEqual(imageDimensions(bytes, "image/jpeg"), { width: 1280, height: 720 });
+    assert.deepEqual(imageDimensions(`data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`), { width: 1280, height: 720 });
 });
 
 test("rejects images exceeding side or total-pixel limits and malformed headers", () => {
@@ -30,6 +48,15 @@ test("rejects images exceeding side or total-pixel limits and malformed headers"
     }
     assert.throws(() => imageDimensions("data:image/png;base64,AAAA"), /safe decoding limit/);
     assert.throws(() => imageDimensions(jpeg(1, 1).subarray(0, 8), "image/jpeg"), /safe decoding limit/);
+});
+
+test("deck timestamps are bounded strings or null", () => {
+    const deck = emptyDeck("timestamp-model");
+    assert.equal(validateDeck({ ...deck, updatedAt: null }, deck.id).updatedAt, null);
+    assert.equal(validateDeck({ ...deck, updatedAt: "2026-12-07T00:00:00.000Z" }, deck.id).updatedAt,
+        "2026-12-07T00:00:00.000Z");
+    assert.throws(() => validateDeck({ ...deck, updatedAt: { nested: { unbounded: true } } }, deck.id), /40 characters or is not text/);
+    assert.throws(() => validateDeck({ ...deck, updatedAt: "x".repeat(41) }, deck.id), /40 characters or is not text/);
 });
 
 test("deck validation rejects XML 1.0-invalid text and oversized image headers", () => {

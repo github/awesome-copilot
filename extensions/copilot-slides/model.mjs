@@ -133,7 +133,7 @@ export function validateDeck(input, id, resolveImageSrc = (src) => src) {
     const result = {
         schemaVersion: 1, id, title, version: input.version, theme, slides: normalized,
         openQuestions: array(input.openQuestions ?? [], 100).map((q) => str(q, 1000)),
-        comments: normalizedComments, updatedAt: input.updatedAt ?? null,
+        comments: normalizedComments, updatedAt: input.updatedAt == null ? null : str(input.updatedAt, 40),
     };
     const nextVersion = input.version + 1;
     const saveReady = { ...result, version: nextVersion, updatedAt: "9999-12-31T23:59:59.999Z" };
@@ -178,7 +178,7 @@ export const deckSchema = {
     type: "object", additionalProperties: false, required: ["id", "title", "slides", "openQuestions"],
     properties: {
         schemaVersion: { type: "integer", enum: [1] }, id: idSchema, title: text(120),
-        version: { type: "integer", minimum: 0 }, updatedAt: { type: ["string", "null"] },
+        version: { type: "integer", minimum: 0 }, updatedAt: { type: ["string", "null"], maxLength: 40 },
         theme: { type: "object", additionalProperties: false,
             description: "Omit for the Digital Agency-inspired default on new decks, or to preserve the saved theme on existing decks. Explicit values take precedence.",
             properties: { background: hex, foreground: hex, accent: hex, fontFamily: text(100) } },

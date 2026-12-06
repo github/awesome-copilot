@@ -3,6 +3,7 @@ import { buildSteps, navigateBuild, showBuild } from "./presentation.mjs";
 import { getLocale, t } from "./i18n.mjs";
 
 const invalidXml = /[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu;
+const MAX_THUMBNAIL_ELEMENTS = 16;
 export const escapeXml = (value) => String(value).replace(invalidXml, "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 let measureContext;
@@ -54,6 +55,31 @@ function elementSvg(e, theme) {
     }
     return `<svg width="${e.w}" height="${e.h}" overflow="hidden">${chartSvg(e, theme)}</svg>`;
 }
+function thumbnailElementSvg(e, theme) {
+    let drawing;
+    if (e.type === "text") {
+        const count = Math.min(3, Math.max(1, Math.floor(e.h / Math.max(1, e.fontSize * 1.5))));
+        const stroke = Math.max(1, Math.min(6, e.h * .08));
+        const lines = Array.from({ length: count }, (_, i) =>
+            `M 6 ${((i + 1) * e.h / (count + 1)).toFixed(1)} h ${Math.max(1, e.w * (0.82 - i * .12)).toFixed(1)}`).join(" ");
+        drawing = `<path d="${lines}" fill="none" stroke="${e.color}" stroke-width="${stroke}"/>`;
+    } else if (e.type === "shape") {
+        drawing = e.shape === "ellipse" ? `<ellipse cx="${e.w / 2}" cy="${e.h / 2}" rx="${e.w / 2}" ry="${e.h / 2}" fill="${e.color}"/>` :
+            `<rect width="${e.w}" height="${e.h}" fill="${e.color}"/>`;
+    } else if (e.type === "table") {
+        const rows = Math.min(4, e.rows.length), columns = Math.min(4, e.rows[0].length);
+        const lines = [
+            ...Array.from({ length: rows - 1 }, (_, i) => `M 0 ${(e.h * (i + 1) / rows).toFixed(1)} h ${e.w}`),
+            ...Array.from({ length: columns - 1 }, (_, i) => `M ${(e.w * (i + 1) / columns).toFixed(1)} 0 v ${e.h}`),
+        ].join(" ");
+        drawing = `<rect width="${e.w}" height="${e.h}" fill="${theme.background}" stroke="${theme.foreground}" stroke-width="2"/><path d="${lines}" fill="none" stroke="${theme.foreground}" stroke-width="2"/>`;
+    } else if (e.type === "image") {
+        drawing = `<rect width="${e.w}" height="${e.h}" fill="${theme.accent}" opacity=".35"/><path d="M 0 ${e.h} L ${e.w * .4} ${e.h * .45} l ${e.w * .2} ${e.h * .2} L ${e.w} 0" fill="none" stroke="${theme.foreground}" stroke-width="4"/>`;
+    } else {
+        drawing = `<path d="M 0 ${e.h} h ${e.w} M ${e.w * .15} ${e.h} v ${-e.h * .3} h ${e.w * .15} v ${e.h * .3} M ${e.w * .45} ${e.h} v ${-e.h * .6} h ${e.w * .15} v ${e.h * .6} M ${e.w * .75} ${e.h} v ${-e.h * .45} h ${e.w * .15} v ${e.h * .45}" fill="${e.color}" stroke="${e.color}" stroke-width="2"/>`;
+    }
+    return `<g transform="translate(${e.x} ${e.y})">${drawing}</g>`;
+}
 function chartSvg(e, theme) {
     const max = Math.max(...e.values) || 1, gap = e.w / e.values.length, chartHeight = Math.max(1, e.h - 70);
     const label = (x, y, text, anchor = "middle") => `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${theme.foreground}" font-family="${escapeXml(theme.fontFamily)}" font-size="18">${escapeXml(text)}</text>`;
@@ -96,9 +122,11 @@ function elementLabel(e, interactive) {
     }
     return detail ? `${name}: ${detail}` : name;
 }
-export function slideSvg(deck, slide, { interactive = false, selected = null } = {}) {
+export function slideSvg(deck, slide, { interactive = false, selected = null, thumbnail = false } = {}) {
     const steps = buildSteps(slide);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="group" aria-label="${escapeXml(slide.title || t("Slide"))}"><rect aria-hidden="true" width="1280" height="720" fill="${slide.background || deck.theme.background}"/>${slide.elements.map((e) => {
+    const elements = thumbnail ? slide.elements.slice(0, MAX_THUMBNAIL_ELEMENTS) : slide.elements;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="group" aria-label="${escapeXml(slide.title || t("Slide"))}"><rect aria-hidden="true" width="1280" height="720" fill="${slide.background || deck.theme.background}"/>${elements.map((e) => {
+        if (thumbnail) return thumbnailElementSvg(e, deck.theme);
         const role = interactive ? "button" : e.type === "table" ? "table" : ["chart", "image"].includes(e.type) ? "img" : "group";
         const drawing = elementSvg(e, deck.theme);
         return `<g transform="translate(${e.x} ${e.y})" role="${role}" aria-label="${escapeXml(elementLabel(e, interactive))}"${e.animation ? ` data-build="${steps.indexOf(e.animation.step) + 1}" data-animation="${e.animation.effect}"` : ""}${interactive ? ` data-element="${e.id}" tabindex="0"` : ""}>${interactive ? `<rect width="${e.w}" height="${e.h}" fill="transparent"/>` : ""}${role === "table" ? drawing : `<g aria-hidden="true">${drawing}</g>`}</g>`;

@@ -20,6 +20,14 @@ const source = () => validateDeck({ ...emptyDeck("import-test"), slides: [{
     ],
 }] }, "import-test");
 const output = async (deck) => writePowerPoint(deck, createPowerPoint(deck, PptxGenJS), JSZip);
+function png(width, height) {
+    const bytes = new Uint8Array(24);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+    new DataView(bytes.buffer).setUint32(16, width);
+    new DataView(bytes.buffer).setUint32(20, height);
+    return bytes;
+}
 
 test("PPTX imports editable text, pictures, table, chart, notes and fade; reports simplifications", async () => {
     const result = await readPowerPoint(await output(source()), DOMParser);
@@ -73,11 +81,12 @@ test("all chart types produce native editable PPTX and reload their data", async
 
 test("image references share one encoded value while every occurrence consumes serialized budget", async () => {
     let reads = 0;
-    const archive = { read: async () => { reads++; return Uint8Array.of(1, 2, 3); } };
-    const expected = "data:image/png;base64,AQID", read = createImportImageReader(archive, 2 * expected.length);
-    assert.equal(await read("picture.png", 3), expected);
-    assert.equal(await read("picture.png", 3), expected);
-    await assert.rejects(read("second.png", 3), /20 MB/);
+    const bytes = png(1, 1), expected = `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
+    const archive = { read: async () => { reads++; return bytes; } };
+    const read = createImportImageReader(archive, 2 * expected.length);
+    assert.equal(await read("picture.png", bytes.length), expected);
+    assert.equal(await read("picture.png", bytes.length), expected);
+    await assert.rejects(read("second.png", bytes.length), /20 MB/);
     assert.equal(reads, 1);
 });
 
@@ -177,17 +186,20 @@ test("PPTX resolves placeholder geometry, expands nested groups and imports mast
     const grouped = group(3, 200, 300, 400, 200, 50, 25, 200, 100,
         shape(4, 75, 50, 100, 40, "Grouped text") +
         group(5, 100, 50, 50, 50, 0, 0, 50, 50, shape(6, 10, 10, 20, 10, "Nested")));
-    const slideXml = `<p:sld ${namespaces}><p:cSld><p:spTree>${placeholder}${grouped}</p:spTree></p:cSld></p:sld>`;
+    const masterStyled = shape(9, 900, 100, 300, 80, "Master styled");
+    const slideXml = `<p:sld ${namespaces}><p:cSld><p:spTree>${placeholder}${grouped}${masterStyled}</p:spTree></p:cSld></p:sld>`;
     zip.file("ppt/slides/slide1.xml", slideXml);
     zip.file("ppt/slideLayouts/slideLayout1.xml", `<p:sldLayout ${namespaces}><p:cSld><p:spTree>
         <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title" idx="1"/></p:nvPr></p:nvSpPr>
         <p:spPr>${transform(64, 64, 800, 120)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="3600"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:t>Layout prompt must not be copied</a:t></a:r></a:p></p:txBody></p:sp>
         ${shape(7, 1000, 64, 120, 40, "", "0017c1")}</p:spTree></p:cSld></p:sldLayout>`);
-    zip.file("ppt/slideMasters/slideMaster1.xml", `<p:sldMaster ${namespaces}><p:cSld><p:spTree>${shape(8, 20, 620, 96, 48, "", "123456")}</p:spTree></p:cSld></p:sldMaster>`);
+    zip.file("ppt/slideMasters/slideMaster1.xml", `<p:sldMaster ${namespaces}><p:cSld><p:spTree>${shape(8, 20, 620, 96, 48, "", "123456")}</p:spTree></p:cSld><p:txStyles><p:otherStyle><a:lvl1pPr><a:defRPr sz="3000" b="1"><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`);
     const result = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
     const slide = result.deck.slides[0], title = slide.elements.find((e) => e.text === "Inherited title");
     assert.equal(slide.title, "Inherited title");
     assert.deepEqual([title.x, title.y, title.w, title.h, title.fontSize], [64, 64, 800, 120, 48]);
+    const masterStyle = slide.elements.find((e) => e.text === "Master styled");
+    assert.deepEqual([masterStyle.fontSize, masterStyle.bold, masterStyle.color], [40, true, "#123456"]);
     assert.ok(!slide.elements.some((e) => e.text.includes("Layout prompt")));
     const groupedText = slide.elements.find((e) => e.text === "Grouped text");
     assert.deepEqual([groupedText.x, groupedText.y, groupedText.w, groupedText.h], [250, 350, 200, 80]);
@@ -198,14 +210,32 @@ test("PPTX resolves placeholder geometry, expands nested groups and imports mast
     assert.ok(result.warnings.some((w) => w.includes("Master and layout decoration")));
     zip.file("ppt/slides/slide1.xml", slideXml.replace("<p:sld ", '<p:sld showMasterSp="0" '));
     const noMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
-    assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.color === "#123456"));
+    assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.type === "shape" && e.color === "#123456"));
     assert.ok(!noMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
     zip.file("ppt/slides/slide1.xml", slideXml);
     zip.file("ppt/slideLayouts/slideLayout1.xml", (await zip.file("ppt/slideLayouts/slideLayout1.xml").async("string"))
         .replace("<p:sldLayout ", '<p:sldLayout showMasterSp="0" '));
     const noLayoutMaster = await readPowerPoint(await zip.generateAsync({ type: "arraybuffer" }), DOMParser);
-    assert.ok(!noLayoutMaster.deck.slides[0].elements.some((e) => e.color === "#123456"));
+    assert.ok(!noLayoutMaster.deck.slides[0].elements.some((e) => e.type === "shape" && e.color === "#123456"));
     assert.ok(noLayoutMaster.deck.slides[0].elements.some((e) => e.color === "#0017c1"));
+});
+
+test("PPTX skips unsupported images with a slide-specific warning and truncates titles safely", async () => {
+    setLocale("en");
+    const imageZip = await JSZip.loadAsync(await output(source()));
+    const mediaPath = Object.keys(imageZip.files).find((path) => path.startsWith("ppt/media/") && /\.png$/i.test(path));
+    assert.ok(mediaPath);
+    imageZip.file(mediaPath, png(8193, 1));
+    const imageResult = await readPowerPoint(await imageZip.generateAsync({ type: "uint8array" }), DOMParser);
+    assert.ok(!imageResult.deck.slides[0].elements.some((e) => e.type === "image"));
+    assert.ok(imageResult.warnings.some((warning) => warning.includes("Slide 1: Images exceeding safe decoding limits")));
+
+    const titleZip = await JSZip.loadAsync(await output(source()));
+    const slidePath = "ppt/slides/slide1.xml", slideXml = await titleZip.file(slidePath).async("string");
+    const original = "日本語の資料", longTitle = `${"A".repeat(159)}😀`;
+    titleZip.file(slidePath, slideXml.replaceAll(original, longTitle));
+    const titleResult = await readPowerPoint(await titleZip.generateAsync({ type: "uint8array" }), DOMParser);
+    assert.equal(titleResult.deck.slides[0].title, "A".repeat(159));
 });
 
 test("hidden objects are skipped and color transforms produce an import warning", async () => {

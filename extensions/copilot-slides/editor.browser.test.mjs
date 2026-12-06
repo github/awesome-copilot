@@ -135,7 +135,7 @@ browserTest("Space, theme spacing, word wrapping and image-target races in the e
     assert.deepEqual(await page.locator("#slide [data-element=text] tspan").allTextContents(), ["Customer satisfaction"]);
     assert.equal(await page.locator("#slide [data-element=text]").getAttribute("aria-label"),
         "Text: Customer satisfaction improved significantly");
-    await checkCellClip(page.locator(".thumbnail.active [role=cell] svg").first());
+    await checkCellClip(page.locator("#slide [role=cell] svg").first());
     await page.locator("summary").filter({ hasText: /^Theme$/ }).click();
     const before = await page.locator("#slide [data-element=text] tspan").first().getAttribute("y");
     await page.locator("#theme").selectOption("digital");
@@ -323,6 +323,9 @@ browserTest("a successful handoff invalidates unfinished image and PowerPoint re
 
 browserTest("notes reuse every thumbnail; visual edits update only their slide and reorder preserves keyboard focus", async ({ open, change }) => {
     const page = await open();
+    assert.equal(await page.locator(".thumbnail [role=cell],.thumbnail [role=columnheader]").count(), 0);
+    assert.equal(await page.locator(".thumbnail image[href^='data:image/']").count(), 0);
+    assert.ok(await page.locator("#slide [role=cell]").count() > 0);
     await page.evaluate(() => {
         const measure = CanvasRenderingContext2D.prototype.measureText;
         window.measured = 0;
