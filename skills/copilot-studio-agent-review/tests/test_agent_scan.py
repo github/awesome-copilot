@@ -322,6 +322,11 @@ class YamlTests(unittest.TestCase):
         with self.assertRaises(ag.UnsupportedYaml):
             ag.load_yaml("a: {b: c}\n")
 
+    def test_a_tab_may_follow_a_quoted_key(self):
+        self.assertEqual(ag.load_yaml("'key':\tvalue\n"), {"key": "value"})
+        self.assertEqual(ag.load_yaml('"k":\t"v"\n'), {"k": "v"})
+        self.assertEqual(ag.load_yaml("- 'key':\tvalue\n"), [{"key": "value"}])
+
 
 class SecurityTests(Base):
     def test_no_auth_with_tools_is_critical(self):
@@ -968,6 +973,13 @@ class AlmTests(Base):
     def test_test_named_topic(self):
         self.assertIn("ALM-003", self.rules(self.mcs({"topics/A.mcs.yml": topic(name="Copy of Expenses")})))
 
+    def test_azure_devops_is_not_a_development_host(self):
+        actions = "- kind: HttpRequestAction\n  id: h1\n  method: Get\n  url: {}\n"
+        devops = self.mcs({"topics/A.mcs.yml": topic(actions=actions.format("https://dev.azure.com/contoso/project/_apis/wit"))})
+        self.assertNotIn("ALM-001", self.rules(devops))
+        staged = self.mcs({"topics/A.mcs.yml": topic(actions=actions.format("https://orders-dev.contoso-app.azurewebsites.net/x"))})
+        self.assertIn("ALM-001", self.rules(staged))
+
 
 class RobustnessTests(Base):
     def test_damaged_zip_is_reported(self):
@@ -1470,6 +1482,24 @@ class CoverageTests(Base):
         self.assertIn("no longer a regular file", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
         self.assertEqual(len(ag.scan(os.path.join(self.tmp, "in"))["agents"]), 1)
 
+    def test_manual_authentication_without_a_known_sign_in_setting_is_incomplete(self):
+        for text, reason in ((settings(auth="GenericOAuth2").replace("authenticationTrigger: Always\n", ""), "not set"),
+                             (settings(auth="GenericOAuth2").replace("Always", "Sometimes"), "not a known value")):
+            result = self.mcs({"actions/A.mcs.yml": tool()}, text)
+            self.assertFalse(result["complete"])
+            self.assertIn("(authenticationTrigger) is " + reason, " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool()}, settings(auth="GenericOAuth2"))["complete"])
+        self.assertTrue(self.mcs({"actions/A.mcs.yml": tool()},
+                                 settings().replace("authenticationTrigger: Always\n", ""))["complete"])
+
+    def test_a_clone_component_without_kind_is_incomplete(self):
+        result = self.mcs({"topics/A.mcs.yml": topic().replace("kind: AdaptiveDialog\n", "")})
+        self.assertIn("has no 'kind'", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertFalse(result["complete"])
+        shutil.rmtree(os.path.join(self.tmp, "agent"))
+        stub = self.mcs({"knowledge/files/Policy.mcs.yml": "mcs.metadata:\n  componentName: Policy.pdf\n  description: HR policy\n"})
+        self.assertNotIn("has no 'kind'", " ".join(f["detail"] for f in self.of(stub, "SCN-001")))
+
 
 class ViewerTests(Base):
     """--show-finding: shows cited lines with every recognized credential masked, and refuses what it cannot mask."""
@@ -1868,6 +1898,39 @@ class ViewerTests(Base):
         self.assertIn("[credential masked", shown)
         self.assertNotIn("Abc123Xyz789Qwe", shown)
 
+    def test_a_decoy_that_decodes_differently_does_not_hide_an_escaped_copy(self):
+        value = "Abc''Def123Xyz"
+        text = "note: 'Abc''Def123Xyz'\nother: \"Abc''Def\\u0031\\u0032\\u0033Xyz\"\n"
+        self.assertEqual(ag.load_yaml(text)["other"], value)  # the escaped copy decodes to the value
+        shown = "\n".join(ag.masked_lines(text.encode(), text, "topics/A.mcs.yml", 1, 9, known={value}))
+        self.assertIn("escaped or split form", shown)
+        self.assertNotIn("u0031", shown)
+        value = "tQz7Lm9Vx42RtAb"  # a decoy whose escape sits just before the value ("\t" then Qz7...)
+        text = 'note: "\\tQz7Lm9Vx42RtAb"\nother: "\\u0074Qz7L\\u006d9Vx4\\u0032RtAb"\n'
+        self.assertEqual(ag.load_yaml(text)["other"], value)
+        shown = "\n".join(ag.masked_lines(text.encode(), text, "topics/B.mcs.yml", 1, 9, known={value}))
+        self.assertIn("escaped or split form", shown)
+        self.assertNotIn("u006d", shown)
+        cases = (('Qz7Lm: 9Vx42Rt\nother: "\\u0051z7Lm\\u003a 9Vx\\u00342Rt"\n', "topics/B.mcs.yml", "Qz7Lm: 9Vx42Rt", "u0051"),
+                 ("note: hello\n  '@Qz7Lm9Vx42Rt': x\nother: \"\\u0051z7Lm\\u0039Vx42\\u0052t\"\n", "topics/B.mcs.yml",
+                  "Qz7Lm9Vx42Rt", "u0051"),  # a Dataverse attribute line the parser drops
+                 ('<root>\n  <x a="Qz7\tLm9Vx42Rt"/>\n  <y>&#81;z7\tL&#109;9Vx4&#50;Rt</y>\n</root>\n', "bots/b/bot.xml",
+                  "Qz7\tLm9Vx42Rt", "&#81;"),
+                 ('{"Qz7Lm": "9Vx42Rt", "other": "\\u0051z7Lm\\": \\"9Vx42Rt"}\n', "a.json", 'Qz7Lm": "9Vx42Rt', "u0051"))
+        for text, rel, value, escaped in cases:  # a decoy across a key and its value, or a normalized attribute
+            shown = "\n".join(ag.masked_lines(text.encode(), text, rel, 1, 9, known={value}))
+            self.assertIn("escaped or split form", shown, rel)
+            self.assertNotIn(escaped, shown)
+        text = '{"apiKey": "user:Pa55word9",\n "other": "hello"}\n'  # structure characters inside one string are fine
+        shown = "\n".join(ag.masked_lines(text.encode(), text, "a.json", 1, 9, known={"user:Pa55word9"}))
+        self.assertIn("hello", shown)
+        self.assertNotIn("Pa55word9", shown)
+        for text, rel in (("password: Abc&Def'123Xyz\nother: hello\n", "topics/A.mcs.yml"),
+                          ('{"password": "Abc&Def\'123Xyz",\n "other": "hello"}\n', "a.json")):
+            shown = "\n".join(ag.masked_lines(text.encode(), text, rel, 1, 9, known={"Abc&Def'123Xyz"}))
+            self.assertIn("hello", shown)  # a plain '&' or quote does not block the file
+            self.assertNotIn("Abc&Def", shown)
+
 
 class MaskingTests(Base):
     """Recognized credential values are masked in every field of the JSON and Markdown reports."""
@@ -2031,6 +2094,15 @@ class MaskingTests(Base):
             for report in (json.dumps(result), ag.render_markdown(result)):
                 self.assertNotIn(body[1], report)
         self.assertEqual(ag.private_key_lines('{"k": "' + "\\n".join(block) + '"}'), body)  # escaped line breaks
+
+    def test_a_credential_with_a_tab_is_masked_where_it_is_reused_escaped(self):
+        self.assertEqual(ag.load_yaml("a: x\tb\nc:\n\t- d\n"), {"a": "x\tb", "c": ["d"]})
+        extra = "inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: Qz7\tLm9Vx42Rt\n"
+        reuse = "mcs.metadata:\n  componentName: \"Lookup Qz7\\tLm9Vx42Rt\"\n" + tool(description="")
+        result = self.mcs({"actions/A.mcs.yml": tool(extra=extra), "actions/B.mcs.yml": reuse})
+        self.assertIn("SEC-004", self.rules(result))
+        for report in (json.dumps(result), ag.render_markdown(result)):
+            self.assertNotIn("Lm9Vx42Rt", report)
 
 
 class CredentialTests(Base):
@@ -2301,6 +2373,13 @@ class CredentialTests(Base):
                                 ("p.zip!/bots/cr_sol/bot.xml", 4)])
         self.assertNotIn(self.SECRET[:10], json.dumps(result))
 
+    def test_refresh_tokens_are_credentials(self):
+        for key in ("refresh_token", "refreshToken"):
+            self.assertEqual(ag.credential_literal(key, "1//0gQz7Lm9Vx42RtAbCdEf"), "1//0gQz7Lm9Vx42RtAbCdEf")
+        extra = "inputs:\n  - kind: ManualTaskInput\n    propertyName: refreshToken\n    value: 1//0gQz7Lm9Vx42RtAbCdEf\n"
+        result = self.mcs({"actions/A.mcs.yml": tool(extra=extra)})
+        self.assertIn("refreshToken", " ".join(f["evidence"] for f in self.of(result, "SEC-004")))
+
 
 class ReportTests(Base):
     """Report output: finding caps, Markdown safety, output paths and the two report formats."""
@@ -2342,6 +2421,36 @@ class ReportTests(Base):
             self.assertIn("#{} [{}]".format(item["number"], item["rule_id"]), markdown)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             ag.main([os.path.join(self.tmp, "agent"), "--output", json_path, "--markdown-output", json_path])
+
+    def test_a_report_is_never_written_over_a_scanned_file(self):
+        self.mcs({"actions/A.mcs.yml": tool()}, scan=False)
+        settings_path = os.path.join(self.tmp, "agent", "settings.mcs.yml")
+        with open(settings_path, encoding="utf-8") as handle:
+            before = handle.read()
+        for option in ("--output", "--markdown-output"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                ag.main([os.path.join(self.tmp, "agent"), option, settings_path])
+            self.assertIn("is a file the scan read", err.getvalue())
+        with open(settings_path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), before)
+        zip_path = write_zip(os.path.join(self.tmp, "p.zip"), solution_files())
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            ag.main([zip_path, "--output", zip_path])
+        os.remove(zip_path)
+        big = os.path.join(self.tmp, "agent", "topics", "Big.mcs.yml")  # listed but too large to read: still input
+        self.write("agent/topics/Big.mcs.yml", topic(name="Big"))
+        with mock.patch.object(ag, "MAX_FILE_BYTES", 200), contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            ag.main([os.path.join(self.tmp, "agent"), "--output", big])
+        with open(big, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), topic(name="Big"))
+        notes = os.path.join(self.tmp, "scan.json")  # in the scanned folder, outside every agent: never read
+        with contextlib.redirect_stdout(io.StringIO()):
+            ag.main([self.tmp, "--output", notes])
+            ag.main([self.tmp, "--output", notes])
+        self.assertTrue(os.path.isfile(notes))
 
 
 class PerformanceTests(Base):
@@ -2477,6 +2586,21 @@ class PerformanceTests(Base):
     def test_blank_lines_in_an_open_xml_element_are_linear(self):
         assert_linear(self, ag.text_credentials, lambda n: "<password>\n" + "\n" * n + "Abc123Secret\n</password>\n", 10000)
         self.assertEqual(ag.text_credentials("<password>\n\n  Abc123Secret\n</password>\n")[0][2], "Abc123Secret")
+
+    def test_missing_references_are_resolved_in_linear_time(self):
+        def make(n):
+            agent = ag.Agent("mcs", None, "settings.mcs.yml")
+            agent.schema = "cr_test"
+            for i in range(n):
+                agent.add(ag.Component("cr_test.topic.T{}".format(i), "AdaptiveDialog", "", "T", "", True, {}, "t", "",
+                                       folder="topics", stem="T{}".format(i)))
+            return agent
+
+        def run(agent):
+            for i in range(len(agent.components)):
+                self.assertIsNone(ag.resolve(agent, "cr_test.topic.Missing{}".format(i)))
+            self.assertIs(ag.resolve(agent, "cr_test.topic.T1"), agent.components[1])
+        assert_linear(self, run, make, 1000)
 
 
 if __name__ == "__main__":

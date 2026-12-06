@@ -477,11 +477,16 @@ def strip_comment(text):
     return text if match is None else text[:match.start()].rstrip()
 
 
+RE_LINE_PREFIX = re.compile(r"^(?:[ \t]+|-(?=[ \t]))*")  # indentation and '- ' list markers
+
+
 class MiniYaml:
     """Strict parser for block-style YAML. Anything outside the subset raises UnsupportedYaml (reported as SCN-001)."""
 
     def __init__(self, text):
-        self.lines = text.replace("\t", "    ").splitlines()
+        # Tabs in a line's indentation and list markers count as spaces; tabs inside values are kept as written, so a
+        # value is the text the file holds (a credential with a tab is recognized and masked as it is).
+        self.lines = [RE_LINE_PREFIX.sub(lambda m: m.group(0).replace("\t", "    "), line) for line in text.splitlines()]
         self.i = 0
 
     @staticmethod
@@ -530,7 +535,7 @@ class MiniYaml:
                 j += 1
             key = text[1:j].replace("''", "'") if quote == "'" else yaml_unescape(text[1:j])
             rest = text[j + 1:].lstrip()
-            if rest.startswith(":") and (len(rest) == 1 or rest[1] == " "):
+            if rest.startswith(":") and (len(rest) == 1 or rest[1] in " \t"):
                 return key, rest[1:].strip()
             return None, None
         if not text or text[0] in " \t'\"#[{" or (text[0] == "-" and (len(text) == 1 or text[1].isspace())):
@@ -1073,6 +1078,7 @@ class ScanState:
         self._skipped = set()  # constant-time duplicate check: one archive can produce many entries
         self.bytes_read = 0
         self.digests = {}  # display path -> SHA-256 of the bytes read: --show-finding shows only unchanged files
+        self.inputs = set()  # (device, inode) of every file and archive the scan read: never overwritten by a report
         self.unmasked = False  # credentials were found that could not be recorded for masking: hide every text field
 
     def skip(self, where, reason):
@@ -1197,6 +1203,7 @@ class Tree:
         self.unmodelled = []  # (rel, text or None) read or found but not modelled; still checked for credentials
         self.dirs = set()  # lower-case relative folder paths, including empty folders
         self.parents = set()  # lower-case folder paths that hold an indexed file (has_dir in constant time)
+        self.ids = {}  # folder trees: rel -> (device, inode) from the walk, so reports never replace agent files
         self.streamed = {}  # rel -> (line, label, value) credentials found while streaming a large file (read once)
         self.streamed_bodies = {}  # rel -> private key body lines of that file, masked once a private key is reported
 
@@ -1298,6 +1305,7 @@ class Tree:
         handle = open_contained(self.base, rel)
         if handle is None:
             raise OSError("no longer a regular file inside the scanned folder")
+        record_input(handle)
         return handle
 
     def close(self):
@@ -1401,6 +1409,26 @@ def is_link_root(path):
     return tag in (0xA0000003, 0xA000000C)  # IO_REPARSE_TAG_MOUNT_POINT (junction), IO_REPARSE_TAG_SYMLINK
 
 
+def record_agent_files(tree, found, orphans):
+    """Remember every file in an agent's folder (also those too large to read or never opened) as scan input."""
+    roots = {agent.root for agent in found} | {comp.file.rsplit("/", 1)[0] + "/" for comp in orphans if "/" in comp.file}
+    for rel, ident in tree.ids.items():
+        prefix, inside = "", "" in roots
+        for part in rel.split("/")[:-1]:
+            if inside:
+                break
+            prefix += part + "/"
+            inside = prefix in roots
+        if inside:
+            STATE.inputs.add(ident)
+
+
+def record_input(handle):
+    """Remember a file the scan reads (device, inode), so a report is never written over it."""
+    info = os.fstat(handle.fileno())
+    STATE.inputs.add((info.st_dev, info.st_ino))
+
+
 def folder_trees(base):
     """The folder as one tree, plus one tree per .zip inside it that contains Copilot Studio content."""
     tree = Tree("", "folder", base=base)
@@ -1476,12 +1504,14 @@ def folder_trees(base):
                 zips.append((full, rel))
             else:
                 tree.add(rel, info.st_size)
+                tree.ids[rel] = (info.st_dev, info.st_ino)
     trees = [tree]
     for full, rel in zips:
         handle = open_contained(base, rel)  # the archive the walk listed, not a link swapped in since
         if handle is None:
             tree.skip(rel, "no longer a regular file inside the scanned folder; not reviewed")
             continue
+        record_input(handle)
         sub = zip_tree(full, rel, handle)
         if sub is None:
             continue
@@ -1593,6 +1623,7 @@ class Agent:
         self.check_errors = False  # a check stopped on a component, so rules that prove an absence are unsafe
         self.schema_clashes = []  # (first component, later component) that share a schema name
         self.duplicate_of = None  # the reviewed agent, when this is a package of an agent that was found unpacked
+        self.aliases = None  # (component count, alias index) for resolve()
 
     @property
     def incomplete(self):
@@ -1656,6 +1687,10 @@ def normalize_settings(agent, auth_mode, auth_trigger, access_policy, config):
                                 "could not be judged".format("not set" if not s(auth_mode).strip() else
                                                              "not a known value"))
     agent.auth_trigger = enum_name(auth_trigger, AUTH_TRIGGERS)
+    if agent.auth_mode in ("CustomAzureActiveDirectory", "GenericOAuth2") and agent.auth_trigger not in ("Always", "AsNeeded"):
+        STATE.skip(agent.where, "authentication is manual but whether users must sign in (authenticationTrigger) is {}, "
+                                "so optional sign-in (SEC-011) could not be judged".format(
+                                    "not set" if not s(auth_trigger).strip() else "not a known value"))
     agent.access_policy = enum_name(access_policy, ACCESS_POLICIES)
     agent.config = mapping(config)
     settings = mapping(agent.config.get("settings"))
@@ -2180,6 +2215,10 @@ def mcs_agents(tree, settings_rels):
     return agents
 
 
+# Clone folders whose files are components with a 'kind' (knowledge/files/ stubs and translations are handled apart).
+KIND_REQUIRED_FOLDERS = {"topics", "actions", "knowledge", "variables", "agents", "entities", "trigger", "settings", "skills"}
+
+
 def mcs_component(agent, tree, rel, tail, parts):
     """Read one *.mcs.yml file of a clone into the agent (or into its connection reference inventory)."""
     low = tail.lower()
@@ -2226,6 +2265,10 @@ def mcs_component(agent, tree, rel, tail, parts):
     ctype = ""
     if not kind and is_upload_stub(parts):
         ctype, kind = "14", COMPONENT_TYPES["14"]  # an uploaded file: clones keep only its name and description
+    elif not kind and isinstance(data, dict) and folder in KIND_REQUIRED_FOLDERS:
+        # Root files (references.mcs.yml, collection.mcs.yml) and other folders (behaviors/ file stubs) have no kind.
+        tree.skip(rel, "has no 'kind', so its type is unknown and it was not reviewed as a topic, tool or other "
+                       "component (it is still checked for credentials)")
     # Files under agents/<child>/ (other than the child's agent.mcs.yml) belong to that child agent's orchestrator.
     owner = parts[1] if parts[0].lower() == "agents" and len(parts) >= 3 and parts[-1].lower() != "agent.mcs.yml" else ""
     comp = Component(schema, kind, ctype, name, s(meta.get("description")), True, data, tree.display(rel), text,
@@ -2348,7 +2391,7 @@ CREDENTIAL_KEY_WORDS = {"password", "passwd", "pwd", "secret", "clientsecret", "
                         "subscriptionkey", "clientkey"}
 CREDENTIAL_NAME = re.compile(r"(?i)(?:^|[_\-.]|(?<=[a-z]))(?:client[_-]?secret|password|passwd|pwd|api[_-]?key|"
                              r"access[_-]?key|secret[_-]?key|subscription[_-]?key|functions-key|client[_-]?key|secret|"
-                             r"access[_-]?token|auth[_-]?token|bearer[_-]?token)$")
+                             r"access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token)$")
 CREDENTIAL_HEADER_NAMES = {"authorization", "proxy-authorization", "apikey", "api-key", "x-api-key",
                            "ocp-apim-subscription-key", "x-functions-key"}
 
@@ -2654,7 +2697,8 @@ ENV_TOKENS = {"dev", "develop", "development", "test", "testing", "tst", "uat", 
               "preprod", "sandbox", "sbx", "nonprod"}
 MS_INFRA_HOSTS = ("microsoft.com", "microsoftonline.com", "azurefd.net", "aka.ms", "office.com", "office365.com",
                   "powerapps.com", "powerautomate.com", "powerplatform.com", "dynamics.com", "live.com", "bing.com",
-                  "github.com", "githubusercontent.com", "w3.org", "schema.org", "adaptivecards.io", "visualstudio.com")
+                  "github.com", "githubusercontent.com", "w3.org", "schema.org", "adaptivecards.io", "visualstudio.com",
+                  "dev.azure.com")  # Azure DevOps (only this host: other azure.com names are customer resources)
 PLACEHOLDER_HOSTS = ("contoso", "fabrikam", "example", "yourorg", "org", "myorg", "orgname", "tenant", "yourtenant", "adatum")
 
 
@@ -2803,12 +2847,26 @@ def resolve(agent, target):
         return comp
     parts = target.strip().split(".", 2)
     if len(parts) == 3 and parts[0].lower() == agent.schema.lower():
-        word, tail = parts[1].lower(), parts[2].lower()
-        for comp in agent.components:
-            folder_word = MCS_FOLDER_WORDS.get(comp.folder, comp.folder).lower()
-            if comp.stem.lower() == tail and (folder_word == word or not comp.folder):
-                return comp
+        by_word, by_stem = alias_index(agent)
+        found = [hit for hit in (by_word.get((parts[1].lower(), parts[2].lower())), by_stem.get(parts[2].lower())) if hit]
+        return min(found, key=lambda hit: hit[0])[1] if found else None  # the first match, as a scan in order finds
     return None
+
+
+def alias_index(agent):
+    """
+    Clone aliases for resolve(), built once per component list: (folder word, stem) -> first component, and stem ->
+    first component without a folder (which matches any word), each with its position.
+    """
+    if agent.aliases is None or agent.aliases[0] != len(agent.components):
+        by_word, by_stem = {}, {}
+        for position, comp in enumerate(agent.components):
+            stem = comp.stem.lower()
+            by_word.setdefault((MCS_FOLDER_WORDS.get(comp.folder, comp.folder).lower(), stem), (position, comp))
+            if not comp.folder:
+                by_stem.setdefault(stem, (position, comp))
+        agent.aliases = (len(agent.components), (by_word, by_stem))
+    return agent.aliases[1]
 
 
 def redirect_targets(node):
@@ -3891,6 +3949,8 @@ def scan(scan_path, max_per_rule=None):
         trees = []
     elif os.path.isfile(long_path(path)):
         if path.lower().endswith(".zip"):
+            info = os.lstat(long_path(path))
+            STATE.inputs.add((info.st_dev, info.st_ino))
             tree = zip_tree(path, os.path.basename(path))
             trees = [tree] if tree is not None else []
         else:
@@ -3909,6 +3969,7 @@ def scan(scan_path, max_per_rule=None):
                 STATE.skip(tree.label or "(folder)", "content could not be read ({}); not reviewed".format(exc.__class__.__name__))
                 continue
             found_by_tree.append((tree, found))
+            record_agent_files(tree, found, orphans)
             orphans_all += orphans
             for comp in orphans:
                 ctx.known.add(comp.schema.lower())
@@ -4175,13 +4236,16 @@ class ValueMasker:
                     out.add(candidate)
         return out
 
-    def counts(self, text, wanted):
-        """How often each value or piece in 'wanted' occurs in 'text' (overlapping), in one indexed pass."""
+    def counts(self, text, wanted, accept=None):
+        """
+        How often each value or piece in 'wanted' occurs in 'text' (overlapping), in one indexed pass; with 'accept',
+        only occurrences for which accept(text, start, length) holds.
+        """
         out = collections.Counter()
         for i in range(len(text) - 3):
             for n in self.index.get(text[i:i + 4], ()):
                 candidate = text[i:i + n]
-                if candidate in wanted:
+                if candidate in wanted and (accept is None or accept(text, i, n)):
                     out[candidate] += 1
         return out
 
@@ -4706,6 +4770,73 @@ def xml_plain(text):
     return "".join(out)
 
 
+RE_ENTITY_NAME = re.compile(r"#?[A-Za-z0-9]*")
+
+
+def json_string_spans(text):
+    """(starts, ends) of the contents of every JSON string, in order (one pass; escapes skipped)."""
+    starts, ends, i, n = [], [], 0, len(text)
+    while True:
+        quote = text.find('"', i)
+        if quote < 0:
+            return starts, ends
+        j = quote + 1
+        while j < n and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        starts.append(quote + 1)
+        ends.append(min(j, n))
+        i = j + 1
+
+
+YAML_INDICATORS = "!&*|>%@`[]{},?-#'\""
+
+
+def plain_copy(rel):
+    """
+    accept(text, start, length) for ValueMasker.counts: whether a raw occurrence certainly decodes to itself, so it
+    proves that a decoded copy is written plainly. Anything that could read differently fails closed:
+    - JSON: the occurrence lies inside one string, with no backslash in it or within 9 characters before it (the
+      longest escape is \\U and 8 digits).
+    - YAML: no backslash there either, no doubled quote ('' reads as '), no line break, no ': ' or ' #' (a key and its
+      value, a comment), no leading or trailing space or quote, and no indicator as its first character.
+    - XML: no '&' in it and not inside an entity reference, no separator between strings, and no tab or line break
+      (an attribute reads them as spaces).
+    Each test reads a bounded window (JSON: one binary search), so counting stays linear.
+    """
+    low = rel.lower()
+    if low.endswith(".xml"):
+        def accept(text, i, n):
+            piece = text[i:i + n]
+            if any(char in piece for char in "&\x00\t\r\n"):
+                return False
+            amp = text.rfind("&", max(0, i - 32), i)
+            return amp < 0 or RE_ENTITY_NAME.fullmatch(text, amp + 1, i) is None
+        return accept
+    if low.endswith(".json"):
+        cache = {}
+
+        def accept(text, i, n):
+            if cache.get("text") is not text:
+                cache["text"], cache["spans"] = text, json_string_spans(text)
+            starts, ends = cache["spans"]
+            k = bisect.bisect_right(starts, i) - 1
+            return k >= 0 and i + n <= ends[k] and text.rfind("\\", max(0, i - 9), i + n) < 0
+        return accept
+
+    def accept(text, i, n):
+        piece = text[i:i + n]
+        after = text[i + n:i + n + 1]
+        return (text.rfind("\\", max(0, i - 9), i + n) < 0 and "''" not in piece and "\n" not in piece and
+                "\r" not in piece and not RE_YAML_STRUCTURE.search(piece) and
+                not (piece.endswith(":") and (after == "" or after.isspace())) and
+                piece[0] not in YAML_INDICATORS and piece[-1] not in "'\"" and
+                not piece[0].isspace() and not piece[-1].isspace())
+    return accept
+
+
+RE_YAML_STRUCTURE = re.compile(r":[ \t]|[ \t]#")
+
+
 def without_comments(text, rel):
     """
     The raw text values are read from, where a plain copy can be counted: YAML without '#' comments, JSON as is, XML
@@ -4716,7 +4847,9 @@ def without_comments(text, rel):
         return text
     if low.endswith(".xml"):
         return xml_plain(text)
-    return "\n".join(strip_comment(line) for line in text.splitlines() if not line.lstrip().startswith("#"))
+    # Dataverse attribute lines ('@xsi:nil': true) below a value are dropped by the parser, so they hold no copy either.
+    return "\n".join(strip_comment(line) for line in text.splitlines()
+                     if not line.lstrip().startswith("#") and not RE_YAML_ATTR_LINE.match(line))
 
 
 def xml_strings(raw):
@@ -4879,7 +5012,9 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
             present = masker.found(joined)
             if present:
                 decoded_counts = masker.counts(joined, present)
-                plain_counts = masker.counts(without_comments(text, rel), present)
+                # Only a raw copy that no escape can touch decodes to the value itself, so only those prove that a
+                # decoded copy is written plainly: a decoy that decodes differently cannot offset an escaped copy.
+                plain_counts = masker.counts(without_comments(text, rel), present, plain_copy(rel))
                 unsafe = any(decoded_counts[value] > plain_counts[value] for value in present)
         if unsafe and decoded is None:
             return ["Not shown: this file could not be decoded and may hold an escaped or split form of a credential "
@@ -5149,6 +5284,18 @@ def write_output(path, payload):
         raise
 
 
+def is_scanned_input(path):
+    """Whether 'path' (or the file a link at it points to) is a file or archive the last scan read."""
+    for read in (os.lstat, os.stat):
+        try:
+            info = read(long_path(path))
+        except OSError:
+            continue
+        if (info.st_dev, info.st_ino) in STATE.inputs:
+            return True
+    return False
+
+
 def same_file(first, second):
     """Whether two output paths name one file (case-insensitive file systems, links and existing hard links)."""
     if os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second)):
@@ -5218,6 +5365,10 @@ def main(argv=None):
     payload = json.dumps(result, indent=2, ensure_ascii=False) if args.format == "json" else render_markdown(result)
     outputs = ([(args.output, payload)] if args.output else []) + (
         [(args.markdown_output, render_markdown(result))] if args.markdown_output else [])
+    for target, _content in outputs:
+        if is_scanned_input(target):
+            parser.error("{} is a file the scan read; write the report to a new file outside the reviewed content".format(
+                target))
     for target, content in outputs:
         try:
             write_output(target, content)

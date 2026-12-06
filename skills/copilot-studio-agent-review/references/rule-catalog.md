@@ -37,7 +37,7 @@ Recognized patterns, in any string:
 Credential-named values:
 
 - The literal value of any credential-named property in any node (`client_secret`, `apiKey`, `password`, `pwd`,
-  `subscriptionKey`, `accessToken`…, for example inside an HTTP body).
+  `subscriptionKey`, `accessToken`, `refreshToken`…, for example inside an HTTP body).
 - Credential-named XML elements and attributes (`<clientsecret>...</clientsecret>`, also with the value or closing tag
   on later lines, and `accessToken="..."`), in XML files and in `customizations.xml`. Values shorter than 4 characters
   (0/1 flags such as `IsDataSourceSecret`) are ignored.
@@ -123,7 +123,7 @@ values, global variable defaults and knowledge source sites. Conversation text (
 
 | ID | Sev | Detection | Verify / common false positives |
 |---|---|---|---|
-| ALM-001 | W `env` | Dataverse organization URLs (`*.crm*.dynamics.com`), Power Platform environment addresses or IDs (`/environments/<id>`, `*.environment.api.powerplatform.com`, `Default-<id>`), local addresses outside HTTP URLs, and hosts whose name contains a stage token (`dev`, `test`, `uat`, `qa`, `stg`…). A Dataverse URL whose organization name is exactly a placeholder (`contoso`, `fabrikam`, `example`…) is ignored; other hosts are not, so `contosodev.crm.dynamics.com` and `payroll-uat.contoso.com` are reported. | A production URL that is correct in every environment is still better in an environment variable, but can be accepted. |
+| ALM-001 | W `env` | Dataverse organization URLs (`*.crm*.dynamics.com`), Power Platform environment addresses or IDs (`/environments/<id>`, `*.environment.api.powerplatform.com`, `Default-<id>`), local addresses outside HTTP URLs, and hosts whose name contains a stage token (`dev`, `test`, `uat`, `qa`, `stg`…); Microsoft service hosts such as `dev.azure.com` (Azure DevOps) are not stage hosts. A Dataverse URL whose organization name is exactly a placeholder (`contoso`, `fabrikam`, `example`…) is ignored; other hosts are not, so `contosodev.crm.dynamics.com` and `payroll-uat.contoso.com` are reported. | A production URL that is correct in every environment is still better in an environment variable, but can be accepted. |
 | ALM-002 | I `env` | A SharePoint site URL in a tool, connector, flow or HTTP input (knowledge sources excluded). | Fine when one production site serves all environments. |
 | ALM-003 | I | An active non-template topic or tool named like test content (`Copy of`, `Test`, `Temp`, `Debug`, `Draft`, `POC`, `Old`…). | |
 
@@ -158,7 +158,9 @@ Agent structure and settings:
   `data` file or with only comments in it (uploaded files and translations have none), two components or agents with the
   same schema name, a redirect into a component collection (its topics are checked for credentials only).
 - A generative clone without `agent.mcs.yml`, a solution agent without its `configuration.json`, an authentication mode
-  that is not set or not a known value (who can use the agent cannot be judged), a check that stopped on unexpected content
+  that is not set or not a known value (who can use the agent cannot be judged), manual authentication without a known
+  *Require users to sign in* setting (`authenticationTrigger`, so SEC-011 cannot be judged), a clone component without
+  `kind` in a component folder (`topics/`, `actions/`...), a check that stopped on unexpected content
   in one component, and an input with no agent at all.
 
 Limits:
