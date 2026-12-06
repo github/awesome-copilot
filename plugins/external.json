@@ -1528,6 +1528,36 @@
     }
   },
   {
+    "name": "feima-design",
+    "description": "Feima Design (formerly Open Design) makes posters, flyers, social posts, slide decks, landing pages and app prototypes from Copilot, with design systems, automatic checks, and PDF, PNG, MP4 or editable PowerPoint export. Runs locally: Copilot writes the files and a local MCP server supplies recipes, tokens and craft rules.",
+    "version": "0.5.0",
+    "author": {
+      "name": "feimacode",
+      "url": "https://github.com/feimacode"
+    },
+    "repository": "https://github.com/feimacode/open-design-agent-kit",
+    "homepage": "https://github.com/feimacode/open-design-agent-kit/tree/main/packages/copilot-plugin",
+    "license": "MIT",
+    "keywords": [
+      "design",
+      "design-system",
+      "poster",
+      "slides",
+      "pitch-deck",
+      "landing-page",
+      "prototype",
+      "pdf",
+      "print",
+      "motion"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "feimacode/open-design-agent-kit",
+      "path": "packages/copilot-plugin",
+      "sha": "531a277370e20d28624dfdbe7db6e92c70ed750d"
+    }
+  },
+  {
     "name": "figma",
     "description": "Plugin that includes the Figma MCP server and Skills for common workflows.",
     "version": "2.2.124",
