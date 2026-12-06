@@ -724,6 +724,7 @@ This project follows the [all-contributors](https://github.com/all-contributors/
 - [VS Code Copilot Customization Documentation](https://code.visualstudio.com/docs/copilot/copilot-customization) - Official Microsoft documentation
 - [GitHub Copilot Chat Documentation](https://code.visualstudio.com/docs/copilot/chat/copilot-chat) - Complete chat feature guide
 - [VS Code Settings](https://code.visualstudio.com/docs/getstarted/settings) - General VS Code configuration guide
+- [github-advisories-ghsa-security-mcp](https://github.com/theluckystrike/github-advisories-ghsa-security-mcp) - Zero-key MCP server for querying GitHub Security Advisories and critical CVE alerts inside Copilot workflows.
 
 [⬆ Back to Top](#-awesome-github-copilot)
 
