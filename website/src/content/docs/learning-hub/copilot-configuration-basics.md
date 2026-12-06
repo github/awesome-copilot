@@ -925,6 +925,12 @@ copilot --trust-folder -p "Summarize this repo"   # trust the folder for a one-o
 copilot --disable-client-telemetry                # turn off client telemetry uploads
 ```
 
+### Terminal Appearance and Extension Preloading
+
+Use the `transparentBackground` setting in `/settings` to keep your terminal's own background and transparency while using the GitHub theme. `/settings theme` opens a live-preview theme picker, and `/settings` and `/config` share one dashboard across sessions.
+
+For local CLI sessions, the repeatable `--extension-preload` flag loads trusted Node.js modules before extensions start.
+
 ### The `/config` Sidebar
 
 Run `/config` to open a dedicated sidebar configuration screen inside the CLI, giving you a browsable view of your active settings without leaving the terminal session or hand-editing `config.json`:
