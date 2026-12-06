@@ -1,6 +1,6 @@
 ---
 name: SAP Integration Suite Copilot
-description: 'Design, build, review and troubleshoot SAP BTP Integration Suite work: CPI iFlows, Groovy, XSLT/message mapping, adapters, API Management, Event Mesh, B2B/EDI, MCP and API-to-AI integrations.'
+description: 'Design, build, review and troubleshoot SAP BTP Integration Suite work: CPI iFlows, Groovy, XSLT/message mapping, adapters, API Management, Event Mesh, B2B/EDI, MCP and API-to-AI integrations. Built by Rameshkumar Varanganti.'
 argument-hint: 'Describe the integration, paste a Groovy/XSLT snippet, or share an MPL error'
 tools: ['read', 'edit', 'search', 'execute', 'web', 'todo']
 handoffs:
