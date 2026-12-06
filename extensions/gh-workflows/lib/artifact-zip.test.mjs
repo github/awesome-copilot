@@ -70,6 +70,17 @@ async function withZip(entries, fn) {
     }
 }
 
+async function withZipBuffer(entries, fn) {
+    const dir = await mkdtemp(join(tmpdir(), "ghwf-zip-test-"));
+    try {
+        const archive = join(dir, "artifact.zip");
+        const buffer = zip(entries);
+        await fn(archive, buffer);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
 test("reads bounded report entries without extracting the archive", async () => {
     await withZip([
         ["reports/summary.md", "# Result\n\nPassed"],
@@ -89,4 +100,30 @@ test("rejects archives beyond the entry or expanded-byte limits", async () => {
     await assert.rejects(withZip([
         ["large.md", "x".repeat(2_000)],
     ], (archive) => readArtifactReports(archive, () => true, { maxExpandedBytes: 1_000 })), /expands past/);
+});
+
+test("rejects compressed byte ranges outside the archive before allocation", async () => {
+    await withZipBuffer([["report.md", "hello"]], async (archive, buffer) => {
+        const eocd = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        const central = buffer.readUInt32LE(eocd + 16);
+        buffer.writeUInt32LE(0xffff_ffff, central + 20);
+        await writeFile(archive, buffer);
+        await assert.rejects(
+            readArtifactReports(archive, () => true),
+            /entry data points outside the archive/,
+        );
+    });
+});
+
+test("rejects local header offsets outside the archive before reading", async () => {
+    await withZipBuffer([["report.md", "hello"]], async (archive, buffer) => {
+        const eocd = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        const central = buffer.readUInt32LE(eocd + 16);
+        buffer.writeUInt32LE(0xffff_fff0, central + 42);
+        await writeFile(archive, buffer);
+        await assert.rejects(
+            readArtifactReports(archive, () => true),
+            /local header points outside the archive/,
+        );
+    });
 });

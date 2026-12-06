@@ -5,7 +5,14 @@ function stripComment(line) {
     let q = null;
     for (let i = 0; i < line.length; i++) {
         const c = line[i];
-        if (q) { if (c === q) q = null; continue; }
+        if (q) {
+            if (c === "\\" && q === '"') { i++; continue; }
+            if (c === q) {
+                if (q === "'" && line[i + 1] === "'") { i++; continue; }
+                q = null;
+            }
+            continue;
+        }
         if (c === "'" || c === '"') q = c;
         else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i).trimEnd();
     }
@@ -17,9 +24,13 @@ const indentOf = (l) => l.match(/^ */)[0].length;
 function scalar(raw) {
     let v = (raw ?? "").trim();
     if (v === "") return "";
-    if ((v.startsWith("'") && v.endsWith("'")) || (v.startsWith('"') && v.endsWith('"'))) {
+    if (v.startsWith("'") && v.endsWith("'")) {
         v = v.slice(1, -1);
-        return v.replace(/''/g, "'");
+        return v.replaceAll("''", "'");
+    }
+    if (v.startsWith('"') && v.endsWith('"')) {
+        try { return parseFlowValue(v); }
+        catch { return v.slice(1, -1); }
     }
     if (v === "true") return true;
     if (v === "false") return false;
@@ -57,10 +68,37 @@ function childKeys(block) {
     const res = [];
     block.forEach((l, i) => {
         if (indentOf(l) !== ind) return;
-        const m = l.trim().match(/^(['"]?)([^'":]+)\1\s*:\s*(.*)$/);
-        if (m) res.push({ key: m[2], value: m[3], index: i });
+        const trimmed = l.trim();
+        const colon = findMappingColon(trimmed);
+        if (colon < 1) return;
+        let key = trimmed.slice(0, colon).trim();
+        if ((key.startsWith("'") && key.endsWith("'")) ||
+            (key.startsWith('"') && key.endsWith('"'))) {
+            key = String(scalar(key));
+        }
+        if (key && !/[\s-]/.test(key.charAt(0))) {
+            res.push({ key, value: trimmed.slice(colon + 1).trim(), index: i });
+        }
     });
     return res;
+}
+
+function findMappingColon(line) {
+    let quote = null;
+    for (let index = 0; index < line.length; index++) {
+        const char = line[index];
+        if (quote) {
+            if (char === "\\" && quote === '"') { index++; continue; }
+            if (char === quote) {
+                if (quote === "'" && line[index + 1] === "'") { index++; continue; }
+                quote = null;
+            }
+            continue;
+        }
+        if (char === "'" || char === '"') { quote = char; continue; }
+        if (char === ":") return index;
+    }
+    return -1;
 }
 
 function parseFlowValue(source) {
@@ -81,8 +119,24 @@ function parseFlowValue(source) {
             }
             if (quote === '"' && char === "\\") {
                 const escape = source[index++];
-                const escapes = { n: "\n", r: "\r", t: "\t", '"': '"', "\\": "\\" };
-                value += escapes[escape] ?? escape;
+                const escapes = {
+                    "0": "\0", a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v",
+                    f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/",
+                    "\\": "\\", N: "\u0085", _: "\u00a0", L: "\u2028", P: "\u2029",
+                };
+                if (escape === "x" || escape === "u" || escape === "U") {
+                    const length = escape === "x" ? 2 : escape === "u" ? 4 : 8;
+                    const digits = source.slice(index, index + length);
+                    if (!/^[0-9a-fA-F]+$/.test(digits) || digits.length !== length) {
+                        throw new Error("Invalid YAML escape sequence.");
+                    }
+                    index += length;
+                    value += String.fromCodePoint(Number.parseInt(digits, 16));
+                } else if (Object.hasOwn(escapes, escape)) {
+                    value += escapes[escape];
+                } else {
+                    throw new Error("Invalid YAML escape sequence.");
+                }
             } else value += char;
         }
         throw new Error("Unterminated quoted YAML value.");
@@ -157,6 +211,31 @@ function normalizeInputs(inputMap) {
     });
 }
 
+function parseFlowMapping(value) {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{")) return null;
+    try {
+        const parsed = parseFlowValue(trimmed);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+function inputFromProperties(name, properties) {
+    const props = properties && typeof properties === "object" && !Array.isArray(properties) ? properties : {};
+    const input = {
+        name,
+        type: props.type ?? "string",
+        required: props.required === true,
+        description: String(props.description ?? ""),
+        default: props.default,
+        options: Array.isArray(props.options) ? props.options.map(String) : [],
+    };
+    if (input.type === "choice" && !input.options.length) input.type = "string";
+    return input;
+}
+
 export function parseDispatch(text) {
     const lines = text.split(/\r?\n/).map(stripComment);
     const onIdx = lines.findIndex((l) => /^(on|"on"|'on'|true)\s*:/.test(l));
@@ -183,14 +262,21 @@ export function parseDispatch(text) {
         // block list form: `on:\n  - push\n  - workflow_dispatch`
         return onBlock.some((l) => /^\s*-\s*workflow_dispatch\s*$/.test(l)) ? { inputs: [] } : null;
     }
+    const inlineDispatch = parseFlowMapping(wd.value);
+    if (inlineDispatch) return { inputs: normalizeInputs(inlineDispatch.inputs) };
     const wdBlock = childBlock(onBlock, wd.index);
     const inputsKey = childKeys(wdBlock).find((k) => k.key === "inputs");
     if (!inputsKey) return { inputs: [] };
+    const inlineInputs = parseFlowMapping(inputsKey.value);
+    if (inlineInputs) return { inputs: normalizeInputs(inlineInputs) };
     const inputsBlock = childBlock(wdBlock, inputsKey.index);
 
-    const inputs = childKeys(inputsBlock).map(({ key, index }) => {
+    const inputs = childKeys(inputsBlock).map(({ key, value, index }) => {
+        const inlineInput = parseFlowMapping(value);
         const props = childBlock(inputsBlock, index);
-        const input = { name: key, type: "string", required: false, description: "", default: undefined, options: [] };
+        const input = inlineInput
+            ? inputFromProperties(key, inlineInput)
+            : { name: key, type: "string", required: false, description: "", default: undefined, options: [] };
         for (const p of childKeys(props)) {
             if (p.key === "options") {
                 if (p.value.trim().startsWith("[")) input.options = inlineList(p.value);

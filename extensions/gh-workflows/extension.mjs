@@ -3,13 +3,14 @@
 // workflows for whichever repository the current session is working in.
 
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir, chmod } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import * as gh from "./lib/gh.mjs";
+import { readPrivateJson, updatePrivateJson } from "./lib/private-state.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
@@ -20,29 +21,10 @@ const instances = new Map(); // instanceId -> { server, url, token, target, ctx 
 
 // ---------- durable per-user prefs (last-used inputs per repo/workflow) ----------
 async function loadPrefs() {
-    return loadPrivateJson(PREFS_FILE);
+    return readPrivateJson(PREFS_FILE);
 }
 async function savePrefs(update) {
-    const prefs = { ...(await loadPrefs()), ...update };
-    await writePrivateJson(PREFS_FILE, prefs);
-    return prefs;
-}
-
-async function writePrivateJson(path, value) {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    try { await chmod(path, 0o600); }
-    catch (err) { if (err.code !== "ENOENT") throw err; }
-    await writeFile(path, JSON.stringify(value, null, 2), { mode: 0o600 });
-    await chmod(path, 0o600);
-}
-
-async function loadPrivateJson(path) {
-    try {
-        await chmod(path, 0o600);
-        return JSON.parse(await readFile(path, "utf8"));
-    } catch {
-        return {};
-    }
+    return updatePrivateJson(PREFS_FILE, (prefs) => ({ ...prefs, ...update }));
 }
 
 // ---------- repo context ----------
@@ -149,12 +131,14 @@ function makeHandler(entry, session) {
 // Panels keep the URL they were opened with, so reuse each instance's port and token across extension reloads.
 const BINDINGS_FILE = join(dirname(PREFS_FILE), "bindings.json");
 async function loadBindings() {
-    return loadPrivateJson(BINDINGS_FILE);
+    return readPrivateJson(BINDINGS_FILE);
 }
 async function saveBinding(key, value) {
-    const all = await loadBindings();
-    if (value) all[key] = value; else delete all[key];
-    await writePrivateJson(BINDINGS_FILE, all);
+    await updatePrivateJson(BINDINGS_FILE, (all) => {
+        const next = { ...all };
+        if (value) next[key] = value; else delete next[key];
+        return next;
+    });
 }
 
 function listenOn(server, port) {

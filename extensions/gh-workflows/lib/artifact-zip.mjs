@@ -131,6 +131,12 @@ async function readZipEntry(zipPath, entry, maxEntryBytes) {
     if (entry.directory || entry.symlink) return null;
     if (entry.method !== 0 && entry.method !== 8) return null;
     if (entry.uncompressedSize > maxEntryBytes) return null;
+    const archive = await stat(zipPath);
+    if (!Number.isSafeInteger(entry.localHeaderOffset) ||
+        entry.localHeaderOffset < 0 ||
+        entry.localHeaderOffset + 30 > archive.size) {
+        throw new Error(`ZIP local header points outside the archive: ${entry.name}`);
+    }
     const handle = await open(zipPath, "r");
     try {
         const header = await readExactly(handle, 30, entry.localHeaderOffset);
@@ -140,6 +146,11 @@ async function readZipEntry(zipPath, entry, maxEntryBytes) {
         const nameLength = header.readUInt16LE(26);
         const extraLength = header.readUInt16LE(28);
         const start = entry.localHeaderOffset + 30 + nameLength + extraLength;
+        const end = start + entry.compressedSize;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+            start < 0 || end < start || end > archive.size) {
+            throw new Error(`ZIP entry data points outside the archive: ${entry.name}`);
+        }
         const compressed = await readExactly(handle, entry.compressedSize, start);
         const output = entry.method === 0
             ? compressed

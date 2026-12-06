@@ -189,8 +189,9 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
   position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 94vw); background: var(--bg);
   border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0,0,0,.18); z-index: 11;
   transform: translateX(105%); transition: transform .22s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column;
+  visibility: hidden;
 }
-.drawer.open { transform: none; }
+.drawer.open { transform: none; visibility: visible; }
 .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: flex-start; }
 .drawer-head h2 { margin: 0; font-size: 16px; line-height: 22px; }
 .drawer-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); }
@@ -279,8 +280,8 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
   <main><div class="content" id="content"></div></main>
 </div>
 
-<div class="scrim" id="scrim"></div>
-<div class="drawer" id="drawer"></div>
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+<div class="drawer" id="drawer" aria-hidden="true" inert></div>
 <div class="toasts" id="toasts"></div>
 
 <script>
@@ -298,6 +299,7 @@ const state = {
   selected: null, filter: "all", mineOnly: false, showDispatch: false, form: {}, ref: "",
   drawerRun: null, drawerData: null, logs: null, pendingRerun: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {},
   runsGeneration: 0, prefsGeneration: 0, workflowSchemaGeneration: 0,
+  schemaRef: null, schemaLoadingRef: null, schemaPromise: null,
 };
 
 async function api(path, opts = {}) {
@@ -369,8 +371,18 @@ async function loadAll(refreshCtx = false) {
     const branches = await api("branches").catch(() => []);
     state.branches = branches;
     if (!state.ref) state.ref = state.ctx.currentBranch && branches.includes(state.ctx.currentBranch) ? state.ctx.currentBranch : state.ctx.defaultBranch;
-    state.workflows = await api("workflows?ref=" + encodeURIComponent(state.ref));
-    if (state.selected) state.selected = state.workflows.find((wf) => String(wf.id) === String(state.selected.id)) || null;
+    const requestedRef = state.ref;
+    const generation = ++state.workflowSchemaGeneration;
+    const workflows = await api("workflows?ref=" + encodeURIComponent(requestedRef));
+    if (generation !== state.workflowSchemaGeneration || requestedRef !== state.ref) return;
+    state.workflows = workflows;
+    state.schemaRef = requestedRef;
+    state.schemaLoadingRef = null;
+    state.schemaPromise = null;
+    if (state.selected) {
+      state.selected = state.workflows.find((wf) => String(wf.id) === String(state.selected.id)) || null;
+      if (state.selected?.dispatchable) state.form = formForInputs(state.selected.inputs, state.form);
+    }
     await loadLatest();
     renderSidebar();
     await loadRuns();
@@ -455,52 +467,96 @@ $("#search").addEventListener("input", renderSidebar);
 
 async function selectWorkflow(wf) {
   const prefsGeneration = ++state.prefsGeneration;
-  ++state.workflowSchemaGeneration;
   state.selected = wf; state.runs = []; state.fresh.clear(); state.filter = "all";
-  state.showDispatch = false; state.form = {};
+  state.showDispatch = false; state.form = {}; state.lastUsed = false;
+  renderSidebar();
+  $("#content").innerHTML = skeleton();
   if (wf?.dispatchable) {
     const prefs = await api("prefs?workflowId=" + wf.id).catch(() => null);
     if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id)) return;
-    state.form = Object.fromEntries(wf.inputs.map((i) => [i.name, prefs?.inputs?.[i.name] ?? i.default ?? (i.type === "boolean" ? false : "")]));
+    const savedRef = prefs?.ref || state.ref;
+    if (savedRef) state.ref = savedRef;
+    if (!await refreshWorkflowSchema(savedRef)) return;
+    if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id) || state.ref !== savedRef) return;
+    state.form = formForInputs(state.selected.inputs, prefs?.inputs || {});
     state.lastUsed = !!prefs;
-    if (prefs?.ref && prefs.ref !== state.ref) {
-      state.ref = prefs.ref;
-      await refreshWorkflowSchema();
-      if (prefsGeneration !== state.prefsGeneration || String(state.selected?.id) !== String(wf.id)) return;
-    }
   }
   renderSidebar();
-  $("#content").innerHTML = skeleton();
+  renderMain();
   await loadRuns();
 }
 
-async function refreshWorkflowSchema() {
-  if (!state.ref) return;
-  const generation = ++state.workflowSchemaGeneration;
-  const ref = state.ref;
-  const selectedId = state.selected?.id;
-  const oldForm = { ...state.form };
-  try {
-    const workflows = await api("workflows?ref=" + encodeURIComponent(ref));
-    if (generation !== state.workflowSchemaGeneration || ref !== state.ref ||
-        String(selectedId) !== String(state.selected?.id)) return;
-    state.workflows = workflows;
-    const selected = workflows.find((wf) => String(wf.id) === String(selectedId));
-    state.selected = selected || null;
-    if (selected?.dispatchable) {
-      state.form = Object.fromEntries(selected.inputs.map((input) => [
-        input.name,
-        oldForm[input.name] ?? input.default ?? (input.type === "boolean" ? false : ""),
-      ]));
-    } else {
-      state.form = {};
-      state.showDispatch = false;
-    }
-    renderSidebar();
-    if ($("#content")) renderMain();
-  } catch (e) {
-    if (generation === state.workflowSchemaGeneration && ref === state.ref) toast(e.message, true);
+function valueForInput(input, value) {
+  if (input.type === "boolean") return value === true || value === "true";
+  if (input.type === "choice") {
+    if (input.options.includes(String(value))) return value;
+    if (input.options.includes(String(input.default))) return input.default;
+    return "";
   }
+  return value ?? input.default ?? "";
+}
+
+function formForInputs(inputs, values) {
+  return Object.fromEntries(inputs.map((input) => [
+    input.name,
+    valueForInput(input, values[input.name] ?? input.default),
+  ]));
+}
+
+function refreshPending(ref) {
+  state.schemaRef = null;
+  state.schemaLoadingRef = ref;
+  const submit = $("#submitDispatch");
+  if (submit) {
+    submit.disabled = true;
+    submit.title = `Loading workflow schema for ${ref}`;
+  }
+}
+
+function refreshWorkflowSchema(requestedRef = state.ref) {
+  const ref = String(requestedRef || "").trim();
+  if (!ref) return Promise.resolve(false);
+  const selectedId = state.selected ? String(state.selected.id) : "";
+  if (state.schemaRef === ref &&
+      (!state.selected || selectedId === String(state.selected.id)) &&
+      !state.schemaLoadingRef) return Promise.resolve(true);
+  if (state.schemaPromise?.ref === ref &&
+      state.schemaPromise.selectedId === selectedId) return state.schemaPromise.promise;
+
+  const generation = ++state.workflowSchemaGeneration;
+  refreshPending(ref);
+  const record = { ref, selectedId, generation, promise: null };
+  record.promise = (async () => {
+    try {
+      const workflows = await api("workflows?ref=" + encodeURIComponent(ref));
+      if (generation !== state.workflowSchemaGeneration || ref !== state.ref ||
+          selectedId !== String(state.selected?.id || "")) return false;
+      const currentForm = { ...state.form };
+      state.workflows = workflows;
+      const selected = workflows.find((workflow) => String(workflow.id) === selectedId);
+      state.selected = selected || null;
+      if (selected?.dispatchable) state.form = formForInputs(selected.inputs, currentForm);
+      else { state.form = {}; state.showDispatch = false; }
+      state.schemaRef = ref;
+      state.schemaLoadingRef = null;
+      renderSidebar();
+      if ($("#content")) renderMain();
+      return true;
+    } catch (e) {
+      if (generation === state.workflowSchemaGeneration && ref === state.ref) toast(e.message, true);
+      return false;
+    } finally {
+      if (generation === state.workflowSchemaGeneration) state.schemaLoadingRef = null;
+      if (state.schemaPromise === record) state.schemaPromise = null;
+      const submit = $("#submitDispatch");
+      if (submit && !state.dispatching) {
+        submit.disabled = state.schemaRef !== state.ref;
+        submit.title = submit.disabled ? "Workflow schema is not loaded for this ref" : "";
+      }
+    }
+  })();
+  state.schemaPromise = record;
+  return record.promise;
 }
 
 // ---------- render: main ----------
@@ -620,7 +676,7 @@ function renderDispatch(wf) {
       </div>
       <div class="cli"><code id="cliCmd">${esc(cliCommand(wf))}</code><button class="btn ghost icon" id="copyCli" title="Copy CLI command">${ICON.copy}</button></div>
       <div class="form-foot">
-        <button class="btn primary" id="submitDispatch" ${state.dispatching ? "disabled" : ""}>${state.dispatching ? statusIcon({ status: "in_progress" }, 14) + " Dispatching…" : ICON.play + " Run workflow"}</button>
+        <button class="btn primary" id="submitDispatch" ${state.dispatching || state.schemaRef !== state.ref ? "disabled" : ""}>${state.dispatching ? statusIcon({ status: "in_progress" }, 14) + " Dispatching…" : state.schemaLoadingRef ? "Loading schema…" : ICON.play + " Run workflow"}</button>
         <button class="btn" id="cancelDispatch">Cancel</button>
         <span class="hint">⌘/Ctrl + Enter to run</span>
       </div>
@@ -643,29 +699,38 @@ function updateCli() { const el = $("#cliCmd"); if (el && state.selected) el.tex
 
 async function submitDispatch() {
   if (state.dispatching) return;
-  const wf = state.selected;
-  const submittedWorkflow = String(wf.id);
-  const submittedRef = state.ref;
-  let bad = null;
-  for (const i of wf.inputs) {
-    const v = state.form[i.name];
-    const el = $(`[data-field="${CSS.escape(i.name)}"]`);
-    const missing = i.required && i.type !== "boolean" && (v === "" || v === undefined || v === null);
-    el?.classList.toggle("invalid", missing);
-    if (missing && !bad) bad = i.name;
-  }
+  const submittedWorkflow = String(state.selected?.id || "");
+  const submittedRef = String(state.ref || "").trim();
   if (!submittedRef) { toast("Choose a branch or tag", true); $("#refInput")?.focus(); return; }
-  if (bad) { toast(`“${bad}” is required`, true); $(`[data-input="${CSS.escape(bad)}"]`)?.focus(); return; }
   state.dispatching = true; renderMain();
   try {
-    const inputs = { ...state.form };
-    const res = await api("dispatch", { method: "POST", body: JSON.stringify({ workflowId: wf.id, ref: submittedRef, inputs }) });
-    toast(res.run ? `Run #${res.run.number} started on ${submittedRef}` : `Dispatched on ${submittedRef} — waiting for the run to appear`);
-    if (String(state.selected?.id) === submittedWorkflow && state.ref === submittedRef) {
-      state.showDispatch = false; state.lastUsed = true;
-      await loadRuns();
-      if (res.run) openDrawer(res.run.databaseId);
+    if (!await refreshWorkflowSchema(submittedRef) ||
+        state.ref !== submittedRef ||
+        state.schemaRef !== submittedRef ||
+        String(state.selected?.id || "") !== submittedWorkflow) {
+      toast("The workflow schema changed while loading; review the form and try again", true);
+      return;
     }
+    const wf = state.selected;
+    const inputs = { ...state.form };
+    let bad = null;
+    for (const i of wf.inputs) {
+      const v = inputs[i.name];
+      const el = $(`[data-field="${CSS.escape(i.name)}"]`);
+      const missing = i.required && i.type !== "boolean" && (v === "" || v === undefined || v === null);
+      el?.classList.toggle("invalid", missing);
+      if (missing && !bad) bad = i.name;
+    }
+    if (bad) { toast(`“${bad}” is required`, true); $(`[data-input="${CSS.escape(bad)}"]`)?.focus(); return; }
+    const submittedGeneration = state.workflowSchemaGeneration;
+    const res = await api("dispatch", { method: "POST", body: JSON.stringify({ workflowId: wf.id, ref: submittedRef, inputs }) });
+    if (state.ref !== submittedRef ||
+        submittedGeneration !== state.workflowSchemaGeneration ||
+        String(state.selected?.id || "") !== submittedWorkflow) return;
+    toast(res.run ? `Run #${res.run.number} started on ${submittedRef}` : `Dispatched on ${submittedRef} — waiting for the run to appear`);
+    state.showDispatch = false; state.lastUsed = true;
+    await loadRuns();
+    if (res.run) openDrawer(res.run.databaseId);
   } catch (e) { toast(e.message, true); }
   finally { state.dispatching = false; renderMain(); }
 }
@@ -698,7 +763,14 @@ $("#content").addEventListener("click", (e) => {
 });
 $("#content").addEventListener("input", (e) => {
   const t = e.target;
-  if (t.id === "refInput") { state.ref = t.value.trim(); updateCli(); return; }
+  if (t.id === "refInput") {
+    state.ref = t.value.trim();
+    ++state.prefsGeneration;
+    state.lastUsed = false;
+    refreshWorkflowSchema(state.ref);
+    updateCli();
+    return;
+  }
   if (t.dataset.input) {
     state.form[t.dataset.input] = t.type === "checkbox" ? t.checked : t.value;
     if (t.type === "checkbox") t.parentElement.querySelector(".hint").textContent = t.checked ? "Enabled" : "Disabled";
@@ -720,7 +792,7 @@ $("#content").addEventListener("keydown", (e) => {
 function mdInline(t) {
   const codes = [];
   t = esc(t).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, l, u) => `<a href="${u}" target="_blank" rel="noopener">${l}</a>`)
+  t = t.replace(/\[([^\[\]]+)\]\((https?:[^)\s]+)\)/g, (_, l, u) => `<a href="${u}" target="_blank" rel="noopener">${l}</a>`)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/~~([^~]+)~~/g, "<del>$1</del>");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
@@ -822,6 +894,9 @@ function renderSummaryTab(r) {
 let drawerTimer;
 async function openDrawer(id) {
   state.drawerRun = id; state.logs = null; state.pendingRerun = null; state.expandedJobs.clear(); state.drawerTab = null;
+  $("#drawer").inert = false;
+  $("#drawer").setAttribute("aria-hidden", "false");
+  $("#scrim").setAttribute("aria-hidden", "false");
   $("#drawer").classList.add("open"); $("#scrim").classList.add("open");
   document.querySelectorAll(".run").forEach((el) => el.classList.toggle("sel", Number(el.dataset.run) === id));
   $("#drawer").innerHTML = `<div class="drawer-head"><div class="skel" style="height:22px;width:70%"></div></div><div class="drawer-body">${'<div class="skel" style="height:40px;margin-bottom:8px"></div>'.repeat(4)}</div>`;
@@ -830,6 +905,9 @@ async function openDrawer(id) {
 function closeDrawer() {
   state.drawerRun = null; state.pendingRerun = null; clearTimeout(drawerTimer);
   $("#drawer").classList.remove("open"); $("#scrim").classList.remove("open");
+  $("#drawer").inert = true;
+  $("#drawer").setAttribute("aria-hidden", "true");
+  $("#scrim").setAttribute("aria-hidden", "true");
   document.querySelectorAll(".run.sel").forEach((el) => el.classList.remove("sel"));
 }
 async function refreshDrawer() {

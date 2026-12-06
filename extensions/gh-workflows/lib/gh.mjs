@@ -5,6 +5,7 @@ import { parseDispatch } from "./yaml-dispatch.mjs";
 import { readArtifactReports } from "./artifact-zip.mjs";
 
 const MAX_BUFFER = 32 * 1024 * 1024;
+const WORKFLOW_READ_CONCURRENCY = 6;
 
 export function run(cmd, args, cwd, { timeout = 60_000 } = {}) {
     return new Promise((resolve, reject) => {
@@ -21,6 +22,20 @@ export function run(cmd, args, cwd, { timeout = 60_000 } = {}) {
 }
 
 const json = async (cmd, args, cwd) => JSON.parse((await run(cmd, args, cwd)) || "null");
+
+export async function mapLimit(items, limit, mapper) {
+    const results = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (true) {
+            const index = next++;
+            if (index >= items.length) return;
+            results[index] = await mapper(items[index], index);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
 
 /** Resolve repo context from a working directory and/or explicit owner/name. */
 export async function resolveRepo({ cwd, repo }) {
@@ -56,11 +71,11 @@ export async function resolveRepo({ cwd, repo }) {
 
 export async function listWorkflows(ctx, { ref = ctx.currentBranch || ctx.defaultBranch } = {}) {
     const wfs = await json("gh", ["workflow", "list", "--all", "-R", ctx.nameWithOwner, "--json", "id,name,path,state", "-L", "200"], ctx.root || process.cwd());
-    const enriched = await Promise.all(wfs.map(async (wf) => {
+    const enriched = await mapLimit(wfs, WORKFLOW_READ_CONCURRENCY, async (wf) => {
         let dispatch = null;
         try { dispatch = parseDispatch(await readWorkflowFile(ctx, wf.path, ref)); } catch { /* unreadable */ }
         return { ...wf, dispatchable: !!dispatch, inputs: dispatch?.inputs || [] };
-    }));
+    });
     return enriched.sort((a, b) => Number(b.dispatchable) - Number(a.dispatchable) || a.name.localeCompare(b.name));
 }
 
@@ -149,20 +164,24 @@ function isReportFile(f) {
     return /\.(md|markdown|html?)$/i.test(f) && !NON_REPORT.test(f);
 }
 
-export async function runReports(ctx, runId) {
-    const run = await getRun(ctx, runId);
-    const key = `${ctx.nameWithOwner}#${runId}#${run.attempt}`;
+export async function runReports(ctx, runId, {
+    getRun: loadRun = getRun,
+    listArtifacts: loadArtifacts = listArtifacts,
+    execute = run,
+} = {}) {
+    const runMetadata = await loadRun(ctx, runId);
+    const key = `${ctx.nameWithOwner}#${runId}#${runMetadata.attempt}`;
     if (reportCache.has(key)) {
         const cached = reportCache.get(key);
         reportCache.delete(key);
         reportCache.set(key, cached);
         return cached.result;
     }
-    if (run.status !== "completed") return { artifacts: [], reports: [] };
+    if (runMetadata.status !== "completed") return { artifacts: [], reports: [] };
 
     const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
-    const artifacts = await listArtifacts(ctx, runId);
+    const artifacts = await loadArtifacts(ctx, runId);
     const reports = [];
     let downloadedBytes = 0;
     let reportBytes = 0;
@@ -172,7 +191,7 @@ export async function runReports(ctx, runId) {
         const dir = await mkdtemp(join(tmpdir(), "ghwf-"));
         try {
             const archive = join(dir, "artifact.zip");
-            await run("gh", ["api", `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive],
+            await execute("gh", ["api", `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive],
                 ctx.root || process.cwd(), { timeout: 120_000 });
             const found = await readArtifactReports(archive, isReportFile, {
                 maxEntries: MAX_REPORT_FILES,

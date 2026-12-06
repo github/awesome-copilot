@@ -37,13 +37,16 @@ The extension uses the authenticated `gh` and `git` command-line tools. GitHub a
 - [extension.mjs](extension.mjs) - Copilot SDK registration, local canvas server, durable preferences, and run actions.
 - [lib/gh.mjs](lib/gh.mjs) - repository-aware wrappers around `gh` and `git`.
 - [lib/artifact-zip.mjs](lib/artifact-zip.mjs) - bounded ZIP indexing and report reads.
+- [lib/private-state.mjs](lib/private-state.mjs) - cross-process locked, atomic private state updates.
 - [lib/yaml-dispatch.mjs](lib/yaml-dispatch.mjs) - dependency-free extraction of `workflow_dispatch` inputs.
 - [ui/index.html](ui/index.html) - canvas UI.
 - [assets/preview.png](assets/preview.png) - gallery preview.
 - [lib/artifact-zip.test.mjs](lib/artifact-zip.test.mjs),
   [lib/gh.test.mjs](lib/gh.test.mjs), and
-  [lib/yaml-dispatch.test.mjs](lib/yaml-dispatch.test.mjs) - archive-safety,
-  dispatch attribution, and workflow-definition parser tests.
+  [lib/private-state.test.mjs](lib/private-state.test.mjs),
+  [lib/yaml-dispatch.test.mjs](lib/yaml-dispatch.test.mjs), and
+  [ui/ui-state.test.mjs](ui/ui-state.test.mjs) - archive-safety, dispatch
+  attribution, state concurrency, workflow parsing, and UI state tests.
 
 ## Canvas actions
 
@@ -71,7 +74,7 @@ node --check extensions/gh-workflows/extension.mjs
 node --check extensions/gh-workflows/lib/gh.mjs
 node --check extensions/gh-workflows/lib/artifact-zip.mjs
 node --check extensions/gh-workflows/lib/yaml-dispatch.mjs
-node --test extensions/gh-workflows/lib/*.test.mjs
+node --test extensions/gh-workflows/lib/*.test.mjs extensions/gh-workflows/ui/*.test.mjs
 npm run plugin:validate
 npm run build
 npm run website:data

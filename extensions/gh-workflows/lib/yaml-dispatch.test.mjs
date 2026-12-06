@@ -65,3 +65,52 @@ test("recognizes input-free flow triggers without treating them as dispatchable 
     assert.deepEqual(parseDispatch("on: [push, workflow_dispatch]"), { inputs: [] });
     assert.equal(parseDispatch("on: {push: {}}"), null);
 });
+
+test("decodes double-quoted YAML separately from single-quoted scalars", () => {
+    const dispatch = parseDispatch(String.raw`
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        type: string
+        default: "{\"message\":\"hello\\nworld\",\"path\":\"C:\\\\tmp\"}"
+      literal:
+        type: string
+        default: 'it''s \n literal'
+`);
+    assert.equal(dispatch.inputs[0].default, String.raw`{"message":"hello\nworld","path":"C:\\tmp"}`);
+    assert.equal(dispatch.inputs[1].default, "it's \\n literal");
+});
+
+test("parses mixed block and flow mappings at dispatch, inputs, and input levels", () => {
+    const atDispatch = parseDispatch(`
+on:
+  workflow_dispatch: {inputs: {target: {type: string, required: true}}}
+`);
+    assert.deepEqual(atDispatch.inputs.map(({ name, required }) => ({ name, required })), [
+        { name: "target", required: true },
+    ]);
+
+    const atInputs = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs: {target: {type: choice, default: east, options: [east, west]}}
+`);
+    assert.deepEqual(atInputs.inputs[0].options, ["east", "west"]);
+    assert.equal(atInputs.inputs[0].default, "east");
+
+    const atInput = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      target: {type: choice, required: true, options: ['us,east', west]}
+`);
+    assert.equal(atInput.inputs[0].required, true);
+    assert.deepEqual(atInput.inputs[0].options, ["us,east", "west"]);
+});
+
+test("does not catastrophically backtrack on colonless block lines", () => {
+    const pathological = `a${" ".repeat(50_000)}b`;
+    const dispatch = parseDispatch(`on:\n  workflow_dispatch:\n    inputs:\n      target:\n        ${pathological}\n`);
+    assert.deepEqual(dispatch.inputs.length, 1);
+});
