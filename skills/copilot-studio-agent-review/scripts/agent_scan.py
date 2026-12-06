@@ -1419,6 +1419,21 @@ def is_agent_archive(tree):
     return False
 
 
+def nested_archives(tree):
+    """The .zip members of an archive (also under rejected names): never opened, but they may hold an agent package."""
+    rejected = [name.replace("\\", "/").lstrip("/") for name in tree.rejected]
+    return [rel for rel in list(tree.files) + rejected if rel.lower().endswith(".zip")]
+
+
+def report_nested_archives(label, tree):
+    """SCN-001 for an archive that holds no agent files but holds archives, which are not opened."""
+    nested = nested_archives(tree)
+    if nested:
+        STATE.skip(label, "holds no agent files, but {} archive(s) inside it were not opened (they may hold an agent "
+                          "package): {}. Extract and review them separately.".format(len(nested), examples(one_line(n) for n in nested)))
+    return bool(nested)
+
+
 def examples(names, limit=5):
     names = sorted(set(names))
     return ", ".join("'{}'".format(n) for n in names[:limit]) + (" and {} more".format(len(names) - limit)
@@ -1585,6 +1600,7 @@ def folder_trees(base):
         if sub is None:
             continue
         if not is_agent_archive(sub):
+            report_nested_archives(rel, sub)  # not reviewed or kept open: only reported
             sub.close()
             continue
         entries = len(sub.archive.infolist())
@@ -2137,14 +2153,14 @@ def report_build_folder(base, folder, rel_of, budget):
         record_input(handle)
         sub = zip_tree(full, rel_of(full), handle)
         if sub is not None:
-            if is_agent_archive(sub):
+            if is_agent_archive(sub) or nested_archives(sub):
                 found.append(os.path.basename(full))
             sub.close()
     if unlisted:
         found.append("a folder that could not be listed")
     if found:
-        STATE.skip(rel, "build or tool folder, not scanned, but it holds agent files or agent archives ({}); scan it on "
-                        "its own if it is part of the review".format(examples(found)))
+        STATE.skip(rel, "build or tool folder, not scanned, but it holds agent files, agent archives or archives that "
+                        "hold archives ({}); scan it on its own if it is part of the review".format(examples(found)))
 
 
 def is_text_member(rel):
@@ -4613,7 +4629,7 @@ class ValueMasker:
             return text
         min_length = min_length or 4
         exact, pieces, index = self.exact, self.pieces, self.index
-        spans = []  # [start, end, whole value]
+        merged = []  # [start, end, whole value], merged as found (starts only grow), so memory follows the result
         for i in range(len(text) - 3):
             lengths = index.get(text[i:i + 4])
             if not lengths:
@@ -4623,17 +4639,13 @@ class ValueMasker:
                 if n >= min_length and (candidate in exact or candidate in pieces):
                     if n < whole_below and (text[i - 1:i] in ALNUM or text[i + n:i + n + 1] in ALNUM):
                         continue
-                    spans.append([i, i + n, candidate in exact])
+                    if merged and i <= merged[-1][1]:  # overlapping or adjacent: one span, fully hidden
+                        merged[-1][1], merged[-1][2] = max(merged[-1][1], i + n), False
+                    else:
+                        merged.append([i, i + n, candidate in exact])
                     break
-        if not spans:
+        if not merged:
             return text
-        merged = [spans[0]]
-        for start, end, whole in spans[1:]:
-            last = merged[-1]
-            if start <= last[1]:  # overlapping or adjacent: one span, fully hidden
-                last[1], last[2] = max(last[1], end), False
-            else:
-                merged.append([start, end, whole])
         out, last_end = [], 0
         for start, end, whole in merged:
             out.append(text[last_end:start])

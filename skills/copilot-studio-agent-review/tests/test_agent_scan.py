@@ -13,6 +13,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import tracemalloc
 import unittest
 from unittest import mock
 import warnings
@@ -276,6 +277,9 @@ class FormatTests(Base):
         write_zip(os.path.join(self.tmp, "bin", "Debug", "Solution.zip"), solution_files())
         self.assertEqual([(f, "'Solution.zip'" in d) for f, d in gaps()], [("bin", True)])
         os.remove(os.path.join(self.tmp, "bin", "Debug", "Solution.zip"))
+        write_zip(os.path.join(self.tmp, "bin", "Debug", "Wrapper.zip"), {"inner.zip": "x"})  # holds an archive
+        self.assertEqual([(f, "'Wrapper.zip'" in d) for f, d in gaps()], [("bin", True)])
+        os.remove(os.path.join(self.tmp, "bin", "Debug", "Wrapper.zip"))
         self.write("obj/Old/settings.mcs.yml", settings(auth="None"))
         self.assertEqual([(f, "'settings.mcs.yml'" in d) for f, d in gaps()], [("obj", True)])
         with mock.patch.object(ag, "MAX_BUILD_ENTRIES", 1):  # one budget for every build folder of the scan
@@ -335,6 +339,21 @@ class FormatTests(Base):
         with open(path, "rb") as handle:
             with self.assertRaises(zipfile.BadZipFile):
                 ag.preflight_zip(handle)
+
+    def test_an_archive_holding_only_an_archive_is_reported(self):
+        self.mcs({"topics/A.mcs.yml": topic()}, scan=False)
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as archive:
+            for rel, text in solution_files().items():
+                archive.writestr(rel, text)
+        write_zip(os.path.join(self.tmp, "wrapper.zip"), {"Contoso_1_0_0_1.zip": inner.getvalue(),
+                                                           "appsettings.json": '{{"password": "{}"}}'.format(self.SECRET)})
+        result = ag.scan(self.tmp)
+        self.assertFalse(result["complete"])
+        self.assertEqual([("archive(s) inside it were not opened" in f["detail"]) for f in self.of(result, "SCN-001")
+                          if f["file"] == "wrapper.zip"], [True])
+        self.assertNotIn("SEC-004", self.rules(result))  # not an agent package: only reported, not reviewed
+        self.assertEqual(len(result["agents"]), 1)
 
     def test_archives_kept_open_stay_within_a_scan_wide_budget(self):
         for name, schema in (("a.zip", "cr_a"), ("b.zip", "cr_b")):
@@ -3008,6 +3027,19 @@ class PerformanceTests(Base):
             for node in requests:
                 ag.check_http(ag.Context(), agent, comp, node)
         assert_linear(self, run, make, 300)
+
+    def test_repeated_credentials_are_masked_in_linear_memory(self):
+        masker = ag.ValueMasker({"AAAA", "Qz7Lm9Vx42RtAb"})
+        self.assertEqual(masker("x AAAAAAAA y Qz7Lm9Vx42RtAb z AAAA w"),
+                         "x [redacted] y " + ag.redact("Qz7Lm9Vx42RtAb") + " z " + ag.redact("AAAA") + " w")
+        text = "A" * 100000  # every position starts a match; they all merge into one span
+        tracemalloc.start()
+        try:
+            self.assertEqual(masker(text), "[redacted]")
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 8 * len(text))  # one span per match would take about 100 bytes per character
 
 
 if __name__ == "__main__":

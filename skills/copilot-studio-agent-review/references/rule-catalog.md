@@ -148,7 +148,8 @@ Content that could not be read in full:
   inside values are kept).
 - Binary text (NUL bytes without a UTF-16 byte-order mark) or YAML with raw control characters, files over 32 MB or past
   the 2 GB scan budget, damaged archives, archives with a member compressed by a method other than stored or deflated
-  (bzip2 and LZMA output cannot be bounded), archives inside archives.
+  (bzip2 and LZMA output cannot be bounded), archives inside archives (also inside a `.zip` in a scanned folder that
+  holds no agent files: the inner archives may hold an agent package; that archive is not otherwise reviewed).
 
 Archive and file system:
 
@@ -185,7 +186,7 @@ definitions, notes, connector metadata, `customizations.xml`) and every text ent
 child agent folder with such a name under `agents/`. Version control, package and environment folders hold content
 managed by tools and are not searched. Build and editor output folders (`bin`, `obj`, `.vs`, `.vscode`, `.idea`) are
 searched: one that holds agent files (`settings.mcs.yml`, `agent.mcs.yml`, `bot.xml`, `bot.yml`, `botcomponent.xml`/`.yml`)
-or an archive that holds an agent is SCN-001 (scan it on its own when it is part of the review), and so is one too large
+or an archive that holds an agent or other archives is SCN-001 (scan it on its own when it is part of the review), and so is one too large
 to search (more than 20,000 entries across the scan's build folders). A clone file with only `#` comments is valid under `knowledge/files/`
 (uploaded files are described that way) and is not reported; anywhere else it is SCN-001, because the component it stands
 for could not be reviewed.
