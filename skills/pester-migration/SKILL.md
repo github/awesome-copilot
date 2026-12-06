@@ -23,6 +23,7 @@ Detailed, symptom-driven guides live in `references/` — load the one(s) for th
 | [v3-to-v4.md](references/v3-to-v4.md) | `Should Be` → `Should -Be`, `Contain` → `FileContentMatch`, `Assert-VerifiableMocks` → `Assert-VerifiableMock`, array-assertion edge cases. |
 | [v4-to-v5.md](references/v4-to-v5.md) | The big one. Discovery/Run phases, `BeforeAll` setup, `$PSScriptRoot`, `BeforeDiscovery`, `-ForEach`, mock scoping, `Should -Throw` wildcards, `Invoke-Pester` → `New-PesterConfiguration`. |
 | [v5-to-v6.md](references/v5-to-v6.md) | PowerShell 5.1/7.4+ only, per-file discovery+run, empty `-ForEach` throws, duplicate setup blocks throw, name `<...>` templates evaluate, `Assert-MockCalled` removed, mocks no longer fall through, code-coverage tracer, legacy `Invoke-Pester` params removed. |
+| [verifying-a-migration.md](references/verifying-a-migration.md) | Any jump, read it before you start. How to baseline so a silent loss of tests cannot hide, comparing runs by test name, converting the CI gate, and what the Discovery pass runs for real. Measured on eleven repositories. |
 
 Canonical source: the official migration guides at https://pester.dev/docs/migrations/ — this skill
 mirrors them. When in doubt, prefer the website.
@@ -68,9 +69,12 @@ Install-Module Pester -Force
 
 Run this loop for each major jump. **Do not jump two majors at once** — go v4→v5, then v5→v6.
 
-1. **Baseline.** Run the suite on the **current** version first and record pass/fail. You need a
-   known-good (or known) starting point so you can tell migration regressions apart from
-   pre-existing failures.
+1. **Baseline.** Run the suite on the **current** version first and record **one row per test:
+   its full name and its result**. A pass/fail count is not a baseline, because a suite can lose
+   most of its tests to the Discovery/Run split and stay green: one measured repository went from
+   413 tests to 138 and reported success both times. Capture the baseline from a second, pristine
+   checkout so a later run cannot overwrite it. See
+   [verifying-a-migration.md](references/verifying-a-migration.md).
    ```powershell
    # Bare Invoke-Pester works on every major; exact parameters differ
    # (v3/v4: -Script/-OutputFile; v5+/v6: -Path/-Output).
@@ -84,8 +88,11 @@ Run this loop for each major jump. **Do not jump two majors at once** — go v4�
 5. **Run and fix.** Re-run with `-Output Detailed`; use `-Output Diagnostic` (v4→v5) or read the
    explicit v6 error messages to locate problems. Match each failure to the **symptom → fix**
    tables in the reference.
-6. **Green, diff, commit.** Re-run until the result matches the baseline (or better). Review the
-   diff, then commit. Migrating in small commits makes regressions trivial to bisect.
+6. **Compare by name, diff, commit.** Re-run and compare the new run against the baseline **test
+   by test**, reporting three numbers: tests only in the old run, tests only in the new run, and
+   tests present in both whose result changed. Matching totals prove nothing. Explain every
+   non-zero number before you accept the migration, then review the diff and commit. Migrating in
+   small commits makes regressions trivial to bisect.
 
 ## What actually changes (scope per jump)
 
@@ -146,4 +153,11 @@ Full breaking-change list with symptoms and fixes: [references/v5-to-v6.md](refe
 - **Mind file encoding** when scripting replacements over `*.Tests.ps1` — preserve the original
   encoding (UTF-8 vs ASCII) so you don't mangle non-ASCII test names.
 - **Work on a branch, commit per file/concern.** Small commits keep `git bisect` useful if a
-  migrated test goes red later.
+  migrated test goes red later. Use a git worktree and commit before each run of a suite that can
+  write or delete anything: a worktree makes an accident one `git checkout --`, but it does not
+  protect uncommitted work.
+- **Find out what the suite does with its mocks removed, before you run it.** The Discovery pass
+  executes whatever sits in a `Describe`/`Context` body, and `Mock` has not applied yet, so the real
+  command runs. Changing where a mock lives can also stop it intercepting without any error saying
+  so. In one measured suite that cost the folder the tests lived in. See
+  [verifying-a-migration.md](references/verifying-a-migration.md).

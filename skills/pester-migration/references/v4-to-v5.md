@@ -142,6 +142,11 @@ Keep Discovery-time code cheap — it runs every time the file is discovered, wh
 
 ## Fix 4 — Variables don't leak from Discovery into the test
 
+> The Discovery pass does not only fail to pass values along, it **runs** what you wrote. A
+> `Describe`-level `Mock` has not applied while a `Context` body executes, so a call there hits the
+> real command. See
+> [verifying-a-migration.md](verifying-a-migration.md#the-discovery-pass-runs-your-code-so-an-unmocked-command-runs-for-real).
+
 Variables defined during Discovery are **not** visible in `BeforeAll/-Each`, `AfterAll/-Each`, or
 `It`. If you compute something while generating tests and need it at run time, attach it to the
 test via `-ForEach`/`-TestCases`. (`TestDrive` is Run-only and likewise can't be used in
@@ -268,7 +273,8 @@ code in one switch. Each test's `-TestCases`/`-ForEach` item is available on the
 
 ## v4 → v5 checklist
 
-- [ ] Suite runs green on v4 first (baseline).
+- [ ] Baseline captured on v4 as one row per test name and result, from a pristine checkout, not
+      as a pass/fail count ([verifying-a-migration.md](verifying-a-migration.md)).
 - [ ] File import moved into `BeforeAll`; `$MyInvocation.MyCommand.Path` replaced with
       `$PSScriptRoot`/`$PSCommandPath`.
 - [ ] No loose code in `Describe`/`Context` bodies or at file top-level; test-generating code moved
@@ -279,4 +285,8 @@ code in one switch. Each test's `-TestCases`/`-ForEach` item is available on the
 - [ ] Mocks defined in the right scope; `Assert-VerifiableMocks` → `Should -InvokeVerifiable`;
       `InModuleScope` removed from around `Describe`/`It` in favor of `-ModuleName`.
 - [ ] `Invoke-Pester` call converted to Simple params or `New-PesterConfiguration`.
+- [ ] New run compared against the baseline test by test: tests only in the old run, tests only in
+      the new run, and changed results, with every non-zero number explained.
+- [ ] The build's failure check reads `Result`, not `FailedCount` alone, which stays at 0 when a test
+      file does not parse and when an `AfterAll` throws.
 - [ ] Suite green on v5 with `-Output Detailed`; diff reviewed; committed.
