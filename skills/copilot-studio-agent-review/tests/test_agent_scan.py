@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -286,6 +287,54 @@ class FormatTests(Base):
         found = gaps()
         self.assertEqual([(f, "control characters" in d) for f, d in found], [("bin", True)])
         self.assertNotIn("\x9b", json.dumps(found, ensure_ascii=False))
+
+    def test_archives_with_unbounded_compression_are_refused(self):
+        path = os.path.join(self.tmp, "pkg.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("settings.mcs.yml", settings(auth="None"))
+            archive.writestr("topics/A.mcs.yml", topic(), compress_type=zipfile.ZIP_BZIP2)
+        for target in (self.tmp, path):
+            result = ag.scan(target)
+            self.assertEqual(result["agents"], [], target)
+            self.assertIn("compression method 12", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+            self.assertFalse(result["complete"])
+
+    def test_a_zip64_record_cannot_hide_the_member_list(self):
+        path = os.path.join(self.tmp, "pkg.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("settings.mcs.yml", settings(auth="None"))
+            archive.writestr("topics/A.mcs.yml", topic(), compress_type=zipfile.ZIP_BZIP2)
+        with open(path, "rb") as handle:
+            data = handle.read()
+        end = data.rfind(b"PK\x05\x06")
+        count, size, offset = struct.unpack("<HII", data[end + 10:end + 20])
+        body = data[:offset + size]  # the members and the real member list
+        record = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 44 + 64, 45, 45, 0, 0, count, count, size, offset) + b"\0" * 64
+        locator = b"PK\x06\x07" + struct.pack("<IQI", 0, len(body), 1)  # points at the record, before extensible data
+        with open(path, "wb") as handle:  # the 32-bit end record claims an empty member list
+            handle.write(body + record + locator + b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, count, count, 0, 0, 0))
+        result = ag.scan(path)
+        self.assertEqual(result["agents"], [])
+        self.assertFalse(result["complete"])
+        self.assertIn("not reviewed", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        # The other way round: an empty ZIP64 list where the locator points, the real list in the 32-bit record (which
+        # zipfile versions that look only right before the locator read): refused before zipfile builds the list.
+        empty = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 44 + 64, 45, 45, 0, 0, 0, 0, 0, len(body)) + b"\0" * 64
+        locator = b"PK\x06\x07" + struct.pack("<IQI", 0, len(body), 1)
+        with open(path, "wb") as handle:
+            handle.write(body + empty + locator + b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, count, count, size, offset, 0))
+        with open(path, "rb") as handle:
+            with self.assertRaises(zipfile.BadZipFile):
+                ag.preflight_zip(handle)
+        # Two records that agree, one where the locator points and a copy right before the locator (its extensible
+        # data): the member list starts at different places for different zipfile versions, so it is refused too.
+        copy = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 44 + 56, 45, 45, 0, 0, count, count, size, offset)
+        with open(path, "wb") as handle:
+            handle.write(body + copy + copy + b"PK\x06\x07" + struct.pack("<IQI", 0, len(body), 1) +
+                         b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0))
+        with open(path, "rb") as handle:
+            with self.assertRaises(zipfile.BadZipFile):
+                ag.preflight_zip(handle)
 
     def test_archives_kept_open_stay_within_a_scan_wide_budget(self):
         for name, schema in (("a.zip", "cr_a"), ("b.zip", "cr_b")):
@@ -721,6 +770,37 @@ class SecurityTests(Base):
             result = self.mcs({"topics/A.mcs.yml": topic(actions=safe)})
             self.assertNotIn("SEC-005", self.rules(result), url)
             self.assertNotIn("SEC-006", self.rules(result), url)
+
+    def test_a_url_from_a_variable_is_judged_by_what_the_agent_assigns(self):
+        def request(url):
+            return ("- kind: HttpRequestAction\n  id: h1\n  method: Get\n  url: {}\n  headers:\n"
+                    "    Authorization: =\"Bearer \" & User.AccessToken\n".format(url))
+
+        def assign(name, value):
+            return "- kind: SetVariable\n  id: v_{}\n  variable: {}\n  value: {}\n".format(len(value), name, value)
+        variable = "name: Base\nkind: GlobalVariableComponent\nschemaName: cr_test.globalvariable.Base\n" \
+                   "variable:\n  name: Base\n  defaultValue: http://api.contoso.com\n"
+        for files, unsafe in (
+                ({"topics/A.mcs.yml": topic(actions=assign("init:Topic.Endpoint", "http://api.contoso.com") +
+                                            request('=Topic.Endpoint & "/orders"'))}, True),
+                ({"topics/A.mcs.yml": topic(actions=assign("Topic.'End point'", '="http://api.contoso.com"') +
+                                            request("=Topic.'End point'"))}, True),
+                ({"topics/A.mcs.yml": topic(actions=request("'{Global.Base}/orders'")), "variables/Base.mcs.yml": variable}, True),
+                ({"topics/A.mcs.yml": topic(actions=assign("Topic.Endpoint", "https://api.contoso.com") +
+                                            request("=Topic.Endpoint"))}, False),
+                ({"topics/A.mcs.yml": topic(actions=request("=Topic.Endpoint")),  # a topic variable is set in its topic
+                  "topics/B.mcs.yml": topic(name="B", actions=assign("Topic.Endpoint", "http://api.contoso.com"))}, False),
+                ({"topics/A.mcs.yml": topic(actions=request("'{Global.Base}/orders'")),  # renamed: its file name stays
+                  "variables/Base.mcs.yml": variable.replace("name: Base", "name: Legacy"),
+                  "variables/Base_2.mcs.yml": variable.replace("http:", "https:").replace("globalvariable.Base",
+                                                                                         "globalvariable.Base_2")}, False)):
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            result = self.mcs(files)
+            self.assertEqual("SEC-005" in self.rules(result), unsafe, files)
+            self.assertEqual("sent over http://" in " ".join(f["evidence"] for f in self.of(result, "SEC-006")), unsafe)
+            if unsafe:
+                self.assertIn("(set to http://api.contoso.com", self.of(result, "SEC-005")[0]["evidence"])
 
     def test_optional_sign_in_with_only_uploaded_files_is_a_warning(self):
         optional = settings(auth="GenericOAuth2").replace("authenticationTrigger: Always", "authenticationTrigger: AsNeeded")
@@ -2911,6 +2991,23 @@ class PerformanceTests(Base):
         self.assertIn("cr\u03a3.topic.Orders".lower(), ag.unreadable_components(found[2])[0])
         assert_linear(self, run, agents, 200)
         assert_linear(self, run, lambda n: agents(n, shared=True), 200)  # many agents of one solution root
+
+    def test_urls_from_variables_are_resolved_in_linear_time(self):
+        def make(n):
+            agent = ag.Agent("mcs", ag.Tree("", "folder"), "x")
+            sets = [{"kind": "SetVariable", "variable": "Global.Base", "value": "https://h{}.example".format(i)}
+                    for i in range(n)]
+            requests = [{"kind": "HttpRequestAction", "id": "h{}".format(i), "url": "=Global.Base & \"/x\""} for i in range(n)]
+            comp = ag.Component("cr.topic.A", "AdaptiveDialog", "", "A", "", True, {"actions": sets + requests}, "a", "")
+            agent.add(comp)
+            return agent, comp, requests
+
+        def run(arg):
+            agent, comp, requests = arg
+            agent.__dict__.pop("_assigned_urls", None)
+            for node in requests:
+                ag.check_http(ag.Context(), agent, comp, node)
+        assert_linear(self, run, make, 300)
 
 
 if __name__ == "__main__":

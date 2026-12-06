@@ -52,8 +52,9 @@ See [references/agent-formats.md](references/agent-formats.md) for where each se
   between them resolve.
 - Always scan the whole agent: the clone folder (the one with `settings.mcs.yml`), the solution root or the package, even in a
   pull request that changes only a few files, because references, duplicates and "never used" checks need every component.
-  When the user names a file, scan the nearest folder above it that holds `settings.mcs.yml` (a clone) or a `bots` folder (a
-  solution); the scanner itself only widens a file to the folder that directly contains it. Then lead the report with
+  When the user names a file other than a `.zip`, scan the nearest folder above it that holds `settings.mcs.yml` (a clone)
+  or a `bots` folder (a solution); the scanner itself only widens a file to the folder that directly contains it. A named
+  `.zip` is the package to review: scan it directly. Then lead the report with
   findings in the changed files and keep agent-wide findings.
 - Confirm the content is cleared for review: credentials removed or rotated, or an export made for the review. The viewer
   masks only the credentials the scanner recognizes (step 3), so if the user has not said so, ask, and state the answer
@@ -156,9 +157,11 @@ For each finding:
      scan's fingerprint).
 2. Apply the **Verify / common false positives** guidance for the rule in [references/rule-catalog.md](references/rule-catalog.md).
    Some findings list or count items the viewer does not show: SEC-001 and SEC-011 cite the authentication setting and
-   list the tools, flows and knowledge the agent can reach; ORC-005 cites the agent definition and counts one
-   orchestrator's choices. Verify a listed item with its own finding when it has one; otherwise ask the owner to confirm (what it reaches
-   and whether sign-in guards it, or the number of topics, tools and agents the named orchestrator offers). Without that
+   list the tools, flows and knowledge the agent can reach (the detail names at most six and counts the rest as "and N
+   more"); ORC-005 cites the agent definition and counts one orchestrator's choices. Verify a listed item with its own
+   finding when it has one; otherwise ask the owner to confirm (what it reaches and whether sign-in guards it, or the number
+   of topics, tools and agents the named orchestrator offers). Dismiss or downgrade SEC-001 or SEC-011 only when the owner
+   confirms the **complete** reach, including the items behind "and N more", not only the named ones. Without that
    evidence, keep the finding at its severity and mark the listed reach or count **not verified**; never dismiss or
    downgrade it for lack of evidence.
 3. Decide: **confirmed**, **adjusted** (severity changed, with a one-line reason), or **dismissed** (false positive, recorded under

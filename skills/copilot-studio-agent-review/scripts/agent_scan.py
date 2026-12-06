@@ -1123,13 +1123,30 @@ def open_zip(path, opened=None):
         try:
             preflight_zip(handle)
             handle.seek(0)
-            return HandleZipFile(handle)
+            return checked_members(HandleZipFile(handle))
         except BaseException:
             handle.close()
             raise
     preflight_zip(opened)
     opened.seek(0)
-    return zipfile.ZipFile(opened)
+    return checked_members(zipfile.ZipFile(opened))
+
+
+def checked_members(archive):
+    """The archive, after checking the member list zipfile itself built (whatever the preflight read): the member budget,
+    and only stored or deflated members, the methods whose output zipfile reads in bounded pieces."""
+    infos = archive.infolist()
+    problem = None
+    if len(infos) > MAX_ZIP_ENTRIES:
+        problem = zipfile.LargeZipFile("archive has more than {} members".format(MAX_ZIP_ENTRIES))
+    for info in infos:
+        if problem is None and info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            problem = zipfile.BadZipFile("a member uses compression method {}; only stored and deflated members are "
+                                         "read".format(info.compress_type))
+    if problem is not None:
+        archive.close()
+        raise problem
+    return archive
 
 
 class HandleZipFile(zipfile.ZipFile):
@@ -1168,7 +1185,8 @@ def open_regular(path):
 
 
 def preflight_zip(handle):
-    """Reject an archive whose member list is over the budget, from its end-of-central-directory record."""
+    """Reject an archive whose member list is over the budget, from its end-of-central-directory record, or that has a
+    member compressed with a method other than stored or deflated (bzip2 and LZMA output is not bounded)."""
     handle.seek(0, os.SEEK_END)
     size = handle.tell()
     handle.seek(max(0, size - 65557))
@@ -1180,15 +1198,27 @@ def preflight_zip(handle):
     cd_size = int.from_bytes(tail[pos + 12:pos + 16], "little")
     cd_offset = int.from_bytes(tail[pos + 16:pos + 20], "little")
     concat = eocd - cd_size - cd_offset
-    if eocd >= 76:
+    if eocd >= 20:
         handle.seek(eocd - 20)
-        if handle.read(4) == b"PK\x06\x07":
-            handle.seek(eocd - 76)
-            record = handle.read(56)
-            if record[:4] == b"PK\x06\x06":
-                cd_size = int.from_bytes(record[40:48], "little")
-                cd_offset = int.from_bytes(record[48:56], "little")
-                concat = eocd - 76 - cd_size - cd_offset
+        locator = handle.read(20)
+        if locator[:4] == b"PK\x06\x07":
+            # ZIP64: zipfile versions find the end record right before the locator (every version) or where the
+            # locator points (newer ones, which allows extensible data in between). The record must be right before the
+            # locator, and the locator may point at no other record (extensible data is refused), so every zipfile
+            # version reads the member list checked here.
+            records = {}
+            for at in (eocd - 76, int.from_bytes(locator[8:16], "little")):
+                if 0 <= at <= eocd - 76:
+                    handle.seek(at)
+                    record = handle.read(56)
+                    if record[:4] == b"PK\x06\x06":
+                        records[at] = record[40:56]
+            if list(records) != [eocd - 76]:
+                raise zipfile.BadZipFile("missing or inconsistent ZIP64 end records")
+            record = records[eocd - 76]
+            cd_size = int.from_bytes(record[0:8], "little")
+            cd_offset = int.from_bytes(record[8:16], "little")
+            concat = eocd - 76 - cd_size - cd_offset
     if cd_size > MAX_CENTRAL_DIRECTORY_BYTES:
         raise zipfile.LargeZipFile("member list of {} MB is over the scan budget".format(cd_size // (1024 * 1024)))
     handle.seek(max(0, cd_offset + concat))
@@ -1198,6 +1228,10 @@ def preflight_zip(handle):
         if len(header) < 46 or header[:4] != b"PK\x01\x02":
             break  # zipfile reports the damage itself
         extra = sum(int.from_bytes(header[i:i + 2], "little") for i in (28, 30, 32))
+        method = int.from_bytes(header[10:12], "little")
+        if method not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):  # other methods decompress without an output bound
+            raise zipfile.BadZipFile("a member uses compression method {}; only stored and deflated members are "
+                                     "read".format(method))
         handle.seek(extra, os.SEEK_CUR)
         consumed += 46 + extra
         records += 1
@@ -3267,20 +3301,73 @@ def url_branches(url):
     return heads
 
 
-def check_http(ctx, agent, comp, node):
-    url = s(node.get("url"))
-    head = url_head(url)
-    line = (lambda: comp.line_of_id(s(node.get("id"))) or comp.line_of("url:"))
+RE_VARIABLE_NAME = r"(?:init:)?(Topic|Global)\.(?:'([^']+)'|([A-Za-z_]\w*))"
+RE_VARIABLE = re.compile(r"^\s*" + RE_VARIABLE_NAME + r"\s*$", re.I)
+RE_URL_VARIABLE = re.compile(r"^\s*(?:=\s*|\{\s*)" + RE_VARIABLE_NAME, re.I)  # =Topic.Url & "/x", {Global.Base}/x
+
+
+def variable_key(match):
+    return (match.group(1) + "." + (match.group(2) or match.group(3))).lower() if match else None
+
+
+def unsafe_url_starts(branches):
+    """(first plain http:// start, first local host start) among URL starts."""
     plain_http = local = None
-    for branch in url_branches(url):  # also when the host comes from a variable
+    for branch in branches:
         if plain_http is None and re.match(r"(?i)^\s*http://", branch or ""):
             plain_http = branch
         host_match = re.match(r"(?i)^\s*(https?)://(\[[^\]]+\]|[^/:\s?#]+)", branch or "")
         if local is None and host_match and RE_LOCAL_HOST.match(host_match.group(2)):
             local = branch
+    return plain_http, local
+
+
+def assigned_url_starts(agent, comp, key):
+    """
+    unsafe_url_starts of the values assigned to a variable: a topic variable by SetVariable in the same component, a
+    global variable by SetVariable in any active component or as its default value. Indexed once per agent (and per
+    component for topic variables), so many requests stay linear. Values from outside the agent are not known.
+    """
+    cache = agent.__dict__.setdefault("_assigned_urls", {})
+
+    def index(comps, scope):
+        values = collections.defaultdict(list)
+        for c in comps:
+            for node in iter_dicts(c.data):
+                if s(node.get("kind")) in ("SetVariable", "SetTextVariable"):
+                    name = variable_key(RE_VARIABLE.match(s(node.get("variable"))))
+                    if name and name.startswith(scope):
+                        values[name].append(s(node.get("value")))
+            if scope == "global." and c.kind in ("GlobalVariableComponent", "Variable"):
+                data = mapping(c.data)
+                variable = mapping(data.get("variable")) or data
+                # Its own name (a renamed variable keeps its file name and schema), as check_secrets reads it.
+                name = s(variable.get("name")) or s(data.get("name")) or c.stem
+                if name:
+                    values["global." + name.lower()].append(s(variable.get("defaultValue")))
+        return {name: unsafe_url_starts(b for v in found if v for b in url_branches(v)) for name, found in values.items()}
+    if key.startswith("global."):
+        if "global" not in cache:
+            cache["global"] = index(list(active(agent)) + agent.of_kind("GlobalVariableComponent", "Variable"), "global.")
+        return cache["global"].get(key, (None, None))
+    if id(comp) not in cache:
+        cache[id(comp)] = index([comp], "topic.")
+    return cache[id(comp)].get(key, (None, None))
+
+
+def check_http(ctx, agent, comp, node):
+    url = s(node.get("url"))
+    head = url_head(url)
+    line = (lambda: comp.line_of_id(s(node.get("id"))) or comp.line_of("url:"))
+    plain_http, local = unsafe_url_starts(url_branches(url))  # also when the host comes from a variable
+    start = variable_key(RE_URL_VARIABLE.match(url))
+    if start and (plain_http is None or local is None):  # the URL starts with a variable: what the agent assigns to it
+        assigned = assigned_url_starts(agent, comp, start)
+        plain_http, local = plain_http or assigned[0], local or assigned[1]
     if plain_http is not None or local is not None:
-        ctx.add("SEC-005", agent, comp, evidence="url: " + (head if head in (plain_http, local) else
-                                                            plain_http if plain_http is not None else local), line=line)
+        shown = head if head in (plain_http, local) else plain_http if plain_http is not None else local
+        ctx.add("SEC-005", agent, comp, evidence="url: " + (shown if shown in url_branches(url) or not start else
+                                                            "{} (set to {})".format(head, shown)), line=line)
     text = node_text(node)
     if RE_ACCESS_TOKEN.search(url):
         ctx.add("SEC-006", agent, comp, evidence="User.AccessToken in the request URL",
