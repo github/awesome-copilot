@@ -299,7 +299,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.139",
+    "version": "1.2.145",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -321,7 +321,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "38835a02bce7ef1461a27a93e06e7f534dea3aca"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
