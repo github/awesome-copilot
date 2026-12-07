@@ -1,0 +1,96 @@
+// Report files: complete sanitized details that do not fit an action response.
+//
+// Each instance writes into its own fresh directory,
+//   <workspace>/.cache/cloud-architecture-designer/reports/<random>/
+// so the agent can read the files with its normal file tools. Files hold only
+// data that is already sanitized (diagnostics, inspection details), are written
+// through a temporary file and an atomic rename, and are deleted, with the
+// directory, when the instance closes.
+//
+// The directory is created one folder at a time, each checked after resolving
+// links: if any part of the path is a link that leads outside the workspace,
+// nothing is created there and nothing is written.
+
+import { randomBytes } from "node:crypto";
+import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CodedError } from "./worker-jobs.mjs";
+import { displayPath, ensureDirInside, isInside, realWorkspaceRoot } from "./paths.mjs";
+
+export const REPORTS_SUBDIR = [".cache", "cloud-architecture-designer", "reports"];
+/** Upper bound for one report file. Graph limits keep real reports far below it. */
+export const MAX_REPORT_BYTES = 8 * 1024 * 1024;
+const REPORT_NAME = /^[a-z0-9][a-z0-9-]{0,120}\.json$/;
+
+export class ReportStore {
+    #workspaceRoot;
+    #dir = null; // canonical absolute path once created
+    #root = null;
+    #written = new Map(); // name -> workspace-relative path
+    #disposed = false;
+
+    constructor(workspaceRoot) {
+        this.#workspaceRoot = workspaceRoot;
+    }
+
+    #ensureDir() {
+        if (this.#dir) return this.#dir;
+        const root = realWorkspaceRoot(this.#workspaceRoot);
+        const parent = ensureDirInside(root, REPORTS_SUBDIR, {
+            outside: () => new CodedError("WRITE_FAILED", "The report directory resolves outside the workspace; no report was written."),
+            failed: () => new CodedError("WRITE_FAILED", "A report file could not be written to the workspace cache."),
+        });
+        // A fresh, unpredictable name: mkdir fails rather than reuse anything that already exists.
+        const dir = join(parent, randomBytes(6).toString("hex"));
+        mkdirSync(dir);
+        const real = realpathSync.native(dir);
+        if (!isInside(root, real)) {
+            rmSync(dir, { recursive: true, force: true });
+            throw new CodedError("WRITE_FAILED", "The report directory resolves outside the workspace; no report was written.");
+        }
+        this.#root = root;
+        this.#dir = real;
+        return real;
+    }
+
+    /**
+     * Writes `data` as JSON under `name` and returns its workspace-relative path.
+     * A name is written once per instance; later calls return the same path.
+     * @throws {CodedError} WRITE_FAILED
+     */
+    write(name, data) {
+        if (this.#disposed) throw new CodedError("CANCELLED", "The canvas instance was closed.");
+        if (!REPORT_NAME.test(name)) throw new CodedError("WRITE_FAILED", "Invalid report name.");
+        const existing = this.#written.get(name);
+        if (existing) return existing;
+        const body = JSON.stringify(data, null, 1) + "\n";
+        if (Buffer.byteLength(body) > MAX_REPORT_BYTES) {
+            throw new CodedError("WRITE_FAILED", `The report would exceed ${MAX_REPORT_BYTES} bytes; it was not written.`);
+        }
+        try {
+            const dir = this.#ensureDir();
+            const temp = join(dir, `.${randomBytes(6).toString("hex")}.tmp`);
+            writeFileSync(temp, body, { flag: "wx" });
+            renameSync(temp, join(dir, name));
+        } catch (err) {
+            if (err instanceof CodedError) throw err;
+            throw new CodedError("WRITE_FAILED", "A report file could not be written to the workspace cache.");
+        }
+        const shown = displayPath(this.#root, join(this.#dir, name));
+        this.#written.set(name, shown);
+        return shown;
+    }
+
+    /** Deletes this instance's report directory. */
+    dispose() {
+        this.#disposed = true;
+        if (!this.#dir) return;
+        try {
+            rmSync(this.#dir, { recursive: true, force: true });
+        } catch {
+            // Best effort: a file held open by another process stays until the next cleanup.
+        }
+        this.#dir = null;
+        this.#written.clear();
+    }
+}
