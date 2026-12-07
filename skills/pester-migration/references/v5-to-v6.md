@@ -216,6 +216,9 @@ value or concrete collection type.
 - [ ] `Set-ItResult -Pending` → `-Inconclusive`/`-Skipped`.
 - [ ] `<...>` test-name templates that should stay literal are backtick-escaped.
 - [ ] Each test file is self-contained (no reliance on another file's discovery-time state).
+- [ ] No test file with `[CmdletBinding()]` builds a parameter default from `$PSScriptRoot` — on
+      Windows PowerShell that resolves against the Pester module folder
+      ([v4-to-v5.md](v4-to-v5.md), Fix 8).
 - [ ] `Invoke-Pester` legacy params → `New-PesterConfiguration`.
 - [ ] Coverage `OutputFormat` is `JaCoCo`/`Cobertura`; `UseBreakpoints` set only if old numbers needed.
 - [ ] Suite green on v6; diff reviewed; committed.

@@ -156,6 +156,12 @@ Full breaking-change list with symptoms and fixes: [references/v5-to-v6.md](refe
   migrated test goes red later. Use a git worktree and commit before each run of a suite that can
   write or delete anything: a worktree makes an accident one `git checkout --`, but it does not
   protect uncommitted work.
+- **Convert the build's failure check, not only the `Invoke-Pester` call.**
+  `if ($result.FailedCount -gt 0) { throw }` stays at `0` when a test file fails to parse and when an
+  `AfterAll` throws, so a broken suite turns the build green, and the NUnit file agrees with it.
+  Gate on `$result.Result` instead, and use `throw`, not the non-terminating `Write-Error`. This
+  check was wrong in seven of eleven measured repositories, including one maintained by a Pester
+  maintainer. See [verifying-a-migration.md](references/verifying-a-migration.md).
 - **Find out what the suite does with its mocks removed, before you run it.** The Discovery pass
   executes whatever sits in a `Describe`/`Context` body, and `Mock` has not applied yet, so the real
   command runs. Changing where a mock lives can also stop it intercepting without any error saying

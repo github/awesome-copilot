@@ -45,7 +45,11 @@ Import-Module Pester -RequiredVersion $PesterVersion -Force
 if ([version]$PesterVersion -lt [version]'5.0.0') {
     $result = Invoke-Pester -Path $Path -PassThru -Show None
     $rows = foreach ($test in $result.TestResult) {
-        $chain = @($test.Describe, $test.Context, $test.Name) | Where-Object { $_ }
+        # Pester 4 joins NESTED Context names into one string with a backslash
+        # ($contexts -join '\' in AddTestResult, Functions/PesterState.ps1 at tag 4.10.1), so
+        # split it back out or every nested test compares as removed and added.
+        $chain = @($test.Describe) + ($test.Context -split '\\') + @($test.Name) |
+            Where-Object { $_ }
         [pscustomobject]@{ Path = ($chain -join ' > '); Result = $test.Result }
     }
 }
@@ -72,14 +76,36 @@ $rows | Export-Csv -Path $OutFile -NoTypeInformation
 
 Then report three numbers, not one:
 
+A test name is not unique. The same `Describe`/`Context`/`It` names appear in more than one file,
+and `-ForEach` cases without a template in the name produce several tests with identical names. Keyed
+by name alone, those rows overwrite each other, and losing one of them still reports `0, 0, 0`. Count
+the occurrences and key by name plus occurrence number:
+
 ```powershell
-$before = @{}; Import-Csv .\before.csv | ForEach-Object { $before[$_.Path] = $_.Result }
-$after = @{}; Import-Csv .\after.csv | ForEach-Object { $after[$_.Path] = $_.Result }
+function Read-Rows ([string] $File) {
+    $seen = @{}
+    Import-Csv $File | ForEach-Object {
+        $n = 1 + [int] $seen[$_.Path]
+        $seen[$_.Path] = $n
+        [pscustomobject]@{ Key = "$($_.Path)#$n"; Result = $_.Result }
+    }
+}
+
+$before = @{}; Read-Rows .\before.csv | ForEach-Object { $before[$_.Key] = $_.Result }
+$after = @{}; Read-Rows .\after.csv | ForEach-Object { $after[$_.Key] = $_.Result }
 
 'tests only in the old run: ' + @($before.Keys | Where-Object { -not $after.ContainsKey($_) }).Count
 'tests only in the new run: ' + @($after.Keys | Where-Object { -not $before.ContainsKey($_) }).Count
 'tests in both whose result changed: ' + @($before.Keys |
     Where-Object { $after.ContainsKey($_) -and $before[$_] -ne $after[$_] }).Count
+```
+
+Check that the row counts survive the keying, so a mistake in the comparison cannot look like a
+clean result:
+
+```powershell
+"rows: $((Import-Csv .\before.csv).Count) before, $((Import-Csv .\after.csv).Count) after"
+"keys: $($before.Count) before, $($after.Count) after"
 ```
 
 A finished migration reports `0`, `0`, `0`, or explains every row that is not zero. Two things that
@@ -129,9 +155,13 @@ Gate on `Result` instead, which covers all four rows:
 
 ```powershell
 if ('Passed' -ne $result.Result) {
-    Write-Error "Pester run result was '$($result.Result)', with $($result.FailedCount) failed tests."
+    throw "Pester run result was '$($result.Result)', with $($result.FailedCount) failed tests."
 }
 ```
+
+Use `throw`, not `Write-Error`. `Write-Error` is non-terminating, so the script carries on past the
+gate and still exits 0 unless the caller happens to have `$ErrorActionPreference = 'Stop'`. A gate
+that depends on the caller's preference is the same green build in a new place.
 
 `Result` stays `Passed` when tests are skipped or inconclusive, so this does not newly fail a suite
 that uses `-Skip` or `Set-ItResult`. Summing `FailedCount + FailedBlocksCount + FailedContainersCount`
