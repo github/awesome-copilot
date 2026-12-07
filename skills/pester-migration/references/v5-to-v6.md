@@ -81,6 +81,16 @@ catches the common bug of pointing `-ForEach` at a variable that wasn't defined 
   that brings back the silent skipping it's meant to catch — prefer fixing the data or using
   `-AllowNullOrEmptyForEach` where empty is genuinely expected.
 
+  `-AllowNullOrEmptyForEach` on a block does not cover a `-ForEach` nested inside it. With empty
+  data the block body is still discovered once, so an inner `It -ForEach $someEmptyThing` throws and
+  takes the file with it. Allow it on the inner one too:
+
+  ```powershell
+  Context '<Name>' -ForEach $groups -AllowNullOrEmptyForEach {
+      It '<_.Line>' -ForEach $Items -AllowNullOrEmptyForEach { }
+  }
+  ```
+
 ### Duplicate setup/teardown blocks throw
 A block may have only one of each `BeforeAll`/`BeforeEach`/`AfterAll`/`AfterEach`. Two of the same
 (a common copy-paste bug) was silently allowed in v5; v6 throws.

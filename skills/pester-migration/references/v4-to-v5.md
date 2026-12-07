@@ -71,6 +71,20 @@ casing exact.
 > affects the test-file header pattern. See
 > https://pester.dev/docs/usage/importing-tested-functions#migrating-from-pester-v4.
 
+A `using module` or `using namespace` statement cannot come along. `using` has to be the first
+statement in the file, so leave it where it is and wrap only the rest:
+
+```powershell
+using module .\..\..\Classes\MyTypes.psm1   # stays first
+
+BeforeAll {
+    Import-Module "$PSScriptRoot/../../MyModule.psm1" -Force
+}
+```
+
+Moved inside `BeforeAll`, the file does not parse: `A 'using' statement must appear before any other
+statements in a script`, reported as a container that did not run.
+
 There is a community migration script that does the BeforeAll wrap for you (review its output):
 https://gist.github.com/nohwnd/d488bd14ab4572f92ae77e208f476ada
 
@@ -232,6 +246,19 @@ substring that used to match now needs wildcards.
 - **Scope follows placement.** In v5, mocks (and their call counts) are scoped to where you put
   them — the current block/test — not the entire `Describe`/`Context`. Define the `Mock` in the
   same `BeforeAll`/`It` scope where it applies, and assert counts in that scope.
+- **`Should -Invoke` counts calls in the current `It` by default.** This is the other half of moving
+  the call under test into a `BeforeAll`: the call now happens in the block's setup, and the
+  assertion inside the `It` sees none of it.
+
+  ```
+  Expected Invoke-BitbucketAPI in module X to be called at least 1 time, but was called 0 times
+  Performed invocations:
+    <none>
+  ```
+
+  Add `-Scope Context` or `-Scope Describe`, naming the block whose `BeforeAll` made the call. In one
+  migrated suite this applied to all 167 converted assertions, and without it every one of them
+  failed while the suite was otherwise correct.
 - **`Assert-VerifiableMocks` was removed.** Use `Should -InvokeVerifiable`. (`Assert-MockCalled`
   and `Assert-VerifiableMock` still exist but are *deprecated* in v5 and **removed in v6** — prefer
   `Should -Invoke` / `Should -InvokeVerifiable` now to save a second migration. See
