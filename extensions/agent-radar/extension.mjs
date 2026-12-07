@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { joinSession, createCanvas } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { collectSnapshot, inFolder, sessionRoots } from "./collector.mjs";
 
 const UI_HTML = readFileSync(new URL("./ui.html", import.meta.url), "utf8");
@@ -127,23 +128,23 @@ function summarize(snap, activeOnly) {
     };
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    snapshot: async (ctx) => {
+        const snap = await collectSnapshot();
+        return summarize(snap, ctx.input?.activeOnly ?? true);
+    },
+};
+
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "agent-radar",
-            displayName: "Agent Radar",
-            description: "Live global map of all running Copilot agents (app, CLI, VS Code), their sub-agents, what they are doing, and where their data flows.",
-            actions: [
-                {
-                    name: "snapshot",
-                    description: "Return a structured summary of all agent sessions, their status, current tool names, sub-agents, and data destinations. Command arguments are not included.",
-                    inputSchema: { type: "object", properties: { activeOnly: { type: "boolean", description: "Only sessions that are working or waiting for input (default true)." } } },
-                    handler: async (ctx) => {
-                        const snap = await collectSnapshot();
-                        return summarize(snap, ctx.input?.activeOnly ?? true);
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 let entry = servers.get(ctx.instanceId);
                 if (!entry) {

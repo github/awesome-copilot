@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -26,6 +26,285 @@ async function createStore(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return new BoardStore(path.join(dir, "board.json"), "github/awesome-copilot");
 }
+
+const acceptanceEvidence = {
+  repoFacts: "The publisher and exact submitted source revision were inspected.",
+  contents: "High uplift: the shipped parser implements the documented domain-specific encoding; its execution boundary was inspected.",
+  signals: "Source and published test results were inspected; no contributed code was executed.",
+  commercial: "No account, paid service or remote data transfer is required by this fixture.",
+};
+
+test("incomplete AI acceptance preserves the review and queue until a complete correction arrives", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  store.getItem(1).review = { recommendation: "needs-review", rationale: "Previous assessment." };
+  store.getItem(1).manualColumn = "probably-reject";
+  await store.markQueued([1], { rereviewGuidance: "Check the actual installed route." });
+  const before = structuredClone(store.getItem(1));
+  const review = {
+    number: 1, queueId: before.queueId, recommendation: "accept",
+    rationale: "The source supports the inclusion case.", ...acceptanceEvidence,
+  };
+
+  const stale = await store.recordReviews([{ ...review, queueId: "obsolete", contents: "" }]);
+  assert.deepEqual(stale.skipped, [{ number: 1, reason: "stale review result" }]);
+  for (const field of Object.keys(acceptanceEvidence)) {
+    for (const value of [undefined, "", " \n ", 42]) {
+      const result = await store.recordReviews([{ ...review, [field]: value }]);
+      assert.deepEqual(result.recorded, []);
+      assert.equal(result.skipped[0].number, 1);
+      assert.ok(result.skipped[0].reason.includes(field));
+      assert.match(result.skipped[0].reason, /needs-review/);
+      assert.deepEqual(store.getItem(1), before);
+    }
+  }
+
+  assert.deepEqual(await store.recordReviews([review]), { recorded: [1], skipped: [] });
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  assert.equal(reloaded.getItem(1).review.contents, acceptanceEvidence.contents);
+  assert.equal(reloaded.getItem(1).queueId, undefined);
+  assert.equal(reloaded.getItem(1).rereviewGuidance, undefined);
+});
+
+test("a batch can record an undetermined hold without inventing evidence for an incomplete accept", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  await store.markQueued([1, 2]);
+  const firstToken = store.getItem(1).queueId;
+  const result = await store.recordReviews([
+    { number: 1, queueId: firstToken, recommendation: "accept", rationale: "Packaging passed." },
+    {
+      number: 2, queueId: store.getItem(2).queueId, recommendation: "needs-review",
+      rationale: "Uplift is undetermined because the pinned source could not be inspected.",
+    },
+  ]);
+  assert.deepEqual(result.recorded, [2]);
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].number, 1);
+  assert.equal(store.getItem(1).queueId, firstToken);
+  assert.equal(effectiveColumn(store.getItem(1)), "reviewing");
+  assert.equal(effectiveColumn(store.getItem(2)), "needs-review");
+});
+
+test("a complete accept can be recorded without an approval rationale", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  const result = await store.recordReviews([{
+    number: 1, queueId: store.getItem(1).queueId, recommendation: "accept", ...acceptanceEvidence,
+  }]);
+
+  assert.deepEqual(result, { recorded: [1], skipped: [] });
+  assert.equal(effectiveColumn(store.getItem(1)), "accept");
+  assert.equal(store.getItem(1).review.rationale, undefined);
+  assert.equal(store.getItem(1).queueId, undefined);
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(reloaded.getItem(1).review.recommendation, "accept");
+  assert.equal(reloaded.getItem(1).review.rationale, undefined);
+  assert.equal(reloaded.getItem(1).queueId, undefined);
+});
+
+test("non-accept rationale preserves the prior review and queue until corrected", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  store.getItem(1).review = {
+    recommendation: "needs-review",
+    rationale: "Previous assessment.",
+    reviewedAt: "2026-01-01T00:00:00.000Z",
+  };
+  store.getItem(1).manualColumn = "probably-reject";
+  const invalidRationales = [
+    ["omitted", {}],
+    ["undefined", { rationale: undefined }],
+    ["empty", { rationale: "" }],
+    ["whitespace", { rationale: " \t\n\r" }],
+    ["unicode whitespace", { rationale: "\u00a0\u2003" }],
+    ["null", { rationale: null }],
+    ["number", { rationale: 42 }],
+  ];
+
+  for (const recommendation of ["needs-review", "probably-reject", "straight-reject"]) {
+    await store.markQueued([1], { rereviewGuidance: "Recheck the source." });
+    const before = structuredClone(store.state);
+    const persistedBefore = await readFile(store.filePath, "utf8");
+    const queueId = store.getItem(1).queueId;
+
+    for (const [label, fields] of invalidRationales) {
+      const result = await store.recordReviews([{
+        number: 1, queueId, recommendation, ...fields,
+      }]);
+
+      assert.deepEqual(result.recorded, [], `${recommendation}, ${label}`);
+      assert.equal(result.skipped.length, 1);
+      assert.equal(result.skipped[0].number, 1);
+      assert.match(result.skipped[0].reason, /non-empty rationale/);
+      assert.deepEqual(store.state, before);
+      assert.equal(await readFile(store.filePath, "utf8"), persistedBefore);
+      const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+      assert.deepEqual(reloaded.state, before);
+    }
+
+    const rationale = "The inspected source explains this recommendation.";
+    assert.deepEqual(await store.recordReviews([{
+      number: 1, queueId, recommendation, rationale,
+    }]), { recorded: [1], skipped: [] });
+    const corrected = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+    assert.equal(corrected.getItem(1).review.recommendation, recommendation);
+    assert.equal(corrected.getItem(1).review.rationale, rationale);
+    assert.equal(corrected.getItem(1).reviewStatus, "reviewed");
+    assert.equal(corrected.getItem(1).queueId, undefined);
+  }
+});
+
+test("non-accept rationale skips only invalid reviews in a mixed batch", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  store.getItem(1).review = { recommendation: "accept", rationale: "Previous assessment." };
+  await store.markQueued([1, 2]);
+  const before = structuredClone(store.getItem(1));
+
+  const result = await store.recordReviews([
+    { number: 1, queueId: before.queueId, recommendation: "needs-review", rationale: " \t" },
+    {
+      number: 2, queueId: store.getItem(2).queueId, recommendation: "straight-reject",
+      rationale: "The submitted source does not contain the claimed plugin.",
+    },
+  ]);
+
+  assert.deepEqual(result.recorded, [2]);
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].number, 1);
+  assert.deepEqual(store.getItem(1), before);
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.deepEqual(reloaded.getItem(1), before);
+  assert.equal(reloaded.getItem(2).review.recommendation, "straight-reject");
+  assert.equal(reloaded.getItem(2).queueId, undefined);
+});
+
+test("legacy Check next text becomes one persistent checklist item without gating moves", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  const item = store.getItem(1);
+  item.review = { recommendation: "needs-review", checkNext: "Check the source.\nKeep this as one item." };
+  item.reviewStatus = "reviewed";
+  delete item.checklist;
+  await store.commit();
+
+  const loaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  const [check] = loaded.getItem(1).checklist;
+  assert.equal(loaded.getItem(1).checklist.length, 1);
+  assert.equal(check.text, "Check the source.\nKeep this as one item.");
+  assert.equal(check.checked, false);
+  await loaded.updateChecklist(1, { checkId: check.id, expectedRevision: check.revision, checked: true });
+
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.equal(reloaded.getItem(1).checklist[0].checked, true);
+  await reloaded.moveItem(1, "accept");
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  await reloaded.moveItem(1, "unreviewed");
+  assert.equal(reloaded.getItem(1).review, null);
+  assert.equal(reloaded.getItem(1).checklist[0].checked, true);
+});
+
+test("re-review merges new checks without overwriting live completion or accepting stale results", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  await store.recordReviews([{
+    number: 1, queueId: store.getItem(1).queueId, recommendation: "needs-review",
+    rationale: "The checklist needs maintainer review.",
+    checkNext: ["First question", "Second question"],
+  }]);
+  const [first, second] = structuredClone(store.getItem(1).checklist);
+  await store.updateChecklist(1, { checkId: first.id, expectedRevision: first.revision, checked: true });
+  await store.markQueued([1]);
+  const token = store.getItem(1).queueId;
+  await store.updateChecklist(1, { checkId: second.id, expectedRevision: second.revision, checked: true });
+  assert.deepEqual(await store.recordReviews([{
+    number: 1, queueId: token, recommendation: "accept", ...acceptanceEvidence,
+    checkNext: ["First question", "New non-blocking follow-up"],
+  }]), { recorded: [1], skipped: [] });
+  const checks = store.getItem(1).checklist;
+  assert.deepEqual(checks.map(({ id, checked }) => [id, checked]), [
+    [first.id, true], [second.id, true], [checks[2].id, false],
+  ]);
+  assert.equal(effectiveColumn(store.getItem(1)), "accept");
+  await assert.rejects(store.updateChecklist(1, {
+    checkId: first.id, expectedRevision: first.revision, checked: false,
+  }), /changed or no longer exists/);
+
+  await store.markQueued([1]);
+  const staleToken = store.getItem(1).queueId;
+  await store.moveItem(1, "unreviewed");
+  const before = structuredClone(store.getItem(1));
+  const stale = await store.recordReviews([{
+    number: 1, queueId: staleToken, recommendation: "needs-review", checkNext: ["Stale check"],
+  }]);
+  assert.match(stale.skipped[0].reason, /stale review result/);
+  assert.deepEqual(store.getItem(1), before);
+});
+
+test("AI results require the active queue token and cannot overwrite a cancelled review", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  const previous = { recommendation: "needs-review", rationale: "Maintainer-held assessment." };
+  store.getItem(1).review = previous;
+  store.getItem(1).reviewStatus = "reviewed";
+  await store.markQueued([1, 2]);
+  await store.moveItem(1, "probably-reject");
+  const cancelled = structuredClone(store.getItem(1));
+  assert.equal(cancelled.queueId, undefined);
+  const result = { recommendation: "accept", ...acceptanceEvidence, checkNext: ["Tokenless check"] };
+
+  for (const queueId of [undefined, "", "guessed"]) {
+    const outcome = await store.recordReviews([{ number: 1, queueId, ...result }]);
+    assert.deepEqual(outcome, { recorded: [], skipped: [{ number: 1, reason: "stale review result" }] });
+    assert.deepEqual(store.getItem(1), cancelled);
+  }
+  const unqueued = structuredClone(store.getItem(2));
+  delete store.getItem(2).queueId;
+  const missingActive = await store.recordReviews([{ number: 2, ...result }]);
+  assert.match(missingActive.skipped[0].reason, /stale review result/);
+  Object.assign(store.getItem(2), unqueued);
+
+  const tokenless = await store.recordReviews([{ number: 2, ...result }]);
+  assert.match(tokenless.skipped[0].reason, /stale review result/);
+  assert.equal(effectiveColumn(store.getItem(2)), "reviewing");
+  assert.deepEqual(await store.recordReviews([{ number: 2, queueId: unqueued.queueId, ...result }]), {
+    recorded: [2], skipped: [],
+  });
+  assert.equal(effectiveColumn(store.getItem(2)), "accept");
+  assert.equal(effectiveColumn(store.getItem(1)), "probably-reject");
+  assert.deepEqual(store.getItem(1).review, previous);
+});
+
+test("invalid checklist suggestions leave the queued review and previous checks intact", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1)]);
+  await store.markQueued([1]);
+  const before = structuredClone(store.getItem(1));
+  const result = await store.recordReviews([{
+    number: 1, queueId: before.queueId, recommendation: "needs-review",
+    rationale: "The checklist needs maintainer review.", checkNext: ["Valid", " "],
+  }]);
+  assert.match(result.skipped[0].reason, /non-empty checklist items/);
+  assert.deepEqual(store.getItem(1), before);
+});
+
+test("loading legacy acceptance and explicit manual choices does not apply the new AI evidence gate", async (t) => {
+  const store = await createStore(t);
+  await store.syncIssues([issue(1), issue(2)]);
+  const legacy = { recommendation: "accept", rationale: "Previously recorded.", reviewedAt: "earlier" };
+  store.getItem(1).review = legacy;
+  store.getItem(1).reviewStatus = "reviewed";
+  await store.moveItem(2, "accept");
+
+  const reloaded = await new BoardStore(store.filePath, "github/awesome-copilot").load();
+  assert.deepEqual(reloaded.getItem(1).review, legacy);
+  assert.equal(effectiveColumn(reloaded.getItem(1)), "accept");
+  assert.equal(effectiveColumn(reloaded.getItem(2)), "accept");
+});
 
 test("first-party submissions are fast-tracked to accept on refresh", async (t) => {
   const store = await createStore(t);

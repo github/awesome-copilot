@@ -1,0 +1,549 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "jupyter-notebooks",
+      "displayName": "Notebook",
+      "description": "Create notebook cells and run Python code through a fresh constrained process.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "notebookId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "list_workspace_notebooks",
+          "description": "List .ipynb files available in the current workspace.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "save_workspace",
+          "description": "Save the notebook to its current workspace path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "save_as",
+          "description": "Save a workspace copy of the notebook under a new .ipynb path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "overwrite": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "name": "open_workspace",
+          "description": "Open a workspace .ipynb file in this canvas.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            }
+          }
+        },
+        {
+          "name": "new_notebook",
+          "description": "Replace the canvas with a new empty notebook.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          }
+        },
+        {
+          "name": "rename_workspace",
+          "description": "Move the current workspace notebook to a new .ipynb path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "overwrite": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "name": "duplicate_workspace",
+          "description": "Create a workspace copy of the notebook at a new .ipynb path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "overwrite": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "name": "move_cell",
+          "description": "Move a cell one position up or down.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellId",
+              "direction"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "cellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "duplicate_cell",
+          "description": "Duplicate a notebook cell directly below the original.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellId"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "cellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "undo",
+          "description": "Undo the most recent notebook mutation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "redo",
+          "description": "Redo the most recently undone notebook mutation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "get_runtimes",
+          "description": "List available local Python runtimes.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "set_runtime",
+          "description": "Select the Python executable used for future notebook runs.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runtime"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "runtime": {
+                "type": "string",
+                "enum": [
+                  "python3",
+                  "python"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "restart_runtime",
+          "description": "Interrupt active work and clear outputs for a fresh stateless run.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "create_checkpoint",
+          "description": "Create a persistent checkpoint of the current notebook.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 80
+              }
+            }
+          }
+        },
+        {
+          "name": "list_checkpoints",
+          "description": "List persistent checkpoints for the current notebook.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "restore_checkpoint",
+          "description": "Restore a persistent checkpoint into the current notebook.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "checkpointId"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "checkpointId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            }
+          }
+        },
+        {
+          "name": "get_notebook",
+          "description": "Return the current notebook cells, outputs, and backing .ipynb path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "set_title",
+          "description": "Set the notebook title.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          }
+        },
+        {
+          "name": "add_cell",
+          "description": "Add a code, Markdown, or raw cell, optionally after an existing cell.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellType"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "afterCellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "cellType": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "markdown",
+                  "raw"
+                ]
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "update_cell",
+          "description": "Update a cell source and optionally convert between code, Markdown, and raw.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellId"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "cellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "cellType": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "markdown",
+                  "raw"
+                ]
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "delete_cell",
+          "description": "Delete a notebook cell.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellId"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "cellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "run_cell",
+          "description": "Run code cells from the beginning through the selected cell in a fresh constrained Python process.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cellId"
+            ],
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              },
+              "cellId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "run_all",
+          "description": "Run all code cells in order in a fresh constrained Python process.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "clear_outputs",
+          "description": "Clear all code cell outputs and execution counts.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "interrupt",
+          "description": "Interrupt the active Python execution for this notebook.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "notebookId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

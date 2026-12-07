@@ -38,9 +38,13 @@ through the host-local `icon` path on `createCanvas`.
    Cards appear automatically in **In review** while queued or running. Completed
    reviews are grouped by their AI recommendation unless you have saved a decision;
    saved decisions take precedence. Failed or cancelled reviews return to their
-   saved bucket (or an existing recommendation). Grouping is not a saved decision:
+   saved bucket (or an existing recommendation). The **In review** column cannot be
+   selected as a decision or used as a drop target. Grouping is not a saved decision:
    choose a bucket and **Save locally** before previewing a GitHub command.
-   This column cannot be selected as a decision or used as a drop target.
+   The AI review renders Markdown, including links, lists, tables and code. Raw HTML
+   is displayed as text, and images are not loaded.
+   **Check next** items are saved locally as a checklist and included, checked or
+   unchecked, in later reviews. They never block a decision or a column move.
    Import/refresh also collects read-only upstream GitHub API evidence: the latest
    published stable release and bounded release notes, plugin manifests at the
    listed plugin-root path on that release and the default branch, and comparisons
@@ -71,6 +75,10 @@ through the host-local `icon` path on `createCanvas`.
    `session.rpc.tasks.startAgent` worker inspects the original approval context,
    current listing, and public pinned source read-only. Its cited recommendation
    never changes your decision or reason. No foreground fallback is used.
+   The worker loads the
+   [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
+   and its calibration cases for admission and trust criteria, alongside the
+   periodic review's listed/released/unreleased comparison requirements.
    Review results use the exact queued token. Without canvas tools, workers return
    the action/input JSON for the parent to record once. Cancel invalidates the
    token, not an already running read-only worker. Saving or moving also cancels it.
