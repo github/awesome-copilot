@@ -5,8 +5,8 @@
 //   # Cloud Architecture Designer saved view. ...
 //   schemaVersion: 1
 //   diagram:            release and profile that own the file (optional when reading)
-//     release: checkout
-//     profile: prod
+//     release: "checkout"
+//     profile: "prod"
 //   view:               required; missing settings take the default, not the canvas's value
 //     groupBy: namespace
 //     direction: LR
@@ -91,9 +91,10 @@ export function serializeViewFile({ release, profile, view, generator = {} }) {
     const lines = [
         VIEW_FILE_COMMENT,
         `schemaVersion: ${VIEW_FILE_SCHEMA_VERSION}`,
+        // Always quoted: a release named true, null or 123 must read back as that text.
         "diagram:",
-        `  release: ${release}`,
-        `  profile: ${profile}`,
+        `  release: "${release}"`,
+        `  profile: "${profile}"`,
         "view:",
         `  groupBy: ${v.groupBy}`,
         `  direction: ${v.direction}`,

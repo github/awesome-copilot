@@ -529,13 +529,14 @@ export class CanvasInstance {
         } catch (err) {
             if (seq !== this.#requestSeq) return this.#fail("SUPERSEDED", "A newer submission replaced this one; it changed nothing.");
             if (this.#disposed) return this.#fail("CANCELLED", "The canvas instance was closed.");
-            // Only coded errors carry their own message; anything else could echo input, so it is replaced.
-            const coded = typeof err?.code === "string";
+            // Only the canvas's own errors carry their own message; anything else (a system error
+            // with an absolute path, for example) could echo input or paths, so it is replaced.
+            const coded = err instanceof CodedError;
             const code = coded ? err.code : "INTERNAL_ERROR";
             const message = coded ? String(err.message).slice(0, 400) : "The submission could not be processed.";
             this.status = "failed";
-            this.error = { code, message, ...(err?.hint ? { hint: err.hint } : {}) };
-            const all = sortDiagnostics(err?.diagnostics ?? []);
+            this.error = { code, message, ...(coded && err.hint ? { hint: err.hint } : {}) };
+            const all = sortDiagnostics(coded ? err.diagnostics ?? [] : []);
             this.errorDiagnostics = all.slice(0, MAX_RETAINED_DIAGNOSTICS);
             this.errorDiagnosticTotal = all.length;
             this.errorDetailsPath = null;
@@ -589,11 +590,11 @@ export class CanvasInstance {
             });
         } catch (err) {
             if (this.#disposed) return this.#fail("CANCELLED", "The canvas instance was closed.");
-            const coded = typeof err?.code === "string";
-            const all = sortDiagnostics(err?.diagnostics ?? []);
+            const coded = err instanceof CodedError;
+            const all = sortDiagnostics(coded ? err.diagnostics ?? [] : []);
             return fitResponse(this.#fail(coded ? err.code : "INTERNAL_ERROR",
                 coded ? `${String(err.message).slice(0, 400)} The baseline was not kept.` : "The baseline could not be processed.",
-                err?.hint, all.slice(0, MAX_RETAINED_DIAGNOSTICS), all.length));
+                coded ? err.hint : undefined, all.slice(0, MAX_RETAINED_DIAGNOSTICS), all.length));
         }
         if (this.#disposed) return this.#fail("CANCELLED", "The canvas instance was closed.");
         // The request may have been dismissed, or moved to a new commit, while the baseline was parsed.
@@ -1339,7 +1340,7 @@ export class CanvasInstance {
     #checkImageOwner(existingView, imageFile, imagePath) {
         const last = this.lastPublish;
         if (last?.imagePath === imagePath && last.renderId === this.activeSnapshot.renderId) return;
-        assertImageOwned(existingView, imageFile, imagePath);
+        assertImageOwned(existingView, imageFile, imagePath, defaultTarget(this.activeSnapshot.provenance));
     }
 
     /** Versions recorded as the view file's generator; null when unknown. */

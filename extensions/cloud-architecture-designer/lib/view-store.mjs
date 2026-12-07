@@ -34,7 +34,13 @@ export function readViewFile(workspaceRoot, p, extensionVersion) {
         throw new CodedError("PATH_OUTSIDE_WORKSPACE", `${DIAGRAMS_DIR.join("/")} resolves outside the workspace, so ${shown} was not read.`);
     }
     const file = join(realDir, segments.at(-1));
-    if (!lstatSync(file, { throwIfNoEntry: false })) return null;
+    let entry;
+    try {
+        entry = lstatSync(file, { throwIfNoEntry: false });
+    } catch {
+        throw new CodedError("FILE_READ_FAILED", `${shown} could not be read.`);
+    }
+    if (!entry) return null;
     let buffer;
     try {
         ({ buffer } = readWorkspaceFile(root, file, { maxBytes: MAX_VIEW_FILE_BYTES, field: "The view file" }));
@@ -106,14 +112,21 @@ export function guardViewFile(workspaceRoot, target, p, extensionVersion) {
 }
 
 /**
- * Refuses when a file exists at `imageFile` but the view file (what guardViewFile
- * returned) does not name a release and profile, so the image may belong to another
- * pair with the same file name. guardViewFile already refused a view file naming another pair.
+ * Refuses when a file exists at `imageFile` that this pair's view file does not vouch
+ * for: an image other than the pair's default image `ownImagePath`, or the default image
+ * when the view file (what guardViewFile returned) does not name a release and profile.
+ * guardViewFile already refused a view file naming another pair.
  * @throws {CodedError} VIEW_FILE_OWNER_MISMATCH
  */
-export function assertImageOwned(existing, imageFile, imagePath) {
+export function assertImageOwned(existing, imageFile, imagePath, ownImagePath) {
     const stat = lstatSync(imageFile, { throwIfNoEntry: false });
     if (!stat || stat.isDirectory()) return; // nothing to replace; a folder still fails the write as before
+    if (imagePath !== ownImagePath) {
+        throw new CodedError("VIEW_FILE_OWNER_MISMATCH",
+            `${imagePath} already exists and may belong to another diagram: this diagram's view file vouches only for ${ownImagePath}. It was left as it is.`, {
+                hint: "Publish to a file name that does not exist yet, or delete or rename that file yourself, then try again.",
+            });
+    }
     if (existing.kind === "file" && viewFileEvidence(existing.bytes).diagram) return;
     throw new CodedError("VIEW_FILE_OWNER_MISMATCH",
         `${imagePath} already exists and no view file names its release and profile, so it may belong to another diagram. It was left as it is.`, {
