@@ -17,7 +17,31 @@ import { join } from "node:path";
 import { CodedError } from "./worker-jobs.mjs";
 import { displayPath, ensureDirInside, isInside, realWorkspaceRoot } from "./paths.mjs";
 
-export const REPORTS_SUBDIR = [".cache", "cloud-architecture-designer", "reports"];
+/** The canvas's folder in the workspace: Copilot's render directories and the reports live here. */
+export const CACHE_DIR = [".cache", "cloud-architecture-designer"];
+export const REPORTS_SUBDIR = [...CACHE_DIR, "reports"];
+export const CACHE_GITIGNORE = "# Written by the Cloud Architecture Designer canvas. Rendered manifests here can hold secret values,\n"
+    + "# so Git ignores everything in this folder, whatever the repository's own .gitignore says.\n*\n";
+
+/**
+ * Makes Git ignore the canvas's folder, as pytest does for its cache: writes
+ * .cache/cloud-architecture-designer/.gitignore containing `*`, unless anything
+ * already exists at that name (it is never replaced). Best effort: never throws.
+ * @returns {"written"|"exists"|"skipped"}
+ */
+export function ensureCacheIgnored(workspaceRoot) {
+    if (!workspaceRoot) return "skipped";
+    try {
+        const root = realWorkspaceRoot(workspaceRoot);
+        const refuse = () => new CodedError("WRITE_FAILED", "The canvas folder could not be prepared.");
+        const dir = ensureDirInside(root, CACHE_DIR, { outside: refuse, failed: refuse });
+        // wx: fails on any existing entry, including a link, so nothing is ever overwritten or followed.
+        writeFileSync(join(dir, ".gitignore"), CACHE_GITIGNORE, { flag: "wx" });
+        return "written";
+    } catch (err) {
+        return err?.code === "EEXIST" ? "exists" : "skipped";
+    }
+}
 /** Upper bound for one report file. Graph limits keep real reports far below it. */
 export const MAX_REPORT_BYTES = 8 * 1024 * 1024;
 const REPORT_NAME = /^[a-z0-9][a-z0-9-]{0,120}\.json$/;

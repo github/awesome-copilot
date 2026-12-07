@@ -95,6 +95,9 @@ const LIFE3_FIELDS = [
     ["values", "values files (in order)", listText],
 ];
 
+/** Fields that make a comparison inconclusive when neither render states them: a difference may come from them, not from the change. */
+const UNKNOWN_FOR_BOTH = new Set(["producerVersion", "mode", "chart", "values"]);
+
 /**
  * What differs between the inputs of two renders, or is unknown for both.
  * @returns {{ field: string, message: string }[]} empty when they were made the same way
@@ -106,7 +109,7 @@ export function provenanceDifferences(base, target) {
         const b = target[field] ?? null;
         if (JSON.stringify(a) !== JSON.stringify(b)) {
             out.push({ field, message: `The ${name} differ: ${show(a)} in the baseline, ${show(b)} in the working tree.` });
-        } else if (a === null && (field === "chart" || field === "values")) {
+        } else if (UNKNOWN_FOR_BOTH.has(field) && (a === null || (field === "mode" && a === "unknown"))) {
             out.push({ field, message: `Neither render says which ${name} it used, so they may not match.` });
         }
     }

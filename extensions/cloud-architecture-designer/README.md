@@ -37,8 +37,9 @@ Open a repository that contains a Helm chart and ask Copilot, for example:
 In the panel you can select any item to see its evidence, hide kinds, compare renders, and ask Copilot about an item
 or suggest a change. Copilot edits your chart only after you agree in chat.
 
-Add `.cache/` to your `.gitignore`: Copilot renders charts into `.cache/cloud-architecture-designer/`, and
-Helm's output can contain real secret values. Copilot deletes each render as soon as the canvas has received it.
+Copilot renders charts into `.cache/cloud-architecture-designer/`, and Helm's output can contain real secret values.
+Copilot deletes each render as soon as the canvas has received it, and the canvas makes Git ignore that folder (it
+writes a `.gitignore` containing `*` there).
 
 ## What the canvas keeps and sends to Copilot
 
