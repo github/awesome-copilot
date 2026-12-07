@@ -135,7 +135,7 @@
   {
     "name": "ai-team-orchestration",
     "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
-    "version": "2.1.2",
+    "version": "2.3.0",
     "author": {
       "name": "Denis Evdokimov",
       "url": "https://github.com/denis-a-evdokimov"
@@ -155,7 +155,7 @@
       "source": "github",
       "repo": "denis-a-evdokimov/ai-team-orchestration",
       "path": "plugins/ai-team-orchestration",
-      "sha": "826f33bad1453599565376c1347c8c8aed254df6"
+      "sha": "1ccaecbad816d00108efc17903e2a673ce58ddf9"
     }
   },
   {
