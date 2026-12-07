@@ -37,9 +37,9 @@ Drop `--no-network` only when the task needs the network.
 Base URL `https://api.kosa8.com`, bearer auth, OpenAPI at `https://api.kosa8.com/openapi.json`.
 
 ```bash
-# create (ttl_s deletes it automatically if you never clean up)
+# create (ttl_s with on_timeout delete removes it even if you never clean up)
 curl -s -X POST https://api.kosa8.com/v1/sandboxes -H "Authorization: Bearer $KOSA8_API_KEY" \
-  -H 'Content-Type: application/json' -d '{"template":"python","ttl_s":3600}'
+  -H 'Content-Type: application/json' -d '{"template":"python","ttl_s":3600,"on_timeout":"delete"}'
 
 # run a command in it (replace sbx_ID with the id from the create answer)
 curl -s -X POST https://api.kosa8.com/v1/sandboxes/sbx_ID/exec -H "Authorization: Bearer $KOSA8_API_KEY" \
