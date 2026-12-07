@@ -172,6 +172,24 @@ test("summary cache retries errors and evicts by entry and byte limits", async (
     assert.equal(state.displayedSummary.entry, oversized);
 });
 
+test("report copy resolves a displayed summary evicted from cache first", () => {
+    const source = extractFunction("summaryForRun", "function renderSummaryTab");
+    const displayed = {
+        reports: [{ artifact: "report", file: "summary.md", content: "visible content" }],
+    };
+    const state = {
+        summary: { "7#2": { reports: [{ artifact: "report", file: "summary.md", content: "stale cache" }] } },
+        displayedSummary: { key: "7#2", entry: displayed },
+    };
+    const summaryKey = (run) => `${run.databaseId}#${run.attempt}`;
+    const summaryForRun = vm.runInNewContext(
+        `${source}\nsummaryForRun`,
+        { state, summaryKey },
+    );
+    assert.equal(summaryForRun({ databaseId: 7, attempt: 2 }).reports[0].content, "visible content");
+    assert.match(html, /const runSummary = summaryForRun\(state\.drawerData\)/);
+});
+
 test("drawer re-renders restore the focused stable control", () => {
     const source = extractFunction("captureDrawerFocus", "async function refreshDrawer");
     const active = { id: "closeDrawer", hasAttribute: () => false };

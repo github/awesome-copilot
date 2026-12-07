@@ -1009,10 +1009,16 @@ function sanitizeHtml(html) {
   wrap.append(clean(template.content.firstElementChild));
   return wrap.innerHTML;
 }
+function summaryForRun(run) {
+  if (!run) return null;
+  const key = summaryKey(run);
+  return state.displayedSummary?.key === key
+    ? state.displayedSummary.entry
+    : state.summary[key];
+}
+
 function renderSummaryTab(r) {
-  const key = summaryKey(r);
-  const cached = state.summary[key];
-  const s = state.displayedSummary?.key === key ? state.displayedSummary.entry : cached;
+  const s = summaryForRun(r);
   if (s && !s.loading) {
     s._lastUsed = Date.now();
     trimSummaryCache();
@@ -1132,7 +1138,7 @@ $("#drawer").addEventListener("click", async (e) => {
   if (tab) { state.drawerTab = tab.dataset.tab; return renderDrawer(); }
   const cp = e.target.closest("[data-copy-report]");
   if (cp) {
-    const runSummary = state.drawerData ? state.summary[summaryKey(state.drawerData)] : null;
+    const runSummary = summaryForRun(state.drawerData);
     const rep = runSummary?.reports?.find((x) => x.artifact + "/" + x.file === cp.dataset.copyReport);
     navigator.clipboard?.writeText(rep?.content || "").then(() => toast("Report source copied")); return;
   }

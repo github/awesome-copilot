@@ -129,6 +129,11 @@ on:
         default: >-
           first line
           second line
+      folded_paragraph:
+        default: >-
+          first
+
+          second
       clipped:
         default: |
           one line
@@ -140,6 +145,7 @@ on:
 `);
     assert.equal(dispatch.inputs[0].default, '{\n  "key": "value # retained"\n}');
     assert.equal(dispatch.inputs[1].default, "first line second line");
-    assert.equal(dispatch.inputs[2].default, "one line\n");
-    assert.equal(dispatch.inputs[3].default, "first\n\nsecond");
+    assert.equal(dispatch.inputs[2].default, "first\nsecond");
+    assert.equal(dispatch.inputs[3].default, "one line\n");
+    assert.equal(dispatch.inputs[4].default, "first\n\nsecond");
 });

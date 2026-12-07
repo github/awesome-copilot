@@ -282,17 +282,35 @@ function blockScalar(block, index, marker) {
         value = normalized.map((line) => line.text).join("\n");
     } else {
         value = "";
-        normalized.forEach((line, i) => {
-            if (i === 0) {
-                value += line.text;
-                return;
+        let index = 0;
+        while (index < normalized.length && normalized[index].text === "") {
+            value += "\n";
+            index++;
+        }
+        if (index < normalized.length) {
+            value += normalized[index].text;
+            index++;
+        }
+        while (index < normalized.length) {
+            let blankLines = 0;
+            while (index < normalized.length && normalized[index].text === "") {
+                blankLines++;
+                index++;
             }
-            const previous = normalized[i - 1];
+            if (blankLines) {
+                value += "\n".repeat(blankLines);
+                if (index < normalized.length) value += normalized[index].text;
+                index++;
+                continue;
+            }
+            const previous = normalized[index - 1];
+            const line = normalized[index];
             value += previous.moreIndented || line.moreIndented || previous.text === "" || line.text === ""
                 ? "\n"
                 : " ";
             value += line.text;
-        });
+            index++;
+        }
     }
     const chomping = match[2];
     if (chomping === "-") return value.replace(/\n+$/, "");
