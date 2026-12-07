@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import * as gh from "./lib/gh.mjs";
 import { readPrivateJson, updatePrivateJson } from "./lib/private-state.mjs";
 
@@ -178,104 +179,64 @@ function entryFor(instanceId) {
     return entry;
 }
 
-const runIdSchema = { type: "object", properties: { runId: { type: ["integer", "string"] } }, required: ["runId"] };
+const actionHandlers = {
+    list_workflows: async (ctx) => {
+        const entry = entryFor(ctx.instanceId);
+        const c = await contextFor(entry);
+        const ref = c.currentBranch || c.defaultBranch;
+        return {
+            repo: c.nameWithOwner,
+            defaultBranch: c.defaultBranch,
+            currentBranch: c.currentBranch,
+            workflows: await gh.listWorkflows(c, { ref }),
+        };
+    },
+    list_runs: async (ctx) => {
+        const c = await contextFor(entryFor(ctx.instanceId));
+        const { workflow, branch, limit } = ctx.input || {};
+        return gh.listRuns(c, { workflowId: workflow, branch, limit });
+    },
+    run_workflow: async (ctx) => {
+        const c = await contextFor(entryFor(ctx.instanceId));
+        const { workflow, ref, inputs } = ctx.input;
+        const targetRef = ref || c.currentBranch || c.defaultBranch;
+        const wfs = await gh.listWorkflows(c, { ref: targetRef });
+        const wf = wfs.find((w) => String(w.id) === String(workflow) || w.name === workflow || w.path.endsWith(`/${workflow}`));
+        if (!wf) throw new CanvasError("workflow_not_found", `No workflow matches ${workflow}`);
+        if (!wf.dispatchable) throw new CanvasError("not_dispatchable", `${wf.name} has no workflow_dispatch trigger`);
+        const missing = wf.inputs.filter((i) => i.required && (inputs?.[i.name] ?? i.default) === undefined).map((i) => i.name);
+        if (missing.length) throw new CanvasError("missing_inputs", `Missing required inputs: ${missing.join(", ")}`);
+        const run = await dispatchAndLocate(c, { workflowId: wf.id, ref: targetRef, inputs: inputs || {} });
+        return { dispatched: true, workflow: wf.name, run };
+    },
+    get_run: async (ctx) => gh.getRun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId),
+    get_run_summary: async (ctx) => gh.runReports(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId),
+    get_failed_log: async (ctx) => ({
+        log: await gh.failedLog(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId),
+    }),
+    cancel_run: async (ctx) => {
+        await gh.cancelRun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId);
+        return { cancelled: true };
+    },
+    rerun: async (ctx) => {
+        await gh.rerun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId, !!ctx.input.failedOnly);
+        return { rerun: true };
+    },
+};
+
+const [canvasDeclaration] = manifest.canvases;
+const canvasActions = canvasDeclaration.actions.map((action) => {
+    const handler = actionHandlers[action.name];
+    if (!handler) throw new Error(`No handler registered for declared canvas action "${action.name}"`);
+    return { ...action, handler };
+});
 
 let session;
 session = await joinSession({
     canvases: [
         createCanvas({
-            id: "gh-workflows",
-            displayName: "GitHub Workflows",
-            description: "Browse, run, and monitor the current repository's GitHub Actions workflows with auto-generated dispatch forms.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    repo: { type: "string", pattern: "^[\\w.-]+/[\\w.-]+$", description: "owner/name; defaults to the session's repository" },
-                    path: { type: "string", description: "Local checkout path; defaults to the session working directory" },
-                },
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "list_workflows",
-                    description: "List workflows with dispatchability and workflow_dispatch input definitions.",
-                    handler: async (ctx) => {
-                        const entry = entryFor(ctx.instanceId);
-                        const c = await contextFor(entry);
-                        const ref = c.currentBranch || c.defaultBranch;
-                        return { repo: c.nameWithOwner, defaultBranch: c.defaultBranch, currentBranch: c.currentBranch, workflows: await gh.listWorkflows(c, { ref }) };
-                    },
-                },
-                {
-                    name: "list_runs",
-                    description: "List recent runs, optionally filtered by workflow id/name/file and branch.",
-                    inputSchema: { type: "object", properties: { workflow: { type: ["integer", "string"] }, branch: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } },
-                    handler: async (ctx) => {
-                        const c = await contextFor(entryFor(ctx.instanceId));
-                        const { workflow, branch, limit } = ctx.input || {};
-                        return gh.listRuns(c, { workflowId: workflow, branch, limit });
-                    },
-                },
-                {
-                    name: "run_workflow",
-                    description: "Dispatch a workflow_dispatch workflow on a ref with inputs. Returns the created run when found.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            workflow: { type: ["integer", "string"], description: "Workflow id, name, or file name" },
-                            ref: { type: "string" },
-                            inputs: { type: "object", additionalProperties: { type: ["string", "boolean", "number"] } },
-                        },
-                        required: ["workflow"],
-                    },
-                    handler: async (ctx) => {
-                        const c = await contextFor(entryFor(ctx.instanceId));
-                        const { workflow, ref, inputs } = ctx.input;
-                        const targetRef = ref || c.currentBranch || c.defaultBranch;
-                        const wfs = await gh.listWorkflows(c, { ref: targetRef });
-                        const wf = wfs.find((w) => String(w.id) === String(workflow) || w.name === workflow || w.path.endsWith(`/${workflow}`));
-                        if (!wf) throw new CanvasError("workflow_not_found", `No workflow matches ${workflow}`);
-                        if (!wf.dispatchable) throw new CanvasError("not_dispatchable", `${wf.name} has no workflow_dispatch trigger`);
-                        const missing = wf.inputs.filter((i) => i.required && (inputs?.[i.name] ?? i.default) === undefined).map((i) => i.name);
-                        if (missing.length) throw new CanvasError("missing_inputs", `Missing required inputs: ${missing.join(", ")}`);
-                        const run = await dispatchAndLocate(c, { workflowId: wf.id, ref: targetRef, inputs: inputs || {} });
-                        return { dispatched: true, workflow: wf.name, run };
-                    },
-                },
-                {
-                    name: "get_run",
-                    description: "Get a run's status, jobs and steps.",
-                    inputSchema: runIdSchema,
-                    handler: async (ctx) => gh.getRun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId),
-                },
-                {
-                    name: "get_run_summary",
-                    description: "List a run's artifacts and return Markdown reports found inside them (e.g. job summary copies).",
-                    inputSchema: runIdSchema,
-                    handler: async (ctx) => gh.runReports(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId),
-                },
-                {
-                    name: "get_failed_log",
-                    description: "Get logs of failed steps for a run (tail-truncated).",
-                    inputSchema: runIdSchema,
-                    handler: async (ctx) => ({ log: await gh.failedLog(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId) }),
-                },
-                {
-                    name: "cancel_run",
-                    description: "Cancel an in-progress run.",
-                    inputSchema: runIdSchema,
-                    handler: async (ctx) => { await gh.cancelRun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId); return { cancelled: true }; },
-                },
-                {
-                    name: "rerun",
-                    description: "Re-run a completed run, optionally only failed jobs.",
-                    inputSchema: { ...runIdSchema, properties: { ...runIdSchema.properties, failedOnly: { type: "boolean" } } },
-                    handler: async (ctx) => {
-                        await gh.rerun(await contextFor(entryFor(ctx.instanceId)), ctx.input.runId, !!ctx.input.failedOnly);
-                        return { rerun: true };
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasActions,
             open: async (ctx) => {
                 const target = targetFrom(ctx);
                 let entry = instances.get(ctx.instanceId);
