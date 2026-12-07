@@ -2667,6 +2667,33 @@
       "version": "1.0.0"
     },
     {
+      "name": "nestjs",
+      "description": "Official NestJS skills for coding agents: start a Nest 12 project, add features, authentication and authorization, databases, tests and production setup, with the current APIs and the mistakes agents make in Nest apps.",
+      "version": "0.1.3",
+      "author": {
+        "name": "NestJS",
+        "url": "https://nestjs.com"
+      },
+      "repository": "https://github.com/nestjs/agent-skills",
+      "homepage": "https://docs.nestjs.com",
+      "license": "MIT",
+      "keywords": [
+        "nestjs",
+        "nest",
+        "typescript",
+        "node",
+        "backend",
+        "api"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "nestjs/agent-skills",
+        "path": "plugins/nestjs",
+        "ref": "refs/tags/v0.1.3",
+        "sha": "570624caa0e8d8adfb17e7c938d5026dc5e742fd"
+      }
+    },
+    {
       "name": "netlify",
       "description": "Netlify platform skills covering functions, edge functions, blobs, database, identity, image CDN, forms, config, CLI, frameworks, caching, AI Gateway, and deployment — plus the official Netlify MCP server for creating and managing projects, deploys, and environment variables.",
       "version": "1.1.0",
