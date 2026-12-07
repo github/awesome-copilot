@@ -2117,8 +2117,8 @@
   },
   {
     "name": "mobile-use",
-    "description": "Observe and interact with explicitly selected real Android devices over authorized USB or paired wireless ADB.",
-    "version": "0.1.0",
+    "description": "Observe and interact with real Android 11+ devices over USB or paired wireless ADB, and iOS 17+ devices via WebDriverAgent (experimental preview). Supports multiple devices in one session, plus Android screen recording and APK management.",
+    "version": "0.2.0",
     "author": {
       "name": "Microsoft",
       "url": "https://github.com/microsoft"
@@ -2128,14 +2128,19 @@
     "keywords": [
       "android",
       "adb",
+      "ios",
+      "webdriveragent",
+      "multi-device",
       "physical-devices",
-      "mobile-use"
+      "mobile-use",
+      "screen-recording",
+      "apk-management"
     ],
     "source": {
       "source": "github",
       "repo": "microsoft/mobile-use",
       "path": "plugins/mobile-use",
-      "sha": "2dc08f909047b41ac6bcf00d73c752f3e08850a4"
+      "sha": "9a5662b5ccad32d33b6c0a4eb4a5a905cffbf17d"
     }
   },
   {
@@ -2635,7 +2640,7 @@
   {
     "name": "sap-ux-fiori-tools",
     "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
-    "version": "1.17.1",
+    "version": "1.17.10",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -2655,7 +2660,7 @@
       "source": "github",
       "repo": "SAP/open-ux-tools",
       "path": "plugins-coding-agents/fiori",
-      "sha": "3af1a5c1e0767031879cf601bc1b96a552eb5d34"
+      "sha": "f4dfa4e839992ddde5b0ab1ca5108d004eafd79f"
     }
   },
   {
