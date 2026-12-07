@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "ai-credits-breakdown",
+      "displayName": "AI Credits Breakdown",
+      "description": "A detailed view of your own GitHub Copilot AI credit usage: dollars by day, repository, model, surface, call type and prompt-cache state, built locally from your Copilot telemetry.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": ["mtd", "7d", "30d", "90d", "all"],
+            "description": "Initial period: this month to date (default), last 7/30/90 days, or all time."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "get_summary",
+          "description": "Summarize the user's own AI credit usage for a UTC day range: totals in credits and USD, top models, repositories, surfaces, call types, prompt-cache states and busiest days. Defaults to all recorded usage. Session ids, prompts and titles are not included.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
