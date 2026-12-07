@@ -9,7 +9,7 @@ import { BoardStore } from "../../../../extensions/open-pr-board/lib/state.mjs";
 
 const repo = "example/repo";
 const pull = () => ({
-    number: 1, state: "open",
+    number: 1, node_id: "PR_example", state: "open",
     head: { sha: "first", ref: "feature", repo: { id: 2, private: false } },
     base: { repo: { id: 1 } },
 });
@@ -33,6 +33,9 @@ function fakeGitHub({
         calls,
         runner: async (args) => {
             calls.push(args);
+            if (args[1] === "graphql") return JSON.stringify({
+                data: { enablePullRequestAutoMerge: { pullRequest: { state: "OPEN", autoMergeRequest: { enabledAt: "now" } } } },
+            });
             if (args[0] === "pr") {
                 if (args[1] === "view") return JSON.stringify({ state: "OPEN", autoMergeRequest: {} });
                 if (args[1] === "merge") return "";
@@ -236,7 +239,7 @@ test("approval API errors are surfaced once with no rerun or fallback mutation",
     }
 });
 
-test("approve and auto-merge discovers and authorizes every pending workflow before merging", async () => {
+test("approve and auto-merge authorizes associated workflows before enabling auto-merge without directly merging", async () => {
     const associated = (extra = {}) => ({ pull_requests: [{ number: 1 }], ...extra });
     const fake = fakeGitHub({ runs: [
         run(associated()), run(associated({ id: 11, workflow_id: 4, name: "Lint" })),
@@ -252,9 +255,9 @@ test("approve and auto-merge discovers and authorizes every pending workflow bef
         `repos/${repo}/actions/runs/10/approve`,
         `repos/${repo}/actions/runs/11/approve`,
     ]);
-    const mergeIndex = fake.calls.findIndex((args) => args[1] === "merge");
+    const mergeIndex = fake.calls.findIndex((args) => args[1] === "graphql");
     assert.ok(mergeIndex > fake.calls.findLastIndex((args) => args.includes("POST")));
-    assert.equal(fake.calls[mergeIndex].at(-1), "first");
+    assert.equal(fake.calls.some((args) => args[1] === "merge"), false);
     assert.equal(fake.calls.filter((args) => args.at(-1)?.includes("/jobs?")).length, 4,
         "initial discovery checks each candidate once, then each approval checks only its selected run");
 });

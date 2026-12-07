@@ -151,6 +151,41 @@ touching GitHub.
 | `move_item`      | Move a PR to a different bucket.                                        |
 | `reset_board`    | Clear local reviews, actions, and history, then reload open PRs.        |
 | `get_pr`         | Full detail for one PR: body, comments, reviews, files.                 |
+| `close_pr`       | Close explicitly selected PRs and optionally post supplied closing comments. |
+| `submit_feedback` | Publish COMMENT reviews with the supplied feedback.                   |
+| `request_changes` | Publish REQUEST_CHANGES reviews with the supplied feedback.            |
+| `approve_and_auto_merge` | Approve selected commits, approve eligible associated workflows, and enable auto-merge. |
+
+The four GitHub decision actions accept `{repo, confirmed: true, items:
+[{number, headRefOid, comment}]}`. Use one item for an individual action or up to
+100 unique PRs for a scoped batch. Supply the exact displayed commit and authorized
+public text for every target; no AI suggestion or browser-staged draft is inserted
+automatically. Feedback and requested changes require non-empty comments; close
+and approval permit an explicitly empty comment.
+
+Invoke these actions only after explicit user authorization of the action, target
+scope, and public text. An explicit scoped bulk request can authorize the whole
+batch without repeated per-PR prompts. If scope or text remains undecided, confirm
+the batch once in the conversation. Approval authorization includes the button's
+existing execution of eligible PR-associated workflows; unassociated runs still
+need separate confirmation in Checks. An AI recommendation, an Approve bucket,
+or `move_item` alone never authorizes a GitHub write. The SDK does not authenticate
+human versus agent callers: `confirmed` records the caller's confirmation protocol,
+not an independent credential or proof of human approval. Existing UI two-click
+and bulk-preview confirmations remain unchanged.
+
+The repository must match the open canvas. Batches snapshot their supplied targets
+and comments, run sequentially, and return `results` for every PR. Missing,
+queued, already-actioned, or changed targets fail individually; other selected
+targets continue. Remote helpers check that the PR is still open at the selected
+head and pin reviews to that commit. GitHub closing and workflow approval APIs
+have no atomic head precondition, so a concurrent change after the final read
+cannot be prevented. Auto-merge uses `expectedHeadOid` and an enable-auto-merge-only
+mutation, never a direct merge command or fallback. GitHub may merge later when
+its requirements are met; already-eligible or unsupported requests can fail.
+Partial successes, including a posted review followed by workflow or auto-merge
+failure, retain their successful writes and report warnings. No action retries
+automatically; inspect GitHub before retrying an uncertain write.
 
 ## Review rules
 
@@ -160,8 +195,8 @@ procedure on top of `.github/skills/code-review/SKILL.md` and
 use the [dedicated plugin-review skill](../../skills/awesome-copilot-plugin-review/SKILL.md)
 and its calibration cases; its admission assessment does not replace ordinary PR checks.
 AI evidence gathering is read-only: the agent never
-edits files or runs write commands against the PR. Only an explicitly confirmed drawer or column
-action writes to GitHub.
+edits files or runs write commands against the PR. Only an explicitly authorized
+GitHub decision action (drawer, column, or agent-callable) writes to GitHub.
 
 Review results require the exact queue token from the current review request.
 Results arriving after a manual move, reset, or replacement review are rejected.
@@ -192,6 +227,10 @@ in the current browser session, not page reloads. Individual and column actions
 continue to use the staged draft and require their existing explicit confirmation.
 
 ## Regression tests
+
+Run `node --experimental-vm-modules --test .github/scripts/canvas/boards/open-pr-board/open-pr-board-actions.test.mjs`
+to check registered agent actions, individual/bulk execution, scoped confirmation,
+stale and denied targets, shared locks, exact public text, and partial auto-merge outcomes.
 
 Run `node --experimental-vm-modules --test .github/scripts/canvas/boards/shared/board-periodic-refresh.test.mjs` to check
 automatic refresh cadence, concurrent/manual refreshes, state preservation, errors, and disposal.
