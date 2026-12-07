@@ -51,3 +51,9 @@ test("declared schemas preserve the runtime canvas contract", () => {
         { type: "boolean" },
     );
 });
+
+test("server bindings use a fresh token for each provider lifetime", () => {
+    assert.match(entrypoint, /entry = \{ token: randomBytes\(16\)\.toString\("hex"\), target, ctx: null \}/);
+    assert.doesNotMatch(entrypoint, /saved\?\.token/);
+    assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\) \}\)/);
+});

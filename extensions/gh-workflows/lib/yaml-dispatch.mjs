@@ -19,6 +19,19 @@ function stripComment(line) {
     return line.trimEnd();
 }
 
+function prepareLines(text) {
+    let scalarIndent = null;
+    return text.split(/\r?\n/).map((raw) => {
+        if (scalarIndent !== null) {
+            if (!raw.trim() || indentOf(raw) > scalarIndent) return raw.trimEnd();
+            scalarIndent = null;
+        }
+        const cleaned = stripComment(raw);
+        if (/:\s*[|>][+-]?\s*$/.test(cleaned)) scalarIndent = indentOf(cleaned);
+        return cleaned;
+    });
+}
+
 const indentOf = (l) => l.match(/^ */)[0].length;
 
 function scalar(raw) {
@@ -48,12 +61,12 @@ function inlineList(v) {
 }
 
 /** Return the child block (lines) under the key at `idx`. */
-function childBlock(lines, idx, { indentlessSequence = false } = {}) {
+function childBlock(lines, idx, { indentlessSequence = false, preserveEmpty = false } = {}) {
     const base = indentOf(lines[idx]);
     const out = [];
     for (let i = idx + 1; i < lines.length; i++) {
         const l = lines[i];
-        if (l.trim() === "") continue;
+        if (l.trim() === "" && !preserveEmpty) continue;
         const indent = indentOf(l);
         if (indent < base || (indent === base && !(indentlessSequence && /^\s*-\s/.test(l)))) break;
         out.push(l);
@@ -63,8 +76,9 @@ function childBlock(lines, idx, { indentlessSequence = false } = {}) {
 
 /** Iterate direct child keys of a block: [{key, value, index}] */
 function childKeys(block) {
-    if (!block.length) return [];
-    const ind = Math.min(...block.map(indentOf));
+    const nonEmpty = block.filter((line) => line.trim());
+    if (!nonEmpty.length) return [];
+    const ind = Math.min(...nonEmpty.map(indentOf));
     const res = [];
     block.forEach((l, i) => {
         if (indentOf(l) !== ind) return;
@@ -236,8 +250,55 @@ function inputFromProperties(name, properties) {
     return input;
 }
 
+function blockScalar(block, index, marker) {
+    const match = marker.trim().match(/^([|>])([+-]?)$/);
+    if (!match) return null;
+    const parentIndent = indentOf(block[index]);
+    const raw = [];
+    for (let i = index + 1; i < block.length; i++) {
+        const line = block[i];
+        if (line.trim() && indentOf(line) <= parentIndent) break;
+        raw.push(line);
+    }
+    const contentLines = raw.map((line) => ({
+        text: line.trim() ? line : "",
+        indent: line.trim() ? indentOf(line) : 0,
+        blank: !line.trim(),
+    }));
+    const contentIndent = Math.min(
+        ...contentLines.filter((line) => !line.blank).map((line) => line.indent),
+        Infinity,
+    );
+    if (!Number.isFinite(contentIndent)) return "";
+    const normalized = contentLines.map((line) => ({
+        text: line.blank ? "" : line.text.slice(contentIndent),
+        moreIndented: !line.blank && line.indent > contentIndent,
+    }));
+    let value;
+    if (match[1] === "|") {
+        value = normalized.map((line) => line.text).join("\n");
+    } else {
+        value = "";
+        normalized.forEach((line, i) => {
+            if (i === 0) {
+                value += line.text;
+                return;
+            }
+            const previous = normalized[i - 1];
+            value += previous.moreIndented || line.moreIndented || previous.text === "" || line.text === ""
+                ? "\n"
+                : " ";
+            value += line.text;
+        });
+    }
+    const chomping = match[2];
+    if (chomping === "-") return value.replace(/\n+$/, "");
+    if (chomping === "+") return value;
+    return value.replace(/\n+$/, "") + "\n";
+}
+
 export function parseDispatch(text) {
-    const lines = text.split(/\r?\n/).map(stripComment);
+    const lines = prepareLines(text);
     const onIdx = lines.findIndex((l) => /^(on|"on"|'on'|true)\s*:/.test(l));
     if (onIdx < 0) return null;
     const inline = lines[onIdx].replace(/^[^:]+:\s*/, "");
@@ -269,11 +330,11 @@ export function parseDispatch(text) {
     if (!inputsKey) return { inputs: [] };
     const inlineInputs = parseFlowMapping(inputsKey.value);
     if (inlineInputs) return { inputs: normalizeInputs(inlineInputs) };
-    const inputsBlock = childBlock(wdBlock, inputsKey.index);
+    const inputsBlock = childBlock(wdBlock, inputsKey.index, { preserveEmpty: true });
 
     const inputs = childKeys(inputsBlock).map(({ key, value, index }) => {
         const inlineInput = parseFlowMapping(value);
-        const props = childBlock(inputsBlock, index);
+        const props = childBlock(inputsBlock, index, { preserveEmpty: true });
         const input = inlineInput
             ? inputFromProperties(key, inlineInput)
             : { name: key, type: "string", required: false, description: "", default: undefined, options: [] };
@@ -285,12 +346,12 @@ export function parseDispatch(text) {
                     .map((l) => String(scalar(l.slice(1))));
             } else if (p.key === "description") {
                 let v = p.value.trim();
-                if (v === "|" || v === ">" || /^[|>][-+]?$/.test(v)) {
-                    v = childBlock(props, p.index).map((l) => l.trim()).join(v.startsWith(">") ? " " : "\n");
-                }
+                const decoded = blockScalar(props, p.index, v);
+                if (decoded !== null) v = decoded;
                 input.description = String(scalar(v));
             } else {
-                input[p.key] = scalar(p.value);
+                const decoded = blockScalar(props, p.index, p.value);
+                input[p.key] = decoded === null ? scalar(p.value) : decoded;
             }
         }
         if (input.type === "choice" && !input.options.length) input.type = "string";

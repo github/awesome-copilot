@@ -7,6 +7,16 @@ import { readArtifactReports } from "./artifact-zip.mjs";
 const MAX_BUFFER = 32 * 1024 * 1024;
 const WORKFLOW_READ_CONCURRENCY = 6;
 
+function repoTarget(ctx) {
+    return ctx.hostname ? `${ctx.hostname}/${ctx.nameWithOwner}` : ctx.nameWithOwner;
+}
+
+function apiArgs(ctx, endpoint, ...extra) {
+    return ctx.hostname
+        ? ["api", "--hostname", ctx.hostname, endpoint, ...extra]
+        : ["api", endpoint, ...extra];
+}
+
 export function run(cmd, args, cwd, { timeout = 60_000, stdin } = {}) {
     return new Promise((resolve, reject) => {
         const child = execFile(cmd, args, { cwd, maxBuffer: MAX_BUFFER, timeout, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
@@ -65,6 +75,7 @@ export async function resolveRepo({ cwd, repo }) {
     return {
         nameWithOwner: info.nameWithOwner,
         url: info.url,
+        hostname: new URL(info.url).hostname,
         description: info.description || "",
         permission: info.viewerPermission,
         defaultBranch: info.defaultBranchRef?.name || "main",
@@ -74,7 +85,7 @@ export async function resolveRepo({ cwd, repo }) {
 }
 
 export async function listWorkflows(ctx, { ref = ctx.currentBranch || ctx.defaultBranch } = {}) {
-    const wfs = await json("gh", ["workflow", "list", "--all", "-R", ctx.nameWithOwner, "--json", "id,name,path,state", "-L", "200"], ctx.root || process.cwd());
+    const wfs = await json("gh", ["workflow", "list", "--all", "-R", repoTarget(ctx), "--json", "id,name,path,state", "-L", "200"], ctx.root || process.cwd());
     const enriched = await readWorkflowDefinitions(
         wfs,
         ref,
@@ -101,12 +112,12 @@ export async function readWorkflowDefinitions(workflows, ref, reader) {
 }
 
 async function readWorkflowFile(ctx, path, ref) {
-    const out = await json("gh", ["api", `repos/${ctx.nameWithOwner}/contents/${path}?ref=${encodeURIComponent(ref)}`], process.cwd());
+    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/contents/${path}?ref=${encodeURIComponent(ref)}`), process.cwd());
     return Buffer.from(out.content, "base64").toString("utf8");
 }
 
 export async function listBranches(ctx) {
-    const out = await json("gh", ["api", `repos/${ctx.nameWithOwner}/branches?per_page=100`, "--jq", "[.[].name]"], ctx.root || process.cwd())
+    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/branches?per_page=100`, "--jq", "[.[].name]"), ctx.root || process.cwd())
         .catch(() => []);
     const names = Array.isArray(out) ? out : [];
     const pri = [ctx.currentBranch, ctx.defaultBranch].filter((b) => b && names.includes(b));
@@ -116,7 +127,7 @@ export async function listBranches(ctx) {
 const RUN_FIELDS = "databaseId,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,workflowName,workflowDatabaseId,number,attempt";
 
 export async function listRuns(ctx, { workflowId, branch, limit = 25 } = {}) {
-    const args = ["run", "list", "-R", ctx.nameWithOwner, "--json", RUN_FIELDS, "-L", String(limit)];
+    const args = ["run", "list", "-R", repoTarget(ctx), "--json", RUN_FIELDS, "-L", String(limit)];
     if (workflowId) args.push("-w", String(workflowId));
     if (branch) args.push("-b", branch);
     return json("gh", args, ctx.root || process.cwd());
@@ -135,11 +146,11 @@ export function selectDispatchedRun(runs, { before, ref, since }) {
 }
 
 export async function getRun(ctx, runId) {
-    return json("gh", ["run", "view", String(runId), "-R", ctx.nameWithOwner, "--json", `${RUN_FIELDS},jobs`], ctx.root || process.cwd());
+    return json("gh", ["run", "view", String(runId), "-R", repoTarget(ctx), "--json", `${RUN_FIELDS},jobs`], ctx.root || process.cwd());
 }
 
 export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute = run } = {}) {
-    const args = ["workflow", "run", String(workflowId), "-R", ctx.nameWithOwner, "--ref", ref || ctx.defaultBranch, "--json"];
+    const args = ["workflow", "run", String(workflowId), "-R", repoTarget(ctx), "--ref", ref || ctx.defaultBranch, "--json"];
     const payload = {};
     for (const [k, v] of Object.entries(inputs)) {
         if (v === undefined || v === null || v === "") continue;
@@ -149,22 +160,22 @@ export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute 
 }
 
 export async function cancelRun(ctx, runId) {
-    await run("gh", ["run", "cancel", String(runId), "-R", ctx.nameWithOwner], ctx.root || process.cwd());
+    await run("gh", ["run", "cancel", String(runId), "-R", repoTarget(ctx)], ctx.root || process.cwd());
 }
 
 export async function rerun(ctx, runId, failedOnly) {
-    const args = ["run", "rerun", String(runId), "-R", ctx.nameWithOwner];
+    const args = ["run", "rerun", String(runId), "-R", repoTarget(ctx)];
     if (failedOnly) args.push("--failed");
     await run("gh", args, ctx.root || process.cwd());
 }
 
 export async function failedLog(ctx, runId, maxChars = 60_000) {
-    const out = await run("gh", ["run", "view", String(runId), "-R", ctx.nameWithOwner, "--log-failed"], ctx.root || process.cwd(), { timeout: 120_000 });
+    const out = await run("gh", ["run", "view", String(runId), "-R", repoTarget(ctx), "--log-failed"], ctx.root || process.cwd(), { timeout: 120_000 });
     return out.length > maxChars ? `…(truncated)…\n${out.slice(-maxChars)}` : out;
 }
 
 export async function listArtifacts(ctx, runId) {
-    const out = await json("gh", ["api", `repos/${ctx.nameWithOwner}/actions/runs/${runId}/artifacts?per_page=100`], ctx.root || process.cwd());
+    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/runs/${runId}/artifacts?per_page=100`), ctx.root || process.cwd());
     return (out?.artifacts || []).map((a) => ({ id: a.id, name: a.name, size: a.size_in_bytes, expired: a.expired }));
 }
 
@@ -192,7 +203,7 @@ export async function runReports(ctx, runId, {
     execute = run,
 } = {}) {
     const runMetadata = await loadRun(ctx, runId);
-    const key = `${ctx.nameWithOwner}#${runId}#${runMetadata.attempt}`;
+    const key = `${repoTarget(ctx)}#${runId}#${runMetadata.attempt}`;
     if (reportCache.has(key)) {
         const cached = reportCache.get(key);
         reportCache.delete(key);
@@ -213,7 +224,7 @@ export async function runReports(ctx, runId, {
         const dir = await mkdtemp(join(tmpdir(), "ghwf-"));
         try {
             const archive = join(dir, "artifact.zip");
-            await execute("gh", ["api", `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive],
+            await execute("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive),
                 ctx.root || process.cwd(), { timeout: 120_000 });
             const found = await readArtifactReports(archive, isReportFile, {
                 maxEntries: MAX_REPORT_FILES,

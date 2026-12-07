@@ -116,7 +116,7 @@ function makeHandler(entry, session) {
                 if (req.method === "POST" && p[2] === "diagnose") {
                     await session.send({
                         prompt: `Diagnose the failed GitHub Actions run ${id} in ${ctx.nameWithOwner} (` +
-                            `https://github.com/${ctx.nameWithOwner}/actions/runs/${id}). Use \`gh run view ${id} -R ${ctx.nameWithOwner} --log-failed\` ` +
+                            `${ctx.url}/actions/runs/${id}). Use \`gh run view ${id} -R ${ctx.hostname}/${ctx.nameWithOwner} --log-failed\` ` +
                             `to read the failing steps, identify the root cause, and propose a fix.`,
                     });
                     return send(res, 200, { ok: true });
@@ -247,11 +247,10 @@ session = await joinSession({
                 if (!entry) {
                     const key = `${ctx.sessionId}:${ctx.instanceId}`;
                     const saved = (await loadBindings())[key];
-                    entry = { token: saved?.token || randomBytes(16).toString("hex"), target, ctx: null };
-                    const reclaimedPort = await startServer(entry, session, saved?.port || 0);
-                    if (saved?.port && !reclaimedPort) entry.token = randomBytes(16).toString("hex");
+                    entry = { token: randomBytes(16).toString("hex"), target, ctx: null };
+                    await startServer(entry, session, saved?.port || 0);
                     instances.set(ctx.instanceId, entry);
-                    await saveBinding(key, { port: Number(new URL(entry.url).port), token: entry.token });
+                    await saveBinding(key, { port: Number(new URL(entry.url).port) });
                 }
                 let title = "Workflows";
                 try { title = `Workflows · ${(await contextFor(entry)).nameWithOwner.split("/")[1]}`; } catch { /* UI shows the error */ }

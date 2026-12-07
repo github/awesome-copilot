@@ -115,7 +115,7 @@ test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
     const source = extractFunction("cliCommand", "async function submitDispatch");
     const state = {
         ref: "feature/it's-safe",
-        ctx: { nameWithOwner: "owner/repo", defaultBranch: "main" },
+        ctx: { nameWithOwner: "owner/repo", hostname: "ghe.example.com", defaultBranch: "main" },
         form: { token: "sensitive-value", dryRun: true },
     };
     const cliCommand = vm.runInNewContext(`${source}\ncliCommand`, { state });
@@ -126,12 +126,61 @@ test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
     };
     const command = cliCommand(workflow);
     assert.match(command, /^printf '%s' /);
-    assert.match(command, / \| gh workflow run 12345 -R 'owner\/repo' --ref 'feature\/it'\\''s-safe' --json$/);
+    assert.match(command, / \| gh workflow run 12345 -R 'ghe\.example\.com\/owner\/repo' --ref 'feature\/it'\\''s-safe' --json$/);
     assert.doesNotMatch(command, /-dangerous\.yml| -f /);
     assert.equal(command.includes("sensitive-value"), true);
     assert.equal(command.includes('"dryRun":"true"'), true);
     assert.equal(command.includes('"dryRun":true'), false);
     assert.equal(cliCommand({ ...workflow, id: "-dangerous" }), "");
     assert.equal(cliCommand({ ...workflow, id: null }), "");
+});
+
+test("summary cache retries errors and evicts by entry and byte limits", async () => {
+    const start = html.indexOf("const summaryKey");
+    const end = html.indexOf("\n// Allowlist sanitizer", start);
+    const source = html.slice(start, end);
+    const state = { summary: {}, drawerRun: null, drawerData: null };
+    let calls = 0;
+    const api = async () => {
+        calls++;
+        if (calls === 1) throw new Error("temporary");
+        return { artifacts: [], reports: [{ content: "ok" }] };
+    };
+    const renderDrawer = () => {};
+    const context = vm.createContext({ state, api, renderDrawer, Blob });
+    vm.runInContext(source, context);
+    const run = { databaseId: 1, attempt: 1 };
+    await context.loadSummary(run);
+    assert.equal(state.summary["1#1"].error, "temporary");
+    await context.loadSummary(run);
+    assert.equal(calls, 2);
+    assert.equal(state.summary["1#1"].reports[0].content, "ok");
+
+    for (let index = 0; index < 10; index++) {
+        state.summary[`old-${index}`] = { _bytes: 600_000, _lastUsed: index, reports: [] };
+    }
+    context.trimSummaryCache();
+    const entries = Object.values(state.summary);
+    assert.ok(entries.length <= 8);
+    assert.ok(entries.reduce((sum, entry) => sum + (entry._bytes || 0), 0) <= 3 * 1024 * 1024);
+});
+
+test("drawer re-renders restore the focused stable control", () => {
+    const source = extractFunction("captureDrawerFocus", "async function refreshDrawer");
+    const active = { id: "closeDrawer", hasAttribute: () => false };
+    const drawer = { contains: (element) => element === active };
+    const restored = [];
+    const context = vm.createContext({
+        document: { activeElement: active },
+        $: (selector) => selector === "#drawer"
+            ? drawer
+            : { focus: () => restored.push(selector) },
+        CSS: { escape: (value) => value },
+    });
+    vm.runInContext(`${source}\nglobalThis.restoreForTest=restoreDrawerFocus;\nglobalThis.captureForTest=captureDrawerFocus;`, context);
+    const focus = context.captureForTest();
+    assert.deepEqual(JSON.parse(JSON.stringify(focus)), { kind: "id", value: "closeDrawer" });
+    context.restoreForTest(focus);
+    assert.deepEqual(restored, ["#closeDrawer"]);
 });
 

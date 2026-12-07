@@ -114,3 +114,26 @@ test("does not catastrophically backtrack on colonless block lines", () => {
     const dispatch = parseDispatch(`on:\n  workflow_dispatch:\n    inputs:\n      target:\n        ${pathological}\n`);
     assert.deepEqual(dispatch.inputs.length, 1);
 });
+
+test("decodes literal and folded workflow input defaults with chomping", () => {
+    const dispatch = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      literal:
+        default: |-
+          {
+            "key": "value # retained"
+          }
+      folded:
+        default: >-
+          first line
+          second line
+      clipped:
+        default: |
+          one line
+`);
+    assert.equal(dispatch.inputs[0].default, '{\n  "key": "value # retained"\n}');
+    assert.equal(dispatch.inputs[1].default, "first line second line");
+    assert.equal(dispatch.inputs[2].default, "one line\n");
+});

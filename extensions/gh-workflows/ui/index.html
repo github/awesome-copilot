@@ -715,13 +715,15 @@ function cliCommand(wf) {
   const rawId = String(wf?.id ?? "");
   if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(Number(rawId))) return "";
   const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+  const hostname = String(state.ctx.hostname || "github.com");
+  const repository = `${hostname}/${state.ctx.nameWithOwner}`;
   const inputs = {};
   for (const i of wf.inputs) {
     const v = state.form[i.name];
     if (v === "" || v === undefined || v === null) continue;
     inputs[i.name] = String(v);
   }
-  return `printf '%s' ${q(JSON.stringify(inputs))} | gh workflow run ${rawId} -R ${q(state.ctx.nameWithOwner)} --ref ${q(state.ref || state.ctx.defaultBranch)} --json`;
+  return `printf '%s' ${q(JSON.stringify(inputs))} | gh workflow run ${rawId} -R ${q(repository)} --ref ${q(state.ref || state.ctx.defaultBranch)} --json`;
 }
 
 function updateCli() {
@@ -932,13 +934,42 @@ function renderMarkdown(src, depth = 0) {
 }
 const fmtBytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
 const summaryKey = (run) => `${run.databaseId}#${run.attempt}`;
+const MAX_SUMMARY_CACHE_ENTRIES = 8;
+const MAX_SUMMARY_CACHE_BYTES = 3 * 1024 * 1024;
+
+function summaryEntryBytes(entry) {
+  return entry._bytes || (entry.error ? new Blob([entry.error]).size : 0);
+}
+
+function trimSummaryCache() {
+  const entries = Object.entries(state.summary).filter(([_, entry]) => !entry.loading)
+    .sort((left, right) => (left[1]._lastUsed || 0) - (right[1]._lastUsed || 0));
+  let bytes = entries.reduce((total, [, entry]) => total + summaryEntryBytes(entry), 0);
+  while (entries.length > MAX_SUMMARY_CACHE_ENTRIES || bytes > MAX_SUMMARY_CACHE_BYTES) {
+    const oldest = entries.shift();
+    if (!oldest) break;
+    const [key, entry] = oldest;
+    delete state.summary[key];
+    bytes -= summaryEntryBytes(entry);
+  }
+}
+
+function cacheSummary(key, result) {
+  const bytes = new Blob([JSON.stringify(result)]).size;
+  state.summary[key] = { ...result, _bytes: bytes, _lastUsed: Date.now() };
+  trimSummaryCache();
+}
 
 async function loadSummary(run) {
   const key = summaryKey(run);
-  if (state.summary[key]) return;
+  const existing = state.summary[key];
+  if (existing?.loading || (existing && !existing.error)) {
+    if (existing) existing._lastUsed = Date.now();
+    return;
+  }
   state.summary[key] = { loading: true };
-  try { state.summary[key] = await api(`run/${run.databaseId}/summary`); }
-  catch (e) { state.summary[key] = { error: e.message }; }
+  try { cacheSummary(key, await api(`run/${run.databaseId}/summary`)); }
+  catch (e) { state.summary[key] = { error: e.message, _lastUsed: Date.now() }; trimSummaryCache(); }
   if (state.drawerRun === run.databaseId && state.drawerData?.attempt === run.attempt) renderDrawer();
 }
 
@@ -975,6 +1006,10 @@ function sanitizeHtml(html) {
 }
 function renderSummaryTab(r) {
   const s = state.summary[summaryKey(r)];
+  if (s && !s.loading) {
+    s._lastUsed = Date.now();
+    trimSummaryCache();
+  }
   const gh = `<div class="callout">${ICON.sparkle}<div style="flex:1">GitHub doesn't expose job summaries via its API. Reports saved as Markdown artifacts are rendered below.</div><a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">View job summary ↗</a></div>`;
   if (active(r)) return gh + `<div class="empty">Artifacts and reports appear when the run completes.</div>`;
   if (!s || s.loading) return gh + '<div class="skel" style="height:120px;margin-bottom:8px"></div><div class="hint">Downloading artifacts…</div>';
@@ -1005,6 +1040,25 @@ function closeDrawer() {
   $("#scrim").setAttribute("aria-hidden", "true");
   document.querySelectorAll(".run.sel").forEach((el) => el.classList.remove("sel"));
 }
+
+function captureDrawerFocus() {
+  const active = document.activeElement;
+  if (!active || !$("#drawer").contains(active)) return null;
+  if (active.id) return { kind: "id", value: active.id };
+  for (const attribute of ["data-job", "data-tab", "data-act", "data-copy-report"]) {
+    if (active.hasAttribute(attribute)) return { kind: "attribute", attribute, value: active.getAttribute(attribute) };
+  }
+  return null;
+}
+
+function restoreDrawerFocus(focus) {
+  if (!focus) return;
+  let control = null;
+  if (focus.kind === "id") control = $("#" + CSS.escape(focus.value), $("#drawer"));
+  else control = $(`[${focus.attribute}="${CSS.escape(focus.value)}"]`, $("#drawer"));
+  control?.focus({ preventScroll: true });
+}
+
 async function refreshDrawer() {
   clearTimeout(drawerTimer);
   const id = state.drawerRun; if (!id) return;
@@ -1022,6 +1076,7 @@ async function refreshDrawer() {
 }
 function renderDrawer() {
   const r = state.drawerData; if (!r) return;
+  const focus = captureDrawerFocus();
   const failed = ["failure", "timed_out", "startup_failure"].includes(r.conclusion);
   const steps = r.jobs.flatMap((j) => j.steps || []);
   const pct = steps.length ? Math.round((steps.filter((s) => s.status === "completed").length / steps.length) * 100) : 0;
@@ -1038,7 +1093,7 @@ function renderDrawer() {
       <button class="btn ghost icon" id="closeDrawer" title="Close (Esc)">${ICON.x}</button>
     </div>
     <div class="drawer-actions">
-      <a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">Open on GitHub ↗</a>
+      <a class="btn" id="openRunOnGitHub" href="${esc(r.url)}" target="_blank" rel="noopener">Open on GitHub ↗</a>
       ${active(r) ? `<button class="btn danger" data-act="cancel">Cancel run</button>` : `<button class="btn" data-act="rerun">Re-run all</button>`}
       ${!active(r) && failed ? `<button class="btn" data-act="rerun-failed">Re-run failed</button><button class="btn" data-act="logs">View failed logs</button><button class="btn" data-act="diagnose">${ICON.sparkle} Diagnose with Copilot</button>` : ""}
     </div>
@@ -1056,6 +1111,7 @@ function renderDrawer() {
       ${state.logs != null && state.drawerTab === "jobs" ? `<div class="log">${state.logs === "" ? "Loading logs…" : highlightLog(state.logs)}</div>` : ""}
     </div>`;
   const nb = $("#drawer .drawer-body"); if (nb) nb.scrollTop = scroll;
+  restoreDrawerFocus(focus);
 }
 function highlightLog(text) {
   return text.split("\n").map((l) => {

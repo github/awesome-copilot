@@ -50,15 +50,17 @@ test("runReports uses the executor and keys cache entries by run attempt", async
     let downloads = 0;
     const emptyZip = Buffer.alloc(22);
     emptyZip.writeUInt32LE(0x06054b50, 0);
+    const executedArgs = [];
     for (const attempt of attempts) {
         const result = await runReports(
-            { nameWithOwner: `owner/repo-${Date.now()}`, root: process.cwd() },
+            { nameWithOwner: `owner/repo-${Date.now()}`, hostname: "ghe.example.com", root: process.cwd() },
             42,
             {
                 getRun: async () => ({ status: "completed", attempt }),
                 listArtifacts: async () => [{ id: attempt, name: `artifact-${attempt}`, size: emptyZip.length, expired: false }],
                 execute: async (_command, args) => {
                     downloads++;
+                    executedArgs.push(args);
                     const output = args[args.indexOf("--output") + 1];
                     await writeFile(output, emptyZip);
                     return "";
@@ -68,6 +70,7 @@ test("runReports uses the executor and keys cache entries by run attempt", async
         assert.deepEqual(result.reports, []);
     }
     assert.equal(downloads, 2);
+    assert.ok(executedArgs.every((args) => args[1] === "--hostname" && args[2] === "ghe.example.com"));
 });
 
 test("workflow definitions reject a ref when every schema read fails", async () => {
@@ -101,7 +104,7 @@ test("run forwards command input over standard input", async () => {
 test("dispatch sends raw inputs as JSON over stdin instead of argv", async () => {
     let invocation;
     await dispatch(
-        { nameWithOwner: "owner/repo", defaultBranch: "main", root: process.cwd() },
+        { nameWithOwner: "owner/repo", hostname: "ghe.example.com", defaultBranch: "main", root: process.cwd() },
         {
             workflowId: 123,
             ref: "feature/test",
@@ -121,7 +124,7 @@ test("dispatch sends raw inputs as JSON over stdin instead of argv", async () =>
     );
     assert.equal(invocation.command, "gh");
     assert.deepEqual(invocation.args, [
-        "workflow", "run", "123", "-R", "owner/repo", "--ref", "feature/test", "--json",
+        "workflow", "run", "123", "-R", "ghe.example.com/owner/repo", "--ref", "feature/test", "--json",
     ]);
     assert.equal(invocation.args.some((value) => value.includes("sensitive-value")), false);
     assert.equal(invocation.args.includes("-f"), false);
