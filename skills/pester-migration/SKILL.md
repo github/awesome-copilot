@@ -44,7 +44,7 @@ Tell the source version from the **test code** with these heuristics:
 
 | You see in `*.Tests.ps1` / build scripts | Suite was written for |
 |---|---|
-| `Should Be` / `Should Contain` (no dash) | v3 or earlier → start at [v3-to-v4](references/v3-to-v4.md) |
+| `Should Be` / `Should Contain` (no dash) | v3 **or v4** — Pester 4 still accepted the dashless form, so a v4 suite is often full of it. v5 removes it. Convert with the map in [v3-to-v4](references/v3-to-v4.md) as part of the v4→v5 pass. |
 | `$MyInvocation.MyCommand.Path` + dot-source at the **top** of the file; arbitrary code directly under `Describe` | v4 → [v4-to-v5](references/v4-to-v5.md) |
 | `Assert-MockCalled`, `Assert-VerifiableMock`, `Set-ItResult -Pending` | v4 / early-v5 (these are **removed in v6**) |
 | `Invoke-Pester -Script … -OutputFile … -CodeCoverage …` (legacy params) | v4 invocation → map to config |
@@ -64,6 +64,10 @@ Install-Module Pester -Force
 > won't overwrite with the differently-signed newer Pester — add `-SkipPublisherCheck` there to
 > install side-by-side. Not needed on PowerShell 7+. See
 > https://pester.dev/docs/introduction/installation.
+
+> Do not read the dashless form as proof that a suite is older than v4. In one measured v4 suite the
+> dashless `Should` accounted for 145 of the 162 test failures on v6, with the symptom
+> `Cannot retrieve the dynamic parameters for the cmdlet. Legacy Should syntax (without dashes) is not supported`.
 
 ## Migration workflow
 
