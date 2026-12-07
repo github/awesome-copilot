@@ -231,7 +231,7 @@ Before committing:
 - Ensure all markdown front matter is correctly formatted
 - Verify file names follow the lower-case-with-hyphens convention
 - Run `npm run build` to update the README
-- **Always run `bash .github/scripts/maintenance/fix-line-endings.sh` before committing to normalize CRLF to LF; for slow root scans of subdirectory-only Markdown changes, run the script by absolute path from each affected directory.**
+- **Before committing, normalize CRLF to LF with `bash .github/scripts/maintenance/fix-line-endings.sh`; for slow root scans with subdirectory changes, run it by absolute path from affected directories and use `bash -c "sed -i 's/\r$//' <file.md>"` from root for changed root Markdown.**
 - Check that your new resource appears correctly in `docs/README.<type>.md`
 
 ## Code Style Guidelines
@@ -346,10 +346,6 @@ This is a community-driven project. Contributions are welcome! Please see:
 - [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards
 - [SECURITY.md](SECURITY.md) for security policies
-
-## MCP Server
-
-The repository includes an MCP (Model Context Protocol) Server for searching and installing resources directly from this repository. Docker is required to run the server.
 
 ## License
 
