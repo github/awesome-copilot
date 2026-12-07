@@ -21,7 +21,7 @@ These are just agent definitions and system instructions - nothing complex, noth
 
 ## Real-world performance
 
-> Sub-$0.001 per API call on 100K+ token contexts. 82.8M+ tokens processed across 666 agent runs, with typical responses completing in 2-5 seconds. Prompt caching turns large contexts into sub-penny operations - a 10x cost reduction vs. uncached input.
+> Sub-$0.001 per API call on 100K+ token contexts. 82.8M+ tokens processed across 666 agent runs, with typical responses completing in 2-5 seconds. Prompt caching turns large contexts into sub-penny operations and lowers token cost in the author's self-reported benchmark; not independently audited. The $0.15/M uncached vs $0.003/M cached gap is an input-token price ratio, not an end-to-end saving.
 
 _Observed during Gem-Team development using DeepSeek V4.1 Flash via CommandCode._
 
@@ -72,6 +72,7 @@ Every Gem Team feature is grounded in verifiable research, provider documentatio
 | >2× cost reduction without quality loss (model routing)                      | Premium/explore model routing - small models for execution, large for planning/review                | RouteLLM (ICLR 2025), UCCI (arXiv:2605.18796)             |
 | JSON hand-offs beat narrative (0.96 vs 0.48 feasibility)                     | Evidence-by-reference via typed task-scoped artifact paths                                           | State Compression (arXiv:2607.18265)                      |
 | 41–80% API cost reduction from prefix caching                                | Cache-aware payload ordering and cluster-contiguous scheduling                                       | Don't Break the Cache (arXiv:2601.06007)                  |
+| Harness presets help weaker models but constrain frontier models; minimal harness decides least | Prescriptive gates kept as default; bounded relaxations applied (bounded evidence peeks, minimal handoffs, compound shell); guided mode default | FreeHand (Microsoft Research, arXiv:2612.02442)           |
 
 **TL;DR:** Gem Team turns AI coding into a structured, repeatable engineering process with built-in quality, efficiency, and learning.
 
@@ -268,14 +269,13 @@ Gem Team's design decisions are grounded in verifiable research, provider docume
 | **Model routing**               | RouteLLM: >2× cost reduction without quality loss; UCCI: 31% cost reduction (95% CI [27%, 35%])       | Informs premium/explore model routing between small and large models                                          |
 | **Context reduction**           | ReCAP: ~95% reduction in compaction/restoration latency; +19.8 to +41.2 accuracy points               | Supports context compaction and scoped handoff strategies                                                     |
 | **Prefix caching systems**      | Don't Break the Cache: 41–80% API cost reduction; Marconi: 34.4× higher token hit rates               | Validates caching layer investment                                                                            |
-
-See the full [Research & Benchmarks](/resources/research) page for all citations, provider pricing tables, gap analysis, and an explicit mapping from each research finding to a Gem Team implementation decision.
+| **Agent harness design**        | Bitter Lesson applied to agent harnesses; presets crutch for weaker models, cage for frontier models  | FreeHand (Microsoft Research, arXiv:2612.02442)                                                             |
 
 ## Learn More
 
 - [Documentation](https://mubaidr.github.io/gem-team/)
-- [Research & Benchmarks](/resources/research) - Evidence base for design decisions
-- [Contributing](https://mubaidr.github.io/gem-team/5.resources/2.contributing.html)
+- [Research & Benchmarks](https://mubaidr.github.io/gem-team/resources/research) - Evidence base for design decisions
+- [Contributing](CONTRIBUTING.md)
 - [License](LICENSE)
 
 ## Support
