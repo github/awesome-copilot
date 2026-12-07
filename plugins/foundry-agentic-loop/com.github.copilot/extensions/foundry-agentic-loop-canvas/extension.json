@@ -1,0 +1,416 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "foundry-agentic-loop-canvas",
+      "displayName": "Foundry Agentic Loop",
+      "description": "Build agentic solutions on Microsoft Foundry: rapid prototyping in an existing project, or spec-driven development with live foundry-agentic-loop-workflow phases, gates and artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "enum": [
+              "start",
+              "build",
+              "explore",
+              "optimize"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "rapid",
+              "sdd",
+              "auto"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "setup",
+          "description": "Check the foundry-agentic-loop and microsoft-foundry plugins, the canvas and workflow extensions, CLI tools and Azure authentication, and whether the optional Work IQ MCP server is configured.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "discover",
+          "description": "Discover accessible Foundry projects and default to the first available.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "subscriptionId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "select",
+          "description": "Select a discovered project and persist it for this session.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "projectId"
+            ]
+          }
+        },
+        {
+          "name": "monitoring",
+          "description": "Check the selected project's Application Insights connections.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "explore",
+          "description": "List agents, model deployments, toolboxes and resource-group resources.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "inspect_agent",
+          "description": "Ask Copilot in Chat to launch local Agent Inspector for a verified agent in the selected project; starts a Copilot turn.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "agentName": {
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "projectId",
+              "agentName"
+            ]
+          }
+        },
+        {
+          "name": "frontends",
+          "description": "Read frontend URLs and synchronize changed FOUNDRY_PROJECT from workspace .env; retry failed project discovery on request.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "retry": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "open_frontend",
+          "description": "Open a configured frontend in the integrated browser, rereading its URL from .env.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "frontend": {
+                "enum": [
+                  "local",
+                  "deployed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "frontend"
+            ]
+          }
+        },
+        {
+          "name": "usage",
+          "description": "Get usage for the bound Copilot session, with its ID, session accounting and runtime model counters.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "cost",
+          "description": "Query resource-group month-to-date actual Azure spend.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "preferences",
+          "description": "Save the active tab, the prompt template gallery view, the selected prompt template and its draft text, and whether briefs ask Copilot to use Work IQ context. Sending from a template locks it; started: false unlocks it, keeping its text, only before an AGENTS.md mode lock, a workflow run or a Copilot turn exists.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "tab": {
+                "enum": [
+                  "start",
+                  "build",
+                  "explore",
+                  "optimize"
+                ]
+              },
+              "draft": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "workiq": {
+                "type": "boolean"
+              },
+              "template": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "view": {
+                "enum": [
+                  "gallery",
+                  "list"
+                ]
+              },
+              "started": {
+                "enum": [
+                  false
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "mode",
+          "description": "Show rapid prototyping or SDD workflow views; auto selects SDD when this session has foundry-agentic-loop-workflow runs. An Agentic Loop section in the workspace AGENTS.md locks the mode and rejects a switch away from it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "enum": [
+                  "rapid",
+                  "sdd",
+                  "auto"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "mode"
+            ]
+          }
+        },
+        {
+          "name": "targets",
+          "description": "List enabled Azure subscriptions and the saved SDD deployment target.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "target",
+          "description": "Save the SDD deployment target: subscription, region (or auto) and azd environment name.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "subscriptionId": {
+                "type": "string",
+                "maxLength": 36
+              },
+              "location": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "environmentName": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "live",
+          "description": "Read busy state, the effective mode, the AGENTS.md mode lock and foundry-agentic-loop-workflow runs with phases, gates, agents and artifacts.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "workflow_select",
+          "description": "Show a specific foundry-agentic-loop-workflow run.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ]
+          }
+        },
+        {
+          "name": "workflow_resume",
+          "description": "Resume a paused foundry-agentic-loop-workflow run, for example to approve a spec or deployment checkpoint.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "raiseLimit": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ]
+          }
+        },
+        {
+          "name": "workflow_pause",
+          "description": "Pause a running foundry-agentic-loop-workflow run.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ]
+          }
+        },
+        {
+          "name": "workflow_cancel",
+          "description": "Cancel a foundry-agentic-loop-workflow run.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ]
+          }
+        },
+        {
+          "name": "open_artifact",
+          "description": "Open an existing workflow artifact such as docs/spec.md, or the workspace AGENTS.md or README.md, in the Editor canvas.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "enum": [
+                  "docs/spec.md",
+                  ".azure/deployment-plan.md",
+                  "docs/implementation.md",
+                  "docs/verify.md",
+                  "docs/deploy.md",
+                  "docs/LOOP.md",
+                  "AGENTS.md",
+                  "README.md"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ]
+          }
+        },
+        {
+          "name": "refresh_foundry",
+          "description": "Reuse the existing Foundry canvas public refreshWorkspaceState action.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "prompt",
+          "description": "Send a canvas prompt to Chat; this starts a Copilot turn. On Start the user picks a prompt template and reviews or edits its text before sending: kind guided is Shape it with Copilot, with an optional idea as text; kind scenario sends scenarioId with the edited prompt as text. Sending from a template locks it for this session. changes adds the user's feedback to a fixed change request; the other kinds send a fixed prompt for their step directly. With Work IQ context on, brief prompts ask Copilot to use the Work IQ MCP server first.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "plugin",
+                  "devpack",
+                  "auth",
+                  "workiq",
+                  "quickstart",
+                  "landingZone",
+                  "insights",
+                  "guided",
+                  "scenario",
+                  "custom",
+                  "sdd",
+                  "changes",
+                  "improve",
+                  "deploy",
+                  "run",
+                  "test",
+                  "convert",
+                  "foundry",
+                  "optimizer",
+                  "evaluations",
+                  "insightsScan"
+                ]
+              },
+              "scenarioId": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "runId": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

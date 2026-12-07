@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "git-worktree-explorer",
+      "displayName": "Git Worktree Explorer",
+      "description": "Explore the active Git repository through worktrees, branches, commits, and related GitHub pull requests.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "startAt": {
+            "type": "string",
+            "enum": [
+              "repository"
+            ],
+            "description": "Initial topology level."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Refresh Git and GitHub information shown by an open explorer.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "focus_node",
+          "description": "Ask an open explorer to focus a repository, worktree, or branch node by its canvas node ID.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodeId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "nodeId"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

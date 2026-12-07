@@ -1,4 +1,5 @@
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -140,46 +141,29 @@ function getPort() {
 
 // ─── Canvas declaration ───
 
+const [declaration] = manifest.canvases;
+
+const actionHandlers = {
+  get_state() {
+    return getState();
+  },
+  explore_theme({ input }) {
+    const theme = computeThemeGroups().find((t) => t.id === input.theme_id);
+    if (!theme) {
+      throw new CanvasError("not_found", `Theme "${input.theme_id}" not found`);
+    }
+    return theme;
+  },
+};
+
 const canvas = createCanvas({
-  id: "feedback-themes",
-  displayName: "Feedback Themes",
-  description:
-    "Explore SignalBox feedback grouped into themes. Shows signal counts, impact levels, and sources for each theme. Use to identify patterns and start deep-dive sessions on specific themes.",
-  actions: [
-    {
-      name: "get_state",
-      description:
-        "Get all feedback themes with their grouped signals, impact levels, and source breakdown.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler() {
-        return getState();
-      },
-    },
-    {
-      name: "explore_theme",
-      description:
-        "Get detailed information about a specific feedback theme including all associated signals.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          theme_id: {
-            type: "string",
-            description:
-              "Theme identifier (workflow-automation, mobile-usability, data-governance, onboarding-setup, performance-reliability, integration-ecosystem)",
-          },
-        },
-        required: ["theme_id"],
-        additionalProperties: false,
-      },
-      handler({ input }) {
-        const theme = computeThemeGroups().find((t) => t.id === input.theme_id);
-        if (!theme) {
-          throw new CanvasError("not_found", `Theme "${input.theme_id}" not found`);
-        }
-        return theme;
-      },
-    },
-  ],
+  ...declaration,
+  actions: declaration.actions.map((action) => {
+    if (!Object.hasOwn(actionHandlers, action.name)) {
+      throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+    }
+    return { ...action, handler: actionHandlers[action.name] };
+  }),
   open() {
     const state = getState();
     broadcast("state", state);
