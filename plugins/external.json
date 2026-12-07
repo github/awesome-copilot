@@ -1748,7 +1748,7 @@
   {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
-    "version": "1.20261126.418",
+    "version": "1.20261203.849",
     "author": {
       "name": "incident.io",
       "url": "https://incident.io"
@@ -1768,7 +1768,7 @@
       "source": "github",
       "repo": "incident-io/skills",
       "path": "plugins/incident-io",
-      "sha": "90b688b5b8cea42e41a13734c2f2173c2afa0133"
+      "sha": "0bf0edfb20769df42e2c92d5113b29712dfb8a22"
     }
   },
   {
