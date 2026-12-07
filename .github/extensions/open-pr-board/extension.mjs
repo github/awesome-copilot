@@ -13,7 +13,7 @@ import { configureErrorHandoff } from "./error-handoff.mjs";
 const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJoinSession, createCanvas: sdkCreateCanvas });
 import { BoardStore, isEligibleForAutomaticReview } from "./lib/state.mjs";
 import * as gh from "./lib/github.mjs";
-import { applyDecisionOnGitHub, approveWorkflowOnGitHub } from "./lib/decisions.mjs";
+import { applyConfirmedDecisions, applyDecisionOnGitHub, approveWorkflowOnGitHub } from "./lib/decisions.mjs";
 import { buildReviewPrompt, buildRereviewPrompt } from "./lib/review-prompt.mjs";
 import { startBoardServer, expectedError } from "./lib/server.mjs";
 import { expectedNotice } from "./lib/errors.mjs";
@@ -287,7 +287,33 @@ function wrap(fn) {
     };
 }
 
+function decisionAction(kind) {
+    return wrap(async (ctx) => {
+        if (typeof ctx.input.repo !== "string" || !ctx.input.repo.trim()) {
+            throw expectedNotice("Specify the repository explicitly for a GitHub action.");
+        }
+        const repo = normalizeRepo(ctx.input.repo);
+        const instance = servers.get(ctx.instanceId);
+        if (instance && instance.repo.toLowerCase() !== repo.toLowerCase()) {
+            throw expectedNotice("Repository does not match the open board.");
+        }
+        const result = await applyConfirmedDecisions({
+            store: await getStore(instance?.repo ?? repo), repo, kind,
+            items: ctx.input.items, confirmed: ctx.input.confirmed, refresh,
+        });
+        for (const entry of result.results) {
+            if (entry.error || entry.warning) session.log(`Open PR board ${kind} #${entry.number}: ${entry.error || entry.warning}`,
+                { level: "warning", ephemeral: true });
+        }
+        return result;
+    });
+}
+
 const actionHandlers = {
+    close_pr: decisionAction("close"),
+    submit_feedback: decisionAction("comment"),
+    request_changes: decisionAction("request-changes"),
+    approve_and_auto_merge: decisionAction("approve"),
     get_board: wrap(async (ctx) => boardSummary(await storeForContext(ctx))),
     refresh: wrap(async (ctx) => refresh(await storeForContext(ctx))),
     start_review: wrap(async (ctx) =>

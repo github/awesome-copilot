@@ -20,6 +20,98 @@
       },
       "actions": [
         {
+          "name": "close_pr",
+          "description": "Close PR: close the explicitly selected PRs and post their supplied closing comments. Requires explicit scoped user authorization, not a recommendation or bucket. A confirmed bulk request covers the listed targets without repeated per-PR prompts. Empty comments are allowed; no suggested text is inserted automatically.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", "description": "Must match the open board repository." },
+              "confirmed": { "type": "boolean", "const": true, "description": "Only true after explicit user authorization of this action, target scope and public text. An explicit scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1, "description": "Exact displayed head SHA; changed targets fail without writing." },
+                    "comment": { "type": "string", "maxLength": 60000, "description": "Exact authorized public closing comment; empty means close without a comment." }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "submit_feedback",
+          "description": "Submit feedback: publish COMMENT reviews with the supplied public text for explicitly selected PRs. Requires explicit scoped user authorization, not a recommendation or bucket. One confirmed bulk request covers the listed targets; results report each failure or partial outcome without automatic retries.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit user authorization of this action, target scope and public text is required. A scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1 },
+                    "comment": { "type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 60000 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "request_changes",
+          "description": "Request changes: publish REQUEST_CHANGES reviews with the supplied public text for explicitly selected PRs. Requires explicit scoped user authorization, not a recommendation or bucket. One confirmed bulk request covers the listed targets; results report individual failures without automatic retries.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit user authorization of this action, target scope and public text is required. A scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1 },
+                    "comment": { "type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 60000 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "approve_and_auto_merge",
+          "description": "Approve + auto-merge: submit approvals at the supplied heads, approve eligible workflow runs explicitly associated with each PR, then enable auto-merge with a merge commit. Matches the board button: confirmation authorizes contributor-code execution; unassociated runs need separate confirmation and required checks are not bypassed. Never directly merges. Requires explicit scoped user authorization, not an approve recommendation or bucket. A confirmed bulk request covers all listed targets.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit authorization covers approval, associated workflow execution, auto-merge, target scope and public text. A scoped bulk request suffices; never infer this from AI reviews or buckets." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1, "description": "Exact reviewed/displayed SHA; changed targets fail without writing." },
+                    "comment": { "type": "string", "maxLength": 60000, "description": "Exact authorized public approval text; empty permits approval without a comment." }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "get_board",
           "description": "Return every pull request on the board with its column, AI recommendation, labels, checks, and decision.",
           "inputSchema": {

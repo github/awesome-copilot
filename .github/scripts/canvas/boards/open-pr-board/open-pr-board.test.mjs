@@ -249,14 +249,19 @@ test("approval and auto-merge are pinned to the reviewed commit", async () => {
   const result = await approveAndEnableAutoMerge("example/repo", 1, { body: "Reviewed.", headRefOid },
     async (args, options) => {
       calls.push({ args, options });
-      if (calls.length === 1) return JSON.stringify({ state: "open", head: { sha: headRefOid } });
-      if (args[1] === "view") return JSON.stringify({ state: "OPEN", autoMergeRequest: {} });
+      if (args[1] === "repos/example/repo/pulls/1") return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: headRefOid } });
+      if (args[1] === "graphql") return JSON.stringify({ data: { enablePullRequestAutoMerge: {
+        pullRequest: { state: "OPEN", autoMergeRequest: { enabledAt: "now" } },
+      } } });
       return "";
     });
   assert.equal(result.status, "auto-merge-enabled");
   assert.deepEqual(calls[1].args, ["api", "repos/example/repo/pulls/1/reviews", "--method", "POST", "--input", "-"]);
   assert.deepEqual(JSON.parse(calls[1].options.input), { event: "APPROVE", commit_id: headRefOid, body: "Reviewed." });
-  assert.deepEqual(calls[2].args, ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[3].args, ["api", "graphql", "--input", "-"]);
+  assert.deepEqual(JSON.parse(calls[3].options.input).variables.input,
+    { pullRequestId: "PR_example", expectedHeadOid: headRefOid, mergeMethod: "MERGE" });
+  assert.equal(calls.some(({ args }) => args[1] === "merge"), false);
 });
 
 test("open pull requests fetch checks with bounded concurrency, preserve order, and tolerate a failed check request", async () => {
@@ -347,7 +352,7 @@ test("a head change after approval reports partial success instead of retrying t
   let calls = 0;
   const result = await approveAndEnableAutoMerge("example/repo", 1, { headRefOid: "first" }, async () => {
     calls++;
-    if (calls === 1) return JSON.stringify({ state: "open", head: { sha: "first" } });
+    if (calls === 1) return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: "first" } });
     if (calls === 3) throw new Error("Head commit changed");
     return "";
   });

@@ -27,7 +27,7 @@ const DECISION_BUTTONS = {
 };
 
 const CONFIRM_LABELS = {
-    approve: "Confirm: approve + run workflows + merge",
+    approve: "Confirm: approve + run workflows + auto-merge",
     "request-changes": "Confirm: request changes",
     comment: "Confirm: submit feedback",
     close: "Confirm: close PR",
