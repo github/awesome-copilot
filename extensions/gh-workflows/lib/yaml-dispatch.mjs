@@ -66,7 +66,10 @@ function childBlock(lines, idx, { indentlessSequence = false, preserveEmpty = fa
     const out = [];
     for (let i = idx + 1; i < lines.length; i++) {
         const l = lines[i];
-        if (l.trim() === "" && !preserveEmpty) continue;
+        if (l.trim() === "") {
+            if (preserveEmpty) out.push(l);
+            continue;
+        }
         const indent = indentOf(l);
         if (indent < base || (indent === base && !(indentlessSequence && /^\s*-\s/.test(l)))) break;
         out.push(l);
@@ -317,7 +320,7 @@ export function parseDispatch(text) {
         }
     }
 
-    const onBlock = childBlock(lines, onIdx);
+    const onBlock = childBlock(lines, onIdx, { preserveEmpty: true });
     const wd = childKeys(onBlock).find((k) => k.key === "workflow_dispatch");
     if (!wd) {
         // block list form: `on:\n  - push\n  - workflow_dispatch`
@@ -325,7 +328,7 @@ export function parseDispatch(text) {
     }
     const inlineDispatch = parseFlowMapping(wd.value);
     if (inlineDispatch) return { inputs: normalizeInputs(inlineDispatch.inputs) };
-    const wdBlock = childBlock(onBlock, wd.index);
+    const wdBlock = childBlock(onBlock, wd.index, { preserveEmpty: true });
     const inputsKey = childKeys(wdBlock).find((k) => k.key === "inputs");
     if (!inputsKey) return { inputs: [] };
     const inlineInputs = parseFlowMapping(inputsKey.value);

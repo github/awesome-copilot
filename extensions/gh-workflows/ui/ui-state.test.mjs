@@ -163,6 +163,13 @@ test("summary cache retries errors and evicts by entry and byte limits", async (
     const entries = Object.values(state.summary);
     assert.ok(entries.length <= 8);
     assert.ok(entries.reduce((sum, entry) => sum + (entry._bytes || 0), 0) <= 3 * 1024 * 1024);
+
+    const oversized = { reports: [{ content: "large" }], _bytes: 4 * 1024 * 1024, _lastUsed: 100 };
+    state.summary["large"] = oversized;
+    state.displayedSummary = { key: "large", entry: oversized };
+    context.trimSummaryCache();
+    assert.equal(state.summary.large, undefined);
+    assert.equal(state.displayedSummary.entry, oversized);
 });
 
 test("drawer re-renders restore the focused stable control", () => {
@@ -182,5 +189,10 @@ test("drawer re-renders restore the focused stable control", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(focus)), { kind: "id", value: "closeDrawer" });
     context.restoreForTest(focus);
     assert.deepEqual(restored, ["#closeDrawer"]);
+});
+
+test("retained panels do not reload a stale token URL after provider restart", () => {
+    assert.doesNotMatch(html, /location\.reload\(\)/);
+    assert.doesNotMatch(html, /location\.replace\(.*__TOKEN__/);
 });
 

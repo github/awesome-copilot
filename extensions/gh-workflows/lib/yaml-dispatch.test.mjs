@@ -132,8 +132,14 @@ on:
       clipped:
         default: |
           one line
+      paragraph:
+        default: |-
+          first
+
+          second
 `);
     assert.equal(dispatch.inputs[0].default, '{\n  "key": "value # retained"\n}');
     assert.equal(dispatch.inputs[1].default, "first line second line");
     assert.equal(dispatch.inputs[2].default, "one line\n");
+    assert.equal(dispatch.inputs[3].default, "first\n\nsecond");
 });

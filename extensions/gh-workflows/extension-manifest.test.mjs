@@ -57,3 +57,7 @@ test("server bindings use a fresh token for each provider lifetime", () => {
     assert.doesNotMatch(entrypoint, /saved\?\.token/);
     assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\) \}\)/);
 });
+
+test("preference keys namespace repositories by GitHub hostname", () => {
+    assert.match(entrypoint, /\$\{ctx\.hostname\}\/\$\{ctx\.nameWithOwner\}#\$\{wf\}/);
+});

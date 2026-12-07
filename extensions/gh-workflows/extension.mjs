@@ -79,7 +79,7 @@ function makeHandler(entry, session) {
 
             const p = url.pathname.slice(5).split("/");
             const ctx = await contextFor(entry, url.searchParams.get("refresh") === "1" && p[0] === "context");
-            const pk = (wf) => `${ctx.nameWithOwner}#${wf}`;
+            const pk = (wf) => `${ctx.hostname}/${ctx.nameWithOwner}#${wf}`;
 
             if (req.method === "GET" && p[0] === "context") return send(res, 200, ctx);
             if (req.method === "GET" && p[0] === "workflows") {

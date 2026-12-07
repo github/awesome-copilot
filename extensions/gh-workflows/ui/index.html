@@ -287,18 +287,13 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 
 <script>
 const TOKEN = "__TOKEN__";
-const BUILD = "__BUILD__";
-// Reload when the extension restarts so the panel never runs stale UI code.
-setInterval(async () => {
-  try { const { build } = await (await fetch("/build", { cache: "no-store" })).json(); if (build && build !== BUILD) location.reload(); } catch { /* server restarting */ }
-}, 4000);
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = {
   ctx: null, workflows: [], branches: [], runs: [], latestByWf: {},
   selected: null, filter: "all", mineOnly: false, showDispatch: false, form: {}, ref: "",
-  drawerRun: null, drawerData: null, logs: null, pendingRerun: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {},
+  drawerRun: null, drawerData: null, logs: null, pendingRerun: null, fresh: new Set(), dispatching: false, expandedJobs: new Set(), drawerTab: "jobs", summary: {}, displayedSummary: null,
   runsGeneration: 0, prefsGeneration: 0, workflowSchemaGeneration: 0,
   schemaRef: null, schemaLoadingRef: null, schemaPromise: null, schemaError: null,
 };
@@ -956,7 +951,9 @@ function trimSummaryCache() {
 
 function cacheSummary(key, result) {
   const bytes = new Blob([JSON.stringify(result)]).size;
-  state.summary[key] = { ...result, _bytes: bytes, _lastUsed: Date.now() };
+  const entry = { ...result, _bytes: bytes, _lastUsed: Date.now() };
+  state.summary[key] = entry;
+  state.displayedSummary = { key, entry };
   trimSummaryCache();
 }
 
@@ -964,12 +961,20 @@ async function loadSummary(run) {
   const key = summaryKey(run);
   const existing = state.summary[key];
   if (existing?.loading || (existing && !existing.error)) {
-    if (existing) existing._lastUsed = Date.now();
+    if (existing) {
+      existing._lastUsed = Date.now();
+      state.displayedSummary = { key, entry: existing };
+    }
     return;
   }
   state.summary[key] = { loading: true };
   try { cacheSummary(key, await api(`run/${run.databaseId}/summary`)); }
-  catch (e) { state.summary[key] = { error: e.message, _lastUsed: Date.now() }; trimSummaryCache(); }
+  catch (e) {
+    const entry = { error: e.message, _lastUsed: Date.now() };
+    state.summary[key] = entry;
+    state.displayedSummary = { key, entry };
+    trimSummaryCache();
+  }
   if (state.drawerRun === run.databaseId && state.drawerData?.attempt === run.attempt) renderDrawer();
 }
 
@@ -1005,7 +1010,9 @@ function sanitizeHtml(html) {
   return wrap.innerHTML;
 }
 function renderSummaryTab(r) {
-  const s = state.summary[summaryKey(r)];
+  const key = summaryKey(r);
+  const cached = state.summary[key];
+  const s = state.displayedSummary?.key === key ? state.displayedSummary.entry : cached;
   if (s && !s.loading) {
     s._lastUsed = Date.now();
     trimSummaryCache();
@@ -1023,7 +1030,7 @@ function renderSummaryTab(r) {
 // ---------- run drawer ----------
 let drawerTimer;
 async function openDrawer(id) {
-  state.drawerRun = id; state.logs = null; state.pendingRerun = null; state.expandedJobs.clear(); state.drawerTab = null;
+  state.drawerRun = id; state.logs = null; state.pendingRerun = null; state.displayedSummary = null; state.expandedJobs.clear(); state.drawerTab = null;
   $("#drawer").inert = false;
   $("#drawer").setAttribute("aria-hidden", "false");
   $("#scrim").setAttribute("aria-hidden", "false");
