@@ -61,6 +61,7 @@ export function checkRendererAssets({ resolveFrom = import.meta.url, pinned = pi
             message: `Bundled dependencies were not found: ${missing.join(", ")}.`,
             hint,
             command: installCommand(dir),
+            folder: dir,
         };
     }
     const differ = BUNDLED_PACKAGES
@@ -72,6 +73,7 @@ export function checkRendererAssets({ resolveFrom = import.meta.url, pinned = pi
             message: `Installed versions differ from the pinned ones: ${differ.join(", ")}. Diagrams may differ from images published before.`,
             hint,
             command: installCommand(dir),
+            folder: dir,
         };
     }
     return found;

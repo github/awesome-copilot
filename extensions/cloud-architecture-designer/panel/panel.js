@@ -294,6 +294,8 @@ $("view-direction").addEventListener("change", (e) => changeView({ direction: e.
 
 /** The status line: never claims more than the state says. */
 function viewFileStatus(f) {
+    // The file belongs to another release and profile with the same file name: its message says what happens.
+    if (f.problem?.action === "loaded") return f.problem.message;
     const done = {
         loaded: (n) => `Loaded from this file at revision ${n}.`,
         saved: (n) => `Saved at revision ${n}.`,
@@ -1127,16 +1129,23 @@ function render(s) {
         ...(s.errorDetailsPath ? [listItem(`Full list: ${s.errorDetailsPath}`, "muted")] : []),
     );
 
-    // Missing dependencies: the setup box shows the install command; the error line keeps only the code and message.
+    // Missing dependencies: the setup box shows the install command, or only the folder when its path is
+    // unusual (no command is built then); the error line keeps only the code and message.
     const command = s.error?.command ?? null;
-    $("setup").hidden = !command;
-    if ($("setup-command").value !== (command ?? "")) {
-        $("setup-command").value = command ?? "";
+    const folder = command ? null : s.error?.folder ?? null;
+    const setupText = command ?? folder;
+    $("setup").hidden = !setupText;
+    $("setup-run-command").hidden = !command;
+    $("setup-run-folder").hidden = !folder;
+    $("copy-setup").textContent = folder ? "Copy folder path" : "Copy command";
+    $("setup-command").setAttribute("aria-label", folder ? "Extension folder" : "Install command");
+    if ($("setup-command").value !== (setupText ?? "")) {
+        $("setup-command").value = setupText ?? "";
         $("setup-message").textContent = "";
     }
     const error = $("error");
     error.hidden = !s.error;
-    error.textContent = s.error ? `${s.error.code}: ${s.error.message}${s.error.hint && !command ? " " + s.error.hint : ""}` : "";
+    error.textContent = s.error ? `${s.error.code}: ${s.error.message}${s.error.hint && !setupText ? " " + s.error.hint : ""}` : "";
 
     $("version").textContent = s.version ? `Version ${s.version}` : "";
     $("revision").textContent = String(s.revision);

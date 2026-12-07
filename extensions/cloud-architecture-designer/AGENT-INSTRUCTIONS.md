@@ -147,6 +147,7 @@ The view (`groupBy`, `direction`, `hiddenKinds`) is kept in `docs/diagrams/<rele
   - `file`: the saved view was used (`viewPath`)
   - `session`: the view already in the canvas was kept
   - `default`: a new canvas with no saved view
+- A `VIEW_FILE_OWNER_MISMATCH` warning means the file of that name belongs to another release and profile (for example `checkout-api`/`prod` and `checkout`/`api-prod` both give `checkout-api-prod`). The diagram is shown without that view; publishing and saving it are refused. Tell the user that renaming one release or profile fixes it.
 - `unmatchedHiddenKinds` lists hidden kinds that the chart does not contain. They stay in the view, so they hide again if the kind comes back. Mention them, since one may be a typo such as `Secrets`.
 - **Only two actions write the file**, and only when the user asks:
   - `publish_diagram` writes the image, then the view file. Report `viewFileStatus`; `write_failed` or `cancelled` means the image is new and the view file is not, so tell the user and publish again.

@@ -183,8 +183,11 @@ export class CanvasInstance {
         ensureCacheIgnored(this.workspaceRoot);
         this.cursors = new CursorCodec(randomBytes(32));
         if (!rendererCheck.ok) {
-            // command: the panel shows it in its setup box, ready to copy.
-            this.error = { code: rendererCheck.code, message: rendererCheck.message, hint: rendererCheck.hint, command: rendererCheck.command };
+            // The panel's setup box shows the command, ready to copy, or (when the path is unusual) only the folder.
+            this.error = {
+                code: rendererCheck.code, message: rendererCheck.message, hint: rendererCheck.hint,
+                command: rendererCheck.command, folder: rendererCheck.folder,
+            };
         }
     }
 
@@ -466,11 +469,22 @@ export class CanvasInstance {
                 prepared,
             });
             // The view: the saved file when this release and profile is not the one already shown,
-            // otherwise the session's. A rejected view file fails the submission (caught below).
+            // otherwise the session's. A rejected view file fails the submission (caught below),
+            // except one of another release and profile whose names give the same file name: the
+            // diagram is still shown, without that view, and the file is never applied or replaced.
             const p = snapshot.provenance;
             const shown = this.activeSnapshot?.provenance;
             const samePair = Boolean(shown && shown.release === p.release && shown.profile === p.profile);
-            const loaded = samePair ? null : readViewFile(this.workspaceRoot, p, this.version);
+            let loaded = null;
+            let clash = null;
+            if (!samePair) {
+                try {
+                    loaded = readViewFile(this.workspaceRoot, p, this.version);
+                } catch (err) {
+                    if (!(err instanceof CodedError && err.code === "VIEW_FILE_OWNER_MISMATCH")) throw err;
+                    clash = `${err.message} Its saved view was not applied, and publishing and saving this diagram are refused until one release or profile is renamed.`;
+                }
+            }
             const view = loaded ? loaded.view : this.view;
             const viewSource = loaded ? "file" : this.activeRenderId ? "session" : "default";
 
@@ -482,8 +496,9 @@ export class CanvasInstance {
             // Compared after the layout, when the running Graphviz version is known.
             const generator = loaded ? compareGenerator(loaded.generator, this.#runningVersions()) : null;
             if (generator?.matches === false) addDiagnostic(snapshot, generatorDiffersDiagnostic(viewFilePath(p), generator.differs));
+            if (clash) addDiagnostic(snapshot, diagnostic({ code: "VIEW_FILE_OWNER_MISMATCH", severity: "warning", message: clash, pointer: "/diagram" }));
             const versions = this.rendererCheck.warning;
-            if (versions) addDiagnostic(snapshot, diagnostic({ code: versions.code, severity: "warning", message: `${versions.message} To reinstall the pinned versions: ${versions.command}` }));
+            if (versions) addDiagnostic(snapshot, diagnostic({ code: versions.code, severity: "warning", message: `${versions.message} To reinstall the pinned versions: ${versions.command ?? `run npm ci in a terminal opened in ${versions.folder}`}` }));
             this.activeRenderId = snapshot.renderId;
             this.#retain(snapshot);
             this.#installDiagram(layout);
@@ -501,6 +516,8 @@ export class CanvasInstance {
                     Object.assign(this.#viewFile, {
                         exists: true, last: { action: "loaded", revision: this.revision, status: "loaded" }, baseline: view,
                     });
+                } else if (clash) {
+                    Object.assign(this.#viewFile, { exists: true, problem: { action: "loaded", code: "VIEW_FILE_OWNER_MISMATCH", message: safeText(clash, 400) } });
                 }
             } else {
                 this.#viewFile.source = "session";

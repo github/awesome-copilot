@@ -22,7 +22,8 @@
 
   <section id="setup" class="panel panel-danger setup" aria-labelledby="setup-heading" hidden>
     <h2 id="setup-heading">Setup needed</h2>
-    <p>The canvas's two libraries, the diagram renderer and the YAML parser, are not installed yet. Run this command once in a terminal, then reload the window (<strong>Developer: Reload Window</strong>):</p>
+    <p id="setup-run-command">The canvas's two libraries, the diagram renderer and the YAML parser, are not installed yet. Run this command once in a terminal, then reload the window (<strong>Developer: Reload Window</strong>):</p>
+    <p id="setup-run-folder" hidden>The canvas's two libraries, the diagram renderer and the YAML parser, are not installed yet. This folder's path has characters a terminal could misread, so open a terminal in it yourself and run <code>npm ci</code> there once, then reload the window (<strong>Developer: Reload Window</strong>):</p>
     <textarea id="setup-command" rows="2" readonly spellcheck="false" aria-label="Install command"></textarea>
     <p class="tools"><button id="copy-setup" type="button">Copy command</button><span id="setup-message" class="muted" role="status"></span></p>
   </section>
