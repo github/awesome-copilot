@@ -7,8 +7,9 @@ import { ROOT_FOLDER } from "../lib/constants.mjs";
 import { readExternalPlugins } from "../external-plugins/external-plugin-validation.mjs";
 import { validateLicenseField } from "../lib/license.mjs";
 import { AGENT_PLUGIN_SCHEMA_URL, validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
+import { validateExtensionManifest, validateExtensionManifestFile } from "../lib/extension-manifest.mjs";
 
-export { validateMcpConfig };
+export { validateExtensionManifest, validateExtensionManifestFile, validateMcpConfig };
 
 const PLUGINS_DIR = path.join(ROOT_FOLDER, "plugins");
 const EXTENSIONS_DIR = path.join(ROOT_FOLDER, "extensions");
@@ -414,6 +415,13 @@ export function validatePlugins() {
   for (const dir of getExtensionFolderNames()) {
     if (!isReusableExtensionRegistered(dir, pluginDirectoryNames, referencedExtensionNames)) {
       console.error(`❌ extension ${dir}: must be referenced by a plugin or have a standalone manifest at plugins/${dir}/plugin.json`);
+      hasErrors = true;
+    }
+
+    const manifestResult = validateExtensionManifestFile(path.join(EXTENSIONS_DIR, dir));
+    if (manifestResult.errors.length > 0) {
+      console.error(`❌ extension ${dir}:`);
+      manifestResult.errors.forEach((e) => console.error(`   - ${e}`));
       hasErrors = true;
     }
   }
