@@ -11,7 +11,10 @@ import { parseStrictJson, StrictJsonError, pointerToken } from "./strict-json.mj
 
 export const CONTRACT_SCHEMA_VERSION = 1;
 
+/** A profile name: the canvas's own idea, so its own rule. */
 export const IDENTIFIER = /^[a-z][a-z0-9-]{0,39}$/;
+/** A release name: Helm's rule (at most 53 characters; dot-separated parts of a-z, 0-9 and -, each starting and ending with a letter or digit). */
+export const RELEASE = /^(?=.{1,53}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
 export const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?([Zz]|([+-])(\d{2}):(\d{2}))$/;
 
@@ -86,8 +89,8 @@ export function validateContract(value) {
             else problem(`/provenance/${key}`, message);
         };
         check("producer", (v) => v === "helm" || v === "other", 'producer must be "helm" or "other".');
-        check("release", (v) => typeof v === "string" && IDENTIFIER.test(v),
-            "release must match ^[a-z][a-z0-9-]{0,39}$ (lowercase letter first; letters, digits, hyphens).");
+        check("release", (v) => typeof v === "string" && RELEASE.test(v),
+            "release must be a valid Helm release name: at most 53 characters, lowercase letters, digits, - and ., starting and ending with a letter or digit.");
         check("profile", (v) => typeof v === "string" && IDENTIFIER.test(v),
             "profile must match ^[a-z][a-z0-9-]{0,39}$ (lowercase letter first; letters, digits, hyphens).");
         check("namespace", (v) => typeof v === "string" && NAMESPACE.test(v),

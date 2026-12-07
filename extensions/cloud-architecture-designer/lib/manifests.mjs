@@ -75,7 +75,9 @@ export function parseManifest(bytes, options) {
     }
 
     const lines = new LineCounter();
-    const composer = new Composer({ version: "1.2", schema: "core", uniqueKeys: true, strict: true, prettyErrors: false });
+    // merge: Kubernetes reads `<<: *anchor` merge keys, so the canvas must see the same fields.
+    // Every merged alias still counts toward maxAliasCount.
+    const composer = new Composer({ version: "1.2", schema: "core", uniqueKeys: true, strict: true, prettyErrors: false, merge: true });
     const errors = [];
     const documents = [];
     let count = 0;

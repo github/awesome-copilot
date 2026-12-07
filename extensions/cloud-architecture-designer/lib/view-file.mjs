@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import { CodedError } from "./worker-jobs.mjs";
 import { diagnostic, safeText } from "./diagnostics.mjs";
 import { DEFAULT_VIEW, VIEW_LIMITS, normalizeView } from "./view.mjs";
+import { IDENTIFIER, RELEASE } from "./contract.mjs";
 
 // The YAML parser is loaded the first time a view file is read, not when the
 // extension starts, so the canvas can open (and say what to install) before
@@ -45,7 +46,11 @@ export const MAX_VIEW_FILE_BYTES = 16 * 1024;
 export const VIEW_FILE_COMMENT =
     "# Cloud Architecture Designer saved view. Applied when this release and profile is submitted; written by publish_diagram and save_view.";
 
-const NAME = /^[a-z][a-z0-9-]{0,39}$/;
+/** The rule and its description for each diagram field: the contract's rules. */
+const DIAGRAM_RULES = {
+    release: { pattern: RELEASE, text: "be a valid Helm release name" },
+    profile: { pattern: IDENTIFIER, text: "match ^[a-z][a-z0-9-]{0,39}$" },
+};
 const KIND = /^[A-Za-z][A-Za-z0-9]{0,62}$/;
 const GENERATOR_VALUE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const GENERATOR_KEYS = ["extension", "viz", "graphviz"];
@@ -87,7 +92,7 @@ export function generatorFields(running = {}) {
 export function serializeViewFile({ release, profile, view, generator = {} }) {
     const { view: v, error } = normalizeView(view);
     if (error) throw new CodedError("INVALID_INPUT", error);
-    if (!NAME.test(release) || !NAME.test(profile)) throw new CodedError("INVALID_INPUT", "release and profile must be valid names.");
+    if (!RELEASE.test(release) || !IDENTIFIER.test(profile)) throw new CodedError("INVALID_INPUT", "release and profile must be valid names.");
     const lines = [
         VIEW_FILE_COMMENT,
         `schemaVersion: ${VIEW_FILE_SCHEMA_VERSION}`,
@@ -173,8 +178,8 @@ export function parseViewFile(bytes, { path, extensionVersion = null, owner } = 
             for (const key of DIAGRAM_KEYS) {
                 const value = nested.diagram.get(key)?.value;
                 if (!nested.diagram.has(key)) problems.push(missing(`/diagram/${key}`));
-                else if (!isScalar(value) || typeof value.value !== "string" || !NAME.test(value.value)) {
-                    bad(`/diagram/${key}`, `diagram.${key} must match ^[a-z][a-z0-9-]{0,39}$.`, value);
+                else if (!isScalar(value) || typeof value.value !== "string" || !DIAGRAM_RULES[key].pattern.test(value.value)) {
+                    bad(`/diagram/${key}`, `diagram.${key} must ${DIAGRAM_RULES[key].text}.`, value);
                 } else d[key] = value.value;
             }
             if (d.release && d.profile) diagram = { release: d.release, profile: d.profile };

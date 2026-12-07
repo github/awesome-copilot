@@ -35,7 +35,7 @@ This repository has the Copilot canvas **Cloud Architecture Designer**, that dra
      }
    }
    ```
-   `release` and `profile` must match `^[a-z][a-z0-9-]{0,39}$`. No other fields are allowed. Use `sourceRevision: null` unless you know the exact source snapshot, and remember that a commit hash does not describe uncommitted changes.
+   `release` is the Helm release name you rendered with; `profile` must match `^[a-z][a-z0-9-]{0,39}$`. No other fields are allowed. Use `sourceRevision: null` unless you know the exact source snapshot, and remember that a commit hash does not describe uncommitted changes.
 6. Call `submit_manifests` with `contractPath`, the workspace-relative path to `contract.json`. Keep the returned `renderId` and `revision`.
    - For a change or refresh request from the panel, also pass `requestId` and `role` (see [Handle a canvas request](#handle-a-canvas-request)). Otherwise pass only `contractPath`.
    - `RENDERER_ASSETS_MISSING` means the canvas's two libraries are not installed yet. The `hint` gives the exact command, `npm ci --prefix "<extension folder>"`. Show it to the user and run it only if they agree; never install or change anything in the extension folder on your own. After it runs, the window must be reloaded (**Developer: Reload Window**); then render and submit again.
