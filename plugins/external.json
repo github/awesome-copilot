@@ -135,7 +135,7 @@
   {
     "name": "ai-team-orchestration",
     "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
-    "version": "2.1.2",
+    "version": "2.3.0",
     "author": {
       "name": "Denis Evdokimov",
       "url": "https://github.com/denis-a-evdokimov"
@@ -155,7 +155,7 @@
       "source": "github",
       "repo": "denis-a-evdokimov/ai-team-orchestration",
       "path": "plugins/ai-team-orchestration",
-      "sha": "826f33bad1453599565376c1347c8c8aed254df6"
+      "sha": "1ccaecbad816d00108efc17903e2a673ce58ddf9"
     }
   },
   {
@@ -2432,6 +2432,34 @@
     }
   },
   {
+    "name": "pixelbolt",
+    "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
+    "version": "0.21.0",
+    "author": {
+      "name": "skulitom",
+      "url": "https://github.com/skulitom"
+    },
+    "repository": "https://github.com/skulitom/Pixelbolt",
+    "license": "MIT",
+    "keywords": [
+      "pixel-art",
+      "sprites",
+      "sprite-sheet",
+      "sprite-animation",
+      "tileset",
+      "game-assets",
+      "gamedev",
+      "gif",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "skulitom/Pixelbolt",
+      "ref": "v0.21.0",
+      "sha": "4d48768d3e4a41e2d577d914e9fdede4badef36e"
+    }
+  },
+  {
     "name": "pm-skills",
     "description": "MCP server and 12 skills for product analysis, specification writing, strategy, narrative, and stakeholder alignment. Run competitive analyses, write zero-question specs, design metrics, and produce executive-ready documents directly from Copilot.",
     "version": "2.1.0",
@@ -2563,6 +2591,32 @@
       "repo": "dbalas/preview-lab",
       "ref": "v0.4.1",
       "sha": "dcceaf66fb562ff48ecea33ceaa96c8742874623"
+    }
+  },
+  {
+    "name": "qodo",
+    "description": "Qodo setup, code intelligence, and review workflows.",
+    "version": "2.4.2",
+    "author": {
+      "name": "Qodo",
+      "url": "https://www.qodo.ai"
+    },
+    "repository": "https://github.com/qodo-ai/qodo-skills",
+    "homepage": "https://www.qodo.ai",
+    "license": "MIT",
+    "keywords": [
+      "qodo",
+      "code-review",
+      "code-intelligence",
+      "standards",
+      "coding-agents"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "qodo-ai/qodo-skills",
+      "path": "copilot-plugins/qodo",
+      "ref": "v2.4.2",
+      "sha": "f3b3e0906d3bfd3834cc73853a106eae6ac3a651"
     }
   },
   {
