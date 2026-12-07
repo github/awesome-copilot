@@ -1,0 +1,79 @@
+<!doctype html>
+<!--
+THESIS: A workshop wall that a good facilitator keeps tidy while you talk. Refuses the glowing node-graph / neon dashboard look and the jittery force layout.
+OWN-WORLD: Whiteboard surface (cool white, slate in dark) with a faint dot grid; paper index cards with a marker-colored tab on the top edge per type; decisions inked solid green; the user's own notes are yellow stickies; risks have a clipped corner; topics are dashed zones labelled with a masking-tape strip; links are marker strokes.
+STORY: Glance to see what's decided, open and risky; select a card to point Copilot at it; ask from the side sheet; come back later and read where each item came from.
+FIRST VIEWPORT: Slim toolbar (title, live status, search, Follow/Tidy/Fit/Sync, Note); type legend chips top-left; the wall fills the panel; side sheet slides in on selection.
+FORM: Story lanes (one lane per topic in the order discussed; cards in turn order; far zoom keeps decisions, questions and risks legible). Signature: highlighter sweep over what Copilot is discussing now.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Thought Map</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>
+    <div class="brand-text">
+      <div id="title">Thought Map</div>
+      <div id="meta"><span id="live" class="live"></span><span id="meta-text">connecting…</span></div>
+    </div>
+  </div>
+  <div class="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="search" placeholder="Search the map…" autocomplete="off" />
+  </div>
+  <div class="actions">
+    <button id="btn-follow" class="tbtn on" title="Auto-focus on what Copilot is discussing">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Follow</button>
+    <button id="btn-tidy" class="tbtn" title="Re-arrange everything, including cards you dragged">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/></svg>Tidy</button>
+    <button id="btn-fit" class="tbtn" title="Fit map to screen (F)">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Fit</button>
+    <button id="btn-sync" class="tbtn on" title="When on, Copilot keeps this map in sync every turn">
+      <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M20 4v5h-5M4 20v-5h5"/></svg><span>Sync</span></button>
+    <button id="btn-fac" class="tbtn" title="Talk to the facilitator privately (Copilot doesn't see it)">
+      <svg viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/><path d="M9 9.5h6M9 12h4"/></svg>Facilitator</button>
+    <button id="btn-note" class="tbtn primary" title="Add your own sticky note (or double-click the canvas)">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Note</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="cy"></div>
+  <div id="cards"></div>
+  <div id="legend"></div>
+  <div id="modebar" class="modebar">
+    <div class="mb-switch" role="group" aria-label="Who keeps the map in sync">
+      <span class="mb-label">Kept by</span>
+      <button data-mode="assistant" title="Copilot updates the map itself every turn">Copilot</button>
+      <button data-mode="facilitator" title="A background facilitator updates the map after each turn and briefs Copilot when you select something">Facilitator</button>
+    </div>
+    <div id="fac-status" class="fac-status hidden"><i class="dot"></i><span></span></div>
+  </div>
+  <button id="now" class="now hidden" title="Jump to what Copilot is discussing"></button>
+  <nav id="story" class="story hidden" aria-label="Story navigation">
+    <button class="st-prev" title="Previous topic (←)" aria-label="Previous topic"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+    <button class="st-label"></button>
+    <button class="st-next" title="Next topic (→)" aria-label="Next topic"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+  </nav>
+  <div id="empty" class="empty hidden">
+    <div class="empty-art"><span></span><span></span><span></span></div>
+    <h2>Your conversation map lives here</h2>
+    <p>As we talk, the key ideas, options, decisions and open questions appear here — and how they connect.<br/>Select anything to point Copilot at it.</p>
+  </div>
+  <div id="hint">Click to select · Shift+click for many · ←/→ walk the story · F fits all · Copilot sees what you select</div>
+  <div id="toast"></div>
+</main>
+<div id="tip"></div>
+
+<aside id="drawer" class="closed" aria-live="polite"></aside>
+
+<script src="vendor/cytoscape.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

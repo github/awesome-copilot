@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "thought-map",
+  "description": "A live whiteboard beside the chat that maps the conversation's ideas, questions, options, decisions and risks. A background facilitator keeps it in sync after every turn, and selecting items points Copilot at them.",
+  "version": "1.0.0",
+  "author": {
+    "name": "James N.",
+    "url": "https://github.com/james-tn"
+  },
+  "repository": "https://github.com/github/awesome-copilot",
+  "license": "MIT",
+  "keywords": [
+    "brainstorming",
+    "canvas",
+    "concept-map",
+    "copilot-canvas",
+    "facilitator",
+    "mind-map",
+    "whiteboard"
+  ],
+  "extensions": {
+    "com.github.copilot": {
+      "logo": "assets/preview.png"
+    },
+    "com.github.awesome-copilot": {
+      "extensions": [
+        "./extensions/thought-map"
+      ]
+    }
+  }
+}
