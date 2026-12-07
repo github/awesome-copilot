@@ -39,7 +39,7 @@
       "name": "accessibility-kanban",
       "source": "plugins/accessibility-kanban",
       "description": "Kanban board to manage accessibility issues, allow you to plan, track, and complete remediation work.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "acreadiness-cockpit",
@@ -84,13 +84,13 @@
       "name": "agent-radar",
       "source": "plugins/agent-radar",
       "description": "See a live map of the Copilot agents on your computer, their sub-agents, their commands, and where their data goes.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "agent-session-board",
       "source": "plugins/agent-session-board",
       "description": "Supervise several Copilot sessions working one GitHub repository: a decision queue, progress by label track, merge-gate status for every PR, hourly and daily merge flow, warnings, and an optional merge-lock lane.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "agentcouncil",
@@ -149,7 +149,7 @@
       "name": "ai-credits-breakdown",
       "source": "plugins/ai-credits-breakdown",
       "description": "See exactly where your own GitHub Copilot AI credits go: dollars by day, repository, model, call type and prompt-cache state, built privately on your computer from your Copilot telemetry.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "ai-ready",
@@ -287,13 +287,13 @@
       "name": "apng-studio",
       "source": "plugins/apng-studio",
       "description": "Interactive GitHub Copilot app canvas extension for building Animated PNG (APNG) files from frames. Draw or upload frames, tune per-frame timing and compositing, preview live, send the result to your phone by QR, and export an animated .png.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "arcade-canvas",
       "source": "plugins/arcade-canvas",
       "description": "Play six retro Phaser mini-games in a Copilot canvas while agents work.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "arch",
@@ -770,13 +770,13 @@
       "name": "backlog-swipe-triage",
       "source": "plugins/backlog-swipe-triage",
       "description": "Quickly swipe through backlog issues to triage decisions like assign, needs-info, defer, close, or ignore.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "backrooms-canvas",
       "source": "plugins/backrooms-canvas",
       "description": "Wander an endless first-person backrooms in a Copilot canvas while agents work; their status ghost-writes on the walls.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "bd-skills",
@@ -1005,7 +1005,7 @@
       "name": "chat-cards",
       "source": "plugins/chat-cards",
       "description": "Interactive card deck in a GHCP canvas: tab cards, tables, SVG charts, show/hide sections, numbered outlines, rendered markdown documents, video clips, and forms whose submissions come back to the conversation as prompts.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "chat-fork-map",
@@ -1061,13 +1061,13 @@
       "name": "chromium-control-canvas",
       "source": "plugins/chromium-control-canvas",
       "description": "Opens a real Chromium window you can navigate and interact with from a Copilot canvas control panel and agent actions.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "chronicle-stats",
       "source": "plugins/chronicle-stats",
       "description": "See your local Copilot token usage by day, model, and session, and get tips to use it more efficiently.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "clojure-interactive-programming",
@@ -1111,7 +1111,7 @@
       "name": "color-orb",
       "source": "plugins/color-orb",
       "description": "A visual orb that users can ask the agent to recolor while showing a live activity log in the canvas.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "connector-namespaces",
