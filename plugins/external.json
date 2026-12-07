@@ -2724,6 +2724,34 @@
     }
   },
   {
+    "name": "revenue-skills",
+    "description": "Agent skills that find and fix the bugs that cost an app money: a money-path audit with a proof for every finding, and builders for ledgers, payment webhooks, refunds, subscriptions, usage credits and payouts.",
+    "version": "1.3.4",
+    "author": {
+      "name": "Moonetix",
+      "url": "https://moonetix.com"
+    },
+    "repository": "https://github.com/moonetix/revenue-skills",
+    "homepage": "https://moonetix.github.io/revenue-skills/",
+    "license": "MIT",
+    "keywords": [
+      "agent-skills",
+      "payments",
+      "webhooks",
+      "ledger",
+      "subscriptions",
+      "refunds",
+      "payouts",
+      "referrals",
+      "audit"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "moonetix/revenue-skills",
+      "sha": "3aede02abbf169cf3aa46e2bbf4c71e2b33b6533"
+    }
+  },
+  {
     "name": "rhost",
     "description": "Operate SSH-reachable Linux hosts from coding agents via the rhost CLI or stdio MCP tools over standard OpenSSH.",
     "version": "7.1.2",
