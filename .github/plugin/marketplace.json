@@ -2499,8 +2499,8 @@
     },
     {
       "name": "mobile-use",
-      "description": "Observe and interact with explicitly selected real Android devices over authorized USB or paired wireless ADB.",
-      "version": "0.1.0",
+      "description": "Observe and interact with real Android 11+ devices over USB or paired wireless ADB, and iOS 17+ devices via WebDriverAgent (experimental preview). Supports multiple devices in one session, plus Android screen recording and APK management.",
+      "version": "0.2.0",
       "author": {
         "name": "Microsoft",
         "url": "https://github.com/microsoft"
@@ -2510,14 +2510,19 @@
       "keywords": [
         "android",
         "adb",
+        "ios",
+        "webdriveragent",
+        "multi-device",
         "physical-devices",
-        "mobile-use"
+        "mobile-use",
+        "screen-recording",
+        "apk-management"
       ],
       "source": {
         "source": "github",
         "repo": "microsoft/mobile-use",
         "path": "plugins/mobile-use",
-        "sha": "2dc08f909047b41ac6bcf00d73c752f3e08850a4"
+        "sha": "9a5662b5ccad32d33b6c0a4eb4a5a905cffbf17d"
       }
     },
     {
