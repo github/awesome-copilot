@@ -3162,6 +3162,33 @@
     }
   },
   {
+    "name": "tracetoon",
+    "description": "PRs with receipts. And comics. Tracetoon turns the session logs of Claude Code, Codex, Copilot, Cursor and 11 more coding agents into a pull request where every claim is checked against what actually ran, with a comic on top.",
+    "version": "1.0.0-rc.46",
+    "author": {
+      "name": "Cassandra Chin",
+      "url": "https://tracetoon.ai"
+    },
+    "repository": "https://github.com/Tracetoon/tracetoon",
+    "homepage": "https://tracetoon.ai",
+    "license": "Apache-2.0",
+    "keywords": [
+      "pull-request",
+      "pr-description",
+      "code-review",
+      "github",
+      "session-logs",
+      "tracetoon"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Tracetoon/tracetoon",
+      "path": "agent",
+      "ref": "plugins/v1.0.0-rc.46",
+      "sha": "34f2ab1dc8a3fc43c5d6135120305e2cfeaa155b"
+    }
+  },
+  {
     "name": "typescript",
     "description": "Skills from the TypeScript team for coding agents working with TypeScript, JavaScript, and Node.js, including project setup, strictness, build references, declaration publishing, and TypeScript upgrades.",
     "version": "0.2.0",
