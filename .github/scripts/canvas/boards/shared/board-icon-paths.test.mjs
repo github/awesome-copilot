@@ -41,9 +41,12 @@ for (const id of boards) {
             initializeImportMeta: (meta) => { meta.url = url.href; },
         });
         await module.link(async (specifier) => {
+            const target = specifier.startsWith(".") ? new URL(specifier, url).href : specifier;
             const exports = specifier === "@github/copilot-sdk/extension"
                 ? sdk
-                : await import(specifier.startsWith(".") ? new URL(specifier, url).href : specifier);
+                : specifier.endsWith(".json")
+                    ? await import(target, { with: { type: "json" } })
+                    : await import(target);
             return new vm.SyntheticModule(Object.keys(exports), function () {
                 for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
             }, { context });

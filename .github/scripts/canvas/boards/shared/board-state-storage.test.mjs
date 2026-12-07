@@ -84,9 +84,12 @@ async function loadCanvas({ id, extensionDir, workspacePath, triggerDuringJoin =
         listBoardIssues: async () => pullRequests,
       };
     } else {
-      exports = await import(specifier.startsWith(".")
+      const target = specifier.startsWith(".")
         ? pathToFileURL(path.join(extensionsDir, id, specifier)).href
-        : specifier);
+        : specifier;
+      exports = specifier.endsWith(".json")
+        ? await import(target, { with: { type: "json" } })
+        : await import(target);
     }
     return new vm.SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
