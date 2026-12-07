@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "pr-review",
+      "displayName": "PR Review",
+      "description": "Open a GitHub PR link, review AI-grouped changes, and ask Copilot about a group, file, or diff hunk.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Direct HTTPS GitHub pull request link."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "get_state",
+          "description": "Read review metadata, groups, and pending request; patches are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {},
+            "required": []
+          }
+        },
+        {
+          "name": "get_request",
+          "description": "Read the exact pending task and its pinned, untrusted source context.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "requestId"
+            ]
+          }
+        },
+        {
+          "name": "finish_review",
+          "description": "Publish groups after the extension verifies the PR revision against GitHub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20000
+              },
+              "groups": {
+                "type": "array",
+                "maxItems": 3000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "rationale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 12000
+                    },
+                    "files": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 3000,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "rationale",
+                    "files"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "requestId",
+              "summary",
+              "groups"
+            ]
+          }
+        },
+        {
+          "name": "answer_question",
+          "description": "Save an evidence-based answer to the exact pending question and source revision.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "headSha": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40,64}$"
+              },
+              "answer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60000
+              }
+            },
+            "required": [
+              "requestId",
+              "headSha",
+              "answer"
+            ]
+          }
+        },
+        {
+          "name": "fail_request",
+          "description": "Show an explicit load or question failure in the canvas.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000
+              }
+            },
+            "required": [
+              "requestId",
+              "error"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -57,6 +57,10 @@ async function loadDashboard(t, platform = process.platform, { wrapStat } = {}) 
                 createCanvas: (definition) => definition,
                 joinSession: async (options) => { [canvas] = options.canvases; return {}; },
             };
+        } else if (specifier === "./extension.json") {
+            exports = {
+                default: JSON.parse(readFileSync(new URL("./extension.json", import.meta.url), "utf8")),
+            };
         } else {
             exports = imports.get(specifier);
             if (specifier === "node:child_process") {

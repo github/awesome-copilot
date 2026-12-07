@@ -1,0 +1,683 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "pr-artifact-explorer",
+      "displayName": "Artifact Explorer",
+      "description": "Browse GitHub pull requests, issues and workflow runs (including scheduled and manual runs without a pull request), securely preview workflow artifacts, and open local or web URLs in a responsive browser preview with device presets, zoom, history, and screenshots.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository in owner/name format."
+          },
+          "pullNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Pull request number to open."
+          },
+          "artifactId": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Workflow artifact id to inspect (requires repository)."
+          },
+          "runId": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Workflow run id to open, with or without a pull request (requires repository)."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "runs"
+            ],
+            "description": "Set to \"runs\" to open the repository's workflow runs list (requires repository)."
+          },
+          "event": {
+            "type": "string",
+            "description": "Workflow run event filter, e.g. schedule, workflow_dispatch, push or release."
+          },
+          "status": {
+            "type": "string",
+            "description": "Run status or conclusion filter, e.g. success, failure or in_progress."
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name filter."
+          },
+          "workflow": {
+            "type": "string",
+            "description": "Workflow file name (e.g. ci.yml) or numeric workflow id."
+          },
+          "excludePullRequests": {
+            "type": "boolean",
+            "description": "Hide runs triggered by pull requests. Defaults to true in the canvas; pass false to include them."
+          },
+          "hasArtifacts": {
+            "type": "boolean",
+            "description": "Show only runs that produced artifacts. Defaults to true in the canvas; pass false to include runs without artifacts."
+          },
+          "url": {
+            "type": "string",
+            "description": "A GitHub PR/issue/artifact/run/Actions URL, a shared artifact-explorer link, or an http(s) URL to preview in the browser view."
+          },
+          "route": {
+            "type": "string",
+            "description": "In-app route such as #/pull/owner%2Frepo/1, #/cache or #/docs."
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "native",
+              "mobile",
+              "tablet",
+              "desktop",
+              "custom"
+            ]
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 3
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 4000,
+            "description": "Custom viewport width in CSS pixels."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 4000,
+            "description": "Custom viewport height in CSS pixels."
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "portrait",
+              "landscape"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "open_pull_request",
+          "description": "Navigate an open explorer canvas to a pull request.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "pullNumber": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "repository",
+              "pullNumber"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "open_runs",
+          "description": "Navigate to a repository's workflow runs from any trigger, including scheduled (cron), manual, push and release runs that have no pull request. Optionally filter by event, status, branch or workflow.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "event": {
+                "type": "string",
+                "description": "Workflow run event filter, e.g. schedule, workflow_dispatch, push or release."
+              },
+              "status": {
+                "type": "string",
+                "description": "Run status or conclusion filter, e.g. success, failure or in_progress."
+              },
+              "branch": {
+                "type": "string",
+                "description": "Branch name filter."
+              },
+              "workflow": {
+                "type": "string",
+                "description": "Workflow file name (e.g. ci.yml) or numeric workflow id."
+              },
+              "excludePullRequests": {
+                "type": "boolean",
+                "description": "Hide runs triggered by pull requests. Defaults to true in the canvas; pass false to include them."
+              },
+              "hasArtifacts": {
+                "type": "boolean",
+                "description": "Show only runs that produced artifacts. Defaults to true in the canvas; pass false to include runs without artifacts."
+              }
+            },
+            "required": [
+              "repository"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "open_run",
+          "description": "Navigate to a workflow run and its artifacts. Works for any run, including those not tied to a pull request.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "repository",
+              "runId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "open_target",
+          "description": "Navigate the canvas to any supported target: a PR/issue/artifact/workflow-run/Actions URL, a shared link, natural language (e.g. 'open PR 123 in owner/repo'), a docs request, or an http(s) URL in the browser preview. Never runs artifact code.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "URL, route, or natural-language request."
+              },
+              "repository": {
+                "type": "string",
+                "description": "Default repository for bare numbers."
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "inspect_artifact",
+          "description": "Start (or reattach to) a download/index job for a GitHub Actions artifact. The job runs independently of this call; completed ZIPs are reused. Inspection only: artifact programs and build scripts are never executed.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "artifactId": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "waitSeconds": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 120
+              }
+            },
+            "required": [
+              "repository",
+              "artifactId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "job_status",
+          "description": "List download/index jobs with progress, attempt, and outstanding soft-limit prompts."
+        },
+        {
+          "name": "retry_job",
+          "description": "Retry an artifact job. A completed ZIP is reused and only indexing re-runs.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "artifactId": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "repository",
+              "artifactId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "cancel_job",
+          "description": "Explicitly cancel a running artifact job.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "jobId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "jobId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_limit",
+          "description": "Raise a soft limit (downloadBytes, zipEntries, centralDirectoryBytes, streamedEntryBytes, idleSeconds). The value must be at least the live value of any running job.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "restart_canvas",
+          "description": "Completely restart the canvas server and reload the view. Running download/index jobs are preserved."
+        },
+        {
+          "name": "navigate_browser",
+          "description": "Open an http(s) URL (including localhost) in the browser preview, optionally at a device preset and zoom.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_back",
+          "description": "Browser preview: back."
+        },
+        {
+          "name": "browser_forward",
+          "description": "Browser preview: forward."
+        },
+        {
+          "name": "browser_refresh",
+          "description": "Browser preview: refresh."
+        },
+        {
+          "name": "set_viewport",
+          "description": "Set the browser preview device preset (native, mobile, tablet, desktop, custom) and optional size/orientation.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_zoom",
+          "description": "Set browser preview visual zoom (0.25-3). Zoom scales the frame without changing the emulated viewport.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "fit": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "screenshot",
+          "description": "Capture a real Chromium screenshot saved to the session files area. mode=fresh (default) renders the URL anew at the emulated viewport (not the live in-panel page state); mode=controlled captures the CURRENT page of the isolated controlled Chromium (see controlled_navigate). Requires Playwright; setup instructions are returned if missing.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Defaults to the URL currently shown in the browser preview."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "fresh",
+                  "controlled"
+                ]
+              },
+              "fullPage": {
+                "type": "boolean"
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "controlled_navigate",
+          "description": "Open a URL in the explicit, isolated controlled Chromium (fresh in-memory profile, no logins) with real history and device emulation. Use for sites that refuse iframe embedding. Requires Playwright.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "controlled_back",
+          "description": "Controlled Chromium history: back."
+        },
+        {
+          "name": "controlled_forward",
+          "description": "Controlled Chromium history: forward."
+        },
+        {
+          "name": "controlled_refresh",
+          "description": "Controlled Chromium history: refresh."
+        },
+        {
+          "name": "controlled_close",
+          "description": "Close the controlled Chromium and discard its in-memory profile."
+        },
+        {
+          "name": "share",
+          "description": "Build a canonical GitHub URL and shareable link for a PR, issue, or artifact target.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "mobile",
+                  "tablet",
+                  "desktop",
+                  "custom"
+                ]
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 0.25,
+                "maximum": 3
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport width in CSS pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200,
+                "maximum": 4000,
+                "description": "Custom viewport height in CSS pixels."
+              },
+              "orientation": {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "docs",
+          "description": "Open the built-in Artifact Explorer documentation tab."
+        },
+        {
+          "name": "cache_status",
+          "description": "Report downloaded artifact cache usage."
+        },
+        {
+          "name": "clear_cache",
+          "description": "Delete one downloaded artifact or clear the entire artifact cache.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "artifactId": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "accounts",
+          "description": "List GitHub accounts inherited from the Copilot app and GitHub CLI."
+        },
+        {
+          "name": "set_account",
+          "description": "Select the GitHub account used by the artifact explorer.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}
