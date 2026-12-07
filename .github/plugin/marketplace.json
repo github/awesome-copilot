@@ -4025,6 +4025,36 @@
       "version": "1.0.0"
     },
     {
+      "name": "vulnerwise",
+      "description": "Evidence-based audit of known vulnerabilities in Python, npm, Rust and Go dependencies and CycloneDX SBOMs: OSV, CISA KEV, NVD and FIRST EPSS, with fixed versions, risk and upgrade commands.",
+      "version": "0.3.0",
+      "author": {
+        "name": "Sidon Duarte",
+        "url": "https://github.com/Sidon"
+      },
+      "repository": "https://github.com/Sidon/vulnerwise",
+      "license": "MIT",
+      "keywords": [
+        "security",
+        "vulnerabilities",
+        "dependencies",
+        "cve",
+        "osv",
+        "sbom",
+        "python",
+        "npm",
+        "rust",
+        "go"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Sidon/vulnerwise",
+        "path": "plugins/vulnerwise",
+        "ref": "v0.3.0",
+        "sha": "88678627b355b0ccf95886acfd79e6a01585a21c"
+      }
+    },
+    {
       "name": "whatidid",
       "description": "Turn your Copilot sessions into proof of impact — research-grounded HTML reports with effort estimation, skills analysis, and ROI metrics from local session logs.",
       "version": "1.0.0",
