@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@github/copilot-sdk": "latest"
+    "@github/copilot-sdk": "1.0.34"
   },
   "description": "A live whiteboard beside the chat that maps the conversation's ideas, questions, options, decisions and risks. A background facilitator keeps it in sync after every turn, and selecting items points Copilot at them.",
   "keywords": [
