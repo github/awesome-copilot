@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "release-notes-showcase",
+      "displayName": "Release Notes Showcase",
+      "description": "Compose and refine launch-ready release notes with contributor callouts and export-friendly output.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "releaseName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "releaseDate": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "emailSubject": {
+            "type": "string"
+          },
+          "emailPreheader": {
+            "type": "string"
+          },
+          "heroStats": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "feature",
+                    "improvement",
+                    "quality"
+                  ]
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "metric": {
+                  "type": "string"
+                },
+                "bullets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "title",
+                "summary"
+              ]
+            }
+          },
+          "contributors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "githubHandle": {
+                  "type": "string"
+                },
+                "avatarUrl": {
+                  "type": "string"
+                },
+                "profileUrl": {
+                  "type": "string"
+                },
+                "area": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "communityThanks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "otherChanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          },
+          "callToAction": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "url"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "export_email",
+          "description": "Returns email-ready subject, HTML, and text for the release notes currently shown in the canvas.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "text",
+                  "both"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_release_snapshot",
+          "description": "Returns a concise snapshot of the release story shown in the canvas."
+        }
+      ]
+    }
+  ]
+}

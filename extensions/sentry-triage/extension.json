@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "tools": [
+    {
+      "name": "submit_issue_summaries",
+      "description": "Submit the plain-English Sentry issue summaries for the Sentry Triage canvas. Call this exactly once instead of printing JSON; pass back the token from the request unchanged.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The exact token given in the request. Pass it back unchanged."
+          },
+          "summaries": {
+            "type": "object",
+            "description": "Map of Sentry issue key to its one-sentence plain-English summary.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "token",
+          "summaries"
+        ]
+      }
+    },
+    {
+      "name": "submit_tracking",
+      "description": "Submit the map of Sentry issue keys that already have a tracking GitHub issue/PR for the Sentry Triage canvas. Call this exactly once during a triage scan; pass back the token from the request unchanged.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The exact token given in the request. Pass it back unchanged."
+          },
+          "tracking": {
+            "type": "object",
+            "description": "Map of Sentry issue key to its tracking info. Include only keys that have a tracking issue.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "issueNumber": {
+                  "type": "number",
+                  "description": "Tracking GitHub issue number."
+                },
+                "issueUrl": {
+                  "type": "string",
+                  "description": "Tracking GitHub issue URL."
+                },
+                "issueState": {
+                  "type": "string",
+                  "description": "Issue state: open or closed."
+                },
+                "prNumber": {
+                  "type": "number",
+                  "description": "Linked pull request number, if any."
+                },
+                "prUrl": {
+                  "type": "string",
+                  "description": "Linked pull request URL, if any."
+                },
+                "prState": {
+                  "type": "string",
+                  "description": "PR state: open, draft, merged, or closed."
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "token",
+          "tracking"
+        ]
+      }
+    },
+    {
+      "name": "submit_related",
+      "description": "Submit possibly-related GitHub issues (a soft hint, not authoritative tracking) for the Sentry Triage canvas. Call this exactly once during a triage scan; pass back the token from the request unchanged.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The exact token given in the request. Pass it back unchanged."
+          },
+          "related": {
+            "type": "object",
+            "description": "Map of Sentry issue key to an array of possibly-related GitHub issues. Include only keys with at least one match.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "number",
+                    "description": "GitHub issue number."
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "GitHub issue URL."
+                  },
+                  "state": {
+                    "type": "string",
+                    "description": "Issue state: open or closed."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "GitHub issue title."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "token",
+          "related"
+        ]
+      }
+    },
+    {
+      "name": "submit_work_pr",
+      "description": "Update a Sentry Triage card with the draft PR a handed-off session just opened. Call this when a spawned \"Fix <key>\" session reports its pull request back, so the card shows the live PR link.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The Sentry issue key the PR is for (e.g. \"CANVAS-DEMO-5\")."
+          },
+          "workToken": {
+            "type": "string",
+            "description": "The opaque work token from the hand-off prompt. Required — pass it through unchanged so the update routes to the correct canvas."
+          },
+          "prNumber": {
+            "type": "number",
+            "description": "The pull request number."
+          },
+          "prUrl": {
+            "type": "string",
+            "description": "The pull request URL."
+          },
+          "prState": {
+            "type": "string",
+            "description": "PR state: draft, open, merged, or closed. Defaults to draft."
+          }
+        },
+        "required": [
+          "key",
+          "prUrl",
+          "workToken"
+        ]
+      }
+    }
+  ],
+  "canvases": [
+    {
+      "id": "sentry-triage",
+      "displayName": "Sentry Triage",
+      "description": "On-call error triage — surfaces the issues that matter right now."
+    }
+  ]
+}

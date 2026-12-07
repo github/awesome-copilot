@@ -7,6 +7,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { gatherGitContext, getFileDiff } from "./git-context.mjs";
 
 const servers = new Map();
@@ -1168,89 +1169,51 @@ async function startServer(instanceId, cwd, workspacePath) {
 
 let sessionRef = null;
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    refresh: async (ctx) => {
+        const cwd = await activeCwd(ctx);
+        const entry = servers.get(ctx.instanceId);
+        if (entry) entry.cwd = cwd;
+        const data = await gatherContext(cwd);
+        contextCache.set(ctx.instanceId, data);
+        if (sessionRef) await saveContext(sessionRef.workspacePath, data);
+        broadcast(ctx.instanceId, data);
+        return data;
+    },
+    get_context: async (ctx) => {
+        return contextCache.get(ctx.instanceId) || {};
+    },
+    get_file_diff: async (ctx) => {
+        const cwd = await activeCwd(ctx);
+        return await getFileDiff(cwd, ctx.input.path, ctx.input.code || null);
+    },
+    resume: async (ctx) => {
+        const thread = ctx.input?.thread || null;
+        const data = contextCache.get(ctx.instanceId) || {};
+        const commits = data.branchCommits?.length
+            ? data.branchCommits
+            : (data.recentCommits || []);
+        let prompt;
+        if (thread) {
+            prompt = `I was working on ${thread} and got interrupted. Context: worktree=${data.worktreeRoot}, branch=${data.branch}, worktree commits: ${commits.join("; ")}. Help me resume.`;
+        } else {
+            prompt = `Help me resume. Worktree: ${data.worktreeRoot}. Branch: ${data.branch}. Commits: ${commits.join("; ")}. Uncommitted: ${(data.uncommitted || []).join("; ")}.`;
+        }
+        if (sessionRef) await sessionRef.send(prompt);
+        return { sent: true };
+    },
+};
+
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "where-was-i",
-            displayName: "Where Was I?",
-            description: "Reconstruct your dev context (branch, commits, uncommitted work, PR clues) and trigger a resume prompt to continue quickly.",
-            actions: [
-                {
-                    name: "refresh",
-                    description: "Re-gather all git/project context and push updates to the canvas",
-                    handler: async (ctx) => {
-                        const cwd = await activeCwd(ctx);
-                        const entry = servers.get(ctx.instanceId);
-                        if (entry) entry.cwd = cwd;
-                        const data = await gatherContext(cwd);
-                        contextCache.set(ctx.instanceId, data);
-                        if (sessionRef) await saveContext(sessionRef.workspacePath, data);
-                        broadcast(ctx.instanceId, data);
-                        return data;
-                    },
-                },
-                {
-                    name: "get_context",
-                    description: "Return the currently assembled developer context as JSON",
-                    handler: async (ctx) => {
-                        return contextCache.get(ctx.instanceId) || {};
-                    },
-                },
-                {
-                    name: "get_file_diff",
-                    description: "Return the staged, unstaged, or untracked patch for a changed file",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            path: {
-                                type: "string",
-                                minLength: 1,
-                                description: "Repository-relative path from the current context",
-                            },
-                            code: {
-                                type: "string",
-                                minLength: 2,
-                                maxLength: 2,
-                                description: "Optional two-character porcelain status code to disambiguate a path listed more than once",
-                            },
-                        },
-                        required: ["path"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const cwd = await activeCwd(ctx);
-                        return await getFileDiff(cwd, ctx.input.path, ctx.input.code || null);
-                    },
-                },
-                {
-                    name: "resume",
-                    description: "Send a contextual 'resume' message to the agent with the developer's assembled state",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            thread: {
-                                type: "string",
-                                description: "Optional specific thread/topic to focus on when resuming",
-                            },
-                        },
-                    },
-                    handler: async (ctx) => {
-                        const thread = ctx.input?.thread || null;
-                        const data = contextCache.get(ctx.instanceId) || {};
-                        const commits = data.branchCommits?.length
-                            ? data.branchCommits
-                            : (data.recentCommits || []);
-                        let prompt;
-                        if (thread) {
-                            prompt = `I was working on ${thread} and got interrupted. Context: worktree=${data.worktreeRoot}, branch=${data.branch}, worktree commits: ${commits.join("; ")}. Help me resume.`;
-                        } else {
-                            prompt = `Help me resume. Worktree: ${data.worktreeRoot}. Branch: ${data.branch}. Commits: ${commits.join("; ")}. Uncommitted: ${(data.uncommitted || []).join("; ")}.`;
-                        }
-                        if (sessionRef) await sessionRef.send(prompt);
-                        return { sent: true };
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 const cwd = await activeCwd(ctx);
                 let entry = servers.get(ctx.instanceId);

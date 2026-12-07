@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import {
     buildIssueBody,
     inspectRepository,
@@ -468,100 +469,30 @@ async function startServer(instanceId, repoPath) {
     return entry;
 }
 
-const metadataSchema = {
-    type: "object",
-    properties: {
-        name: { type: "string" },
-        tagline: { type: "string", maxLength: 100 },
-        description: { type: "string" },
-        githubUrl: { type: "string" },
-        websiteUrl: { type: "string" },
-        thumbnailUrl: { type: "string" },
-        author: { type: "string" },
-        authorGitHub: { type: "string" },
-        tags: { type: "string" },
-        language: { type: "string" },
-        license: { type: "string" },
-        theme: { type: "string" },
-        confirmations: {
-            type: "object",
-            properties: {
-                freeOpenSource: { type: "boolean" },
-                notEnterpriseSaas: { type: "boolean" },
-                publicAndWorks: { type: "boolean" },
-            },
-            additionalProperties: false,
-        },
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    inspect_repository: async (ctx) => publicState(await inspect(repoPathFromContext(ctx), { preserveDraft: false })),
+    update_submission: async (ctx) => {
+        const state = await stateFor(repoPathFromContext(ctx));
+        applyMetadata(state, ctx.input.metadata);
+        await persistState(state);
+        return publicState(state);
     },
-    additionalProperties: false,
+    start_improvement_session: async (ctx) => {
+        const state = await stateFor(repoPathFromContext(ctx));
+        return requestImprovementSession(state, ctx.input.recommendationIds);
+    },
 };
 
 activeSession = await joinSession({
     canvases: [
         createCanvas({
-            id: "tiny-tool-town-submitter",
-            displayName: "Tiny Tool Town Submitter",
-            description: "Inspect a repository, improve its Tiny Tool Town readiness, submit the listing issue, and launch remediation work.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    repoPath: { type: "string", description: "Repository path to inspect; defaults to the current Git repository." },
-                },
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "inspect_repository",
-                    description: "Re-scan a repository and return Tiny Tool Town metadata and readiness recommendations.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { repoPath: { type: "string" } },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => publicState(await inspect(repoPathFromContext(ctx), { preserveDraft: false })),
-                },
-                {
-                    name: "update_submission",
-                    description: "Update the saved Tiny Tool Town submission draft.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            repoPath: { type: "string" },
-                            metadata: metadataSchema,
-                        },
-                        required: ["metadata"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const state = await stateFor(repoPathFromContext(ctx));
-                        applyMetadata(state, ctx.input.metadata);
-                        await persistState(state);
-                        return publicState(state);
-                    },
-                },
-                {
-                    name: "start_improvement_session",
-                    description: "Request a dedicated project session to implement selected readiness recommendations.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            repoPath: { type: "string" },
-                            recommendationIds: {
-                                type: "array",
-                                minItems: 1,
-                                uniqueItems: true,
-                                items: { type: "string" },
-                            },
-                        },
-                        required: ["recommendationIds"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const state = await stateFor(repoPathFromContext(ctx));
-                        return requestImprovementSession(state, ctx.input.recommendationIds);
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 const repoPath = await resolveRepoRoot(repoPathFromContext(ctx));
                 await stateFor(repoPath);
