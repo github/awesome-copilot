@@ -129,6 +129,8 @@ test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
     assert.match(command, / \| gh workflow run 12345 -R 'owner\/repo' --ref 'feature\/it'\\''s-safe' --json$/);
     assert.doesNotMatch(command, /-dangerous\.yml| -f /);
     assert.equal(command.includes("sensitive-value"), true);
+    assert.equal(command.includes('"dryRun":"true"'), true);
+    assert.equal(command.includes('"dryRun":true'), false);
     assert.equal(cliCommand({ ...workflow, id: "-dangerous" }), "");
     assert.equal(cliCommand({ ...workflow, id: null }), "");
 });

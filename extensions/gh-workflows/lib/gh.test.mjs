@@ -128,7 +128,7 @@ test("dispatch sends raw inputs as JSON over stdin instead of argv", async () =>
     assert.equal(invocation.args.includes("--field"), false);
     assert.deepEqual(JSON.parse(invocation.options.stdin), {
         token: "sensitive-value",
-        dryRun: true,
-        count: 7,
+        dryRun: "true",
+        count: "7",
     });
 });

@@ -719,7 +719,7 @@ function cliCommand(wf) {
   for (const i of wf.inputs) {
     const v = state.form[i.name];
     if (v === "" || v === undefined || v === null) continue;
-    inputs[i.name] = v;
+    inputs[i.name] = String(v);
   }
   return `printf '%s' ${q(JSON.stringify(inputs))} | gh workflow run ${rawId} -R ${q(state.ctx.nameWithOwner)} --ref ${q(state.ref || state.ctx.defaultBranch)} --json`;
 }

@@ -143,7 +143,7 @@ export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute 
     const payload = {};
     for (const [k, v] of Object.entries(inputs)) {
         if (v === undefined || v === null || v === "") continue;
-        payload[k] = v;
+        payload[k] = String(v);
     }
     await execute("gh", args, ctx.root || process.cwd(), { stdin: `${JSON.stringify(payload)}\n` });
 }
