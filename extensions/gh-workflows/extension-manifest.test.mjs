@@ -44,12 +44,32 @@ test("runtime action handlers cover every declared action exactly once", () => {
 
 test("declared schemas preserve the runtime canvas contract", () => {
     const canvas = manifest.canvases[0];
-    assert.equal(canvas.inputSchema.properties.repo.pattern, "^[\\w.-]+/[\\w.-]+$");
+    assert.equal(canvas.inputSchema.properties.repo.pattern, "(?:^)[^/\\s]+/[^/\\s]+$");
     assert.deepEqual(canvas.actions.find((action) => action.name === "run_workflow").inputSchema.required, ["workflow"]);
     assert.deepEqual(
         canvas.actions.find((action) => action.name === "rerun").inputSchema.properties.failedOnly,
         { type: "boolean" },
     );
+});
+
+test("repository input pattern requires exactly one slash between non-whitespace components", () => {
+    const pattern = new RegExp(manifest.canvases[0].inputSchema.properties.repo.pattern);
+    for (const value of ["owner/repo", "github/awesome-copilot", "owner.name/repo-name", "owner_repo/repo.test"]) {
+        assert.equal(pattern.test(value), true, `${value} should be accepted`);
+    }
+    for (const value of [
+        "",
+        "owner",
+        "/repo",
+        "owner/",
+        "owner/repo/extra",
+        "owner /repo",
+        "owner/re po",
+        " owner/repo",
+        "owner/repo ",
+    ]) {
+        assert.equal(pattern.test(value), false, `${value} should be rejected`);
+    }
 });
 
 test("server bindings use a fresh token for each provider lifetime", () => {

@@ -11,7 +11,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "pattern": "^[\\w.-]+/[\\w.-]+$",
+            "pattern": "(?:^)[^/\\s]+/[^/\\s]+$",
             "description": "owner/name; defaults to the session's repository"
           },
           "path": {
