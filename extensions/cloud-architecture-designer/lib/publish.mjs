@@ -16,12 +16,12 @@
 
 import { randomBytes } from "node:crypto";
 import {
-    closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync,
+    closeSync, fchmodSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CodedError } from "./worker-jobs.mjs";
-import { READ_FLAGS, ensureDirInside, isInside, isRegularFile, realWorkspaceRoot } from "./paths.mjs";
+import { ensureDirInside, folderGuard, isInside, isRegularFile, openInside, realWorkspaceRoot } from "./paths.mjs";
 import { isPrintable, safeText } from "./diagnostics.mjs";
 
 export const DIAGRAMS_DIR = ["docs", "diagrams"];
@@ -93,10 +93,14 @@ export async function withPathLock(key, fn) {
  * Writes `bytes` to `dir/name` through a flushed temporary file and a rename.
  * `beforeCommit` runs synchronously right before every rename attempt, including
  * retries after a busy destination, and may throw to abort; the temporary file
- * is then removed and the destination is left as it was. `rename` is the
- * filesystem call that commits (injectable for tests).
+ * is then removed and the destination is left as it was. `checkDir` (from
+ * folderGuard) throws when `dir` is no longer the folder that was checked; it
+ * runs before the temporary file is created and again right before every
+ * rename, after `beforeCommit`. `rename` is the filesystem call that commits
+ * (injectable for tests).
  */
-export async function writeAtomic(dir, name, bytes, { beforeCommit, rename = renameSync } = {}) {
+export async function writeAtomic(dir, name, bytes, { beforeCommit, checkDir, rename = renameSync } = {}) {
+    checkDir?.();
     const final = join(dir, name);
     const old = lstatSync(final, { throwIfNoEntry: false });
     if (old?.isDirectory()) {
@@ -123,6 +127,7 @@ export async function writeAtomic(dir, name, bytes, { beforeCommit, rename = ren
         // Nothing awaits between this check and the rename.
         try {
             beforeCommit?.();
+            checkDir?.();
         } catch (err) {
             rmSync(temp, { force: true });
             throw err;
@@ -145,7 +150,8 @@ export async function writeAtomic(dir, name, bytes, { beforeCommit, rename = ren
  * Creates (if needed) the directory for `segments`, one folder at a time, and
  * checks every folder after resolving links: docs/diagrams/ must be inside the
  * workspace, and every folder below it inside docs/diagrams/. Nothing is created
- * outside. Returns its canonical path.
+ * outside. Returns its canonical path, and `checkDir` for writeAtomic: it throws
+ * when that path no longer leads to the same folder.
  */
 export function prepareDiagramDir(workspaceRoot, segments) {
     const root = realWorkspaceRoot(workspaceRoot);
@@ -156,23 +162,21 @@ export function prepareDiagramDir(workspaceRoot, segments) {
     };
     const realDiagrams = ensureDirInside(root, DIAGRAMS_DIR, errors);
     const realDir = ensureDirInside(realDiagrams, folders.slice(DIAGRAMS_DIR.length), errors);
-    return { root, realDir };
+    const checkDir = folderGuard(realDiagrams, realDir, () => new CodedError("PATH_OUTSIDE_WORKSPACE",
+        `The folder ${folders.join("/")} was replaced while it was being written to; nothing was written there.`));
+    return { root, realDir, checkDir };
 }
 
 // --- docs/architecture.md ----------------------------------------------------------
 
-function readDocs(path) {
+function readDocs(root, path) {
     // Checked before opening, and opened without blocking: a FIFO must not stall the extension.
     if (!isRegularFile(path)) return null;
-    let fd;
+    const opened = openInside(root, path);
+    if (opened.problem) return null;
+    const { fd } = opened;
     try {
-        fd = openSync(path, READ_FLAGS);
-    } catch {
-        return null;
-    }
-    try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile() || stat.size > MAX_DOCS_BYTES) return null;
+        if (opened.size > MAX_DOCS_BYTES) return null;
         return readFileSync(fd);
     } catch {
         return null;
@@ -213,10 +217,16 @@ export async function updateDocsSection(workspaceRoot, provenance, snippet, { on
         return { docsStatus: "missing_or_ambiguous", docsMessage: `${shown} does not exist; add the marker lines to it, or paste the snippet yourself.` };
     }
     if (!isInside(root, realPath)) return { docsStatus: "missing_or_ambiguous", docsMessage: `${shown} links outside the workspace.` };
+    let checkDir;
+    try {
+        checkDir = folderGuard(root, dirname(realPath), () => new CodedError("DOCS_MOVED", "moved"));
+    } catch {
+        return { docsStatus: "write_failed", docsMessage: `${shown} could not be written; it was left as it is.` };
+    }
 
     return withPathLock(realPath, async () => {
         if (isCancelled()) return cancelled; // closed while another writer held the file
-        const original = readDocs(realPath);
+        const original = readDocs(root, realPath);
         if (!original) return { docsStatus: "missing_or_ambiguous", docsMessage: `${shown} is not a readable file of at most ${MAX_DOCS_BYTES} bytes.` };
         let text;
         try {
@@ -245,9 +255,10 @@ export async function updateDocsSection(workspaceRoot, provenance, snippet, { on
                 beforeCommit: () => {
                     onBeforeCommit?.();
                     if (isCancelled()) throw new CodedError("DOCS_CANCELLED", "cancelled");
-                    const now = readDocs(realPath);
+                    const now = readDocs(root, realPath);
                     if (!now || !now.equals(original)) throw new CodedError("DOCS_CONFLICT", "changed");
                 },
+                checkDir,
             });
         } catch (err) {
             if (err?.code === "DOCS_CANCELLED") return cancelled;

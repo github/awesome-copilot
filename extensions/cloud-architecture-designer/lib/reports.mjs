@@ -9,13 +9,14 @@
 //
 // The directory is created one folder at a time, each checked after resolving
 // links: if any part of the path is a link that leads outside the workspace,
-// nothing is created there and nothing is written.
+// nothing is created there and nothing is written. Every later write and the
+// final delete check again that the path still leads to that same folder.
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CodedError } from "./worker-jobs.mjs";
-import { displayPath, ensureDirInside, isInside, realWorkspaceRoot } from "./paths.mjs";
+import { displayPath, ensureDirInside, folderGuard, isInside, realWorkspaceRoot } from "./paths.mjs";
 
 /** The canvas's folder in the workspace: Copilot's render directories and the reports live here. */
 export const CACHE_DIR = [".cache", "cloud-architecture-designer"];
@@ -49,6 +50,7 @@ const REPORT_NAME = /^[a-z0-9][a-z0-9-]{0,120}\.json$/;
 export class ReportStore {
     #workspaceRoot;
     #dir = null; // canonical absolute path once created
+    #checkDir = null; // throws unless #dir is still the folder created (checked on every use)
     #root = null;
     #written = new Map(); // name -> workspace-relative path
     #disposed = false;
@@ -72,8 +74,11 @@ export class ReportStore {
             rmSync(dir, { recursive: true, force: true });
             throw new CodedError("WRITE_FAILED", "The report directory resolves outside the workspace; no report was written.");
         }
+        const checkDir = folderGuard(root, real, () => new CodedError("WRITE_FAILED",
+            "The report directory was replaced since the canvas created it; no report was written."));
         this.#root = root;
         this.#dir = real;
+        this.#checkDir = checkDir;
         return real;
     }
 
@@ -93,8 +98,15 @@ export class ReportStore {
         }
         try {
             const dir = this.#ensureDir();
+            this.#checkDir();
             const temp = join(dir, `.${randomBytes(6).toString("hex")}.tmp`);
             writeFileSync(temp, body, { flag: "wx" });
+            try {
+                this.#checkDir();
+            } catch (err) {
+                rmSync(temp, { force: true });
+                throw err;
+            }
             renameSync(temp, join(dir, name));
         } catch (err) {
             if (err instanceof CodedError) throw err;
@@ -110,11 +122,14 @@ export class ReportStore {
         this.#disposed = true;
         if (!this.#dir) return;
         try {
+            // Never delete through a folder that was replaced by a link: that could reach outside the workspace.
+            this.#checkDir();
             rmSync(this.#dir, { recursive: true, force: true });
         } catch {
             // Best effort: a file held open by another process stays until the next cleanup.
         }
         this.#dir = null;
+        this.#checkDir = null;
         this.#written.clear();
     }
 }

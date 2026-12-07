@@ -66,9 +66,9 @@ export function viewFileExists(workspaceRoot, p) {
 /** Where the view file of a release and profile goes; creates docs/diagrams/ if needed. */
 export function viewFileTarget(workspaceRoot, p) {
     const segments = viewFileSegments(p);
-    const { realDir } = prepareDiagramDir(workspaceRoot, segments);
+    const { realDir, checkDir } = prepareDiagramDir(workspaceRoot, segments);
     const name = segments.at(-1);
-    return { path: segments.join("/"), realDir, name, key: join(realDir, name) };
+    return { path: segments.join("/"), realDir, checkDir, name, key: join(realDir, name) };
 }
 
 /**
@@ -163,6 +163,7 @@ export async function writeViewFile(target, { workspaceRoot, provenance: p, view
             const same = now.kind === existing.kind && (now.kind !== "file" || now.bytes.equals(existing.bytes));
             if (!same) throw viewFileConflict(target.path);
         },
+        checkDir: target.checkDir,
     });
     return "written";
 }

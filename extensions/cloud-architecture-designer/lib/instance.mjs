@@ -1248,7 +1248,7 @@ export class CanvasInstance {
         // The view captured together with the image; the view file describes this one.
         const view = this.view;
 
-        const { realDir } = prepareDiagramDir(this.workspaceRoot, segments);
+        const { realDir, checkDir } = prepareDiagramDir(this.workspaceRoot, segments);
         const name = segments.at(-1);
         const viewTarget = viewFileTarget(this.workspaceRoot, p);
         const stillCurrent = (what) => {
@@ -1285,6 +1285,7 @@ export class CanvasInstance {
                     if (this.#disposed) throw new CodedError("CANCELLED", "The canvas instance was closed; nothing was published.");
                     stillCurrent("nothing was written.");
                 },
+                checkDir,
             }));
             // The image is written. A view file that cannot follow is reported, never hidden.
             try {

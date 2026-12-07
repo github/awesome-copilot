@@ -8,6 +8,15 @@
 // without blocking, so a named pipe (FIFO) can never stall the extension.
 // Folders are created one level at a time, each inside a folder that has
 // already been checked, so nothing is created outside the workspace.
+//
+// Checks and the file operations they protect are separate calls, so another
+// program could swap a file or folder for a link in between. Two things narrow
+// that gap: a file is opened without following a final link (where the platform
+// has O_NOFOLLOW), and once opened it must be the same file (device and inode)
+// that is now at its checked, canonical path inside the workspace; a folder's
+// identity is recorded when it is checked and compared again right before each
+// write and rename into it. Node.js has no openat(), so a window of microseconds
+// between the last check and the operation remains.
 
 import { closeSync, constants as fsConstants, fstatSync, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -22,7 +31,68 @@ const MAX_PATH_LENGTH = 1024;
  * O_NONBLOCK, and its named pipes live outside the workspace's file system.
  * The flag has no effect on reading a regular file.
  */
-export const READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+const READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+/** READ_FLAGS, and a final link is never followed (no O_NOFOLLOW on Windows: the identity check covers it). */
+const OPEN_FLAGS = READ_FLAGS | (fsConstants.O_NOFOLLOW ?? 0);
+
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * Opens the file at the canonical path `realPath` for reading, and proves that the
+ * descriptor is the regular file now at that path, still inside `root`.
+ * @returns {{ fd: number, size: number } | { problem: "open" | "not_file" | "moved" }}
+ *   moved: the path no longer leads to the file that was opened (it was swapped)
+ */
+export function openInside(root, realPath) {
+    let fd;
+    try {
+        fd = openSync(realPath, OPEN_FLAGS);
+    } catch {
+        return { problem: "open" };
+    }
+    let problem = null;
+    let stat;
+    try {
+        stat = fstatSync(fd, { bigint: true });
+        if (!stat.isFile()) problem = "not_file";
+        else {
+            const now = realpathSync.native(realPath);
+            if (now !== realPath || !isInside(root, now) || !sameFile(statSync(now, { bigint: true }), stat)) problem = "moved";
+        }
+    } catch {
+        problem = "moved";
+    }
+    if (problem) {
+        closeSync(fd);
+        return { problem };
+    }
+    return { fd, size: Number(stat.size) };
+}
+
+/**
+ * Records the identity of `realDir`, a canonical folder checked to be inside `root`,
+ * and returns a function that throws `error()` unless that same folder is still at
+ * that canonical path. Call it right before each write and rename into the folder.
+ */
+export function folderGuard(root, realDir, error) {
+    let id;
+    try {
+        id = statSync(realDir, { bigint: true });
+    } catch {
+        throw error();
+    }
+    return () => {
+        let now;
+        let stat;
+        try {
+            now = realpathSync.native(realDir);
+            stat = statSync(now, { bigint: true });
+        } catch {
+            throw error();
+        }
+        if (now !== realDir || !isInside(root, now) || !stat.isDirectory() || !sameFile(stat, id)) throw error();
+    };
+}
 
 /** True when `path` is an existing regular file (links followed). Never opens it. */
 export function isRegularFile(path) {
@@ -124,9 +194,11 @@ export function displayPath(root, absolutePath) {
 /**
  * Reads one regular file inside the workspace, at most `maxBytes` bytes.
  * Symlinks and junctions are followed, and the final target must still be
- * inside `root`. Returns the bytes and the canonical path.
+ * inside `root`; the file that is opened must be that target (see openInside).
+ * Returns the bytes and the canonical path. `beforeOpen` is a test hook that
+ * runs after the checks, right before the file is opened.
  */
-export function readWorkspaceFile(root, absolutePath, { maxBytes, field }) {
+export function readWorkspaceFile(root, absolutePath, { maxBytes, field, beforeOpen }) {
     const shown = displayPath(root, absolutePath);
     let realPath;
     try {
@@ -150,17 +222,18 @@ export function readWorkspaceFile(root, absolutePath, { maxBytes, field }) {
     if (!before.isFile()) {
         throw new CodedError("FILE_READ_FAILED", `${field} is not a regular file: ${safeText(shown)}`);
     }
-    let fd;
-    try {
-        fd = openSync(realPath, READ_FLAGS);
-    } catch {
-        throw new CodedError("FILE_READ_FAILED", `${field} could not be opened: ${safeText(shown)}`);
+    beforeOpen?.();
+    const opened = openInside(root, realPath);
+    if (opened.problem === "open") throw new CodedError("FILE_READ_FAILED", `${field} could not be opened: ${safeText(shown)}`);
+    if (opened.problem === "not_file") throw new CodedError("FILE_READ_FAILED", `${field} is not a regular file: ${safeText(shown)}`);
+    if (opened.problem === "moved") {
+        throw new CodedError("FILE_READ_FAILED", `${field} was replaced while it was being opened, so it was not read: ${safeText(shown)}`, {
+            hint: "Write each submission to a fresh directory and do not modify it until the action returns.",
+        });
     }
+    const { fd } = opened;
     try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile()) {
-            throw new CodedError("FILE_READ_FAILED", `${field} is not a regular file: ${safeText(shown)}`);
-        }
+        const stat = { size: opened.size };
         if (stat.size > maxBytes) {
             throw new CodedError("LIMIT_EXCEEDED", `${field} is ${stat.size} bytes; the limit is ${maxBytes} bytes.`);
         }
