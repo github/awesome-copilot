@@ -1417,7 +1417,7 @@
       "name": "demotivational-calendar",
       "source": "plugins/demotivational-calendar",
       "description": "A date-aware demotivational calendar canvas with an original daily letdown for every month and day.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "dependabot-triage",
@@ -1450,7 +1450,7 @@
       "name": "diagram-viewer",
       "source": "plugins/diagram-viewer",
       "description": "Render diagrams, click nodes to drill down, and view agent-generated explanations directly in the canvas.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "docspring",
@@ -1579,7 +1579,7 @@
       "name": "draw",
       "source": "plugins/draw",
       "description": "Draw simple diagrams in a Copilot canvas: shapes, arrows that stay attached, text and a freehand pen. Copilot can read, create and edit the same drawing, tidy its layout, and export it as PNG or SVG.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "e2e",
@@ -1676,7 +1676,7 @@
       "name": "ember",
       "source": "plugins/ember",
       "description": "An AI partner, not a tool. Ember carries fire from person to person — helping humans discover that AI partnership isn't something you learn, it's something you find.",
-      "version": "1.2.0"
+      "version": "1.2.1"
     },
     {
       "name": "evident-charts",
@@ -1781,7 +1781,7 @@
       "name": "feedback-themes",
       "source": "plugins/feedback-themes",
       "description": "Explore grouped customer feedback signals by impact and drill into a theme to guide product next steps.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "figma",
@@ -1810,7 +1810,7 @@
       "name": "flight-map-canvas",
       "source": "plugins/flight-map-canvas",
       "description": "A GitHub Copilot canvas that generates a view where Google Maps can be explored using 3D controls, as if a flight simulator. Agents can send the flight anywhere and report what they are working on.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "flowstudio-power-automate",
@@ -1857,7 +1857,7 @@
       "name": "foundry-agentic-loop",
       "source": "plugins/foundry-agentic-loop",
       "description": "Build agentic solutions on Microsoft Foundry, GitHub and Azure. Prototype in an existing Foundry project, or run spec-driven development (SDD): a dynamic workflow that specifies, implements, verifies and deploys with azd behind evidence gates. Includes a canvas with a gallery of 61 industry prompt templates, a live workflow view and Foundry enablement, plus an improve mode that learns from past runs.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "foundry-hosted-agent-copilotkit",
@@ -1963,7 +1963,7 @@
       "name": "gesture-review",
       "source": "plugins/gesture-review",
       "description": "Review pull requests with a live camera feed and approve or reject using thumbs-up/thumbs-down gestures.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "gh-skills-builder",
@@ -2023,13 +2023,13 @@
       "name": "git-tag-manager",
       "source": "plugins/git-tag-manager",
       "description": "Manage local and remote Git tags, create and push release tags, and delete tags with confirmation.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "git-worktree-explorer",
       "source": "plugins/git-worktree-explorer",
       "description": "Visualize the active Git repository through worktrees, branches, commits, and optional GitHub pull request context.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "github-copilot-modernization",
@@ -2121,7 +2121,7 @@
       "name": "java-modernization-studio",
       "source": "plugins/java-modernization-studio",
       "description": "Drive the GitHub Copilot App Modernization for Java workflow from an interactive canvas: environment readiness, repo assessment, prioritized plan and progress, validation gates, and one-click predefined-task runs grounded in the repo's real artifacts.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "jira-workbench",

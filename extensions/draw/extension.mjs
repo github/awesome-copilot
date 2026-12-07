@@ -7,6 +7,7 @@
 import os from "node:os";
 import path from "node:path";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { DrawingStore, StoreError } from "./store.mjs";
 import { Settings, settingsFile } from "./settings.mjs";
 import { createDrawServer } from "./server.mjs";
@@ -42,23 +43,18 @@ function runtime(ctx) {
   return runtimePromise;
 }
 
+const [declaration] = manifest.canvases;
+const actionHandlers = new Map(makeActions({ runtime, CanvasError }).map((action) => [action.name, action.handler]));
+
 const canvas = createCanvas({
-  id: "draw",
-  displayName: "Draw",
-  description:
-    "Draw simple diagrams: boxes, ellipses, diamonds and databases joined by arrows that stay attached, plus text and a freehand pen. The user draws by hand and you can read and change the same drawing with actions. Drawings are saved in this session.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      drawing: {
-        type: "string",
-        description:
-          "Name or id of the drawing to show. It is created if nothing matches. If a name could mean more than one drawing, nothing opens and the error lists their ids; an id always picks one.",
-      },
-    },
-    additionalProperties: false,
-  },
-  actions: makeActions({ runtime, CanvasError }),
+  ...declaration,
+  actions: declaration.actions.map((action) => {
+    const handler = actionHandlers.get(action.name);
+    if (typeof handler !== "function") {
+      throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+    }
+    return { ...action, handler };
+  }),
   open: async (ctx) => {
     const { store, server } = await runtime(ctx);
     const wanted = typeof ctx.input?.drawing === "string" ? ctx.input.drawing.trim() : "";

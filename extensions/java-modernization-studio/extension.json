@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "appmod-cockpit",
+      "displayName": "Java Modernization Studio",
+      "description": "Drive the GitHub Copilot App Modernization for Java workflow: assessment, plan/progress, validation gates, and task/skill runs grounded in the repo's real artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repoPath": {
+            "type": "string",
+            "description": "Absolute path to the Java repo to inspect."
+          },
+          "initialTab": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "readiness",
+              "assessment",
+              "plan",
+              "validation",
+              "tasks",
+              "summary"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "get_state",
+          "description": "Return the current modernization state snapshot scanned from the repo (assessment, plan/progress, gates, skills, tasks)."
+        },
+        {
+          "name": "refresh",
+          "description": "Re-scan the repo and push a fresh snapshot to the open cockpit."
+        }
+      ]
+    }
+  ]
+}

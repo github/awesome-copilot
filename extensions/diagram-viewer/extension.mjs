@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -215,165 +216,74 @@ const port = await new Promise((resolve) => {
 });
 
 // Canvas declaration
-const canvas = createCanvas({
-  id: "diagram",
-  displayName: "Diagram Explorer",
-  description:
-    "Interactive diagram for exploring architecture, data flow, and relationships. Render nodes and edges, then click any node to get a detailed explanation from the agent.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Optional title for the initial diagram" },
-    },
+const [declaration] = manifest.canvases;
+
+const actionHandlers = {
+  render_diagram({ instanceId, input }) {
+    const inst = getInstance(instanceId);
+    const view = {
+      title: input.title || "Diagram",
+      diagram: { title: input.title || "Diagram", nodes: input.nodes, edges: input.edges },
+      explanation: input.explanation || null,
+      selectedNodeId: null,
+    };
+
+    if (input.mode === "push") {
+      pushView(inst, view);
+    } else {
+      replaceView(inst, view);
+    }
+
+    broadcastView(instanceId, inst);
+    return { ok: true, nodeCount: input.nodes.length, edgeCount: input.edges.length, historyDepth: inst.history.length };
   },
-  actions: [
-    {
-      name: "render_diagram",
-      description:
-        "Render an interactive diagram with nodes and edges. Use mode 'push' to drill into a node (adds to history so user can navigate back), or 'replace' (default) to update the current view in place.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Diagram title" },
-          nodes: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                id: { type: "string", description: "Unique node identifier" },
-                label: { type: "string", description: "Display label" },
-                description: {
-                  type: "string",
-                  description: "Brief description shown on hover and used when drilling in",
-                },
-                type: {
-                  type: "string",
-                  description: "Node type for color coding (e.g. 'service', 'database', 'ui', 'api', 'config', 'external')",
-                },
-              },
-              required: ["id", "label"],
-            },
-          },
-          edges: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                from: { type: "string", description: "Source node id" },
-                to: { type: "string", description: "Target node id" },
-                label: { type: "string", description: "Optional edge label" },
-              },
-              required: ["from", "to"],
-            },
-          },
-          mode: {
-            type: "string",
-            enum: ["push", "replace"],
-            description: "Navigation mode. 'push' saves current view to history (for drill-down). 'replace' updates in place (default).",
-          },
-          explanation: {
-            type: "object",
-            properties: {
-              title: { type: "string", description: "Explanation panel title" },
-              text: { type: "string", description: "Explanation text (plain text)" },
-            },
-            description: "Optional explanation to show alongside the diagram",
-          },
-        },
-        required: ["nodes", "edges"],
-      },
-      handler({ instanceId, input }) {
-        const inst = getInstance(instanceId);
-        const view = {
-          title: input.title || "Diagram",
-          diagram: { title: input.title || "Diagram", nodes: input.nodes, edges: input.edges },
-          explanation: input.explanation || null,
-          selectedNodeId: null,
-        };
+  show_explanation({ instanceId, input }) {
+    const inst = getInstance(instanceId);
+    const view = getCurrentView(inst);
+    if (view) {
+      view.explanation = { title: input.title, text: input.text };
+      broadcast(instanceId, "explanation", view.explanation);
+    }
+    return { ok: true };
+  },
+  get_state({ instanceId }) {
+    const inst = getInstance(instanceId);
+    const view = getCurrentView(inst);
+    const selectedNode = inst.selectedNodeId
+      ? view?.diagram?.nodes?.find((n) => n.id === inst.selectedNodeId)
+      : null;
+    return {
+      currentView: view,
+      selectedNodeId: inst.selectedNodeId,
+      selectedNode: selectedNode || null,
+      historyDepth: inst.history.length,
+      breadcrumbs: inst.history.map((v) => v.title).concat(view ? [view.title] : []),
+    };
+  },
+  highlight_node({ instanceId, input }) {
+    const inst = getInstance(instanceId);
+    inst.selectedNodeId = input.nodeId;
+    broadcast(instanceId, "select", { nodeId: input.nodeId });
+    return { ok: true, highlightedNodeId: input.nodeId };
+  },
+  clear({ instanceId }) {
+    const inst = getInstance(instanceId);
+    inst.currentView = null;
+    inst.history = [];
+    inst.selectedNodeId = null;
+    broadcast(instanceId, "clear", {});
+    return { ok: true };
+  },
+};
 
-        if (input.mode === "push") {
-          pushView(inst, view);
-        } else {
-          replaceView(inst, view);
-        }
-
-        broadcastView(instanceId, inst);
-        return { ok: true, nodeCount: input.nodes.length, edgeCount: input.edges.length, historyDepth: inst.history.length };
-      },
-    },
-    {
-      name: "show_explanation",
-      description:
-        "Display an explanation panel on the canvas alongside the current diagram. Use this to provide context about the current view or a clicked node without changing the diagram.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Explanation panel title" },
-          text: { type: "string", description: "Explanation content (plain text, can include line breaks)" },
-        },
-        required: ["title", "text"],
-      },
-      handler({ instanceId, input }) {
-        const inst = getInstance(instanceId);
-        const view = getCurrentView(inst);
-        if (view) {
-          view.explanation = { title: input.title, text: input.text };
-          broadcast(instanceId, "explanation", view.explanation);
-        }
-        return { ok: true };
-      },
-    },
-    {
-      name: "get_state",
-      description:
-        "Get the current diagram state including which node the user last clicked and the history depth.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler({ instanceId }) {
-        const inst = getInstance(instanceId);
-        const view = getCurrentView(inst);
-        const selectedNode = inst.selectedNodeId
-          ? view?.diagram?.nodes?.find((n) => n.id === inst.selectedNodeId)
-          : null;
-        return {
-          currentView: view,
-          selectedNodeId: inst.selectedNodeId,
-          selectedNode: selectedNode || null,
-          historyDepth: inst.history.length,
-          breadcrumbs: inst.history.map((v) => v.title).concat(view ? [view.title] : []),
-        };
-      },
-    },
-    {
-      name: "highlight_node",
-      description: "Highlight a specific node in the diagram (e.g. while explaining it).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          nodeId: { type: "string", description: "The node id to highlight" },
-        },
-        required: ["nodeId"],
-      },
-      handler({ instanceId, input }) {
-        const inst = getInstance(instanceId);
-        inst.selectedNodeId = input.nodeId;
-        broadcast(instanceId, "select", { nodeId: input.nodeId });
-        return { ok: true, highlightedNodeId: input.nodeId };
-      },
-    },
-    {
-      name: "clear",
-      description: "Clear the diagram canvas and all history.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler({ instanceId }) {
-        const inst = getInstance(instanceId);
-        inst.currentView = null;
-        inst.history = [];
-        inst.selectedNodeId = null;
-        broadcast(instanceId, "clear", {});
-        return { ok: true };
-      },
-    },
-  ],
+const canvas = createCanvas({
+  ...declaration,
+  actions: declaration.actions.map((action) => {
+    if (!Object.hasOwn(actionHandlers, action.name)) {
+      throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+    }
+    return { ...action, handler: actionHandlers[action.name] };
+  }),
   open({ instanceId, input }) {
     const inst = getInstance(instanceId);
     const view = getCurrentView(inst);
