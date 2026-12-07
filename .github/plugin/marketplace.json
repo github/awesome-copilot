@@ -3153,15 +3153,15 @@
     },
     {
       "name": "rhost",
-      "description": "Use an installed rhost CLI to run ordinary commands on SSH-reachable Linux hosts with local-like stdin, output, and exit behavior.",
-      "version": "1.0.0",
+      "description": "Operate SSH-reachable Linux hosts from coding agents via the rhost CLI or stdio MCP tools over standard OpenSSH.",
+      "version": "7.1.2",
       "author": {
         "name": "starfield17",
         "url": "https://github.com/starfield17"
       },
       "repository": "https://github.com/starfield17/rhost",
       "homepage": "https://github.com/starfield17/rhost",
-      "license": "MIT",
+      "license": "BSD-3-Clause",
       "keywords": [
         "remote-execution",
         "ssh",
@@ -3173,7 +3173,7 @@
       "source": {
         "source": "github",
         "repo": "starfield17/rhost",
-        "sha": "f26c676ba0c4c76860df18e9182b7672f589547d"
+        "sha": "9a172627e8238ee9acafea38cdd3d06a48f4e808"
       }
     },
     {
