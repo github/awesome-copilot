@@ -142,7 +142,8 @@ values, global variable defaults and knowledge source sites. Conversation text (
 Content that could not be read in full:
 
 - Invalid YAML, JSON or XML (including XML with entity declarations, which are refused, and YAML or JSON that repeats a
-  key), empty files, content nested more than 200 levels deep, YAML that is a list or a single value instead of
+  key), empty files, content nested more than 200 levels deep, XML metadata (`bot.xml`, `botcomponent.xml`) with more than
+  100,000 elements and attributes, YAML that is a list or a single value instead of
   `key: value` entries, YAML with content after the end of its top-level block, an unquoted value that contains `: ` (for
   example `activity: Tell me: your code`, which must be quoted), YAML indented with tabs (YAML indents with spaces; tabs
   inside values are kept).

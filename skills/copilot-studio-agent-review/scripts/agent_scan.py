@@ -817,15 +817,22 @@ def local_name(tag):
     return tag.split("}", 1)[-1].split(":", 1)[-1]
 
 
+MAX_XML_NODES = 100000  # elements and attributes of one metadata document (bot.xml, botcomponent.xml) kept in memory
+
+
 def xml_to_dict(raw):
     """Small XML document (bot.xml, botcomponent.xml, solution.xml) to nested dicts; attributes become '@name'."""
     root = {}
     stack = [(None, root, [])]
     parser = new_expat()
+    nodes = [0]
 
     def start(tag, attrs):
         if len(stack) > MAX_WALK_DEPTH:  # refused before the node is allocated: memory stays bounded
             raise XmlRefused("elements are nested more than {} levels deep".format(MAX_WALK_DEPTH))
+        nodes[0] += 1 + len(attrs)
+        if nodes[0] > MAX_XML_NODES:  # and before more than the budget of elements and attributes is kept
+            raise XmlRefused("more than {:,} elements and attributes".format(MAX_XML_NODES))
         node = {"@" + local_name(k): v for k, v in attrs.items()}
         stack.append((local_name(tag), node, []))
 
@@ -1058,9 +1065,9 @@ class Findings:
                 item["related"]["sha256"] = digests.get(item["related"]["file"])
             for key in ("agent", "component", "file", "detail"):
                 if isinstance(item[key], str):
-                    item[key] = mask(item[key], PATH_MASK_MIN if key == "file" else None)
+                    item[key] = mask(item[key])
             if "related" in item and isinstance(item["related"]["file"], str):
-                item["related"]["file"] = mask(item["related"]["file"], PATH_MASK_MIN)
+                item["related"]["file"] = mask(item["related"]["file"])
             if pieces:
                 item["evidence"] = "; ".join(shorten(mask(p), limit) for p in pieces)
             else:
@@ -2997,9 +3004,9 @@ class Context:
         return self._masked[key]
 
     def _mask(self, text, min_length):
-        # In paths (min_length), values shorter than it are masked only as whole tokens: 'test' hides 'agents/test/...'
-        # but not 'tests/'. A masked path cannot be opened, so --show-finding lists such findings as not verified.
-        text = self._masker(text, None, whole_below=min_length or 0)
+        # Paths are masked like any other text, also where a value is part of a longer name ('test' in 'tests/'): a
+        # masked path cannot be opened, so --show-finding lists such findings as not verified (fail closed).
+        text = self._masker(text, min_length)
         if self._short is not None and isinstance(text, str):
             text = self._short.sub("[redacted]", text)
         return text
@@ -3413,11 +3420,36 @@ def check_custom_tools(ctx, agent):
                 line=lambda: comps[0].line_of("connectionReference"))
 
 
+_LINE_INDEX = [None, (), ()]  # the last text looked up: (text, line start offsets, lines), so lookups share one split
+
+
 def line_containing(text, *needles):
-    """1-based line of the first line containing every needle, or None."""
-    for number, line in enumerate((text or "").splitlines(), 1):
-        if all(needle in line for needle in needles):
-            return number
+    """
+    1-based line of the first line containing every needle, or None (lines as str.splitlines counts them). The longest
+    needle is found with str.find over the whole text and only lines holding it are checked; the text is split once.
+    """
+    text = text or ""
+    if _LINE_INDEX[0] is not text:
+        lines = text.splitlines()
+        starts, offset = [], 0
+        for line in text.splitlines(True):
+            starts.append(offset)
+            offset += len(line)
+        _LINE_INDEX[:] = [text, starts, lines]
+    _, starts, lines = _LINE_INDEX
+    if not lines:
+        return None
+    key = max(needles, key=len) if needles else ""
+    pos = text.find(key)
+    while pos >= 0:
+        index = bisect.bisect_right(starts, pos) - 1
+        if index >= len(lines):
+            return None
+        if all(needle in lines[index] for needle in needles):
+            return index + 1
+        if index + 1 >= len(starts):
+            return None
+        pos = text.find(key, starts[index + 1])  # a later match on this line would also run past its end
     return None
 
 
@@ -3731,25 +3763,26 @@ def check_grounding(ctx, agent):
             len(knowledge)), file=agent.config_where, line=agent.config_line("useModelKnowledge"))
 
 
-def orchestrator_choices(agent, owner=""):
-    """Topics, tools and agents one orchestrator chooses from: the agent's own ('') or a child agent's (its folder name)."""
-    choices = []
+def orchestrator_choices(agent):
+    """
+    {owner: topics, tools and agents that orchestrator chooses from}, in one pass: the agent's own ('') and each child
+    agent's (its folder name), every child agent with a list (possibly empty).
+    """
+    choices = collections.OrderedDict([("", [])])
     for comp in active(agent):
-        if comp.owner != owner:
-            continue
-        if comp.kind == "AdaptiveDialog" and comp.trigger_kind == "OnRecognizedIntent":
-            choices.append(comp)
-        elif comp.kind in ("TaskDialog", "AgentDialog"):
-            choices.append(comp)
-        elif comp.kind == "GptComponentMetadata" and comp is not agent.gpt:
-            choices.append(comp)
+        if comp.owner:
+            choices.setdefault(comp.owner, [])
+        if comp.kind == "AdaptiveDialog" and comp.trigger_kind == "OnRecognizedIntent" or \
+                comp.kind in ("TaskDialog", "AgentDialog") or comp.kind == "GptComponentMetadata" and comp is not agent.gpt:
+            choices.setdefault(comp.owner, []).append(comp)
     return choices
 
 
 def check_orchestration(ctx, agent):
     if agent.generative:
-        for owner in [""] + sorted({c.owner for c in active(agent) if c.owner}):
-            check_choices(ctx, agent, owner, orchestrator_choices(agent, owner))
+        choices = orchestrator_choices(agent)
+        for owner in [""] + sorted(owner for owner in choices if owner):
+            check_choices(ctx, agent, owner, choices[owner])
         for comp in active(agent, "KnowledgeSourceConfiguration"):
             with guard(agent, comp, "Orchestration check"):
                 if not comp.description and not s(dig(comp.data, "description")):
@@ -4578,9 +4611,6 @@ SCRUB_SKIP_KEYS = {"scanner", "generated_at", "summary", "rule_id", "severity", 
 DATA_KEYED = {"knowledge_sources"}  # dictionaries whose keys come from the reviewed content
 
 
-# Paths and schema names identify the file to open (--show-finding) and the agent: values shorter than this are masked in
-# them only as whole tokens, so a short value such as 'test' does not also match 'tests/...'.
-PATH_MASK_MIN = 8
 MAX_MASK_CHARS = 4000000  # recorded credential text the report masker indexes (about 250,000 pieces)
 PATH_KEYS = {"file", "location", "schema_name", "scanned_path", "scanned_root"}
 
@@ -4691,7 +4721,7 @@ def scrub_tree(node, key=None, mask=None):
     if not isinstance(node, str):
         return node
     node = scrub(node)
-    return mask(node, PATH_MASK_MIN if key in PATH_KEYS else None) if mask is not None else node
+    return mask(node) if mask is not None else node
 
 
 # =============================================================================
@@ -4820,17 +4850,29 @@ def render_markdown(result):
 # =============================================================================
 
 class CredentialCollector:
-    """Stands in for Context: records credential values and their lines instead of creating findings."""
+    """
+    Stands in for Context: records credential values and their lines instead of creating findings. Each line lookup
+    searches the text, so lookups are charged to MAX_SEARCH_WORK first ('size' = text length; None = values only):
+    past it, 'exhausted' is set and the viewer shows nothing of the file.
+    """
 
-    def __init__(self):
+    def __init__(self, size=None):
         self.values, self.lines = set(), set()
+        self.size, self.work, self.exhausted = size, 0, False
 
     def record_value(self, value):
         self.values.add(value)
 
     def add(self, _rule_id, _agent, _comp=None, evidence=None, detail=None, line=None, severity=None, file=None,
             limit=None, pieces=None, identity=None, related=None):
-        line = line() if callable(line) else line
+        if callable(line):
+            if self.size is None:
+                return
+            self.work += self.size + 1  # one search of the text (C speed); at most three per lookup
+            if self.work > MAX_SEARCH_WORK:
+                self.exhausted = True
+                return
+            line = line()
         if line:
             self.lines.add(line)
 
@@ -4895,9 +4937,10 @@ def cited_values(text, lines):
     return out
 
 
-def collect_credentials(raw, text, rel):
-    """CredentialCollector with every credential the scan finds in this content: values and the lines that hold them."""
-    collector = CredentialCollector()
+def collect_credentials(raw, text, rel, lines=True):
+    """CredentialCollector with every credential the scan finds in this content: values and (with 'lines') the lines
+    that hold them."""
+    collector = CredentialCollector(len(text) if lines else None)
     check_raw_credentials(collector, None, "", text, rel, path_stem(rel))
     if rel.lower().endswith(".xml"):  # the scan reads XML files (bot.xml, botcomponent.xml) as parsed properties
         try:
@@ -5242,13 +5285,20 @@ def without_comments(text, rel):
                      if not line.lstrip().startswith("#") and not RE_YAML_ATTR_LINE.match(line))
 
 
-def xml_strings(raw):
-    """Every attribute value and every element's text (joined across child elements), as the parser decodes them."""
+def xml_strings(raw, stream=None, attributes=None):
+    """
+    Every attribute value and every element's own text (its text pieces joined around child elements), as the parser
+    decodes them. With 'stream' (a list), all text of the document is also collected in order with layout whitespace
+    around each piece removed, so a value split across adjacent elements (<a>Qz7L</a>, or one piece per indented line)
+    can be found whole there; with 'attributes' (a list), the attribute values are also collected on their own.
+    """
     out, stack = [], [[]]
     parser = new_expat()
 
     def start(_tag, attrs):
         out.extend(attrs.values())
+        if attributes is not None:
+            attributes.extend(attrs.values())
         stack.append([])
 
     def end(_tag):
@@ -5256,6 +5306,8 @@ def xml_strings(raw):
 
     def data(text):
         stack[-1].append(text)
+        if stream is not None and text.strip():  # layout whitespace does not separate what a reader joins
+            stream.append(text.strip())
 
     def doctype(*_args):
         raise XmlRefused("document type declaration")  # agent XML has none; its subset is not counted reliably
@@ -5365,7 +5417,7 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         return ["Not shown: the content could not be checked for credentials, so it is not displayed."]
     # A credential found in this file but not present in its text as written (escaped, folded or split across lines)
     # cannot be located line by line, so no line of the file can be shown safely.
-    if len(collector.values) * len(text) > MAX_SEARCH_WORK:
+    if collector.exhausted or len(collector.values) * len(text) > MAX_SEARCH_WORK:
         return ["Not shown: the file holds more credentials than the viewer can check in its time budget. List this "
                 "finding as not verified."]
     if any(value.strip() and value not in text for value in collector.values):
@@ -5399,9 +5451,22 @@ def masked_lines(raw, text, rel, first, last, cited=(), known=()):
         unsafe = decoded is None and (rel.lower().endswith(".xml") or RE_ESCAPES.search(text) is not None)
         if decoded is not None:
             joined = "\x00".join(decoded)
-            present = masker.found(joined)
+            # XML: also all element text in document order, where a value split across adjacent elements is whole. A
+            # value counts as often as in the attributes plus the larger of the two readings of the element text, so
+            # an ordinary copy is not counted twice and a copy in an attribute cannot offset a split one.
+            stream, attributes = [], []
+            if rel.lower().endswith(".xml"):
+                xml_strings(raw, stream, attributes)
+            stream = "".join(stream)
+            present = masker.found(joined) | (masker.found(stream) if stream else set())
             if present:
                 decoded_counts = masker.counts(joined, present)
+                if stream:
+                    in_attributes = masker.counts("\x00".join(attributes), present)
+                    in_stream = masker.counts(stream, present)
+                    for value in present:  # joined = attributes + element texts
+                        decoded_counts[value] = in_attributes[value] + max(decoded_counts[value] - in_attributes[value],
+                                                                           in_stream[value])
                 # Only a raw copy that no escape can touch decodes to the value itself, so only those prove that a
                 # decoded copy is written plainly: a decoy that decodes differently cannot offset an escaped copy.
                 plain_counts = masker.counts(without_comments(text, rel), present, plain_copy(rel))
@@ -5623,7 +5688,7 @@ def reported_values(result, reported):
                 b"\x00" in source_raw and not source_raw.startswith((b"\xff\xfe", b"\xfe\xff"))) else decode_bytes(source_raw)
             if source_text is None:
                 raise ScanError("unreadable")
-            known |= collect_credentials(source_raw, source_text, source_rel).values
+            known |= collect_credentials(source_raw, source_text, source_rel, lines=False).values  # values only
             known |= cited_values(source_text, [f["line"] for f in reported if f["file"] == source
                                                 and isinstance(f.get("line"), int)])
         except (ScanError,) + ZIP_ERRORS + STRUCTURE_ERRORS:

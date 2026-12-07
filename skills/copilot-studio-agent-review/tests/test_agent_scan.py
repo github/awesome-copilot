@@ -1793,6 +1793,19 @@ class CoverageTests(Base):
         result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
         self.assertIn("nested more than", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
 
+    def test_large_xml_metadata_is_refused_before_it_is_built(self):
+        wide = "<a>" + '<b x="1"/>' * 30 + "</a>"  # shallow, but more elements and attributes than the budget
+        with mock.patch.object(ag, "MAX_XML_NODES", 50):
+            with self.assertRaises(ag.XmlRefused):
+                ag.xml_to_dict(wide.encode())
+            self.assertEqual(ag.xml_to_dict(b'<a><b x="1"/></a>'), {"a": {"b": {"@x": "1"}}})
+            files = solution_files(components={"cr_sol.topic.A": (component_xml("cr_sol.topic.A", name="A")
+                                                                  .replace("</botcomponent>", wide + "</botcomponent>"),
+                                                                  topic(name="A"))})
+            result = ag.scan(write_zip(os.path.join(self.tmp, "p.zip"), files))
+        self.assertIn("more than 50 elements and attributes", " ".join(f["detail"] for f in self.of(result, "SCN-001")))
+        self.assertFalse(result["complete"])
+
 
 class ViewerTests(Base):
     """--show-finding: shows cited lines with every recognized credential masked, and refuses what it cannot mask."""
@@ -2271,13 +2284,39 @@ class MaskingTests(Base):
                     self.assertNotIn(value[start:start + 12].lower(), text)
         self.assertTrue({"SEC-004", "ORC-004", "ORC-007", "ORC-008"} <= seen)
 
-    def test_a_short_value_masks_only_whole_path_tokens(self):
+    def test_a_credential_split_across_xml_elements_is_not_shown(self):
+        key = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: apiKey\n    value: {}\n".format(self.SECRET))
+        comps = {"cr_sol.action.K": (component_xml("cr_sol.action.K", name="K"), key)}
+        files = solution_files(auth="1", components=comps)
+        pieces = [self.SECRET[i:i + 5] for i in range(0, len(self.SECRET), 5)]  # each shorter than a masked fragment
+        bot = files["bots/cr_sol/bot.xml"]
+        end = bot.rindex("</")
+        # One piece per element; on its own indented line; and with a plain copy in an attribute, which must not
+        # offset the split copy.
+        for opening, piece in (("<notes>", "<p>{}</p>\n"), ("<notes>", "  <p>\n    {}\n  </p>\n"),
+                               ('<notes ref="{}">'.format(self.SECRET), "<p>{}</p>\n")):
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            files["bots/cr_sol/bot.xml"] = bot[:end] + opening + "".join(piece.format(p) for p in pieces) + "</notes>" + \
+                bot[end:]
+            for rel, text in files.items():
+                self.write(rel, text)
+            report, result = self.scan_report(self.tmp)
+            cited = [f for f in result["findings"] if f["file"].endswith("bot.xml")]
+            self.assertTrue(cited)
+            text = self.show(report, cited[0]["number"])
+            self.assertIn("List this finding as not verified", text, piece)
+            self.assertFalse([p for p in pieces if len(p) == 5 and p in text], text)
+
+    def test_a_short_value_is_masked_in_paths_also_inside_longer_names(self):
         tool_text = tool(extra="inputs:\n  - kind: ManualTaskInput\n    propertyName: password\n    value: agen\n")
         self.mcs({"actions/A.mcs.yml": tool_text}, scan=False)
         report, result = self.scan_report(self.tmp)
         finding = self.of(result, "SEC-004")[0]
-        self.assertEqual(finding["file"], "agent/actions/A.mcs.yml")  # part of a longer name: the path stays usable
-        self.assertIn("[credential masked", self.show(report, finding["number"]))
+        self.assertEqual(finding["file"], ag.redact("agen") + "t/actions/A.mcs.yml")  # inside 'agent': masked too
+        paths = [f["file"] for f in result["findings"]] + [a["location"] for a in result["agents"]]
+        self.assertFalse([p for p in paths if "agen" in p], paths)
+        self.assertIn("List this finding as not verified", self.show(report, finding["number"]))
         self.mcs({"actions/A.mcs.yml": tool_text.replace("value: agen", "value: agent")}, scan=False)
         report, result = self.scan_report(self.tmp)
         finding = self.of(result, "SEC-004")[0]
@@ -3066,6 +3105,35 @@ class PerformanceTests(Base):
         finally:
             tracemalloc.stop()
         self.assertLess(peak, 8 * len(text))  # one span per match would take about 100 bytes per character
+
+    def test_child_agent_choices_are_grouped_in_linear_time(self):
+        def make(n):
+            agent = ag.Agent("mcs", ag.Tree("", "folder"), "x")
+            agent.generative = True
+            for i in range(n):  # one child agent with one described tool each
+                agent.add(ag.Component("cr.action.T{}".format(i), "TaskDialog", "", "T{}".format(i),
+                                       "Looks up order {} for the employee.".format(i), True, {}, "a", "", owner="C{}".format(i)))
+            return agent
+        agent = make(2)
+        self.assertEqual([(owner, [c.name for c in comps]) for owner, comps in ag.orchestrator_choices(agent).items()],
+                         [("", []), ("C0", ["T0"]), ("C1", ["T1"])])
+        assert_linear(self, lambda a: ag.check_orchestration(ag.Context(), a), make, 400)
+
+    def test_the_viewer_finds_credential_lines_in_linear_time(self):
+        def make(n):
+            text = "kind: AdaptiveDialog\nitems:\n" + "".join('  - apiKey: "Kq7Lm9Vx{:06d}Zz"\n'.format(i) for i in range(n))
+            return text.encode(), text
+
+        def run(arg):
+            collector = ag.collect_credentials(arg[0], arg[1], "topics/A.mcs.yml")
+            self.assertFalse(collector.exhausted)
+            return collector
+        self.assertEqual(sorted(run(make(3)).lines), [3, 4, 5])
+        assert_linear(self, run, make, 300)
+        with mock.patch.object(ag, "MAX_SEARCH_WORK", 1000):  # past the budget: lookups stop, the file is not shown
+            self.assertTrue(ag.collect_credentials(*make(300), "topics/A.mcs.yml").exhausted)
+            raw, text = make(300)
+            self.assertIn("time budget", ag.masked_lines(raw, text, "topics/A.mcs.yml", 1, 5)[0])
 
 
 if __name__ == "__main__":
