@@ -15,6 +15,7 @@ import hashlib
 import html
 import http.server
 import os
+import posixpath
 import re
 import shutil
 import socketserver
@@ -24,6 +25,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from functools import partial
+from urllib.parse import unquote
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
@@ -34,6 +36,10 @@ JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", ".gitignore", ".gitkeep"}
 JUNK_DIRS = {"__MACOSX", ".git", ".svn", ".idea", ".vscode", "node_modules"}
 HTML_EXT = {".html", ".htm", ".xhtml"}
 TEXT_EXT = HTML_EXT | {".css", ".js", ".mjs"}
+# Limits when unpacking a zip to check or preview it, so a hostile archive cannot fill the disk.
+MAX_ZIP_ENTRIES = 20000
+MAX_ZIP_FILE = 1024 ** 3          # 1 GB per file
+MAX_ZIP_TOTAL = 4 * 1024 ** 3     # 4 GB in all
 TEMPLATE_IDS = ("com.scorm.golfsamples", "golf_sample_default_org", "com.scorm.manifesttemplates")
 
 NO_COLOR = not sys.stdout.isatty() or os.environ.get("NO_COLOR")
@@ -86,6 +92,51 @@ def list_files(root):
             if not is_junk(rel):
                 out.append(rel)
     return out
+
+
+def escaping_links(root, files):
+    """Files that are symlinks, or sit under one, and resolve outside root."""
+    root = Path(root).resolve()
+    out = []
+    for rel in files:
+        real = (root / rel).resolve()
+        if real != root and root not in real.parents:
+            out.append(rel)
+    return out
+
+
+def outside_root(src_dir):
+    """An ignore function for copytree that skips links pointing outside src_dir."""
+    top = Path(src_dir).resolve()
+
+    def ignore(dirpath, names):
+        skip = set(n for n in names if n in JUNK_DIRS or n in JUNK_NAMES)
+        for n in names:
+            real = (Path(dirpath) / n).resolve()
+            if real != top and top not in real.parents:
+                skip.add(n)
+                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (Path(dirpath, n), top))
+        return skip
+    return ignore
+
+
+def safe_extract(z, dest):
+    """Extract a zip after checking entry paths and sizes. Returns an error message or None."""
+    infos = z.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        return "zip has %d entries (limit %d)" % (len(infos), MAX_ZIP_ENTRIES)
+    total = 0
+    for i in infos:
+        if i.filename.startswith("/") or ".." in PurePosixPath(i.filename.replace("\\", "/")).parts:
+            return "zip entry %s has an unsafe path" % i.filename
+        if i.file_size > MAX_ZIP_FILE:
+            return "zip entry %s unpacks to %d MB (limit %d MB)" % (i.filename, i.file_size // 1024 ** 2, MAX_ZIP_FILE // 1024 ** 2)
+        total += i.file_size
+    if total > MAX_ZIP_TOTAL:
+        return "zip unpacks to %d MB (limit %d MB)" % (total // 1024 ** 2, MAX_ZIP_TOTAL // 1024 ** 2)
+    # Each member is read up to its declared size, so the checks above also bound what is written.
+    z.extractall(str(dest))
+    return None
 
 
 def read_text(path):
@@ -246,6 +297,14 @@ def slugify(text):
     return t or "course"
 
 
+def make_ident(title):
+    """A manifest identifier from a title. XML ids must start with a letter, so "2026 Safety" gets a prefix."""
+    slug = slugify(title)[:40]
+    if not slug[0].isalpha():
+        slug = "course-" + slug
+    return "%s-%s" % (slug, hashlib.sha1(title.encode()).hexdigest()[:8])
+
+
 def xml_escape(s):
     return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
              .replace('"', "&quot;"))
@@ -330,6 +389,21 @@ def local(tag):
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
+XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+
+
+def package_path(*parts):
+    """Join xml:base values and an href into a package path: ./a/../b.html?x=1 -> b.html."""
+    joined = ""
+    for part in parts:
+        part = (part or "").split("#")[0].split("?")[0]
+        if not part:
+            continue
+        joined = part if (part.startswith("/") or not joined) else joined.rstrip("/") + "/" + part
+    path = posixpath.normpath(unquote(joined)) if joined else ""
+    return "" if path == "." else path
+
+
 def check_manifest(root, files, rep):
     """Validate imsmanifest.xml at root. Returns (version, entry) or (None, None)."""
     mpath = Path(root) / "imsmanifest.xml"
@@ -371,10 +445,15 @@ def check_manifest(root, files, rep):
         version = "1.2"
         rep.warn("unrecognised <schemaversion>%s</schemaversion>" % sv)
 
-    resources = {}
-    for el in m.iter():
-        if local(el.tag) == "resource":
-            resources[el.get("identifier")] = el
+    resources, res_base = {}, {}
+    for parent in m.iter():
+        if local(parent.tag) != "resources":
+            continue
+        for el in parent:
+            if local(el.tag) == "resource":
+                resources[el.get("identifier")] = el
+                # Paths resolve against <manifest>, <resources> and <resource> xml:base, in that order.
+                res_base[el.get("identifier")] = (m.get(XML_BASE), parent.get(XML_BASE), el.get(XML_BASE))
     orgs = [el for el in m.iter() if local(el.tag) == "organization"]
     org_parent = next((el for el in m.iter() if local(el.tag) == "organizations"), None)
     if not orgs:
@@ -395,8 +474,7 @@ def check_manifest(root, files, rep):
         if not href:
             rep.error("resource %s has no href (nothing to launch)" % res.get("identifier"))
             continue
-        base = (res.get("{http://www.w3.org/XML/1998/namespace}base") or "")
-        full = (base + href).split("?")[0]
+        full = package_path(*res_base[res.get("identifier")] + (href,))
         if full not in exact:
             rep.error("launch file %s (resource %s) is not in the package" % (full, res.get("identifier")))
         stype = ""
@@ -412,12 +490,12 @@ def check_manifest(root, files, rep):
     if orgs and scos == 0:
         rep.warn("no resource is marked scormtype=\"sco\"; the LMS will open the content but will not track completion or score")
 
-    listed = set()
-    for res in resources.values():
+    listed = {}
+    for rid, res in resources.items():
         for f in res:
             if local(f.tag) == "file" and f.get("href"):
-                listed.add(f.get("href"))
-    missing = sorted(h for h in listed if h.split("?")[0] not in exact)
+                listed[f.get("href")] = package_path(*res_base[rid] + (f.get("href"),))
+    missing = sorted(h for h, path in listed.items() if path not in exact)
     for h in missing[:10]:
         rep.error("manifest lists %s, which is not in the package" % h)
     if len(missing) > 10:
@@ -478,15 +556,28 @@ def cmd_package(a):
         print("error: --mastery must be between 0 and 100")
         return 2
 
+    out = Path(a.out).expanduser().resolve() if a.out else None
     # A single file is packaged alone; anything it references locally must be in a folder instead.
     files = [single.name] if single else list_files(src)
+    # Never package a link to something outside the folder: it would copy unrelated files into the zip.
+    links = escaping_links(src, files)
+    if links:
+        print("error: %s link%s to files outside %s (%s). Copy what the course needs into the folder instead."
+              % (len(links), "s" if len(links) > 1 else "", src, ", ".join(links[:3])))
+        return 1
     entry = find_entry(src, files, a.entry)
     if not entry:
         print("error: no index.html; pass --entry with the page that starts the course")
         return 2
 
     title = a.title or html_title(src / entry) or src.name.replace("-", " ").replace("_", " ").title()
-    ident = a.id or "%s-%s" % (slugify(title)[:40], hashlib.sha1(title.encode()).hexdigest()[:8])
+    if out is None:
+        out = Path.cwd() / ("%s-scorm%s.zip" % (slugify(title)[:60], a.version.replace(".", "")))
+    # Leave out the package itself (and earlier builds of it) when the zip is written inside the source.
+    if src in out.parents:
+        mine = out.relative_to(src).as_posix()
+        files = [f for f in files if f != mine]
+    ident = a.id or make_ident(title)
     if not re.match(r"^[A-Za-z_][\w.-]*$", ident):
         print("error: --id must start with a letter and use only letters, digits, - _ .")
         return 2
@@ -532,7 +623,6 @@ def cmd_package(a):
         (stage / "imsmanifest.xml").write_text(
             build_manifest(ident, title, a.version, entry, staged, a.mastery, a.description), encoding="utf-8")
 
-        out = Path(a.out).expanduser().resolve() if a.out else Path.cwd() / ("%s-scorm%s.zip" % (slugify(title)[:60], a.version.replace(".", "")))
         out.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(out), "w", zipfile.ZIP_DEFLATED) as z:
             for rel in ["imsmanifest.xml"] + staged:
@@ -565,13 +655,12 @@ def check_zip(path, rep):
         junk = sorted({n.split("/")[0] if n.startswith("__MACOSX") else n for n in names if is_junk(n)})
         if junk:
             rep.warn("zip contains system files (%s); harmless, but some LMSs list them as content" % ", ".join(junk[:4]))
-        for n in names:
-            if n.startswith("/") or ".." in PurePosixPath(n).parts:
-                rep.error("zip entry %s has an unsafe path" % n)
-                return 1
         if any("\\" in n for n in names):
             rep.error("zip entries use backslashes (created on Windows without a proper tool); LMSs will not find the files")
-        z.extractall(tmp)
+        problem = safe_extract(z, tmp)
+        if problem:
+            rep.error(problem)
+            return 1
         files = list_files(tmp)
         version, entry = check_manifest(tmp, files, rep)
         lint_tree(tmp, [f for f in files if f != "imsmanifest.xml"], rep, None)
@@ -589,6 +678,8 @@ def cmd_check(a):
             check_manifest(p, files, rep)
         else:
             rep.note("no imsmanifest.xml yet; checking the content only (run `package` to create one)")
+        for rel in escaping_links(p, files)[:5]:
+            rep.error("%s links to a file outside the folder; `package` refuses links like this" % rel)
         own = own_scorm_files(p, files)
         if own:
             rep.note("content already has SCORM API code (%s); package it without --runtime" % ", ".join(own[:3]))
@@ -625,10 +716,13 @@ def cmd_preview(a):
     if pkg.exists():
         shutil.rmtree(str(pkg))
     if p.is_dir():
-        shutil.copytree(str(p), str(pkg), ignore=shutil.ignore_patterns(*JUNK_DIRS, *JUNK_NAMES))
+        shutil.copytree(str(p), str(pkg), ignore=outside_root(p))
     elif p.suffix.lower() == ".zip":
         with zipfile.ZipFile(str(p)) as z:
-            z.extractall(str(pkg))
+            problem = safe_extract(z, pkg)
+        if problem:
+            print("error: %s" % problem)
+            return 1
     else:
         print("error: give a folder or a .zip")
         return 2

@@ -85,7 +85,8 @@ python3 scripts/tour.py preview dist/<name>-scorm12.zip
 - **The outro** shows the score in test mode and the CTA if there is one.
 - **In the test LMS panel:** status `completed` (or `passed`/`failed` with a mastery score), a score in test mode, one `step-N` interaction per click step, and no rows marked as errors. In SCORM 1.2 a rejected `description` row is expected and harmless.
 - **Narrow embed:** resize the window to about 700 px wide. Cards and text scale down and nothing is cut off.
-- **Full screen:** the button in the top-right corner. Inside an LMS iframe without `allowfullscreen`, it opens the tour in a new tab instead.
+- **Full screen:** the button in the top-right corner. Where the host blocks full screen (an LMS iframe without `allowfullscreen`), a tracked tour stays in place and says so, because a new tab could not report to the LMS. The web build opens in a new tab instead.
+- **Keyboard:** Tab to the screen, move the round pointer with the arrow keys and press Enter on the target. Test mode scores this like a mouse click.
 
 From a browser tool, `window.__scormPlayer.store` holds the data model and `window.__scormCalls` every call. In the tour frame, `start(true)` starts test mode and `go(n)` jumps to a step.
 

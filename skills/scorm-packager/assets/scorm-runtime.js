@@ -32,7 +32,8 @@
   var PREFERRED = attr('scorm-version', '');
   var COMPLETION = attr('completion', 'launch');
   var MASTERY = attr('mastery', '') === '' ? null : Number(attr('mastery', ''));
-  var STORE_KEY = 'scormrt:' + attr('storage-key', location.pathname);
+  var STORE_BASE = 'scormrt:' + attr('storage-key', location.pathname);
+  var STORE_KEY = STORE_BASE;  // scoped to the learner once the LMS says who that is
   var DEBUG = script && script.hasAttribute('data-debug');
 
   var lms = null;        // the LMS API object
@@ -149,6 +150,13 @@
       // Never downgrade a finished attempt (resume after passing, review mode).
       var done = /^(completed|passed|failed)$/.test(current);
       if (!done) setStatus(COMPLETION === 'launch' ? 'completed' : 'incomplete');
+      // Remember a saved pass or fail, so a later complete() does not overwrite it.
+      var success = ver === '1.2' ? current : get(k('success'));
+      if (/^(passed|failed)$/.test(success)) lastStatus = success;
+      else if (done) lastStatus = 'completed';
+      // Keep the localStorage fallback apart for each learner sharing a browser.
+      var who = get(k('id'));
+      if (who) STORE_KEY = STORE_BASE + ':' + who;
       try {
         var c = parseInt(get('cmi.interactions._count'), 10);
         if (c > 0) nextIx = c;
@@ -160,17 +168,19 @@
 
     /** Mark the content completed (use with data-completion="manual"). */
     complete: function () {
+      ensure();
       if (lastStatus === 'passed' || lastStatus === 'failed') return;
       setStatus('completed');
     },
-    pass: function () { setStatus('passed'); },
-    fail: function () { setStatus('failed'); },
+    pass: function () { ensure(); setStatus('passed'); },
+    fail: function () { ensure(); setStatus('failed'); },
 
     /**
      * Report a score. raw is clamped to [min, max]. When data-mastery is set,
      * the score also decides passed/failed. Mastery is a percentage of the range.
      */
     score: function (raw, min, max) {
+      ensure();
       min = min === undefined ? 0 : Number(min);
       max = max === undefined ? 100 : Number(max);
       raw = Math.min(max, Math.max(min, Number(raw)));
@@ -180,9 +190,12 @@
         // SCORM 1.2 LMSs compare score.raw directly with the manifest's masteryscore (0-100),
         // and Moodle grades SCORM 2004 from score.raw out of 100 too (1 of 2 would show as 1%).
         set(k('min'), 0); set(k('max'), 100); set(k('raw'), Math.round(pct * 100) / 100);
-        if (ver === '2004') set(k('scaled'), (Math.round(pct) / 100).toFixed(2));
+        // Same precision as raw, so 8 of 11 (72.73%) against a mastery of 73 stays a fail in both.
+        if (ver === '2004') set(k('scaled'), String(Math.round(pct * 100) / 10000));
       }
       if (MASTERY !== null) setStatus(pct >= MASTERY ? 'passed' : 'failed');
+      // A score is the end-of-activity call too: complete the attempt unless it already has a result.
+      else if (lastStatus !== 'passed' && lastStatus !== 'failed' && lastStatus !== 'completed') setStatus('completed');
       else if (lms) commit();
       return pct;
     },
@@ -194,6 +207,7 @@
      * Arrays are joined with the SCORM separator for the version in use.
      */
     interaction: function (q) {
+      ensure();
       if (!lms || !q) return -1;
       var n = nextIx++, p = 'cmi.interactions.' + n + '.';
       var type = q.type || 'other';
@@ -274,14 +288,15 @@
     },
 
     /** Bookmark a position (slide number, section id). */
-    bookmark: function (where) { if (lms) { set(k('location'), String(where)); commit(); } },
-    resumeLocation: function () { return lms ? get(k('location')) : ''; },
+    bookmark: function (where) { ensure(); if (lms) { set(k('location'), String(where)); commit(); } },
+    resumeLocation: function () { ensure(); return lms ? get(k('location')) : ''; },
 
     /**
      * Save resumable state. Goes to cmi.suspend_data (4,096 chars in SCORM 1.2,
      * 64,000 in 2004) and to localStorage as a fallback for hosts that do not persist.
      */
     save: function (state) {
+      ensure();
       var s = JSON.stringify(state);
       try { localStorage.setItem(STORE_KEY, s); } catch (e) {}
       if (!lms) return;
@@ -292,17 +307,18 @@
       commit();
     },
     load: function () {
+      ensure();
       var raw = lms ? get(k('suspend')) : '';
       if (!raw) { try { raw = localStorage.getItem(STORE_KEY) || ''; } catch (e) {} }
       try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
     },
 
-    learner: function () { return lms ? { id: get(k('id')), name: get(k('name')) } : null; },
+    learner: function () { ensure(); return lms ? { id: get(k('id')), name: get(k('name')) } : null; },
 
     /** Raw access for anything not covered above. */
-    get: function (key) { return get(key); },
-    set: function (key, value) { return set(key, value); },
-    commit: function () { return commit(); },
+    get: function (key) { ensure(); return get(key); },
+    set: function (key, value) { ensure(); return set(key, value); },
+    commit: function () { ensure(); return commit(); },
 
     /** Send session time and close the session. Called automatically on pagehide. */
     finish: function () {
@@ -314,9 +330,13 @@
     }
   };
 
+  // Methods that read or write LMS data connect first when called before the automatic start,
+  // so content can call load() or resumeLocation() while it sets itself up.
+  function ensure() { if (!started) { try { RT.start(); } catch (e) { log('start failed', e); } } }
+
   window.ScormRT = RT;
 
-  // Start after the page has rendered, so content shows even if the LMS handshake fails.
+  // Otherwise start after the page has rendered, so content shows even if the LMS handshake fails.
   function boot() { setTimeout(function () { try { RT.start(); } catch (e) { log('start failed', e); } }, 0); }
   if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
 

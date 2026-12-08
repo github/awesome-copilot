@@ -4,12 +4,14 @@
 
 Guard calls with `if (window.ScormRT)` only if the same HTML is also used outside the package.
 
+The script connects to the LMS on its own once the page has loaded. A method called earlier, such as `load()` or `resumeLocation()` while the content sets itself up, connects first, so it reads the LMS data and not the fallback.
+
 ## Methods
 
 | Call | What the LMS receives |
 | --- | --- |
 | `ScormRT.complete()` | Completed. Does not overwrite passed or failed. |
-| `ScormRT.score(raw, min = 0, max = 100)` | The score. With `--mastery`, also passed or failed. Returns the percentage. |
+| `ScormRT.score(raw, min = 0, max = 100)` | The score. With `--mastery`, also passed or failed. Without it, also completed. Returns the percentage. |
 | `ScormRT.pass()` / `ScormRT.fail()` | Passed or failed, set explicitly. |
 | `ScormRT.interaction({...})` | One question or task. See below. |
 | `ScormRT.bookmark(where)` / `ScormRT.resumeLocation()` | Saves and reads a position, such as a slide number. |
@@ -19,7 +21,9 @@ Guard calls with `if (window.ScormRT)` only if the same HTML is also used outsid
 | `ScormRT.get(key)`, `ScormRT.set(key, value)`, `ScormRT.commit()` | Raw data model access for anything else. |
 | `ScormRT.finish()` | Sends the session time and closes the session. Runs automatically when the page unloads. |
 
-`score()` always reports a 0-100 percentage, so 7 out of 10 is sent as raw 70 with min 0 and max 100. SCORM 1.2 LMSs compare `score.raw` directly with the manifest's mastery score, and Moodle grades SCORM 2004 attempts from `score.raw` out of 100 as well, so a raw score on the content's own scale would show 7 out of 10 as 7%. In SCORM 2004 it also sends `score.scaled` (0.7).
+`score()` always reports a 0-100 percentage, so 7 out of 10 is sent as raw 70 with min 0 and max 100. SCORM 1.2 LMSs compare `score.raw` directly with the manifest's mastery score, and Moodle grades SCORM 2004 attempts from `score.raw` out of 100 as well, so a raw score on the content's own scale would show 7 out of 10 as 7%. In SCORM 2004 it also sends `score.scaled` (0.7), at the same precision as the raw score, so 8 out of 11 is 72.73 and 0.7273.
+
+A relaunch keeps a saved result: when the LMS already has passed or failed, `complete()` leaves it as it is.
 
 ### interaction()
 
@@ -114,5 +118,5 @@ Package with the default `--completion launch` and no code at all. The learner i
 | `data-scorm-version` | `1.2` or `2004`. This is the API to prefer when the host exposes both. |
 | `data-completion` | `launch` (default) or `manual`. |
 | `data-mastery` | A passing percentage, 0-100. |
-| `data-storage-key` | The `localStorage` key for the `save()` fallback. Defaults to the page path. |
+| `data-storage-key` | The `localStorage` key for the `save()` fallback. Defaults to the page path. Inside an LMS the learner id is added to it, so two learners on one browser do not share saved state. |
 | `data-debug` | Logs every LMS call to the console. |

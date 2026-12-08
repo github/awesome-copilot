@@ -25,7 +25,7 @@ import tempfile
 import unicodedata
 import zipfile
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent / "assets"
@@ -33,6 +33,10 @@ RUNTIME_NAME = "scorm-runtime.js"
 SIDES = {"right", "left", "top", "bottom"}
 AT_WORDS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right",
             "top-center", "bottom-center"}
+# Limits when unpacking a zip to preview it, so a hostile archive cannot fill the disk.
+MAX_ZIP_ENTRIES = 20000
+MAX_ZIP_FILE = 1024 ** 3          # 1 GB per file
+MAX_ZIP_TOTAL = 4 * 1024 ** 3     # 4 GB in all
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
@@ -135,10 +139,61 @@ def xml_escape(s):
 
 
 def fill_slots(text, slots):
-    """Put each value in place of its placeholder in a template."""
-    for placeholder, value in slots.items():
-        text = text.replace(placeholder, value)
-    return text
+    """Put each value in place of its placeholder in a template, in one pass.
+
+    One pass means text inside an inserted value (a tour title that happens to contain
+    a placeholder) is never substituted again.
+    """
+    pattern = re.compile("|".join(re.escape(k) for k in sorted(slots, key=len, reverse=True)))
+    return pattern.sub(lambda m: slots[m.group(0)], text)
+
+
+def make_ident(slug, title):
+    """A manifest identifier. XML ids must start with a letter, so "2026 Onboarding" gets a prefix."""
+    slug = slug[:40]
+    if not slug[0].isalpha():
+        slug = "tour-" + slug
+    return "%s-%s" % (slug, hashlib.sha1(title.encode()).hexdigest()[:8])
+
+
+def inside(base, ref):
+    """The file ref points at, if it stays inside the tour folder (links resolved); else None."""
+    f = (base / ref).resolve()
+    return f if f == base or base in f.parents else None
+
+
+def outside_root(src_dir):
+    """An ignore function for copytree that skips links pointing outside src_dir."""
+    top = Path(src_dir).resolve()
+
+    def ignore(dirpath, names):
+        skip = set()
+        for n in names:
+            real = (Path(dirpath) / n).resolve()
+            if real != top and top not in real.parents:
+                skip.add(n)
+                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (Path(dirpath, n), top))
+        return skip
+    return ignore
+
+
+def safe_extract(z, dest):
+    """Extract a zip after checking entry paths and sizes. Returns an error message or None."""
+    infos = z.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        return "zip has %d entries (limit %d)" % (len(infos), MAX_ZIP_ENTRIES)
+    total = 0
+    for i in infos:
+        if i.filename.startswith("/") or ".." in PurePosixPath(i.filename.replace("\\", "/")).parts:
+            return "zip entry %s has an unsafe path" % i.filename
+        if i.file_size > MAX_ZIP_FILE:
+            return "zip entry %s unpacks to %d MB (limit %d MB)" % (i.filename, i.file_size // 1024 ** 2, MAX_ZIP_FILE // 1024 ** 2)
+        total += i.file_size
+    if total > MAX_ZIP_TOTAL:
+        return "zip unpacks to %d MB (limit %d MB)" % (total // 1024 ** 2, MAX_ZIP_TOTAL // 1024 ** 2)
+    # Each member is read up to its declared size, so the checks above also bound what is written.
+    z.extractall(str(dest))
+    return None
 
 
 def is_box(v):
@@ -174,7 +229,10 @@ def load_tour(path, rep):
         if not ref:
             rep.error("%s has no image" % where)
             return None
-        f = (base / ref).resolve()
+        f = inside(base, ref)
+        if f is None:
+            rep.error("%s: image %s is outside the tour folder; copy it next to the tour file" % (where, ref))
+            return None
         if not f.exists():
             rep.error("%s: image %s not found" % (where, ref))
             return None
@@ -216,7 +274,8 @@ def load_tour(path, rep):
             if size and key == "target" and ((b[2] - b[0]) < size[0] * 0.008 or (b[3] - b[1]) < size[1] * 0.012):
                 rep.warn("%s: target %s is very small; learners will miss it, make the box cover the whole control" % (where, b))
         at = s.get("at")
-        if at is not None and not (at in AT_WORDS or (isinstance(at, list) and len(at) == 2)):
+        if at is not None and not ((isinstance(at, str) and at in AT_WORDS) or
+                                   (isinstance(at, list) and len(at) == 2 and all(isinstance(n, (int, float)) for n in at))):
             rep.error("%s: at must be one of %s or [x%%, y%%]" % (where, ", ".join(sorted(AT_WORDS))))
         if s.get("side") is not None and s.get("side") not in SIDES:
             rep.error("%s: side must be right, left, top or bottom" % where)
@@ -227,11 +286,15 @@ def load_tour(path, rep):
         sec = tour.get(key) or {}
         if sec.get("image"):
             check_image(sec.get("image"), key)
-    if tour.get("logo") and not (base / tour["logo"]).exists():
-        rep.error("logo %s not found" % tour["logo"])
-    ff = (tour.get("theme") or {}).get("fontFile")
-    if ff and not (base / ff).exists():
-        rep.error("theme.fontFile %s not found" % ff)
+    # The logo and font are copied into the package, so they must come from the tour folder too.
+    for label, ref in (("logo", tour.get("logo")), ("theme.fontFile", (tour.get("theme") or {}).get("fontFile"))):
+        if not ref:
+            continue
+        f = inside(base, ref)
+        if f is None:
+            rep.error("%s %s is outside the tour folder; copy it next to the tour file" % (label, ref))
+        elif not f.is_file():
+            rep.error("%s %s not found" % (label, ref))
     if clicks == 0:
         rep.warn("no click steps: the tour has nothing to practice and test mode is turned off")
 
@@ -408,20 +471,18 @@ def cmd_build(a):
     }
 
     page = (ASSETS / "player.html").read_text(encoding="utf-8")
-    tour_js = fill_slots(json.dumps(data, ensure_ascii=False, indent=1), {"</": "<\\/"})
-    page = fill_slots(page, {
-        "/*TOUR*/": tour_js,
-        "/*TITLE*/": html.escape(title),
-        "/*LANG*/": html.escape(tour.get("language", "en")),
-    })
+    # Inside <script>, "</" could close the tag and "<!--" changes how the browser parses the rest.
+    tour_js = fill_slots(json.dumps(data, ensure_ascii=False, indent=1), {"</": "<\\/", "<!--": "<\\!--"})
+    slots = {"/*TOUR*/": tour_js, "/*TITLE*/": html.escape(title), "/*LANG*/": html.escape(tour.get("language", "en"))}
     if a.web:
-        page = fill_slots(page, {"<!--RUNTIME-->\n": ""})
+        slots["<!--RUNTIME-->\n"] = ""
     else:
         attrs = ' data-scorm-version="%s" data-completion="manual"' % version
         if mastery is not None:
             attrs += ' data-mastery="%d"' % int(mastery)
-        page = fill_slots(page, {"<!--RUNTIME-->": '<script src="%s"%s></script>' % (RUNTIME_NAME, attrs)})
+        slots["<!--RUNTIME-->"] = '<script src="%s"%s></script>' % (RUNTIME_NAME, attrs)
         shutil.copy2(str(ASSETS / RUNTIME_NAME), str(out / RUNTIME_NAME))
+    page = fill_slots(page, slots)
     (out / "index.html").write_text(page, encoding="utf-8")
 
     files = sorted(f.relative_to(out).as_posix() for f in out.rglob("*") if f.is_file())
@@ -435,7 +496,7 @@ def cmd_build(a):
         print("  web build: no SCORM tracking; host the folder on any static server")
         return 0
 
-    ident = "%s-%s" % (slug[:40], hashlib.sha1(title.encode()).hexdigest()[:8])
+    ident = make_ident(slug, title)
     (out / "imsmanifest.xml").write_text(
         build_manifest(ident, title, version, files, mastery, tour.get("description")), encoding="utf-8")
     zpath = out_root / ("%s-scorm%s.zip" % (slug, "".join(version.split("."))))
@@ -585,10 +646,13 @@ def cmd_preview(a):
     if pkg.exists():
         shutil.rmtree(str(pkg))
     if p.is_dir():
-        shutil.copytree(str(p), str(pkg))
+        shutil.copytree(str(p), str(pkg), ignore=outside_root(p))
     elif p.suffix.lower() == ".zip":
         with zipfile.ZipFile(str(p)) as z:
-            z.extractall(str(pkg))
+            problem = safe_extract(z, pkg)
+        if problem:
+            print("error: %s" % problem)
+            return 1
     else:
         print("error: give a build folder or a .zip")
         return 2

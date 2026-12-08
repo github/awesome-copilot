@@ -56,12 +56,13 @@
   var PKG = 'pkg/';
   var params = new URLSearchParams(location.search);
   var $ = function (id) { return document.getElementById(id); };
-  var KEY = 'scorm-test-player:' + location.pathname;
+  // Saved data is kept per package (manifest identifier and SCORM version), so a different
+  // course previewed on the same port starts fresh. Set once the manifest is read.
+  var KEY = null;
 
   // Everything the package sends, for inspection and automated checks.
   var calls = window.__scormCalls = [];
   var store = {};
-  try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { store = {}; }
 
   function line(cls, text) {
     var d = document.createElement('div');
@@ -86,7 +87,7 @@
     var max = store['cmi.core.score.max'] || store['cmi.score.max'];
     $('score').textContent = raw !== undefined && raw !== '' ? 'score ' + raw + (max ? ' / ' + max : '') : 'no score';
   }
-  function persist() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
+  function persist() { if (KEY) try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
 
   // ---- in-memory LMS ----
   var state = 'new'; // new | running | done
@@ -213,6 +214,8 @@
     if (doc.getElementsByTagName('parsererror').length) throw new Error('imsmanifest.xml is not valid XML');
     var sv = (doc.getElementsByTagName('schemaversion')[0] || {}).textContent || '';
     var version = /2004|CAM 1\.3/i.test(sv) ? '2004' : '1.2';
+    KEY = 'scorm-test-player:' + (doc.documentElement.getAttribute('identifier') || location.pathname) + ':' + version;
+    try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { store = {}; }
     var title = (doc.querySelector('organization > title') || doc.getElementsByTagName('title')[0] || {}).textContent || 'Untitled';
     var items = doc.getElementsByTagName('item'), entry = null;
     for (var i = 0; i < items.length && !entry; i++) {

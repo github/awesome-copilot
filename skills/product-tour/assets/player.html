@@ -37,6 +37,11 @@
     100% { box-shadow: 0 0 0 0 transparent; }
   }
   .shade { position: absolute; inset: 0; background: var(--shade); z-index: 2; pointer-events: none; }
+  /* Keyboard pointer: Tab to the screen, move with the arrow keys, Enter to click */
+  .viewport:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -3px; }
+  .vcursor { position: absolute; z-index: 8; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+    border: 2px solid var(--ink); box-shadow: 0 0 0 2px #fff; pointer-events: none; display: none; }
+  .viewport:focus-visible .vcursor { display: block; }
   .ripple { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
     pointer-events: none; z-index: 6; animation: rip .5s ease-out forwards; border: 3px solid var(--red); }
   @keyframes rip { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
@@ -130,8 +135,9 @@
 <body>
 <div class="wrap" id="wrap">
   <div class="frame" id="frame">
-    <div class="viewport" id="viewport">
+    <div class="viewport" id="viewport" tabindex="0">
       <div class="cam" id="cam"><img id="shot" alt=""></div>
+      <div class="vcursor" id="vcursor"></div>
 
       <div class="tip" id="tip" role="dialog" aria-live="polite">
         <div class="arrow" id="arrow"></div>
@@ -201,7 +207,8 @@ var LABELS = {
   notThere: 'Not there. Try once more.', hereItIs: 'Here it is. Click the highlighted spot.',
   clickSpot: 'Click the highlighted spot.', score: 'You found <b>{n} of {total}</b> steps on the first try, without highlights.',
   restart: 'Restart', guideAgain: 'Go through it with guidance', testAgain: 'Test yourself, without highlights',
-  fullScreen: 'Full screen', exitFullScreen: 'Exit full screen'
+  fullScreen: 'Full screen', exitFullScreen: 'Exit full screen', noFullScreen: 'Full screen is not available here',
+  pointer: 'Screen. To click with the keyboard, move the pointer with the arrow keys (hold Shift for bigger steps) and press Enter.'
 };
 for (var k in (TOUR.labels || {})) LABELS[k] = TOUR.labels[k];
 function L(key, vars) { var s = LABELS[key] || ''; for (var v in (vars || {})) s = s.split('{' + v + '}').join(vars[v]); return s; }
@@ -368,10 +375,15 @@ function reveal() {
   setTimeout(function () { if (token === renderToken) showTip(s); }, 150);
 }
 function showImage(src) { if (src) { shot.src = src; shownImg = src; } }
+/* A hidden intro or outro card also leaves the tab order and the accessibility tree. */
+function layer(id, on) {
+  var el = $(id); el.classList.toggle('hide', !on);
+  el.inert = !on; if (on) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
+}
 function showIntro() {
   step = -1; renderToken++; clearLayers(); hideTip();
   showImage(TOUR.intro.img || TOUR.steps[0].img);
-  $('outro').classList.add('hide'); $('intro').classList.remove('hide');
+  layer('outro', false); layer('intro', true);
 }
 function go(i) {
   if (i >= N) return finish();
@@ -392,13 +404,18 @@ function advance(viaTarget) {
   go(step + 1);
 }
 
-vp.addEventListener('click', function (e) {
-  if (step < 0 || step >= N || e.target.closest('.tip, .card-layer, .fs-btn')) return;
+/* A click (or a keyboard Enter) at px, py in viewport pixels. */
+var pendingToken = -1;
+function hitAt(px, py) {
+  if (step < 0 || step >= N) return;
   var s = TOUR.steps[step]; if (s.info) return;
-  var r = vp.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
   var tr = boxRect(s.target), m = TEST ? 4 : 6;
   var ok = px >= tr.l - m && px <= tr.r + m && py >= tr.t - m && py <= tr.b + m;
-  if (ok) { setTimeout(function () { advance(true); }, 120); return; }
+  if (ok) {
+    // One advance per step: a second click inside the short delay must not move on (and score) the next step.
+    var token = renderToken; if (pendingToken === token) return; pendingToken = token;
+    setTimeout(function () { if (token === renderToken) advance(true); }, 120); return;
+  }
   misses++;
   if (!TEST) return;                                    // guided mode: a click elsewhere does nothing
   var rp = document.createElement('div'); rp.className = 'ripple';
@@ -407,6 +424,28 @@ vp.addEventListener('click', function (e) {
   tip.classList.remove('shake'); void tip.offsetWidth; tip.classList.add('shake');
   if (!revealed && misses >= 2) { toast(L('hereItIs')); reveal(); }
   else toast(revealed ? L('clickSpot') : L('notThere'));
+}
+vp.addEventListener('click', function (e) {
+  if (e.target.closest('.tip, .card-layer, .fs-btn')) return;
+  var r = vp.getBoundingClientRect();
+  hitAt(e.clientX - r.left, e.clientY - r.top);
+});
+/* Keyboard learners click the screen with a pointer they move themselves, so test mode can
+   score them without showing where the answer is. */
+var cur = { x: 50, y: 50 };
+function drawCursor() { var c = $('vcursor'); c.style.left = cur.x + '%'; c.style.top = cur.y + '%'; }
+vp.addEventListener('keydown', function (e) {
+  if (e.target !== vp || step < 0 || step >= N) return;
+  var d = e.shiftKey ? 10 : 2, moves = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] };
+  if (moves[e.key]) {
+    e.preventDefault(); e.stopPropagation();
+    cur.x = Math.max(0, Math.min(100, cur.x + moves[e.key][0])); cur.y = Math.max(0, Math.min(100, cur.y + moves[e.key][1]));
+    drawCursor(); return;
+  }
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation();
+    var r = vp.getBoundingClientRect(); hitAt(cur.x / 100 * r.width, cur.y / 100 * r.height);
+  }
 });
 $('next').addEventListener('click', function () {
   var s = TOUR.steps[step];
@@ -419,7 +458,7 @@ $('startTest').addEventListener('click', function () { start(true); });
 $('again').addEventListener('click', function () { start(TEST); });
 $('switchMode').addEventListener('click', function () { start(!TEST); });
 addEventListener('keydown', function (e) {
-  if (step < 0 || step >= N) return;
+  if (step < 0 || step >= N || document.activeElement === vp) return;
   if (e.key === 'ArrowRight') { e.preventDefault(); $('next').click(); }
   if (e.key === 'ArrowLeft') { e.preventDefault(); go(step - 1); }
 });
@@ -427,7 +466,7 @@ addEventListener('resize', function () { if (step >= 0 && step < N) placeTip(TOU
 
 function start(test) {
   TEST = !!test && HAS_TEST; firstTry = 0; clicked = [];
-  $('intro').classList.add('hide'); $('outro').classList.add('hide');
+  layer('intro', false); layer('outro', false);
   go(0);
 }
 function finish() {
@@ -442,26 +481,31 @@ function finish() {
   $('again').textContent = L('restart');
   $('switchMode').textContent = TEST ? L('guideAgain') : L('testAgain');
   $('switchMode').hidden = !HAS_TEST;
-  $('outro').classList.remove('hide');
+  layer('outro', true);
   if (window.ScormRT) try { if (TEST) ScormRT.score(firstTry, 0, SCORED); ScormRT.complete(); } catch (e) {}
 }
 
 /* Full screen: the whole player goes full screen. Where the host blocks it (no allowfullscreen
-   on the iframe, iPhone Safari), the tour opens in a new tab instead. */
+   on the iframe, iPhone Safari), the web build opens in a new tab instead. A tracked tour stays
+   where it is: a new tab cannot reach the LMS, so its progress and score would be lost. */
 function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
 function syncFs() {
   var on = !!fsEl(); $('wrap').classList.toggle('is-fs', on);
   $('fsBtn').setAttribute('aria-label', on ? L('exitFullScreen') : L('fullScreen')); $('fsBtn').title = on ? L('exitFullScreen') : L('fullScreen');
   setTimeout(function () { if (step >= 0 && step < N) placeTip(TOUR.steps[step]); scheduleHeight(); }, 120);
 }
+function noFullScreen() {
+  if (window.ScormRT && ScormRT.connected) { toast(L('noFullScreen')); return; }
+  window.open(location.href, '_blank', 'noopener');
+}
 $('fsBtn').addEventListener('click', function () {
   var w = $('wrap');
   if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
   var req = w.requestFullscreen || w.webkitRequestFullscreen;
   var ok = req && (document.fullscreenEnabled || document.webkitFullscreenEnabled);
-  if (!ok) { window.open(location.href, '_blank', 'noopener'); return; }
-  try { var pr = req.call(w); if (pr && pr.catch) pr.catch(function () { window.open(location.href, '_blank', 'noopener'); }); }
-  catch (e) { window.open(location.href, '_blank', 'noopener'); }
+  if (!ok) { noFullScreen(); return; }
+  try { var pr = req.call(w); if (pr && pr.catch) pr.catch(noFullScreen); }
+  catch (e) { noFullScreen(); }
 });
 document.addEventListener('fullscreenchange', syncFs);
 document.addEventListener('webkitfullscreenchange', syncFs);
@@ -489,6 +533,8 @@ $('startGuide').textContent = L('start'); $('startTest').textContent = L('test')
 $('introLinks').hidden = !HAS_TEST;
 $('back').textContent = L('back');
 $('fsBtn').setAttribute('aria-label', L('fullScreen')); $('fsBtn').title = L('fullScreen');
+vp.setAttribute('aria-label', L('pointer')); drawCursor();
+layer('intro', true); layer('outro', false);
 showImage(TOUR.intro.img || TOUR.steps[0].img); shot.alt = TOUR.steps[0].alt || '';
 TOUR.steps.forEach(function (s) { ready(s.img); }); if (TOUR.outro.img) ready(TOUR.outro.img);
 </script>

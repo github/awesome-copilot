@@ -1,6 +1,6 @@
 # tour.json
 
-One JSON file describes a tour. Paths are relative to the file. A complete example is in `examples/acme-invoice/tour.json`.
+One JSON file describes a tour. Paths are relative to the file, and every image, logo and font must be inside its folder: `build` copies them into the package and refuses files from anywhere else. A complete example is in `examples/acme-invoice/tour.json`.
 
 ```json
 {
@@ -93,6 +93,8 @@ Every piece of interface text can be replaced, for translation or tone. `{n}` an
 | `guideAgain` | Go through it with guidance |
 | `testAgain` | Test yourself, without highlights |
 | `fullScreen` / `exitFullScreen` | Full screen / Exit full screen |
+| `noFullScreen` | Full screen is not available here |
+| `pointer` | Screen. To click with the keyboard, move the pointer with the arrow keys (hold Shift for bigger steps) and press Enter. |
 
 ## What the LMS receives
 
