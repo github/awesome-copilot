@@ -38,8 +38,10 @@ In the panel you can select any item to see its evidence, hide kinds, compare re
 or suggest a change. Copilot edits your chart only after you agree in chat.
 
 Copilot renders charts into `.cache/cloud-architecture-designer/`, and Helm's output can contain real secret values.
-Copilot deletes each render as soon as the canvas has received it, and the canvas makes Git ignore that folder (it
-writes a `.gitignore` containing `*` there).
+Copilot deletes each render as soon as the canvas has received it, or when Helm fails, and the canvas makes Git
+ignore that folder (it writes a `.gitignore` containing `*` there, and warns with `CACHE_NOT_IGNORED` if Git still
+does not ignore it). On macOS and Linux the folder is readable only by you; on Windows it has your project folder's
+permissions.
 
 ## What the canvas keeps and sends to Copilot
 

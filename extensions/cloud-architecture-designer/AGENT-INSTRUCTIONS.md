@@ -17,11 +17,13 @@ This repository has the Copilot canvas **Cloud Architecture Designer**, that dra
    ```sh
    helm template <release> <chart> --namespace <ns> --dry-run=client --include-crds -f <values-1> -f <values-2> > <dir>/manifests.yaml
    ```
+   **On macOS and Linux, start the command with `umask 077`** in the same shell, so the directory and the file are readable only by the user: `(umask 077 && mkdir -p <dir> && helm template ... > <dir>/manifests.yaml)`.
+
    **On Windows, run the redirect through `cmd`:** `cmd /c "helm template ... > <dir>\manifests.yaml"`. Windows PowerShell 5.1's `>` re-encodes Helm's output (by default to UTF-16), which the canvas rejects. If a path has spaces, quote it inside the `cmd /c "…"` string with backtick-escaped quotes:
    ```powershell
    cmd /c "helm template <release> `"<chart path>`" ... > `"<dir>\manifests.yaml`""
    ```
-4. Check the exit status. If Helm failed, explain the error and **do not submit**: never submit partial output or an empty file.
+4. Check the exit status. If Helm failed, explain the error, **delete this render's directory** (partial output can hold secret values) and **do not submit**: never submit partial output or an empty file.
 5. Write `contract.json` **last**, in the same directory (example values shown):
    ```json
    {

@@ -40,7 +40,7 @@ import { CodedError } from "./worker-jobs.mjs";
 import { MAX_INLINE_DIAGNOSTICS, MAX_RETAINED_DIAGNOSTICS, boundDiagnostics, diagnostic, safeText, sortDiagnostics } from "./diagnostics.mjs";
 import { DEFAULT_VIEW, normalizeView, projectView } from "./view.mjs";
 import { buildDiagram } from "./diagram.mjs";
-import { ReportStore, ensureCacheIgnored } from "./reports.mjs";
+import { ReportStore, cacheIgnoredByGit, ensureCacheIgnored } from "./reports.mjs";
 import { AGENT_INSTRUCTIONS_PATH } from "./extension-dir.mjs";
 import {
     CursorCodec, MAX_DETAIL_ENTRIES, MAX_DETAIL_RESPONSE_BYTES, PAGE_SIZE, boundDetail, elementDetail, outlineEntries,
@@ -157,6 +157,8 @@ export class CanvasInstance {
     /** When HEAD was last read for a submission (ms), so it is read at most every HEAD_CHECK_INTERVAL_MS. */
     #lastHeadCheck = -Infinity;
     #viewQueue = Promise.resolve();
+    /** Whether Git ignores .cache/cloud-architecture-designer/ (once true, not asked again). */
+    #cacheIgnored = false;
     #disposed = false;
     #panelAssets;
     /** Panel files (name -> { type, body }), loaded by start(). */
@@ -491,6 +493,9 @@ export class CanvasInstance {
             const view = loaded ? loaded.view : this.view;
             const viewSource = loaded ? "file" : this.activeRenderId ? "session" : "default";
 
+            // Rendered manifests can hold secret values: checked until Git ignores the canvas's folder.
+            this.#cacheIgnored ||= await cacheIgnoredByGit(this.workspaceRoot);
+
             // A snapshot is installed only together with its diagram.
             const layout = await this.renderDiagram(snapshot, view);
             if (seq !== this.#requestSeq) return this.#fail("SUPERSEDED", "A newer submission replaced this one; it changed nothing.");
@@ -500,6 +505,10 @@ export class CanvasInstance {
             const generator = loaded ? compareGenerator(loaded.generator, this.#runningVersions()) : null;
             if (generator?.matches === false) addDiagnostic(snapshot, generatorDiffersDiagnostic(viewFilePath(p), generator.differs));
             if (clash) addDiagnostic(snapshot, diagnostic({ code: "VIEW_FILE_OWNER_MISMATCH", severity: "warning", message: clash, pointer: "/diagram" }));
+            if (!this.#cacheIgnored) {
+                addDiagnostic(snapshot, diagnostic({ code: "CACHE_NOT_IGNORED", severity: "warning",
+                    message: "Git does not ignore .cache/cloud-architecture-designer/, where rendered manifests (which can hold secret values) are written. Ask the user to add .cache/ to .gitignore." }));
+            }
             const versions = this.rendererCheck.warning;
             if (versions) addDiagnostic(snapshot, diagnostic({ code: versions.code, severity: "warning", message: `${versions.message} To reinstall the pinned versions: ${versions.command ?? `run npm ci in a terminal opened in ${versions.folder}`}` }));
             this.activeRenderId = snapshot.renderId;

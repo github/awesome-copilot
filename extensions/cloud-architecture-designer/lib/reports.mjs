@@ -12,8 +12,9 @@
 // nothing is created there and nothing is written. Every later write and the
 // final delete check again that the path still leads to that same folder.
 
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CodedError } from "./worker-jobs.mjs";
 import { displayPath, ensureDirInside, folderGuard, isInside, realWorkspaceRoot } from "./paths.mjs";
@@ -27,7 +28,9 @@ export const CACHE_GITIGNORE = "# Written by the Cloud Architecture Designer can
 /**
  * Makes Git ignore the canvas's folder, as pytest does for its cache: writes
  * .cache/cloud-architecture-designer/.gitignore containing `*`, unless anything
- * already exists at that name (it is never replaced). Best effort: never throws.
+ * already exists at that name (it is never replaced). On macOS and Linux the folder
+ * is also made private (0700), so other accounts cannot open the renders in it.
+ * Best effort: never throws; cacheIgnoredByGit tells whether it worked.
  * @returns {"written"|"exists"|"skipped"}
  */
 export function ensureCacheIgnored(workspaceRoot) {
@@ -36,12 +39,34 @@ export function ensureCacheIgnored(workspaceRoot) {
         const root = realWorkspaceRoot(workspaceRoot);
         const refuse = () => new CodedError("WRITE_FAILED", "The canvas folder could not be prepared.");
         const dir = ensureDirInside(root, CACHE_DIR, { outside: refuse, failed: refuse });
+        if (process.platform !== "win32") {
+            try {
+                chmodSync(dir, 0o700);
+            } catch {
+                // A folder of another owner keeps its permissions.
+            }
+        }
         // wx: fails on any existing entry, including a link, so nothing is ever overwritten or followed.
         writeFileSync(join(dir, ".gitignore"), CACHE_GITIGNORE, { flag: "wx" });
         return "written";
     } catch (err) {
         return err?.code === "EEXIST" ? "exists" : "skipped";
     }
+}
+
+/**
+ * Asks Git whether a render in the canvas's folder would be ignored. Resolves false only when
+ * Git answers "not ignored"; true when it is ignored, and also when there is no Git or no
+ * repository (nothing can then be committed by accident) or Git fails.
+ */
+export function cacheIgnoredByGit(workspaceRoot, { timeoutMs = 5000 } = {}) {
+    if (!workspaceRoot) return Promise.resolve(true);
+    return new Promise((resolve) => {
+        execFile("git", ["check-ignore", "-q", "--", [...CACHE_DIR, "render", "manifests.yaml"].join("/")], {
+            cwd: workspaceRoot, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096,
+            env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+        }, (err) => resolve(err?.code !== 1));
+    });
 }
 /** Upper bound for one report file. Graph limits keep real reports far below it. */
 export const MAX_REPORT_BYTES = 8 * 1024 * 1024;
