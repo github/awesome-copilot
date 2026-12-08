@@ -2583,6 +2583,12 @@
       }
     },
     {
+      "name": "migrate-to-copilot",
+      "source": "plugins/migrate-to-copilot",
+      "description": "Browse, filter by workspace or provider, preview, migrate, and open Codex, Claude Code, and Copilot CLI/ACP/VS Code/SDK sessions in GitHub Copilot.",
+      "version": "1.0.0"
+    },
+    {
       "name": "mobbin",
       "description": "Search screenshots of real iOS and web apps, user flows and website sections through the Mobbin MCP server, with skills for using them as references when building or redesigning UI.",
       "version": "1.5.0",

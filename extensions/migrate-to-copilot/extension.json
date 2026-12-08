@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "migrate-to-copilot",
+      "displayName": "Migrate to Copilot",
+      "description": "Browse, group, preview, migrate, and open Codex, Claude Code, and Copilot CLI/SDK sessions in GitHub Copilot.",
+      "actions": [
+        {
+          "name": "list_sessions",
+          "description": "List discovered local sessions from Codex, Claude Code, and Copilot CLI/SDK with imported status.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": ["all", "codex", "claude", "copilot-cli", "copilot-acp", "copilot-vscode", "copilot-sdk", "copilot-app"],
+                "description": "Optional source filter"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200,
+                "description": "Maximum number of sessions to return (default 50)"
+              }
+            }
+          }
+        },
+        {
+          "name": "import_session",
+          "description": "Create a brand-new Copilot session and import a discovered session's conversation into it via session.history.importConversation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key"],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Session key in '<source>:<sessionId>' format returned by list_sessions"
+              },
+              "includeTools": {
+                "type": "boolean",
+                "description": "Include tool invocations and outputs (default true)"
+              },
+              "includeImages": {
+                "type": "boolean",
+                "description": "Include inline base64 images when present (default false)"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

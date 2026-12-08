@@ -1,0 +1,19 @@
+{
+  "name": "migrate-to-copilot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "extension.mjs",
+  "description": "Browse, filter by workspace/provider, preview, migrate, and open Codex, Claude Code, and Copilot CLI/ACP/VS Code/SDK sessions in GitHub Copilot.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "canvas",
+    "copilot-extension",
+    "migrate-to-copilot",
+    "codex",
+    "claude-code",
+    "copilot-cli"
+  ]
+}
