@@ -388,7 +388,8 @@ export async function startCanvasServer({ getSessions, getCounts, getPreview, im
             }
 
             if (req.method === "GET" && url.pathname === "/api/counts") {
-                const payload = await getCounts();
+                const snapshotId = Number(url.searchParams.get("snapshotId")) || 0;
+                const payload = await getCounts(snapshotId);
                 sendJson(res, 200, payload);
                 return;
             }

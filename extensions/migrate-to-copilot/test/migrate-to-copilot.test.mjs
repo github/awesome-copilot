@@ -207,9 +207,41 @@ test("deleteSessionFiles rejects missing paths with 404 and outside-root paths w
     }
 });
 
-test("renderUiHtml produces syntactically valid inline JavaScript", () => {
+test("renderUiHtml produces syntactically valid inline JavaScript with accessible modal and checkbox labels", () => {
     const html = renderUiHtml("test-token-123");
     const m = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(m, "missing <script> block");
     new Function(m[1]);
+    assert.ok(html.includes('aria-label="Select session: '), "row checkbox should include session title in aria-label");
+    assert.ok(html.includes('openModalDialog("importModal", "importModalOpenBtn")'), "bulk and single import modals should use openModalDialog");
+});
+
+test("convertSessionToImportEvents replays multi-segment Codex rollouts in order without duplicating overlap", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mtc-codex-multi-"));
+    try {
+        const seg1 = join(dir, "rollout-1.jsonl");
+        const seg2 = join(dir, "rollout-2.jsonl");
+        writeFileSync(seg1, [
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "First question" }] } }),
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
+        ].join("\n") + "\n");
+        writeFileSync(seg2, [
+            // Overlap from seg1 plus a new turn
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Second question" }] } }),
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Second answer" }] } }),
+        ].join("\n") + "\n");
+
+        const conv = await convertSessionToImportEvents({
+            source: "codex",
+            filePath: seg2,
+            rolloutPaths: [seg1, seg2],
+        });
+        assert.deepEqual(
+            conv.events.map((e) => e.data.content),
+            ["First question", "First answer", "Second question", "Second answer"],
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

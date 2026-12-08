@@ -685,11 +685,14 @@ function scheduleCountsPoll() {
   countsPollTimer = setTimeout(async () => {
     countsPollTimer = null;
     try {
-      const res = await apiFetch("/api/counts");
+      const qs = state.snapshotId ? ("?snapshotId=" + encodeURIComponent(String(state.snapshotId))) : "";
+      const res = await apiFetch("/api/counts" + qs);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
-      // Adopt the latest counts even if the global catalog snapshot advanced during a long scan.
       state.countsPollFailures = 0;
+      if (data.snapshotId && data.superseded) {
+        state.snapshotId = data.snapshotId;
+      }
       if (data.counts) state.sourceCounts = data.counts;
       if (Array.isArray(data.workspaces)) { state.workspaces = data.workspaces; renderWorkspaceOptions(); }
       state.countsReady = Boolean(data.countsReady);
@@ -818,7 +821,7 @@ function renderRow(s) {
       + '</button>';
 
   return '<div class="row ' + selected + (checked ? ' checked' : '') + (isDeleting ? ' deleting' : '') + '" data-key="' + esc(s.key) + '">'
-    + '<input type="checkbox" class="row-check" data-check-key="' + esc(s.key) + '"' + (checked ? ' checked' : '') + (isBusy || isDeleting ? ' disabled' : '') + ' title="Select session" />'
+    + '<input type="checkbox" class="row-check" data-check-key="' + esc(s.key) + '"' + (checked ? ' checked' : '') + (isBusy || isDeleting ? ' disabled' : '') + ' aria-label="Select session: ' + esc(s.title) + '" title="Select session" />'
     + '<div class="app-icon ' + meta.cls + '" title="' + esc(s.sourceLabel) + '">' + meta.svg + '</div>'
     + '<div class="row-main">'
       + '<div class="row-top">'
@@ -1414,11 +1417,17 @@ function promptDeleteSessions(list) {
   if (!deletable.length) { toast("Cannot delete the currently active session.", "err"); return; }
   pendingDeleteSessions = deletable;
   if (deletable.length === 1) {
-    $("deleteModalDesc").textContent = 'Permanently delete "' + deletable[0].title + '" from local disk? This cannot be undone.';
-    $("deleteModalMeta").textContent = deletable[0].filePath;
+    const paths = Array.isArray(deletable[0].rolloutPaths) && deletable[0].rolloutPaths.length > 1
+      ? deletable[0].rolloutPaths
+      : [deletable[0].filePath];
+    $("deleteModalDesc").textContent = 'Permanently delete "' + deletable[0].title + '" (' + (paths.length > 1 ? paths.length + ' rollout files' : 'from local disk') + ')? This cannot be undone.';
+    $("deleteModalMeta").textContent = paths.join("\\n");
   } else {
     $("deleteModalDesc").textContent = "Permanently delete " + deletable.length + " selected sessions from local disk? This cannot be undone.";
-    $("deleteModalMeta").textContent = deletable.slice(0, 6).map((s) => s.title).join("\\n") + (deletable.length > 6 ? "\\n...and " + (deletable.length - 6) + " more" : "");
+    $("deleteModalMeta").textContent = deletable.slice(0, 6).map((s) => {
+      const n = Array.isArray(s.rolloutPaths) && s.rolloutPaths.length > 1 ? (" (" + s.rolloutPaths.length + " files)") : "";
+      return s.title + n;
+    }).join("\\n") + (deletable.length > 6 ? "\\n...and " + (deletable.length - 6) + " more" : "");
   }
   $("deleteModalConfirmBtn").disabled = false;
   $("deleteModalConfirmBtn").textContent = deletable.length === 1 ? "Delete Permanently" : ("Delete " + deletable.length + " Sessions");
@@ -1598,7 +1607,7 @@ $("bulkImportBtn").addEventListener("click", async () => {
     $("importModalMeta").textContent = succeededItems
       .map((item) => item.source.title.slice(0, 40) + " -> " + item.data.newSessionId + " (" + item.data.resumeCommand + ")")
       .join("\\n");
-    $("importModal").classList.add("open");
+    openModalDialog("importModal", "importModalOpenBtn");
   }
   if (warningsAll.length && succeededItems.length <= 1) {
     toast("Import warnings: " + warningsAll.join("; "), "err");
@@ -1624,6 +1633,17 @@ $("listPane").addEventListener("contextmenu", (e) => {
 });
 window.addEventListener("click", () => { ctxMenu.classList.remove("open"); filterPopover.classList.remove("open"); });
 window.addEventListener("keydown", (e) => {
+  const openModal = document.querySelector(".modal-backdrop.open");
+  if (e.key === "Tab" && openModal) {
+    const focusables = Array.from(openModal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+    if (focusables.length) {
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    return;
+  }
   if (e.key === "Escape") {
     ctxMenu.classList.remove("open");
     filterPopover.classList.remove("open");

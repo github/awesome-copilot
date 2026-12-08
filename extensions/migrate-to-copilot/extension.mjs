@@ -99,9 +99,9 @@ await joinSession({
                     let entry = instances.get(ctx.instanceId);
                     if (!entry) {
                         const started = await startCanvasServer({
-                            getCounts: async () => {
+                            getCounts: async (snapshotId = 0) => {
                                 const state = await loadImportState();
-                                return getSourceCounts(false, state.imported);
+                                return getSourceCounts(snapshotId, false, state.imported);
                             },
                             getSessions: async (params) => {
                                 const state = await loadImportState();

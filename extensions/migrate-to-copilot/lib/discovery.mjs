@@ -8,13 +8,16 @@ const HEAD_BYTES = 256 * 1024;
 const TAIL_BYTES = 32 * 1024;
 const CATALOG_TTL_MS = 15_000;
 const MAX_HYDRATED_CACHE = 1000;
+const MAX_COUNT_META_CACHE = 20_000;
 const MAX_WORKSPACE_CACHE = 500;
 const MAX_SNAPSHOTS = 3;
 
 let snapshotSeq = 0;
 let catalogCache = { snapshotId: 0, at: 0, entries: [], warnings: [] };
+let inFlightCatalog = null;
 const snapshots = new Map(); // snapshotId -> { entries, warnings }
-const hydratedCache = new Map(); // cacheKey -> session meta
+const hydratedCache = new Map(); // cacheKey -> full session meta (interactive pagination)
+const countMetaCache = new Map(); // cacheKey -> lightweight count/workspace meta (background scan)
 const workspaceResolveCache = new Map(); // cacheKey -> resolved workspace
 
 let countsState = {
@@ -24,6 +27,7 @@ let countsState = {
     error: null,
     counts: emptyCounts(),
     workspaces: [],
+    codexRolloutsByKey: new Map(),
 };
 
 function emptyCounts() {
@@ -465,24 +469,46 @@ function buildWorkspaceList(wsMap) {
     );
 }
 
+async function readNonCopilotCountMeta(entry) {
+    const cacheKey = `${entry.filePath}:${entry.mtimeMs}:${entry.size}`;
+    if (countMetaCache.has(cacheKey)) return countMetaCache.get(cacheKey);
+    // Reuse hydratedCache if already warm, without writing back into hydratedCache during bulk scans.
+    const full = hydratedCache.has(cacheKey)
+        ? hydratedCache.get(cacheKey)
+        : await (entry.kind === "codex" ? hydrateCodex(entry) : hydrateClaude(entry)).catch(() => null);
+    const light = full
+        ? {
+            key: full.key,
+            source: full.source,
+            filePath: full.filePath,
+            mtimeMs: entry.mtimeMs,
+            workspaceKey: full.workspaceKey,
+            workspacePath: full.workspacePath,
+            workspaceLabel: full.workspaceLabel,
+            workspaceCategory: full.workspaceCategory || "other",
+            updatedAtMs: full.updatedAtMs || 0,
+        }
+        : null;
+    setBounded(countMetaCache, cacheKey, light, MAX_COUNT_META_CACHE);
+    return light;
+}
+
 function startBackgroundCounts(entries, snapshotId, imported = {}) {
     if (countsState.snapshotId === snapshotId && (countsState.ready || countsState.scanning)) return;
     const baseCounts = emptyCounts();
     const nonCopilotEntries = [];
     const copilotEntries = [];
-    const importedTargetIds = new Set(
-        Object.values(imported || {}).map((r) => r?.targetSessionId).filter(Boolean)
-    );
     for (const e of entries) {
         if (e.kind === "codex" || e.kind === "claude") nonCopilotEntries.push(e);
         else copilotEntries.push(e);
     }
-    countsState = { snapshotId, ready: false, scanning: true, error: null, counts: baseCounts, workspaces: [] };
+    countsState = { snapshotId, ready: false, scanning: true, error: null, counts: baseCounts, workspaces: [], codexRolloutsByKey: new Map() };
 
     (async () => {
         const BATCH = 64;
         const tally = emptyCounts();
         const wsMap = new Map();
+        const codexRollouts = new Map(); // key -> Array<{ filePath, mtimeMs }>
         const addWs = (ws, mtimeMs = 0) => {
             if (!ws?.workspaceKey) return;
             const existing = wsMap.get(ws.workspaceKey);
@@ -501,13 +527,19 @@ function startBackgroundCounts(entries, snapshotId, imported = {}) {
             }
         };
 
-        // Hydrate Codex & Claude entries so only unique, non-subagent sessions are counted.
+        // Scan Codex & Claude entries with the dedicated countMetaCache so large histories do not evict hydratedCache.
         const seenKeys = new Set();
         for (let i = 0; i < nonCopilotEntries.length; i += 16) {
             if (countsState.snapshotId !== snapshotId) return;
-            const res = await Promise.all(nonCopilotEntries.slice(i, i + 16).map(hydrateEntry));
+            const res = await Promise.all(nonCopilotEntries.slice(i, i + 16).map(readNonCopilotCountMeta));
             for (const s of res) {
-                if (!s || seenKeys.has(s.key)) continue;
+                if (!s) continue;
+                if (s.source === "codex" && s.filePath) {
+                    const list = codexRollouts.get(s.key) || [];
+                    list.push({ filePath: s.filePath, mtimeMs: s.mtimeMs || 0 });
+                    codexRollouts.set(s.key, list);
+                }
+                if (seenKeys.has(s.key)) continue;
                 seenKeys.add(s.key);
                 tally[s.source] = (tally[s.source] || 0) + 1;
                 if (s.workspaceKey) {
@@ -518,6 +550,13 @@ function startBackgroundCounts(entries, snapshotId, imported = {}) {
                         category: s.workspaceCategory || "other",
                     }, s.updatedAtMs || 0);
                 }
+            }
+        }
+        const codexRolloutsByKey = new Map();
+        for (const [k, list] of codexRollouts.entries()) {
+            if (list.length > 1) {
+                list.sort((a, b) => (a.mtimeMs - b.mtimeMs) || a.filePath.localeCompare(b.filePath));
+                codexRolloutsByKey.set(k, list.map((x) => x.filePath));
             }
         }
         // Only suppress an imported SDK target when its source session still exists on disk.
@@ -531,6 +570,7 @@ function startBackgroundCounts(entries, snapshotId, imported = {}) {
             countsState.counts = { ...tally };
             countsState.workspaces = buildWorkspaceList(wsMap);
             countsState.liveSourceKeys = new Set(seenKeys);
+            countsState.codexRolloutsByKey = codexRolloutsByKey;
         }
 
         // Count Copilot entries using the exact same readCopilotLightMeta + deduplication + imported-target exclusion as pagination.
@@ -573,20 +613,31 @@ async function getCatalog(force = false, requestedSnapshotId = 0, imported = {})
     if (!force && catalogCache.entries.length && now - catalogCache.at < CATALOG_TTL_MS) {
         return catalogCache;
     }
-    const warnings = [];
-    const [codex, claude, copilot] = await Promise.all([
-        indexCodex(warnings),
-        indexClaude(warnings),
-        indexCopilot(warnings),
-    ]);
-    const entries = [...codex, ...claude, ...copilot];
-    entries.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.filePath.localeCompare(b.filePath));
+    if (!force && inFlightCatalog) {
+        return inFlightCatalog;
+    }
+    const buildPromise = (async () => {
+        const warnings = [];
+        const [codex, claude, copilot] = await Promise.all([
+            indexCodex(warnings),
+            indexClaude(warnings),
+            indexCopilot(warnings),
+        ]);
+        const entries = [...codex, ...claude, ...copilot];
+        entries.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.filePath.localeCompare(b.filePath));
 
-    const snapshotId = ++snapshotSeq;
-    catalogCache = { snapshotId, at: now, entries, warnings };
-    setBounded(snapshots, snapshotId, { entries, warnings }, MAX_SNAPSHOTS);
-    startBackgroundCounts(entries, snapshotId, imported);
-    return catalogCache;
+        const snapshotId = ++snapshotSeq;
+        catalogCache = { snapshotId, at: Date.now(), entries, warnings };
+        setBounded(snapshots, snapshotId, { entries, warnings }, MAX_SNAPSHOTS);
+        startBackgroundCounts(entries, snapshotId, imported);
+        return catalogCache;
+    })();
+    inFlightCatalog = buildPromise;
+    try {
+        return await buildPromise;
+    } finally {
+        if (inFlightCatalog === buildPromise) inFlightCatalog = null;
+    }
 }
 
 export function invalidateCatalog() {
@@ -595,16 +646,42 @@ export function invalidateCatalog() {
     countsState.snapshotId = 0;
     countsState.ready = false;
     countsState.scanning = false;
+    countsState.codexRolloutsByKey = new Map();
 }
 
-export async function getSourceCounts(force = false, imported = {}) {
-    await getCatalog(force, 0, imported);
+export async function getSourceCounts(requestedSnapshotId = 0, force = false, imported = {}) {
+    if (!force && requestedSnapshotId > 0) {
+        if (countsState.snapshotId === requestedSnapshotId) {
+            return {
+                snapshotId: countsState.snapshotId,
+                counts: { ...countsState.counts },
+                workspaces: countsState.workspaces,
+                countsReady: countsState.ready,
+                countsError: countsState.error,
+                superseded: false,
+            };
+        }
+        if (countsState.snapshotId > 0) {
+            return {
+                snapshotId: countsState.snapshotId,
+                counts: { ...countsState.counts },
+                workspaces: countsState.workspaces,
+                countsReady: countsState.ready,
+                countsError: countsState.error,
+                superseded: true,
+            };
+        }
+    }
+    if (force || !countsState.snapshotId) {
+        await getCatalog(force, 0, imported);
+    }
     return {
         snapshotId: countsState.snapshotId,
         counts: { ...countsState.counts },
         workspaces: countsState.workspaces,
         countsReady: countsState.ready,
         countsError: countsState.error,
+        superseded: Boolean(requestedSnapshotId > 0 && countsState.snapshotId !== requestedSnapshotId),
     };
 }
 
@@ -976,8 +1053,19 @@ export async function getSessionPage({
         currentSessionId,
     });
 
+    const enrichedSessions = page.sessions.map((s) => {
+        if (s.source === "codex") {
+            const rollouts = countsState.codexRolloutsByKey?.get(s.key);
+            if (Array.isArray(rollouts) && rollouts.length > 1) {
+                return { ...s, rolloutPaths: rollouts };
+            }
+        }
+        return s;
+    });
+
     return {
         ...page,
+        sessions: enrichedSessions,
         snapshotId: catalog.snapshotId,
         sourceCounts: { ...countsState.counts },
         workspaces: countsState.workspaces,
@@ -1013,6 +1101,14 @@ export function removeDeletedFromCatalog({ key, source, deletedPaths = [] }) {
             hydratedCache.delete(ck);
         }
     }
+    for (const [ck, val] of countMetaCache.entries()) {
+        if (val && (val.key === key || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
+            countMetaCache.delete(ck);
+        }
+    }
+    if (countsState.codexRolloutsByKey && key) {
+        countsState.codexRolloutsByKey.delete(key);
+    }
     if (countsState.liveSourceKeys && key) {
         countsState.liveSourceKeys.delete(key);
     }
@@ -1025,22 +1121,42 @@ export async function findRolloutPathsForSession(session, imported = {}) {
     if (!session || session.source !== "codex") {
         return session?.filePath ? [session.filePath] : [];
     }
+    const cached = countsState.codexRolloutsByKey?.get(session.key);
+    if (Array.isArray(cached) && cached.length > 0) {
+        return [...cached];
+    }
     const catalog = await getCatalog(false, 0, imported);
-    const paths = new Set(session.filePath ? [session.filePath] : []);
+    const matched = [];
+    const seen = new Set();
     for (const entry of catalog.entries) {
         if (entry.kind !== "codex") continue;
-        const s = await hydrateEntry(entry);
-        if (s && s.key === session.key && s.filePath) {
-            paths.add(s.filePath);
+        const s = await readNonCopilotCountMeta(entry);
+        if (s && s.key === session.key && s.filePath && !seen.has(s.filePath)) {
+            seen.add(s.filePath);
+            matched.push({ filePath: s.filePath, mtimeMs: entry.mtimeMs || 0 });
         }
     }
-    return [...paths];
+    if (session.filePath && !seen.has(session.filePath)) {
+        matched.push({ filePath: session.filePath, mtimeMs: session.updatedAtMs || 0 });
+    }
+    // Replay rollout segments chronologically (oldest -> newest).
+    matched.sort((a, b) => (a.mtimeMs - b.mtimeMs) || a.filePath.localeCompare(b.filePath));
+    return matched.map((m) => m.filePath);
 }
 
 export async function findSessionByKey(key, { currentSessionId = "", filePath = "", imported = {} } = {}) {
     const colon = key.indexOf(":");
     const source = colon > 0 ? key.slice(0, colon) : "all";
     const catalog = await getCatalog(false, 0, imported);
+
+    const attachRollouts = async (s) => {
+        const base = { ...s, isCurrent: Boolean(currentSessionId && s.sessionId === currentSessionId) };
+        if (base.source === "codex") {
+            const rolloutPaths = await findRolloutPathsForSession(base, imported);
+            if (rolloutPaths.length > 1) base.rolloutPaths = rolloutPaths;
+        }
+        return base;
+    };
 
     // If caller supplied an exact filePath (from the displayed row), match that exact entry first so duplicate IDs never cross-target.
     if (filePath) {
@@ -1049,7 +1165,7 @@ export async function findSessionByKey(key, { currentSessionId = "", filePath = 
         if (!exact) return null;
         const s = await hydrateEntry(exact);
         if (!s || s.key !== key) return null;
-        return { ...s, isCurrent: Boolean(currentSessionId && s.sessionId === currentSessionId) };
+        return attachRollouts(s);
     }
 
     // Otherwise resolve in strict catalog order (identical to pagination order) so the authoritative representative always matches the list.
@@ -1057,7 +1173,7 @@ export async function findSessionByKey(key, { currentSessionId = "", filePath = 
         if (!matchesSourceFast(entry.kind, source)) continue;
         const s = await hydrateEntry(entry);
         if (s && s.key === key) {
-            return { ...s, isCurrent: Boolean(currentSessionId && s.sessionId === currentSessionId) };
+            return attachRollouts(s);
         }
     }
     return null;

@@ -552,8 +552,44 @@ function formatPreviewItem(ev) {
     return null;
 }
 
+function eventOverlapFingerprint(ev) {
+    if (ev.type === "tool.execution_start" || ev.type === "tool.execution_complete") {
+        return `${ev.type}:${ev.data?.toolCallId || ""}`;
+    }
+    if (ev.type === "assistant.message") {
+        const trIds = Array.isArray(ev.data?.toolRequests) ? ev.data.toolRequests.map((t) => t.toolCallId).join(",") : "";
+        return `a:${ev.data?.turnId || ""}:${trIds}:${ev.data?.content || ""}`;
+    }
+    if (ev.type === "user.message") {
+        const attCount = Array.isArray(ev.data?.attachments) ? ev.data.attachments.length : 0;
+        return `u:${attCount}:${ev.data?.content || ""}`;
+    }
+    return "";
+}
+
 async function runSourceStreamer(session, opts, counters, emit, signal) {
-    if (session.source === "codex") return streamCodexRecords(session.filePath, opts, counters, emit, signal);
+    if (session.source === "codex") {
+        const paths = Array.isArray(session.rolloutPaths) && session.rolloutPaths.length > 0
+            ? session.rolloutPaths
+            : [session.filePath];
+        if (paths.length === 1) {
+            return streamCodexRecords(paths[0], opts, counters, emit, signal);
+        }
+        // Replay multi-segment Codex rollout files chronologically, deduplicating overlapping events across segment boundaries.
+        const seenPrior = new Set();
+        for (const segPath of paths) {
+            if (signal?.aborted) break;
+            const segFingerprints = [];
+            await streamCodexRecords(segPath, opts, counters, (ev) => {
+                const fp = eventOverlapFingerprint(ev);
+                if (fp && seenPrior.has(fp)) return;
+                if (fp) segFingerprints.push(fp);
+                emit(ev);
+            }, signal);
+            for (const fp of segFingerprints) seenPrior.add(fp);
+        }
+        return;
+    }
     if (session.source === "claude") return streamClaudeRecords(session.filePath, opts, counters, emit, signal);
     return streamCopilotRecords(session.filePath, opts, counters, emit, signal);
 }
