@@ -222,13 +222,13 @@ test("convertSessionToImportEvents replays multi-segment Codex rollouts in order
         const seg1 = join(dir, "rollout-1.jsonl");
         const seg2 = join(dir, "rollout-2.jsonl");
         writeFileSync(seg1, [
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "First question" }] } }),
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
             JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
         ].join("\n") + "\n");
         writeFileSync(seg2, [
-            // Overlap from seg1 plus a new turn
+            // True boundary overlap ("First answer") plus a legitimate repeated "continue" prompt in a later turn
             JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Second question" }] } }),
+            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
             JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Second answer" }] } }),
         ].join("\n") + "\n");
 
@@ -239,7 +239,7 @@ test("convertSessionToImportEvents replays multi-segment Codex rollouts in order
         });
         assert.deepEqual(
             conv.events.map((e) => e.data.content),
-            ["First question", "First answer", "Second question", "Second answer"],
+            ["continue", "First answer", "continue", "Second answer"],
         );
     } finally {
         rmSync(dir, { recursive: true, force: true });

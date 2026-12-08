@@ -3,7 +3,7 @@
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
-import { findRolloutPathsForSession, findSessionByKey, getSessionPage, getSourceCounts, listSessionsForAction, removeDeletedFromCatalog } from "./lib/discovery.mjs";
+import { assertSessionPathsInAllowedRoots, findRolloutPathsForSession, findSessionByKey, getSessionPage, getSourceCounts, listSessionsForAction, removeDeletedFromCatalog } from "./lib/discovery.mjs";
 import { previewSession } from "./lib/converters.mjs";
 import { loadImportState } from "./lib/state.mjs";
 import { deleteSessionFiles, startCanvasServer } from "./lib/server.mjs";
@@ -22,8 +22,9 @@ async function importSessionByKey(key, options, { currentSessionId, fallbackCwd,
         err.statusCode = 404;
         throw err;
     }
+    const validatedTarget = await assertSessionPathsInAllowedRoots(target);
     const { importIntoNewSession } = await getImporter();
-    return importIntoNewSession(target, options, { fallbackCwd, logSession });
+    return importIntoNewSession(validatedTarget, options, { fallbackCwd, logSession });
 }
 
 const actionHandlers = {
@@ -124,7 +125,8 @@ await joinSession({
                                     err.statusCode = 404;
                                     throw err;
                                 }
-                                return previewSession(target, { maxItems: 60, signal });
+                                const validatedTarget = await assertSessionPathsInAllowedRoots(target);
+                                return previewSession(validatedTarget, { maxItems: 60, signal });
                             },
                             importByKey: async (key, options, { filePath = "" } = {}) => {
                                 return importSessionByKey(key, options, {

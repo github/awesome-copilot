@@ -690,8 +690,13 @@ function scheduleCountsPoll() {
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       state.countsPollFailures = 0;
-      if (data.snapshotId && data.superseded) {
-        state.snapshotId = data.snapshotId;
+      if (data.superseded) {
+        // Do not overwrite state.snapshotId while retaining sessions/nextCursor from the old snapshot.
+        // Reload cleanly when idle on page 1; otherwise let Load more resync via snapshotExpired.
+        if (!state.bulkBusy && !state.loading && !state.loadingMore && state.sessions.length <= PAGE_SIZE) {
+          loadSessions({ force: false, append: false });
+        }
+        return;
       }
       if (data.counts) state.sourceCounts = data.counts;
       if (Array.isArray(data.workspaces)) { state.workspaces = data.workspaces; renderWorkspaceOptions(); }
