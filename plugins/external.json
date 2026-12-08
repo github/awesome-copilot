@@ -1145,8 +1145,7 @@
     "repository": "https://github.com/figma/mcp-server-guide",
     "source": {
       "source": "github",
-      "repo": "figma/mcp-server-guide",
-      "ref": "v2.2.124-figquery.1"
+      "repo": "figma/mcp-server-guide"
     }
   },
   {
