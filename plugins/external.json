@@ -1748,7 +1748,7 @@
   },
   {
     "name": "investboard",
-    "description": "Helps self-directed investors use Copilot to check proposed decisions against written investment rules, compare alternatives, review investment theses, and analyze portfolio exposure from their own files or an authorized Investboard account. The plugin bundles four skills and the hosted Investboard MCP server.",
+    "description": "Helps self-directed investors use Copilot to check proposed decisions against written investment rules, compare alternatives, review investment thesis documents, and analyze portfolio exposure from their own files or an authorized Investboard account. The plugin bundles four skills and the hosted Investboard MCP server.",
     "version": "2.1.4",
     "author": {
       "name": "Investboard",
