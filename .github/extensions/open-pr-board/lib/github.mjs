@@ -95,29 +95,33 @@ export async function approveAndEnableAutoMerge(repo, number, { body, headRefOid
             return {
                 status: "approval-submitted",
                 workflowApprovals,
-                warning: `The approving review was submitted, but workflow "${workflow.name}" could not be approved. Auto-merge was not requested: ${error.message}`,
+                warning: `The approving review was submitted, but workflow "${workflow.name}" could not be approved. Merge was not requested: ${error.message}`,
             };
         }
     }
 
     try {
         await currentOpenPullRequest(repo, number, headRefOid, runner);
+        // gh chooses a normal merge, auto-merge, or the required merge queue without --admin.
+        await runner(["pr", "merge", String(number), "-R", repo, "--auto", "--merge", "--match-head-commit", headRefOid]);
         const response = JSON.parse(await runner(["api", "graphql", "--input", "-"], {
             input: JSON.stringify({
-                query: "mutation($input: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input: $input) { pullRequest { state mergedAt autoMergeRequest { enabledAt } } } }",
-                variables: { input: { pullRequestId: current.node_id, expectedHeadOid: headRefOid, mergeMethod: "MERGE" } },
+                query: "query($id: ID!) { node(id: $id) { ... on PullRequest { state headRefOid mergedAt autoMergeRequest { enabledAt } isInMergeQueue } } }",
+                variables: { id: current.node_id },
             }),
         }));
         if (response.errors?.length) throw new Error(response.errors.map((error) => error.message).join("; "));
-        const state = response.data?.enablePullRequestAutoMerge?.pullRequest;
+        const state = response.data?.node;
+        if (state?.headRefOid !== headRefOid) throw new Error("Merge outcome at the reviewed commit was not confirmed. Check GitHub before retrying.");
         if (state?.mergedAt || state?.state === "MERGED") return { status: "merged", workflowApprovals };
-        if (state?.autoMergeRequest) return { status: "auto-merge-enabled", workflowApprovals };
-        throw new Error("Auto-merge enablement was not confirmed. Check GitHub before retrying.");
+        if (state?.state === "OPEN" && state.isInMergeQueue) return { status: "merge-queued", workflowApprovals };
+        if (state?.state === "OPEN" && state.autoMergeRequest) return { status: "auto-merge-enabled", workflowApprovals };
+        throw new Error("Merge or auto-merge was not confirmed. Check GitHub before retrying.");
     } catch (error) {
         return {
             status: "approval-submitted",
             workflowApprovals,
-            warning: `The approving review was submitted, but auto-merge could not be enabled: ${error.message}`,
+            warning: `The approving review was submitted, but merge or auto-merge could not be confirmed: ${error.message}`,
         };
     }
 }

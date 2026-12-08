@@ -45,7 +45,7 @@ authenticated `gh` CLI.
   new evidence or maintainer direction. Follow-up instructions carry the prior
   recommendation and findings so the agent reports resolved, unresolved, and new
   concerns instead of repeating resolved feedback.
-- **Column actions** — approve + auto-merge, request changes for `request-changes`
+- **Column actions** — approve + merge when ready, request changes for `request-changes`
   recommendations in Needs attention, or close items in Close. Parked and neutral
   maintainer-judgement cards are not automatically re-reviewed; bulk request-changes
   applies only to cards whose recommendation is `request-changes`.
@@ -88,17 +88,18 @@ authenticated `gh` CLI.
   before retrying. Run state and PR head are checked again immediately before the
   write, but GitHub's approval API provides no atomic SHA/attempt precondition.
 - **GitHub actions** — submit feedback, request changes, close a PR, or approve it and
-  enable auto-merge with a merge commit. **Approve + auto-merge**, individually or
+  merge immediately when eligible, otherwise enable auto-merge with a merge commit.
+  **Approve + merge when ready**, individually or
   in bulk, also discovers and authorizes workflows explicitly associated with the PR
-  and awaiting execution approval at the reviewed commit before requesting auto-merge.
+  and awaiting execution approval at the reviewed commit before requesting a merge.
   Unassociated runs remain available for individual confirmation in Checks. Confirming
   this action authorizes running contributor code; required checks are not bypassed.
   Discovery failure stops before submitting a review. A workflow approval failure leaves the PR review
-  submitted, reports the error, and does not request auto-merge. Successful workflow
+  submitted, reports the error, and does not request a merge. Successful workflow
   approvals are recorded separately in history, including partial successes.
   Each action needs two clicks to confirm and
   is also recorded in local board history. Approval is pinned to the board's commit
-  SHA displayed by the client, and auto-merge requires that same head commit.
+  SHA displayed by the client, and merging requires that same head commit.
   A changed head automatically reloads an open preview; approval is unavailable until
   that preview has loaded. Bulk approval skips stale AI reviews. If the head changes,
   review the new commit before approving again.
@@ -124,7 +125,7 @@ The [`gh` CLI](https://cli.github.com) must be installed and authenticated with 
 to the repository. Everything the board reads — listing, detail, checks — goes through
 `gh`; the bulk PR list uses paginated REST, while per-PR checks and review metadata are
 fetched separately. Confirmed drawer actions use the same authenticated account to
-submit reviews, close pull requests, and enable auto-merge. Your GitHub permissions and
+submit reviews, close pull requests, and merge or enable auto-merge. Your GitHub permissions and
 repository branch-protection rules still apply.
 
 ## State
@@ -154,7 +155,7 @@ touching GitHub.
 | `close_pr`       | Close explicitly selected PRs and optionally post supplied closing comments. |
 | `submit_feedback` | Publish COMMENT reviews with the supplied feedback.                   |
 | `request_changes` | Publish REQUEST_CHANGES reviews with the supplied feedback.            |
-| `approve_and_auto_merge` | Approve selected commits, approve eligible associated workflows, and enable auto-merge. |
+| `approve_and_auto_merge` | Approve selected commits and eligible associated workflows, then merge when eligible or enable auto-merge. The action name is retained for compatibility. |
 
 The four GitHub decision actions accept `{repo, confirmed: true, items:
 [{number, headRefOid, comment}]}`. Use one item for an individual action or up to
@@ -167,7 +168,7 @@ Invoke these actions only after explicit user authorization of the action, targe
 scope, and public text. An explicit scoped bulk request can authorize the whole
 batch without repeated per-PR prompts. If scope or text remains undecided, confirm
 the batch once in the conversation. Approval authorization includes the button's
-existing execution of eligible PR-associated workflows; unassociated runs still
+execution of eligible PR-associated workflows and immediate merging when eligible; unassociated runs still
 need separate confirmation in Checks. An AI recommendation, an Approve bucket,
 or `move_item` alone never authorizes a GitHub write. The SDK does not authenticate
 human versus agent callers: `confirmed` records the caller's confirmation protocol,
@@ -180,10 +181,16 @@ queued, already-actioned, or changed targets fail individually; other selected
 targets continue. Remote helpers check that the PR is still open at the selected
 head and pin reviews to that commit. GitHub closing and workflow approval APIs
 have no atomic head precondition, so a concurrent change after the final read
-cannot be prevented. Auto-merge uses `expectedHeadOid` and an enable-auto-merge-only
-mutation, never a direct merge command or fallback. GitHub may merge later when
-its requirements are met; already-eligible or unsupported requests can fail.
-Partial successes, including a posted review followed by workflow or auto-merge
+cannot be prevented. Merge requests use
+`gh pr merge --auto --merge --match-head-commit <reviewed-sha>` without `--admin`.
+GitHub CLI selects a normal immediate merge when eligible, auto-merge when blocked,
+or the repository's required merge queue. An `UNSTABLE` status alone is not used
+to authorize a merge, and no retry or error-triggered merge fallback is performed.
+GitHub still enforces required checks and branch rules. The board confirms the
+result with a read-only query and reports `merged`, `merge-queued`, or
+`auto-merge-enabled` only for the reviewed head. An unconfirmed result is a warning,
+not proof that no merge occurred.
+Partial successes, including a posted review followed by workflow or merge
 failure, retain their successful writes and report warnings. No action retries
 automatically; inspect GitHub before retrying an uncertain write.
 
