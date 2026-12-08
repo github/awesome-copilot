@@ -3486,7 +3486,7 @@
     {
       "name": "sap-ux-fiori-tools",
       "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
-      "version": "1.17.10",
+      "version": "1.17.19",
       "author": {
         "name": "SAP SE",
         "url": "https://www.sap.com"
@@ -3506,7 +3506,7 @@
         "source": "github",
         "repo": "SAP/open-ux-tools",
         "path": "plugins-coding-agents/fiori",
-        "sha": "f4dfa4e839992ddde5b0ab1ca5108d004eafd79f"
+        "sha": "191452a8a691c7d30fed5921b25f74c97e67131b"
       }
     },
     {
