@@ -1588,6 +1588,31 @@
       "version": "1.0.1"
     },
     {
+      "name": "dutchmate",
+      "description": "Use DUTchMate MCP for UART evidence and configured device control. Requires DUTchMate on PATH.",
+      "version": "0.1.2",
+      "author": {
+        "name": "Nahit Pawar",
+        "url": "https://github.com/leonahi"
+      },
+      "repository": "https://github.com/leonahi/DUTchMate",
+      "homepage": "https://github.com/leonahi/DUTchMate/blob/main/docs/agent_plugin.md",
+      "license": "MIT",
+      "keywords": [
+        "dutchmate",
+        "mcp",
+        "embedded",
+        "uart"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "leonahi/DUTchMate",
+        "path": "plugins/dutchmate",
+        "ref": "refs/tags/dutchmate-plugin-v0.1.2",
+        "sha": "b512740f682934ddbc5f4fb8213990fb015b2fa1"
+      }
+    },
+    {
       "name": "e2e",
       "description": "Write, run, and debug end-to-end tests for web and mobile apps with e2e, the open source agentic test runner.",
       "version": "0.23.1",
