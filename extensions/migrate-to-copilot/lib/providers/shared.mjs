@@ -32,7 +32,7 @@ export function normalizeFsKey(p) {
 }
 
 export function isNetworkPath(p) {
-    return typeof p === "string" && (p.startsWith("\\\\") || p.startsWith("//"));
+    return typeof p === "string" && /^[\\/]{2}/.test(p);
 }
 
 export function isPidAlive(pid) {
@@ -114,9 +114,9 @@ export function cleanText(raw, fallback = "Untitled session") {
         .replace(/<system_reminder>[\s\S]*?<\/system_reminder>/gi, " ")
         .replace(/<current_datetime>[\s\S]*?<\/current_datetime>/gi, " ")
         .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, " ")
-        .replace(/<feishu-context[^>]*\/?>/gi, " ")
+        .replace(/<feishu-context[^<>]*\/?>/gi, " ")
         .replace(/<humming-hint>[\s\S]*?<\/humming-hint>/gi, " ")
-        .replace(/<[^>]+>/g, " ")
+        .replace(/<[^<>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim();
     if (!cleaned) return fallback;

@@ -294,7 +294,7 @@ async function readJsonBody(req) {
     }
 }
 
-export async function startCanvasServer({ getSessions, getCounts, getPreview, importByKey, deleteByKey }) {
+export async function startCanvasServer({ getSessions, getCounts, getPreview, getDeletePlan, importByKey, deleteByKey }) {
     const token = randomBytes(32).toString("hex");
     const html = renderUiHtml(token);
     let expectedHost = "";
@@ -385,9 +385,19 @@ export async function startCanvasServer({ getSessions, getCounts, getPreview, im
                 sendJson(res, 200, { ok: true });
                 return;
             }
+            if (req.method === "GET" && url.pathname === "/api/delete-plan" && typeof getDeletePlan === "function") {
+                const key = url.searchParams.get("key") || "";
+                const filePath = url.searchParams.get("filePath") || "";
+                const payload = await getDeletePlan(key, { filePath });
+                sendJson(res, 200, payload);
+                return;
+            }
             if (req.method === "POST" && url.pathname === "/api/delete-session") {
                 const body = await readJsonBody(req);
-                const payload = await deleteByKey(body.key, { filePath: body.filePath || "" });
+                const payload = await deleteByKey(body.key, {
+                    filePath: body.filePath || "",
+                    expectedPaths: Array.isArray(body.expectedPaths) ? body.expectedPaths : null,
+                });
                 sendJson(res, 200, payload);
                 return;
             }

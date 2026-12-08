@@ -1507,33 +1507,56 @@ async function revealFile(filePath) {
 }
 
 function canDeleteSession(s) {
-  return Boolean(s && !s.isCurrent && s.deletable !== false);
+  return Boolean(s && !s.isCurrent && s.deletable !== false && !state.importingKeys.has(s.key) && !state.deletingKeys.has(s.key));
 }
 
 let pendingDeleteSessions = [];
-function promptDeleteSessions(list) {
+async function promptDeleteSessions(list) {
   const deletable = list.filter(canDeleteSession);
   if (!deletable.length) {
+    const isBusy = list.some((s) => s && (state.importingKeys.has(s.key) || state.deletingKeys.has(s.key)));
     const hasNonDeletable = list.some((s) => s && s.deletable === false);
-    toast(hasNonDeletable ? "Selected sessions cannot be deleted from disk." : "Cannot delete the currently active session.", "err");
+    toast(
+      isBusy
+        ? "Cannot delete a session while an import or delete is already in progress."
+        : (hasNonDeletable ? "Selected sessions cannot be deleted from disk." : "Cannot delete the currently active session."),
+      "err"
+    );
     return;
   }
-  pendingDeleteSessions = deletable;
-  if (deletable.length === 1) {
-    const paths = Array.isArray(deletable[0].rolloutPaths) && deletable[0].rolloutPaths.length > 1
-      ? deletable[0].rolloutPaths
-      : [deletable[0].filePath];
-    $("deleteModalDesc").textContent = 'Permanently delete "' + deletable[0].title + '" (' + (paths.length > 1 ? paths.length + ' rollout files' : 'from local disk') + ')? This cannot be undone.';
+
+  // Resolve the complete deletion plan from the backend before confirmation so multi-segment Codex rollouts are always listed accurately.
+  const planned = [];
+  for (const s of deletable) {
+    let paths = Array.isArray(s.rolloutPaths) && s.rolloutPaths.length > 0 ? s.rolloutPaths : [s.filePath];
+    try {
+      const url = "/api/delete-plan?key=" + encodeURIComponent(s.key) + (s.filePath ? "&filePath=" + encodeURIComponent(s.filePath) : "");
+      const res = await apiFetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.paths) && data.paths.length > 0) paths = data.paths;
+      }
+    } catch {
+      // Fall back to known paths if plan fetch fails.
+    }
+    planned.push({ ...s, confirmedPaths: paths });
+  }
+
+  pendingDeleteSessions = planned;
+  if (planned.length === 1) {
+    const paths = planned[0].confirmedPaths;
+    $("deleteModalDesc").textContent = 'Permanently delete "' + planned[0].title + '" (' + (paths.length > 1 ? paths.length + ' rollout files' : 'from local disk') + ')? This cannot be undone.';
     $("deleteModalMeta").textContent = paths.join("\\n");
   } else {
-    $("deleteModalDesc").textContent = "Permanently delete " + deletable.length + " selected sessions from local disk? This cannot be undone.";
-    $("deleteModalMeta").textContent = deletable.slice(0, 6).map((s) => {
-      const n = Array.isArray(s.rolloutPaths) && s.rolloutPaths.length > 1 ? (" (" + s.rolloutPaths.length + " files)") : "";
+    const totalFiles = planned.reduce((n, s) => n + s.confirmedPaths.length, 0);
+    $("deleteModalDesc").textContent = "Permanently delete " + planned.length + " selected sessions (" + totalFiles + " file" + (totalFiles === 1 ? "" : "s") + ") from local disk? This cannot be undone.";
+    $("deleteModalMeta").textContent = planned.slice(0, 6).map((s) => {
+      const n = s.confirmedPaths.length > 1 ? (" (" + s.confirmedPaths.length + " files)") : "";
       return s.title + n;
-    }).join("\\n") + (deletable.length > 6 ? "\\n...and " + (deletable.length - 6) + " more" : "");
+    }).join("\\n") + (planned.length > 6 ? "\\n...and " + (planned.length - 6) + " more" : "");
   }
   $("deleteModalConfirmBtn").disabled = false;
-  $("deleteModalConfirmBtn").textContent = deletable.length === 1 ? "Delete Permanently" : ("Delete " + deletable.length + " Sessions");
+  $("deleteModalConfirmBtn").textContent = planned.length === 1 ? "Delete Permanently" : ("Delete " + planned.length + " Sessions");
   openModalDialog("deleteModal", "deleteModalCancelBtn");
 }
 
@@ -1571,7 +1594,7 @@ $("deleteModalConfirmBtn").addEventListener("click", async () => {
       const res = await apiFetch("/api/delete-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: s.key, filePath: s.filePath }),
+        body: JSON.stringify({ key: s.key, filePath: s.filePath, expectedPaths: s.confirmedPaths }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Delete failed");

@@ -106,10 +106,15 @@ export async function index({ warnings = [], root = join(getCopilotHome(), "sess
 
 export async function readLightMeta(item, resolveCanonicalWorkspace) {
     let meta = {};
-    // Only read workspace.yaml when it passed non-symlink root confinement.
-    if (item.yamlPath) {
+    // Revalidate optional workspace.yaml at the read boundary so symlinks or escaping targets are treated as absent.
+    const candidateYaml = item.yamlPath || (item.dirPath ? join(item.dirPath, "workspace.yaml") : "");
+    if (candidateYaml) {
         try {
-            meta = parseSimpleYaml(await readFile(item.yamlPath, "utf8"));
+            const realRoots = await resolveRealRoots(getRoots().revealRoots);
+            const ok = await resolveConfinedPath(candidateYaml, realRoots, { kind: "file" });
+            if (ok) {
+                meta = parseSimpleYaml(await readFile(ok.realPath, "utf8"));
+            }
         } catch {
             // Optional workspace.yaml.
         }
