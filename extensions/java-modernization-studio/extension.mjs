@@ -11,6 +11,7 @@
 // turn finishes (session.idle) every open cockpit re-scans and pushes fresh state.
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { basename } from "node:path";
 import { scanRepo } from "./scan.mjs";
 import { createInstanceServer, pushState, resolveRepoPath } from "./server.mjs";
@@ -19,44 +20,32 @@ import { AUTOPILOT_TURN_TIMEOUT_MS } from "./autopilot.mjs";
 const instances = new Map(); // instanceId -> rec { server, url, repoPath, sseClients }
 let sessionRef = null;
 let lastWorkingDir = null;
+const [declaration] = manifest.canvases;
+
+const actionHandlers = {
+    get_state: async (ctx) => {
+        const rec = instances.get(ctx.instanceId);
+        const repoPath = rec ? rec.repoPath : resolveRepoPath(ctx, lastWorkingDir);
+        return await scanRepo(repoPath);
+    },
+    refresh: async (ctx) => {
+        const rec = instances.get(ctx.instanceId);
+        if (!rec) throw new CanvasError("not_open", "Cockpit instance is not open.");
+        await pushState(rec, logFn);
+        return { ok: true, repoPath: rec.repoPath };
+    },
+};
 
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "appmod-cockpit",
-            displayName: "Java Modernization Studio",
-            description:
-                "Drive the GitHub Copilot App Modernization for Java workflow: assessment, plan/progress, validation gates, and task/skill runs grounded in the repo's real artifacts.",
-            inputSchema: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    repoPath: { type: "string", description: "Absolute path to the Java repo to inspect." },
-                    initialTab: { type: "string", enum: ["overview", "readiness", "assessment", "plan", "validation", "tasks", "summary"] },
-                },
-            },
-            actions: [
-                {
-                    name: "get_state",
-                    description:
-                        "Return the current modernization state snapshot scanned from the repo (assessment, plan/progress, gates, skills, tasks).",
-                    handler: async (ctx) => {
-                        const rec = instances.get(ctx.instanceId);
-                        const repoPath = rec ? rec.repoPath : resolveRepoPath(ctx, lastWorkingDir);
-                        return await scanRepo(repoPath);
-                    },
-                },
-                {
-                    name: "refresh",
-                    description: "Re-scan the repo and push a fresh snapshot to the open cockpit.",
-                    handler: async (ctx) => {
-                        const rec = instances.get(ctx.instanceId);
-                        if (!rec) throw new CanvasError("not_open", "Cockpit instance is not open.");
-                        await pushState(rec, logFn);
-                        return { ok: true, repoPath: rec.repoPath };
-                    },
-                },
-            ],
+            ...declaration,
+            actions: declaration.actions.map((action) => {
+                if (!Object.hasOwn(actionHandlers, action.name)) {
+                    throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+                }
+                return { ...action, handler: actionHandlers[action.name] };
+            }),
             open: async (ctx) => {
                 const repoPath = resolveRepoPath(ctx, lastWorkingDir);
                 if (repoPath) lastWorkingDir = repoPath; // never clobber a good target with null

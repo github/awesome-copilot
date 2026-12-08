@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const gameRoot = path.join(__dirname, "game");
@@ -499,103 +500,36 @@ function normalizeJob(input, previous) {
     };
 }
 
-const DESTINATION_PROPERTIES = {
-    capital: {
-        type: "string",
-        description:
-            "A world capital to fly to, by city or country name (e.g. 'Wellington', 'New Zealand'). Matched against the capitals the canvas ships with.",
+const [declaration] = manifest.canvases;
+
+const actionHandlers = {
+    fly_to: async (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        const destination = await resolveDestination(ctx.input);
+        // Held so a reload, or a client that connects later,
+        // arrives at the same place the agent sent the flight
+        entry.destination = destination;
+        broadcast(entry, "flyTo", { destination });
+        return destination;
     },
-    city: {
-        type: "string",
-        description: "City name for anywhere that is not a shipped capital. Geocoded on the way in.",
-    },
-    state: {
-        type: "string",
-        description: "State, region, province, or district that narrows the city.",
-    },
-    country: {
-        type: "string",
-        description: "Country that narrows the city.",
-    },
-    lat: {
-        type: "number",
-        description: `Latitude in degrees, -${MAX_LATITUDE} to ${MAX_LATITUDE} (the limit of the Web Mercator tile imagery). Give lng as well to skip the geocoder entirely.`,
-        minimum: -MAX_LATITUDE,
-        maximum: MAX_LATITUDE,
-    },
-    lng: {
-        type: "number",
-        description: "Longitude in degrees, -180 to 180. Give lat as well.",
-        minimum: -180,
-        maximum: 180,
+    report_job: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        entry.job = normalizeJob(ctx.input, entry.job);
+        broadcast(entry, "jobStatus", { job: entry.job });
+        return { job: entry.job };
     },
 };
 
 await joinSession({
     canvases: [
         createCanvas({
-            id: "flight-map-canvas",
-            displayName: "Flight Map",
-            description:
-                "Fly a first-person satellite terrain map of the world while agents work. The agent can send the flight anywhere and report what it is doing.",
-            inputSchema: {
-                type: "object",
-                properties: DESTINATION_PROPERTIES,
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "fly_to",
-                    description:
-                        "Send the flight to a destination. Give a capital by name, a city with an optional state and country, or a raw lat/lng. Called with no input it picks a random world capital, which is the way to say 'take me somewhere else'.",
-                    inputSchema: {
-                        type: "object",
-                        properties: DESTINATION_PROPERTIES,
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        const destination = await resolveDestination(ctx.input);
-                        // Held so a reload, or a client that connects later,
-                        // arrives at the same place the agent sent the flight
-                        entry.destination = destination;
-                        broadcast(entry, "flyTo", { destination });
-                        return destination;
-                    },
-                },
-                {
-                    name: "report_job",
-                    description:
-                        "Report your current job status to the flight map. Call it when you start a chat request, again on each new step, and once more with done=true when finished. The status shows on a strip under the HUD and the token count runs beside it.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            status: {
-                                type: "string",
-                                description:
-                                    "Short status text to show under the HUD (e.g. 'reading the codebase', 'rewriting the parser').",
-                            },
-                            tokens: {
-                                type: "number",
-                                description: "Approximate tokens consumed by the current job so far.",
-                            },
-                            done: {
-                                type: "boolean",
-                                description:
-                                    "Set true when the job is finished; the activity indicator stills and the last status stays readable.",
-                            },
-                        },
-                        required: ["status"],
-                        additionalProperties: false,
-                    },
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        entry.job = normalizeJob(ctx.input, entry.job);
-                        broadcast(entry, "jobStatus", { job: entry.job });
-                        return { job: entry.job };
-                    },
-                },
-            ],
+            ...declaration,
+            actions: declaration.actions.map((action) => {
+                if (!Object.hasOwn(actionHandlers, action.name)) {
+                    throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+                }
+                return { ...action, handler: actionHandlers[action.name] };
+            }),
             open: async (ctx) => {
                 const hasInput = ctx.input && Object.keys(ctx.input).length > 0;
                 // Only resolve when asked for somewhere; otherwise the page

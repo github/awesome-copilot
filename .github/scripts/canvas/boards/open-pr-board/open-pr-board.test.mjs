@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { test } from "node:test";
 import { BoardStore, isEligibleForAutomaticReview } from "../../../../extensions/open-pr-board/lib/state.mjs";
@@ -248,14 +249,20 @@ test("approval and auto-merge are pinned to the reviewed commit", async () => {
   const result = await approveAndEnableAutoMerge("example/repo", 1, { body: "Reviewed.", headRefOid },
     async (args, options) => {
       calls.push({ args, options });
-      if (calls.length === 1) return JSON.stringify({ state: "open", head: { sha: headRefOid } });
-      if (args[1] === "view") return JSON.stringify({ state: "OPEN", autoMergeRequest: {} });
+      if (args[1] === "repos/example/repo/pulls/1") return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: headRefOid } });
+      if (args[1] === "graphql") return JSON.stringify({ data: {
+        node: { state: "OPEN", headRefOid, autoMergeRequest: { enabledAt: "now" } },
+      } });
       return "";
     });
   assert.equal(result.status, "auto-merge-enabled");
   assert.deepEqual(calls[1].args, ["api", "repos/example/repo/pulls/1/reviews", "--method", "POST", "--input", "-"]);
   assert.deepEqual(JSON.parse(calls[1].options.input), { event: "APPROVE", commit_id: headRefOid, body: "Reviewed." });
-  assert.deepEqual(calls[2].args, ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[3].args,
+    ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[4].args, ["api", "graphql", "--input", "-"]);
+  assert.deepEqual(JSON.parse(calls[4].options.input).variables, { id: "PR_example" });
+  assert.equal(calls.some(({ args }) => args.includes("--admin")), false);
 });
 
 test("open pull requests fetch checks with bounded concurrency, preserve order, and tolerate a failed check request", async () => {
@@ -346,7 +353,7 @@ test("a head change after approval reports partial success instead of retrying t
   let calls = 0;
   const result = await approveAndEnableAutoMerge("example/repo", 1, { headRefOid: "first" }, async () => {
     calls++;
-    if (calls === 1) return JSON.stringify({ state: "open", head: { sha: "first" } });
+    if (calls === 1) return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: "first" } });
     if (calls === 3) throw new Error("Head commit changed");
     return "";
   });
@@ -520,6 +527,7 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
   replaceChildren() {}
+  querySelectorAll() { return []; }
   append() {}
   getClientRects() { return [1]; }
   focus() { this.document.activeElement = this; }
@@ -555,7 +563,8 @@ async function createUI() {
     document.getElementById("drawer-close"), document.getElementById("decision-approve"),
   ];
   document.getElementById("board").querySelector = () => document.getElementById("origin-card");
-  const source = await readFile(new URL("../../../../extensions/open-pr-board/public/app.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../../../extensions/shared/review-focus.js", import.meta.url), "utf8") + "\n" +
+    await readFile(new URL("../../../../extensions/open-pr-board/public/app.js", import.meta.url), "utf8");
   const context = vm.createContext({ document, setTimeout, clearTimeout });
   vm.runInContext(source.slice(0, source.indexOf("const events = new EventSource")), context);
   vm.runInContext(`
@@ -717,7 +726,7 @@ test("inserting an approval template cancels an armed decision confirmation", as
   nodes.get("add-suggested-comment").click();
   assert.equal(vm.runInContext("pendingConfirm", context), null);
   assert.equal(nodes.get("decision-approve").classList.contains("confirming"), false);
-  assert.equal(nodes.get("decision-approve").textContent, "Approve + auto-merge");
+  assert.equal(nodes.get("decision-approve").textContent, "Approve + merge when ready");
   assert.equal(context.requests.length, 0);
 });
 
@@ -954,6 +963,47 @@ const promptItem = {
 };
 const promptArgs = { instanceId: "board-1", repo: "example/repo", guidancePath: "guidance.md" };
 
+test("Awesome Copilot plugin PR briefs load the dedicated skill without imposing it on other repositories", () => {
+  const skillUrl = new URL("../../../../skills/awesome-copilot-plugin-review/SKILL.md", import.meta.url);
+  const resources = [fileURLToPath(skillUrl), fileURLToPath(new URL("references/calibration.md", skillUrl))];
+  for (const repo of ["github/awesome-copilot", "GitHub/Awesome-Copilot"]) {
+    const args = { ...promptArgs, repo };
+    for (const prompt of [
+      buildReviewPrompt({ ...args, items: [promptItem], decisions: [] }),
+      buildRereviewPrompt({ ...args, item: promptItem }),
+    ]) {
+      const [, brief] = prompt.split("--- Agent brief ---");
+      for (const resource of resources) {
+        assert.ok(brief.includes(resource), `Missing plugin skill in delegated brief: ${resource}`);
+      }
+      assert.match(brief, /For plugin additions, updates or external-listing PRs/);
+      assert.match(brief, /ordinary PR checks and recording contract still apply/);
+      assert.match(brief, /ACTION_REQUIRED is not a content-test failure/);
+    }
+  }
+  for (const prompt of [
+    buildReviewPrompt({ ...promptArgs, items: [promptItem], decisions: [] }),
+    buildRereviewPrompt({ ...promptArgs, item: promptItem }),
+  ]) {
+    for (const resource of resources) assert.ok(!prompt.includes(resource));
+  }
+});
+
+test("undetermined uplift maps missing inspection evidence to a neutral hold in both review modes", async () => {
+  for (const repo of ["github/awesome-copilot", "example/repo"]) {
+    for (const prompt of [
+      buildReviewPrompt({ ...promptArgs, repo, items: [promptItem], decisions: [] }),
+      buildRereviewPrompt({ ...promptArgs, repo, item: promptItem }),
+    ]) {
+      assert.match(prompt, /`undetermined`.*`needs-insight`/);
+      assert.match(prompt, /not an author-fix request/);
+    }
+  }
+  assert.match(REVIEW_FIELDS_SCHEMA.properties.differentiation.description, /undetermined/);
+  const generalReview = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
+  assert.match(generalReview, /\*\*undetermined\*\*/);
+});
+
 test("all public-comment prompt surfaces separate author feedback from internal maintainer advice", () => {
   const surfaces = [
     ["record_review schema", REVIEW_FIELDS_SCHEMA.properties.suggestedComment.description],
@@ -1028,6 +1078,7 @@ test("review prompts assess Copilot workflows across modalities and retain indep
     assert.match(prompt, /repos\/<owner>\/<repo>\/readme/);
     assert.match(prompt, /UTM or referral links/);
     assert.match(prompt, /vendor funnel is `close`, not `request-changes`/);
+    assert.match(prompt, /vendor affiliation alone is not a funnel/);
     assert.match(prompt, /Do not limit repository fit to coding or text-based developer tasks/);
     assert.match(prompt, /image, video, audio, other media generation, and creative work/);
     assert.match(prompt, /Modality or non-coding use alone is not a rejection reason/);

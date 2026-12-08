@@ -7,7 +7,7 @@ import { Writable } from "stream";
 import { spawnSync } from "child_process";
 import { runLint, LintConsoleReporter } from "@microsoft/vally";
 import { evaluateRefShaConsistency, normalizeCommitSha } from "./lib/external-plugin-source-ref-sha.mjs";
-import { validateAgentPluginManifest } from "../lib/agent-plugin-schema.mjs";
+import { validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
 
 const MAX_OUTPUT_LENGTH = 12000;
 const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
@@ -297,6 +297,9 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
       if (manifest && typeof manifest === "object" && !Array.isArray(manifest)) {
         issues.push(...validateAgentPluginManifest(manifest).map((error) => `schema validation: ${error}`));
       }
+
+      // Copilot only loads MCP servers from mcp.json at the plugin root under Agent Plugins v1.0.0.
+      issues.push(...validateMcpConfig(pluginRoot));
 
       if (issues.length === 0) {
         return {
