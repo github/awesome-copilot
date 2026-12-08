@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "agent-session-board",
+      "displayName": "Agent Session Board",
+      "description": "Supervise several Copilot sessions working one GitHub repo: decision queue, label-track progress, per-PR merge gates, hourly and daily merge flow, warnings and an optional merge-lock lane.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "GitHub owner/name to supervise (required unless demo is true)"
+          },
+          "demo": {
+            "type": "boolean",
+            "description": "Show fictional sample data instead of a real repository"
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Re-collect data from GitHub now and return a compact summary."
+        },
+        {
+          "name": "get_summary",
+          "description": "Return a compact summary of the board (open PRs by merge gate, merges by track, sessions, lock, decisions, warnings). Uses a one-minute cache."
+        },
+        {
+          "name": "configure_board",
+          "description": "Configure this repository's board. Only the fields you pass change. Merges are attributed to tracks by PR label, then the labels of issues the PR closes or references, then those issues' parent epics.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id"],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "kebab-case id, unique on this board"
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Display name of the agent session"
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "Short status line shown on the card"
+                    },
+                    "link": {
+                      "type": "string",
+                      "description": "https://github.com/... link, e.g. the session's epic issue"
+                    },
+                    "branchPatterns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Regexes matched against PR head branch names"
+                    },
+                    "titlePatterns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Regexes matched against PR titles"
+                    },
+                    "prs": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "Explicit PR numbers owned by this session (checked first)"
+                    }
+                  }
+                },
+                "description": "Agent sessions; each PR goes to the first session whose prs, branchPatterns or titlePatterns match"
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["label"],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "GitHub label that defines the track (milestone, area, phase, ...)"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": "string",
+                      "description": "Optional heading grouping several tracks"
+                    },
+                    "titlePattern": {
+                      "type": "string",
+                      "description": "Fallback regex matched against PR and issue titles when no label matches"
+                    }
+                  }
+                },
+                "description": "Label tracks in priority order (earlier wins when several match)"
+              },
+              "epics": {
+                "type": "array",
+                "description": "Epic issues whose sub-issue progress is shown as bars",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["number"],
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "decisionLabel": {
+                "type": "string",
+                "description": "Open issues/PRs with this label join the decision queue (empty string disables)"
+              },
+              "coordinationIssue": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Issue whose comments carry merge lock / reserve / release lines (0 disables the lock lane)"
+              },
+              "lockAuthors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "GitHub logins whose lock comments count. Empty (default) means anyone with write access (owner, member or collaborator)"
+              },
+              "lockPrefixes": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "First-line prefixes of coordination comments, followed by #PR and optionally an expiry (ISO time or HH:MMZ)",
+                "properties": {
+                  "lock": {
+                    "type": "string"
+                  },
+                  "reserve": {
+                    "type": "string"
+                  },
+                  "release": {
+                    "type": "string"
+                  }
+                }
+              },
+              "localResources": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Optional local machine checks (off by default): free memory, swap, and a cap on heavy processes",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "heavyPattern": {
+                    "type": "string",
+                    "description": "Regex matched against process command lines"
+                  },
+                  "maxHeavy": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "idleMinutes": {
+                "type": "integer",
+                "minimum": 5,
+                "description": "Flag a session with open PRs after this many idle minutes (default 90)"
+              },
+              "language": {
+                "type": "string",
+                "enum": ["en", "ko"],
+                "description": "Board language; English by default"
+              }
+            }
+          }
+        },
+        {
+          "name": "set_decisions",
+          "description": "Put questions for the user on the board. mode 'replace' (default) swaps the whole queue; 'append' adds or updates items by id.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["items"],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title"],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Stable kebab-case id; answers are keyed by it"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Optional https://github.com/... link"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Up to 8 choice buttons; the user can also type a free answer"
+                    }
+                  }
+                }
+              },
+              "mode": {
+                "type": "string",
+                "enum": ["replace", "append"]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_answers",
+          "description": "Return answers the user gave on the board that have not been marked seen. After acting on them, call mark_answers_seen with each answer's id and at."
+        },
+        {
+          "name": "mark_answers_seen",
+          "description": "Mark answers as handled; their questions leave the queue. Pass the id and at from get_answers: if the user changed the answer since, it stays unseen and is listed in changed.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["answers"],
+            "properties": {
+              "answers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "at"],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string",
+                      "description": "The at value returned by get_answers"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

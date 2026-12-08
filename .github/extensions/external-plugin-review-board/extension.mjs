@@ -9,14 +9,16 @@ import { CanvasError } from "@github/copilot-sdk/extension";
 import { joinSession as sdkJoinSession, createCanvas as sdkCreateCanvas } from "@github/copilot-sdk/extension";
 import { configureErrorHandoff } from "./error-handoff.mjs";
 const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJoinSession, createCanvas: sdkCreateCanvas });
-import { BoardStore, isReadyForApproval, reviewBlockedReason, RECOMMENDATIONS } from "./lib/state.mjs";
+import { BoardStore, isReadyForApproval, reviewBlockedReason } from "./lib/state.mjs";
 import * as gh from "./lib/github.mjs";
-import { buildReviewPrompt, buildRereviewPrompt, REVIEW_FIELDS_SCHEMA } from "./lib/review-prompt.mjs";
+import { buildReviewPrompt, buildRereviewPrompt } from "./lib/review-prompt.mjs";
 import { startBoardServer, expectedError } from "./lib/server.mjs";
 import { expectedNotice } from "../open-pr-board/lib/errors.mjs";
 import { assertNoPendingFixesRequest, confirmRequestFixes } from "./lib/request-fixes.mjs";
+import manifest from "./extension.json" with { type: "json" };
 
-const CANVAS_ID = "external-plugin-review-board";
+const [canvasDeclaration] = manifest.canvases;
+const CANVAS_ID = canvasDeclaration.id;
 const REPO = "github/awesome-copilot";
 const EXT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(EXT_DIR, "public");
@@ -24,6 +26,7 @@ const GUIDANCE_PATH = path.join(EXT_DIR, "review-guidance.md");
 const DETAIL_TTL_MS = 2 * 60 * 1000;
 
 let store;
+let storeReady;
 const servers = new Map();
 const detailCache = new Map();
 let refreshInFlight = null;
@@ -343,6 +346,7 @@ function routesFor(instanceId) {
 function wrap(fn) {
     return async (ctx) => {
         try {
+            if (!store && storeReady) await storeReady;
             if (!store) throw new CanvasError("not_ready", "The extension is still starting. Retry the action.");
             return await fn(ctx);
         } catch (error) {
@@ -352,103 +356,42 @@ function wrap(fn) {
     };
 }
 
+const actionHandlers = {
+    get_board: wrap(() => boardSummary()),
+    refresh: wrap(() => refresh()),
+    start_review: wrap((ctx) =>
+        startReview({ numbers: ctx.input?.numbers, instanceId: ctx.instanceId, send: false }),
+    ),
+    start_rereview: wrap((ctx) =>
+        startRereview({
+            number: ctx.input.number,
+            guidance: ctx.input.guidance,
+            instanceId: ctx.instanceId,
+            send: false,
+        }),
+    ),
+    record_review: wrap((ctx) => store.recordReviews(ctx.input.reviews)),
+    move_item: wrap((ctx) => store.moveItem(ctx.input.number, ctx.input.column)),
+    get_issue: wrap(async (ctx) => ({
+        review: store.getItem(ctx.input.number).review,
+        checklist: store.getItem(ctx.input.number).checklist ?? [],
+        issue: await getIssue(ctx.input.number),
+    })),
+};
+
 session = await joinSession({
     canvases: [
         createCanvas({
-            id: CANVAS_ID,
-            displayName: "External Plugin Review Board",
-            icon: "icon.png",
-            description:
-                "Kanban board for triaging github/awesome-copilot external plugin submissions: AI review, drag between buckets, view issues, and approve/reject.",
-            inputSchema: { type: "object", additionalProperties: false, properties: {} },
-            actions: [
-                {
-                    name: "get_board",
-                    description: "Return every board item with its review eligibility, blocked reason, column, AI recommendation, suggested comment, and decision.",
-                    handler: wrap(() => boardSummary()),
-                },
-                {
-                    name: "refresh",
-                    description: "Fetch open external plugin submissions in active intake states; adds new ones and removes inactive ones.",
-                    handler: wrap(() => refresh()),
-                },
-                {
-                    name: "start_review",
-                    description:
-                        "Queue intake-ready items for AI review (defaults to eligible items without a review) and return review instructions to follow. Pending intake submissions cannot be forced into review.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: { numbers: { type: "array", items: { type: "integer" } } },
-                    },
-                    handler: wrap((ctx) =>
-                        startReview({ numbers: ctx.input?.numbers, instanceId: ctx.instanceId, send: false }),
-                    ),
-                },
-                {
-                    name: "start_rereview",
-                    description:
-                        "Queue one item for a guided re-review and return instructions to run it in a sub-session.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number"],
-                        properties: {
-                            number: { type: "integer" },
-                            guidance: { type: "string", maxLength: MAX_GUIDANCE_LENGTH },
-                        },
-                    },
-                    handler: wrap((ctx) =>
-                        startRereview({
-                            number: ctx.input.number,
-                            guidance: ctx.input.guidance,
-                            instanceId: ctx.instanceId,
-                            send: false,
-                        }),
-                    ),
-                },
-                {
-                    name: "record_review",
-                    description: "Record AI review results for one or more issues; moves each card to its recommended bucket.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["reviews"],
-                        properties: { reviews: { type: "array", minItems: 1, items: REVIEW_FIELDS_SCHEMA } },
-                    },
-                    handler: wrap((ctx) => store.recordReviews(ctx.input.reviews)),
-                },
-                {
-                    name: "move_item",
-                    description: "Manually move an issue to a bucket. Moving to 'unreviewed' clears its AI review.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number", "column"],
-                        properties: {
-                            number: { type: "integer" },
-                            column: { type: "string", enum: ["unreviewed", ...RECOMMENDATIONS] },
-                        },
-                    },
-                    handler: wrap((ctx) => store.moveItem(ctx.input.number, ctx.input.column)),
-                },
-                {
-                    name: "get_issue",
-                    description: "Fetch an issue's body and comments (rendered HTML) plus its stored AI review.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number"],
-                        properties: { number: { type: "integer" } },
-                    },
-                    handler: wrap(async (ctx) => ({
-                        review: store.getItem(ctx.input.number).review,
-                        checklist: store.getItem(ctx.input.number).checklist ?? [],
-                        issue: await getIssue(ctx.input.number),
-                    })),
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions
+                .filter((entry) => entry.name !== "record_error_handoff")
+                .map((entry) => {
+                    const handler = actionHandlers[entry.name];
+                    if (!handler) throw new Error(`Missing handler for declared canvas action "${entry.name}".`);
+                    return { ...entry, handler };
+                }),
             open: async (ctx) => {
+                if (!store && storeReady) await storeReady;
                 if (!store) throw new CanvasError("not_ready", "The extension is still starting. Retry opening it.");
                 let entry = servers.get(ctx.instanceId);
                 if (!entry) {
@@ -489,7 +432,11 @@ session = await joinSession({
 if (!session.workspacePath) {
     throw new Error("External Plugin Review Board requires a session workspace for persistent state. Enable infinite sessions.");
 }
-store = await new BoardStore(
+storeReady = new BoardStore(
     path.join(session.workspacePath, "extensions", CANVAS_ID, "state", "board.json"),
     REPO,
-).load();
+).load().then((loaded) => {
+    store = loaded;
+    return loaded;
+});
+await storeReady;

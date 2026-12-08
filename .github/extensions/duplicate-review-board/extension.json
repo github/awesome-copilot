@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "duplicate-review-board",
+      "displayName": "Duplicate Review Board",
+      "icon": "icon.png",
+      "description": "Triage duplicate-resource reports locally, compare groups in background agents, and preview confirmed acceptance or consolidation actions.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "actions": [
+        {
+          "name": "get_board",
+          "description": "Read local reports, groups, decisions, AI reviews, and publication receipts; private notes and issue drafts are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "list_reports",
+          "description": "List duplicate-review report issues without importing or changing them.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "import_report",
+          "description": "Read a report from GitHub; preserve unchanged local decisions and flag changed groups. Private notes and issue drafts are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "number"
+            ]
+          }
+        },
+        {
+          "name": "read_resource",
+          "description": "Read a resource file in a group from the main branch, without changing GitHub or local state.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "number",
+              "id",
+              "path"
+            ]
+          }
+        },
+        {
+          "name": "select_report",
+          "description": "Switch to a previously imported local report, without accessing GitHub. Private notes and issue drafts are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "number"
+            ]
+          }
+        },
+        {
+          "name": "start_review",
+          "description": "Dispatch a read-only comparison through a background agent only; never review in the foreground.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "guidance": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "number",
+              "id"
+            ]
+          }
+        },
+        {
+          "name": "record_review",
+          "description": "Record the exact queued background result without changing the maintainer's decision.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "queueId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "recommendation": {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "consolidate",
+                  "deferred"
+                ]
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16000
+              }
+            },
+            "required": [
+              "number",
+              "id",
+              "queueId",
+              "recommendation",
+              "rationale"
+            ]
+          }
+        },
+        {
+          "name": "fail_review",
+          "description": "Record an explicit background-review failure for the matching queue token.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "queueId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "number",
+              "id",
+              "queueId",
+              "error"
+            ]
+          }
+        },
+        {
+          "name": "record_error_handoff",
+          "description": "Confirm the actual child-session ID or creation failure for a pending Send to agent request. Never confirm message dispatch as child creation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requestId",
+              "status"
+            ],
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "created",
+                  "failed"
+                ]
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

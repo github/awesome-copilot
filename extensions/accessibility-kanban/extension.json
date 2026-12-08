@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "accessibility-kanban",
+      "displayName": "Repository Issues Kanban",
+      "description": "Kanban board for triaging open issues from the current repository into backlog, plan, ready, implement, and done lanes.",
+      "actions": [
+        {
+          "name": "get_state",
+          "description": "Get the current board state including open repository issues and selected label filters.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "move_issue",
+          "description": "Move an issue to a different column on the kanban board.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "issue_number": {
+                "type": "number",
+                "description": "GitHub issue number"
+              },
+              "column": {
+                "type": "string",
+                "enum": ["backlog", "plan", "ready", "implement", "done"],
+                "description": "Target column"
+              }
+            },
+            "required": ["issue_number", "column"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "refresh_issues",
+          "description": "Replace the board with issue data supplied by the agent.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "number"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["name"]
+                          }
+                        ]
+                      }
+                    },
+                    "column": {
+                      "type": "string",
+                      "enum": ["backlog", "plan", "ready", "implement", "done"]
+                    },
+                    "priority": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["number", "title"],
+                  "additionalProperties": true
+                }
+              }
+            },
+            "required": ["issues"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_filters",
+          "description": "Set selected label filters (OR semantics).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["labels"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "reset_state",
+          "description": "Reset all cards to backlog and clear label filters, then refresh from live repo issues.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "kanban_move_issue",
+      "description": "Move an issue on the repository issues kanban board to a new column (backlog, plan, ready, implement, done).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "issue_number": {
+            "type": "number",
+            "description": "GitHub issue number"
+          },
+          "column": {
+            "type": "string",
+            "enum": ["backlog", "plan", "ready", "implement", "done"],
+            "description": "Target column to move the issue to"
+          }
+        },
+        "required": ["issue_number", "column"]
+      }
+    },
+    {
+      "name": "kanban_update_status",
+      "description": "Update the agent status line and log on a kanban card while planning or implementing an issue.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "issue_number": {
+            "type": "number",
+            "description": "GitHub issue number"
+          },
+          "status": {
+            "type": "string",
+            "description": "Short status text shown on the card."
+          },
+          "log": {
+            "type": "string",
+            "description": "Detailed log entry appended to the issue's agent log."
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Set true to stop the active glow."
+          }
+        },
+        "required": ["issue_number", "status"]
+      }
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { join, delimiter, isAbsolute, sep, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { joinSession, createCanvas } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import {
     buildDeskAgentArgv,
     isDeskProfile,
@@ -42,21 +43,6 @@ const MCP_DISCOVERY_TTL_MS = 5 * 60 * 1000;
 const MCP_DISCOVERY_MAX_BYTES = 1024 * 1024;
 const DEFAULT_DESK_PROFILE = normalizeDeskProfile(process.env.WORKSHOP_DESK_PROFILE);
 const mcpDiscoveryCache = new Map();
-const LAUNCH_PREFERENCE_PROPERTIES = {
-    model: { type: "string", description: "Optional model ID passed explicitly to each new desk session." },
-    reasoningEffort: {
-        type: "string",
-        enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-        description: "Optional reasoning effort for new desk sessions.",
-    },
-    context: {
-        type: "string",
-        enum: ["default", "long_context"],
-        description: "Optional context tier for new desk sessions; requires model support.",
-    },
-};
-const DESK_REF_HINT = "Use a deskId from refresh (for example team-desks/forge) or a plain desk folder name, " +
-    "which resolves to the first match in desks/, classroom/, then *-desks/ group folders.";
 
 // Serialize stash read-modify-write per workshop. The UI fires stash/restore
 // POSTs without awaiting each other, so two overlapping mutations could both
@@ -1608,159 +1594,103 @@ async function startServer(instanceId, workshopDir) {
 
 // --- Canvas registration ---
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    refresh: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) return { error: "Dashboard not open" };
+        const signals = await scanSignals(entry.workshopDir);
+        const stashed = await readStash(entry.workshopDir);
+        return { signals, stashed, activeCount: signals.filter(s => !stashed.some(e => e.id === s.deskId)).length };
+    },
+    stash: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) return { error: "Dashboard not open" };
+        const deskId = await resolveStashKey(entry.workshopDir, ctx.input.deskName);
+        if (!deskId) return { error: "Invalid desk name" };
+        const stash = await stashDesk(entry.workshopDir, deskId);
+        return { ok: true, stashed: stash };
+    },
+    restore: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) return { error: "Dashboard not open" };
+        const deskId = await resolveStashKey(entry.workshopDir, ctx.input.deskName);
+        if (!deskId) return { error: "Invalid desk name" };
+        const stash = await restoreDesk(entry.workshopDir, deskId);
+        return { ok: true, stashed: stash };
+    },
+    get_desk_path: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) return { error: "Dashboard not open" };
+        if (!parseDeskId(ctx.input.deskName)) return { error: "Invalid desk name" };
+        const desk = await resolveDesk(entry.workshopDir, ctx.input.deskName);
+        if (desk) {
+            return {
+                ok: true,
+                deskName: desk.deskName,
+                deskId: desk.deskId,
+                group: desk.group,
+                deskPath: desk.deskPath,
+                workshopDir: entry.workshopDir,
+            };
+        }
+        return { error: `Desk '${ctx.input.deskName}' not found` };
+    },
+    open_desk: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) return { error: "Dashboard not open" };
+        if (!parseDeskId(ctx.input.deskName)) return { error: "Invalid desk name" };
+        const profileInput = ctx.input.profile || DEFAULT_DESK_PROFILE;
+        if (!isDeskProfile(profileInput)) return { error: "Invalid desk profile" };
+        const profile = normalizeDeskProfile(profileInput);
+        let launchPreferences;
+        try {
+            launchPreferences = resolveDeskLaunchPreferences(ctx.input, entry.launchPreferences);
+        } catch (error) {
+            return { error: error.message };
+        }
+        const preferenceInput = ctx.input.localDelegation
+            ?? await readLocalDelegationPreference(entry.workshopDir);
+        const preference = normalizeLocalDelegationPreference(preferenceInput, "off");
+        const localDelegation = currentLocalDelegationLaunch(preference);
+        const desk = await resolveDesk(entry.workshopDir, ctx.input.deskName);
+        if (desk) {
+            try {
+                const launched = await launchDeskConsole(
+                    desk.deskPath,
+                    desk.deskName,
+                    entry.workshopDir,
+                    profile,
+                    localDelegation,
+                    launchPreferences);
+                return {
+                    ok: true,
+                    deskName: desk.deskName,
+                    deskId: desk.deskId,
+                    group: desk.group,
+                    deskPath: desk.deskPath,
+                    launched,
+                    workshopDir: entry.workshopDir,
+                    profile,
+                    launchPreferences,
+                    localDelegation,
+                    localDelegationNotice: formatLocalDelegationOpenNotice(localDelegation),
+                };
+            } catch {}
+        }
+        return { error: `Desk '${ctx.input.deskName}' not found` };
+    },
+};
+
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "signals-dashboard",
-            displayName: "Workshop Signals",
-            description: "Live dashboard showing agent signals from workshop desks. Pass workshopDir to point at your workshop root.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    workshopDir: { type: "string", description: "Absolute path to the workshop root (the folder containing desks/ and any *-desks/ group folders)" },
-                    ...LAUNCH_PREFERENCE_PROPERTIES,
-                },
-                required: ["workshopDir"],
-            },
-            actions: [
-                {
-                    name: "refresh",
-                    description: "Force-refresh the signals dashboard and return current signal data as JSON. Each desk has deskName (its folder), group (desks, classroom, or a *-desks folder), and a unique deskId (<group>/<deskName>).",
-                    handler: async (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        if (!entry) return { error: "Dashboard not open" };
-                        const signals = await scanSignals(entry.workshopDir);
-                        const stashed = await readStash(entry.workshopDir);
-                        return { signals, stashed, activeCount: signals.filter(s => !stashed.some(e => e.id === s.deskId)).length };
-                    },
-                },
-                {
-                    name: "stash",
-                    description: "Stash a desk (hides it for 48hrs, then it drops off). Use to pause a workstream.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { deskName: { type: "string", description: `Desk to stash. ${DESK_REF_HINT}` } },
-                        required: ["deskName"],
-                    },
-                    handler: async (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        if (!entry) return { error: "Dashboard not open" };
-                        const deskId = await resolveStashKey(entry.workshopDir, ctx.input.deskName);
-                        if (!deskId) return { error: "Invalid desk name" };
-                        const stash = await stashDesk(entry.workshopDir, deskId);
-                        return { ok: true, stashed: stash };
-                    },
-                },
-                {
-                    name: "restore",
-                    description: "Restore a stashed desk back to active.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { deskName: { type: "string", description: `Desk to restore. ${DESK_REF_HINT}` } },
-                        required: ["deskName"],
-                    },
-                    handler: async (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        if (!entry) return { error: "Dashboard not open" };
-                        const deskId = await resolveStashKey(entry.workshopDir, ctx.input.deskName);
-                        if (!deskId) return { error: "Invalid desk name" };
-                        const stash = await restoreDesk(entry.workshopDir, deskId);
-                        return { ok: true, stashed: stash };
-                    },
-                },
-                {
-                    name: "get_desk_path",
-                    description: "Resolve a desk name or deskId to its filesystem path. Does not open a session — returns the path so the caller can create_session or navigate to it.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { deskName: { type: "string", description: `Desk to look up. ${DESK_REF_HINT}` } },
-                        required: ["deskName"],
-                    },
-                    handler: async (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        if (!entry) return { error: "Dashboard not open" };
-                        if (!parseDeskId(ctx.input.deskName)) return { error: "Invalid desk name" };
-                        const desk = await resolveDesk(entry.workshopDir, ctx.input.deskName);
-                        if (desk) {
-                            return {
-                                ok: true,
-                                deskName: desk.deskName,
-                                deskId: desk.deskId,
-                                group: desk.group,
-                                deskPath: desk.deskPath,
-                                workshopDir: entry.workshopDir,
-                            };
-                        }
-                        return { error: `Desk '${ctx.input.deskName}' not found` };
-                    },
-                },
-                {
-                    name: "open_desk",
-                    description: "Open a desk as an in-place Copilot CLI session. Repo profile suppresses ambient plugin MCPs; connected keeps every configured tool. Local Delegation is orthogonal and fail-closed: when available and preferred on, the frontier desk may use sealed local-agent-delegation for bounded read/evidence work. Returns the desk path, profile, localDelegation state, and whether a terminal was launched.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            deskName: { type: "string", description: `Desk to open. ${DESK_REF_HINT}` },
-                            profile: {
-                                type: "string",
-                                enum: ["repo", "connected"],
-                                description: `Tool profile. Defaults to ${DEFAULT_DESK_PROFILE}.`,
-                            },
-                            localDelegation: {
-                                type: "string",
-                                enum: ["off", "on"],
-                                description: "Optional Local Delegation preference for this launch. Defaults to the user-local workshop Cairn toggle.",
-                            },
-                            ...LAUNCH_PREFERENCE_PROPERTIES,
-                        },
-                        required: ["deskName"],
-                    },
-                    handler: async (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        if (!entry) return { error: "Dashboard not open" };
-                        if (!parseDeskId(ctx.input.deskName)) return { error: "Invalid desk name" };
-                        const profileInput = ctx.input.profile || DEFAULT_DESK_PROFILE;
-                        if (!isDeskProfile(profileInput)) return { error: "Invalid desk profile" };
-                        const profile = normalizeDeskProfile(profileInput);
-                        let launchPreferences;
-                        try {
-                            launchPreferences = resolveDeskLaunchPreferences(ctx.input, entry.launchPreferences);
-                        } catch (error) {
-                            return { error: error.message };
-                        }
-                        const preferenceInput = ctx.input.localDelegation
-                            ?? await readLocalDelegationPreference(entry.workshopDir);
-                        const preference = normalizeLocalDelegationPreference(preferenceInput, "off");
-                        const localDelegation = currentLocalDelegationLaunch(preference);
-                        const desk = await resolveDesk(entry.workshopDir, ctx.input.deskName);
-                        if (desk) {
-                            try {
-                                const launched = await launchDeskConsole(
-                                    desk.deskPath,
-                                    desk.deskName,
-                                    entry.workshopDir,
-                                    profile,
-                                    localDelegation,
-                                    launchPreferences);
-                                return {
-                                    ok: true,
-                                    deskName: desk.deskName,
-                                    deskId: desk.deskId,
-                                    group: desk.group,
-                                    deskPath: desk.deskPath,
-                                    launched,
-                                    workshopDir: entry.workshopDir,
-                                    profile,
-                                    launchPreferences,
-                                    localDelegation,
-                                    localDelegationNotice: formatLocalDelegationOpenNotice(localDelegation),
-                                };
-                            } catch {}
-                        }
-                        return { error: `Desk '${ctx.input.deskName}' not found` };
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 const workshopDir = ctx.input?.workshopDir || process.cwd();
                 let entry = servers.get(ctx.instanceId);

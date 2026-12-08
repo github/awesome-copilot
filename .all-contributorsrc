@@ -4750,6 +4750,15 @@
       "contributions": [
         "maintenance"
       ]
+    },
+    {
+      "login": "rameshvaranganti",
+      "name": "Ramesh Varanganti",
+      "avatar_url": "https://avatars.githubusercontent.com/u/246743030?v=4",
+      "profile": "https://github.com/rameshvaranganti",
+      "contributions": [
+        "plugin"
+      ]
     }
   ]
 }
