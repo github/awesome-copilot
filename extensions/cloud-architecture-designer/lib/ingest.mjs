@@ -175,12 +175,32 @@ export function submissionResponseFields(snapshot) {
 /**
  * Drops inline diagnostics from the end until the serialized response fits,
  * marking the list truncated. diagnosticCount still reports the full total.
+ * If it still does not fit (very long kind names), the kind lists are cut the
+ * same way; their counts (otherKinds, hiddenKindCount, unmatchedHiddenKindCount) stay.
  */
 export function fitResponse(response, maxBytes = MAX_SUBMIT_RESPONSE_BYTES) {
     const out = { ...response, diagnostics: [...(response.diagnostics ?? [])] };
-    while (Buffer.byteLength(JSON.stringify(out)) > maxBytes && out.diagnostics.length) {
+    const tooBig = () => Buffer.byteLength(JSON.stringify(out)) > maxBytes;
+    while (tooBig() && out.diagnostics.length) {
         out.diagnostics.pop();
         out.diagnosticsTruncated = true;
+    }
+    const unmatched = [...(out.unmatchedHiddenKinds ?? [])];
+    while (tooBig() && unmatched.length) {
+        unmatched.pop();
+        out.unmatchedHiddenKinds = [...unmatched];
+    }
+    const hidden = [...(out.view?.hiddenKinds ?? [])];
+    while (tooBig() && hidden.length) {
+        hidden.pop();
+        out.view = { ...out.view, hiddenKinds: [...hidden] };
+        out.hiddenKindsTruncated = true;
+    }
+    const kinds = Object.entries(out.counts?.byKind ?? {});
+    const shown = kinds.length;
+    while (tooBig() && kinds.length) {
+        kinds.pop();
+        out.counts = { ...out.counts, byKind: Object.fromEntries(kinds), otherKinds: (response.counts.otherKinds ?? 0) + shown - kinds.length };
     }
     return out;
 }

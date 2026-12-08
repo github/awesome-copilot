@@ -1269,24 +1269,39 @@ export class CanvasInstance {
             // The view file is checked first: a file of another release and profile, of another
             // format version, or one that cannot be read refuses the whole publish, before the
             // image (which may be that other diagram's image) is touched.
-            try {
-                const existingView = guardViewFile(this.workspaceRoot, viewTarget, p, this.version);
-                this.#checkImageOwner(existingView, join(realDir, name), segments.join("/"));
-            } catch (err) {
+            const refuse = (err) => {
                 const refused = err instanceof CodedError
                     ? new CodedError(err.code, `${err.message} Nothing was published.`, { hint: err.hint })
                     : new CodedError("WRITE_FAILED", `${viewTarget.path} could not be checked. Nothing was published.`);
                 this.#viewFileFailed(viewTarget.path, "published", refused);
-                throw refused;
+                return refused;
+            };
+            const checkImage = () => {
+                try {
+                    this.#checkImageOwner(existingView, join(realDir, name), segments.join("/"));
+                } catch (err) {
+                    throw refuse(err);
+                }
+            };
+            let existingView;
+            try {
+                existingView = guardViewFile(this.workspaceRoot, viewTarget, p, this.version);
+            } catch (err) {
+                throw refuse(err);
             }
+            checkImage();
             await this.hooks.beforeImageWrite?.();
-            await withPathLock(join(realDir, name), () => writeAtomic(realDir, name, bytes, {
-                beforeCommit: () => {
-                    if (this.#disposed) throw new CodedError("CANCELLED", "The canvas instance was closed; nothing was published.");
-                    stillCurrent("nothing was written.");
-                },
-                checkDir,
-            }));
+            // Checked again under the image lock: another diagram's canvas may have written this file meanwhile.
+            await withPathLock(join(realDir, name), () => {
+                checkImage();
+                return writeAtomic(realDir, name, bytes, {
+                    beforeCommit: () => {
+                        if (this.#disposed) throw new CodedError("CANCELLED", "The canvas instance was closed; nothing was published.");
+                        stillCurrent("nothing was written.");
+                    },
+                    checkDir,
+                });
+            });
             // The image is written. A view file that cannot follow is reported, never hidden.
             try {
                 const status = await this.#writeViewFile(viewTarget, p, view, () => stillCurrent("the view file was not written."));

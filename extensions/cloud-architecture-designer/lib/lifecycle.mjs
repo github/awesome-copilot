@@ -27,7 +27,8 @@ const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export function readHead(cwd, { timeoutMs = GIT_TIMEOUT_MS } = {}) {
     if (!cwd) return Promise.resolve({ status: "unavailable", reason: "no_workspace" });
     return new Promise((resolve) => {
-        execFile("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+        // --quiet: a repository without commits exits with 1 and prints nothing; other failures print an error.
+        execFile("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
             cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096, encoding: "utf8",
             // Never prompt, never page, never read a terminal.
             env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", GIT_OPTIONAL_LOCKS: "0" },
@@ -39,7 +40,7 @@ export function readHead(cwd, { timeoutMs = GIT_TIMEOUT_MS } = {}) {
             }
             if (err.code === "ENOENT") resolve({ status: "unavailable", reason: "git_missing" });
             else if (/not a git repository/i.test(String(stderr))) resolve({ status: "unavailable", reason: "not_a_repository" });
-            else if (typeof err.code === "number") resolve({ status: "unavailable", reason: "no_commit" });
+            else if (err.code === 1 && !String(stderr).trim()) resolve({ status: "unavailable", reason: "no_commit" });
             else resolve({ status: "unavailable", reason: "git_failed" });
         });
     });

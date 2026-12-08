@@ -21,7 +21,10 @@ export const COMPARED_FIELDS_NOTE = "Compares resource identity, Helm hooks, dec
     + "with their evidence. Other manifest fields, timestamps and the view are not compared, so an empty diff "
     + "does not mean the manifests are byte-for-byte identical.";
 
-const ports = (r) => (r.attributes.ports ?? []).map(({ name, protocol, port, targetPort }) => ({ name, protocol, port, targetPort }));
+// Sorted, so the same ports in another order are no change.
+const ports = (r) => (r.attributes.ports ?? [])
+    .map(({ name, protocol, port, targetPort }) => ({ name, protocol, port, targetPort }))
+    .sort((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
 const replicas = (r) => r.attributes.replicas?.value ?? null;
 const hook = (r) => r.hook?.events ?? null;
 
