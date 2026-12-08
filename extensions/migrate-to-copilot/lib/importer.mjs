@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
 import { convertSessionToImportEvents, summarizeEvents } from "./converters.mjs";
-import { recordImport } from "./state.mjs";
+import { getCopilotHome, recordImport } from "./state.mjs";
 
 export function sanitizeSessionName(raw, fallback = "Imported session", maxUtf8Bytes = 60) {
     if (typeof raw !== "string") return fallback;
@@ -38,7 +38,7 @@ function compareSemverDir(a, b) {
 
 function findNewestPkgRuntime() {
     const platArch = `${process.platform}-${process.arch}`;
-    const roots = [join(homedir(), ".copilot", "pkg", platArch)];
+    const roots = [join(getCopilotHome(), "pkg", platArch)];
     if (process.env.LOCALAPPDATA) {
         roots.push(join(process.env.LOCALAPPDATA, "copilot", "pkg", platArch));
     }
@@ -196,11 +196,10 @@ export async function importIntoNewSession(sessionMeta, options = {}, { fallback
         };
     } catch (err) {
         primaryError = err;
-        // Only delete an empty orphan session when non-commit is confirmed (before RPC attempt or explicit JSON-RPC validation rejection).
-        // Do NOT delete on transport disconnect/timeout where the runtime may have already committed history.
-        const isConfirmedValidationRejection =
-            typeof err?.code === "number" && err.code !== -32000 && err.code !== -32603;
-        if (createdSession && !committed && (!importRpcAttempted || isConfirmedValidationRejection)) {
+        // Only delete an empty orphan session when the import RPC was never attempted.
+        // Once importConversation has been invoked, preserve the session because ambiguous
+        // RPC/server errors do not guarantee non-commit.
+        if (createdSession && !committed && !importRpcAttempted) {
             await createdSession.disconnect().catch(() => {});
             await client.deleteSession(createdSession.sessionId).catch(() => {});
         } else if (createdSession && !committed) {

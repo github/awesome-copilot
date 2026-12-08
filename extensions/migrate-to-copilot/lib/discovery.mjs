@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { makeSessionKey } from "./state.mjs";
+import { getCopilotHome, makeSessionKey } from "./state.mjs";
 
 const HEAD_BYTES = 256 * 1024;
 const TAIL_BYTES = 32 * 1024;
@@ -387,7 +387,7 @@ async function indexClaude(warnings) {
 }
 
 async function indexCopilot(warnings) {
-    const root = join(homedir(), ".copilot", "session-state");
+    const root = join(getCopilotHome(), "session-state");
     let entries;
     try {
         entries = await readdir(root, { withFileTypes: true });
@@ -520,9 +520,17 @@ function startBackgroundCounts(entries, snapshotId, imported = {}) {
                 }
             }
         }
+        // Only suppress an imported SDK target when its source session still exists on disk.
+        const activeImportedTargetIds = new Set();
+        for (const [srcKey, rec] of Object.entries(imported || {})) {
+            if (rec?.targetSessionId && seenKeys.has(srcKey)) {
+                activeImportedTargetIds.add(rec.targetSessionId);
+            }
+        }
         if (countsState.snapshotId === snapshotId) {
             countsState.counts = { ...tally };
             countsState.workspaces = buildWorkspaceList(wsMap);
+            countsState.liveSourceKeys = new Set(seenKeys);
         }
 
         // Count Copilot entries using the exact same readCopilotLightMeta + deduplication + imported-target exclusion as pagination.
@@ -533,7 +541,7 @@ function startBackgroundCounts(entries, snapshotId, imported = {}) {
                 const sessionId = info.meta.id || e.id;
                 const key = makeSessionKey(info.source, sessionId);
                 if (seenKeys.has(key)) continue;
-                if (info.source === "copilot-sdk" && importedTargetIds.has(sessionId)) continue;
+                if (info.source === "copilot-sdk" && activeImportedTargetIds.has(sessionId)) continue;
                 seenKeys.add(key);
                 tally[info.source] = (tally[info.source] || 0) + 1;
                 addWs(info.ws, info.updatedAtMs);
@@ -866,15 +874,20 @@ export async function paginateEntries(entries, hydrateFn, {
     hideCopilotApp = true,
     hideImported = false,
     imported = {},
+    liveSourceKeys = null,
     currentSessionId = "",
     batchSize = 16,
 } = {}) {
     const normalizedQ = String(q || "").trim().toLowerCase();
     const normalizedCwd = normalizeWorkspaceKey(cwd);
     const pageLimit = Math.min(Math.max(Number(limit) || 40, 1), 200);
-    const importedTargetIds = new Set(
-        Object.values(imported || {}).map((r) => r?.targetSessionId).filter(Boolean)
-    );
+    const importedTargetIds = new Set();
+    for (const [srcKey, rec] of Object.entries(imported || {})) {
+        if (!rec?.targetSessionId) continue;
+        // If we know the live source keys, only suppress a target when its source still exists.
+        if (liveSourceKeys && !liveSourceKeys.has(srcKey)) continue;
+        importedTargetIds.add(rec.targetSessionId);
+    }
     const seenKeys = new Set();
     let idx = Math.max(Number(cursor) || 0, 0);
     let nextCursor = idx;
@@ -959,6 +972,7 @@ export async function getSessionPage({
         hideCopilotApp,
         hideImported,
         imported,
+        liveSourceKeys: countsState.liveSourceKeys || null,
         currentSessionId,
     });
 
@@ -973,10 +987,60 @@ export async function getSessionPage({
     };
 }
 
-export async function findSessionByKey(key, { currentSessionId = "", filePath = "" } = {}) {
+export function removeDeletedFromCatalog({ key, source, deletedPaths = [] }) {
+    const normSet = new Set(
+        deletedPaths.map((p) => (process.platform === "win32" ? p.toLowerCase() : p))
+    );
+    const matchesDeleted = (entry) => {
+        const ep = process.platform === "win32" ? entry.filePath.toLowerCase() : entry.filePath;
+        if (normSet.has(ep)) return true;
+        if (entry.dirPath) {
+            const dp = process.platform === "win32" ? entry.dirPath.toLowerCase() : entry.dirPath;
+            if (normSet.has(dp)) return true;
+        }
+        return false;
+    };
+    if (catalogCache.entries.length) {
+        catalogCache.entries = catalogCache.entries.filter((e) => !matchesDeleted(e));
+    }
+    for (const snap of snapshots.values()) {
+        if (Array.isArray(snap.entries)) {
+            snap.entries = snap.entries.filter((e) => !matchesDeleted(e));
+        }
+    }
+    for (const [ck, val] of hydratedCache.entries()) {
+        if (val && (val.key === key || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
+            hydratedCache.delete(ck);
+        }
+    }
+    if (countsState.liveSourceKeys && key) {
+        countsState.liveSourceKeys.delete(key);
+    }
+    if (source && countsState.counts && countsState.counts[source] > 0) {
+        countsState.counts = { ...countsState.counts, [source]: countsState.counts[source] - 1 };
+    }
+}
+
+export async function findRolloutPathsForSession(session, imported = {}) {
+    if (!session || session.source !== "codex") {
+        return session?.filePath ? [session.filePath] : [];
+    }
+    const catalog = await getCatalog(false, 0, imported);
+    const paths = new Set(session.filePath ? [session.filePath] : []);
+    for (const entry of catalog.entries) {
+        if (entry.kind !== "codex") continue;
+        const s = await hydrateEntry(entry);
+        if (s && s.key === session.key && s.filePath) {
+            paths.add(s.filePath);
+        }
+    }
+    return [...paths];
+}
+
+export async function findSessionByKey(key, { currentSessionId = "", filePath = "", imported = {} } = {}) {
     const colon = key.indexOf(":");
     const source = colon > 0 ? key.slice(0, colon) : "all";
-    const catalog = await getCatalog(false);
+    const catalog = await getCatalog(false, 0, imported);
 
     // If caller supplied an exact filePath (from the displayed row), match that exact entry first so duplicate IDs never cross-target.
     if (filePath) {
@@ -1001,7 +1065,7 @@ export async function findSessionByKey(key, { currentSessionId = "", filePath = 
 
 export async function listSessionsForAction({ source = "all", limit = 50, currentSessionId = "", imported = {} } = {}) {
     const pageLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const catalog = await getCatalog(false);
+    const catalog = await getCatalog(false, 0, imported);
     const page = await paginateEntries(catalog.entries, hydrateEntry, {
         cursor: 0,
         limit: pageLimit,

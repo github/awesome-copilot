@@ -3,7 +3,7 @@
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
-import { findSessionByKey, getSessionPage, getSourceCounts, invalidateCatalog, listSessionsForAction } from "./lib/discovery.mjs";
+import { findRolloutPathsForSession, findSessionByKey, getSessionPage, getSourceCounts, listSessionsForAction, removeDeletedFromCatalog } from "./lib/discovery.mjs";
 import { previewSession } from "./lib/converters.mjs";
 import { loadImportState } from "./lib/state.mjs";
 import { deleteSessionFiles, startCanvasServer } from "./lib/server.mjs";
@@ -15,7 +15,8 @@ async function getImporter() {
 }
 
 async function importSessionByKey(key, options, { currentSessionId, fallbackCwd, logSession, filePath = "" }) {
-    const target = await findSessionByKey(key, { currentSessionId, filePath });
+    const state = await loadImportState();
+    const target = await findSessionByKey(key, { currentSessionId, filePath, imported: state.imported });
     if (!target) {
         const err = new Error(`Session not found: ${key}`);
         err.statusCode = 404;
@@ -71,7 +72,7 @@ const actionHandlers = {
                 },
                 {
                     currentSessionId: ctx.session.sessionId,
-                    fallbackCwd: ctx.workingDirectory,
+                    fallbackCwd: ctx.workingDirectory || ctx.session?.workingDirectory,
                     logSession: ctx.session,
                 },
             );
@@ -116,7 +117,8 @@ await joinSession({
                                 };
                             },
                             getPreview: async (key, { filePath = "", signal } = {}) => {
-                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath });
+                                const state = await loadImportState();
+                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath, imported: state.imported });
                                 if (!target) {
                                     const err = new Error(`Session not found: ${key}`);
                                     err.statusCode = 404;
@@ -127,13 +129,14 @@ await joinSession({
                             importByKey: async (key, options, { filePath = "" } = {}) => {
                                 return importSessionByKey(key, options, {
                                     currentSessionId: ctx.session.sessionId,
-                                    fallbackCwd: ctx.workingDirectory,
+                                    fallbackCwd: ctx.workingDirectory || ctx.session?.workingDirectory,
                                     logSession: ctx.session,
                                     filePath,
                                 });
                             },
                             deleteByKey: async (key, { filePath = "" } = {}) => {
-                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath });
+                                const state = await loadImportState();
+                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath, imported: state.imported });
                                 if (!target) {
                                     const err = new Error(`Session not found: ${key}`);
                                     err.statusCode = 404;
@@ -144,8 +147,9 @@ await joinSession({
                                     err.statusCode = 400;
                                     throw err;
                                 }
-                                const res = await deleteSessionFiles(target);
-                                invalidateCatalog();
+                                const rolloutPaths = await findRolloutPathsForSession(target, state.imported);
+                                const res = await deleteSessionFiles({ ...target, rolloutPaths });
+                                removeDeletedFromCatalog({ key: target.key, source: target.source, deletedPaths: res.deletedPaths });
                                 return { ok: true, key, ...res };
                             },
                         });
