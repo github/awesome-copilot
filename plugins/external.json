@@ -3760,7 +3760,7 @@
   {
     "name": "wiqd",
     "description": "Developer toolkit for building, validating, provisioning, and publishing Microsoft 365 Copilot plugins, including extensibility capabilities such as declarative agents, skills, and connectors, using the wiqd CLI.",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -3782,7 +3782,7 @@
       "source": "github",
       "repo": "microsoft/wiqd",
       "path": "plugins/wiqd",
-      "sha": "1d18ff4fe405440f0f2777b9f87263d236809956"
+      "sha": "7fc758ee8d645be56c562bad5d2668b7c13212b2"
     }
   },
   {
