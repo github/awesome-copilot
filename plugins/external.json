@@ -299,7 +299,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.139",
+    "version": "1.2.145",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -321,7 +321,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "38835a02bce7ef1461a27a93e06e7f534dea3aca"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -940,6 +940,32 @@
     }
   },
   {
+    "name": "clickhouse-loom",
+    "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom, loom-memory, loom-code and loom-status skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
+    "version": "1.3.0",
+    "author": {
+      "name": "ClickHouse",
+      "url": "https://github.com/ClickHouse"
+    },
+    "repository": "https://github.com/ClickHouse/loom",
+    "homepage": "https://loom.clickhouse.com/docs/features/integrations/mcp-clients/#other-editors-and-agents",
+    "license": "Apache-2.0",
+    "keywords": [
+      "agent-memory",
+      "long-term-memory",
+      "code-intelligence",
+      "code-search",
+      "mcp",
+      "clickhouse",
+      "self-hosted"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ClickHouse/loom",
+      "sha": "7278690ba791097f8dee56cfddd205ac94258bd9"
+    }
+  },
+  {
     "name": "cockroachdb",
     "description": "Connect GitHub Copilot to your CockroachDB clusters: run and explore SQL through MCP, with DBA/Developer/Operator agents, CockroachDB best-practice skills, and safety hooks that block destructive statements.",
     "version": "0.1.5",
@@ -1271,6 +1297,31 @@
       "repo": "DocSpring/skills",
       "ref": "v1.10.2",
       "sha": "b9e29fd65509ff78059ae99e45cef7a8b74a8656"
+    }
+  },
+  {
+    "name": "docspring-agent-playbook",
+    "description": "DocSpring's engineering principles, AGENTS.md templates and six workflow skills (ticket kickoff, PR review, second-opinion review, fix CI, browser QA, session wrap-up) for Claude Code, Codex and other agents.",
+    "version": "1.0.0",
+    "author": {
+      "name": "DocSpring",
+      "url": "https://docspring.com"
+    },
+    "repository": "https://github.com/DocSpring/docspring-agent-playbook",
+    "license": "MIT",
+    "keywords": [
+      "agents-md",
+      "code-review",
+      "ci",
+      "qa",
+      "workflow",
+      "skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "DocSpring/docspring-agent-playbook",
+      "ref": "v1.0.0",
+      "sha": "124980551d359e2f62ae9c17d64ff38882fc15e2"
     }
   },
   {
@@ -1637,7 +1688,7 @@
   {
     "name": "foundry-iq-skills",
     "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-    "version": "0.3.3",
+    "version": "0.3.8",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1661,7 +1712,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/foundry-iq-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -3732,6 +3783,32 @@
       "repo": "microsoft/wiqd",
       "path": "plugins/wiqd",
       "sha": "1d18ff4fe405440f0f2777b9f87263d236809956"
+    }
+  },
+  {
+    "name": "worktable",
+    "description": "Connects Copilot CLI to a Worktable workspace over remote MCP, with six skills for finding and citing workspace context, writing Docs, building interactive HTML Docs, keeping structured Records, reviewing with annotations and replying in threads.",
+    "version": "0.1.9",
+    "author": {
+      "name": "Reva Labs",
+      "url": "https://www.worktable.cloud"
+    },
+    "repository": "https://github.com/worktable/worktable-plugin",
+    "homepage": "https://docs.worktable.dev/start/connect-your-agent",
+    "license": "MIT",
+    "keywords": [
+      "workspace",
+      "mcp",
+      "docs",
+      "records",
+      "agent-collaboration",
+      "knowledge-base"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "worktable/worktable-plugin",
+      "ref": "v0.1.9",
+      "sha": "37a720dae6aae7a1ee6b994857e0fbb40c30196e"
     }
   },
   {
