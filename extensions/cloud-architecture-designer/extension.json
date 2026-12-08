@@ -164,6 +164,10 @@
               "updateDocs": {
                 "type": "boolean",
                 "description": "Also replace the marked section in docs/architecture.md. Default false."
+              },
+              "overwrite": {
+                "type": "boolean",
+                "description": "Replace an existing image that this diagram's view file does not vouch for. Only after the user agreed to replace it. Default false."
               }
             },
             "required": [

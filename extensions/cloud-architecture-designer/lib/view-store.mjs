@@ -124,13 +124,13 @@ export function assertImageOwned(existing, imageFile, imagePath, ownImagePath) {
     if (imagePath !== ownImagePath) {
         throw new CodedError("VIEW_FILE_OWNER_MISMATCH",
             `${imagePath} already exists and may belong to another diagram: this diagram's view file vouches only for ${ownImagePath}. It was left as it is.`, {
-                hint: "Publish to a file name that does not exist yet, or delete or rename that file yourself, then try again.",
+                hint: "Ask the user whether to replace it. Only if they agree, publish again with overwrite: true; otherwise publish to a file name that does not exist yet.",
             });
     }
     if (existing.kind === "file" && viewFileEvidence(existing.bytes).diagram) return;
     throw new CodedError("VIEW_FILE_OWNER_MISMATCH",
         `${imagePath} already exists and no view file names its release and profile, so it may belong to another diagram. It was left as it is.`, {
-            hint: "If the image belongs to this diagram, delete or rename it yourself, then try again.",
+            hint: "Ask the user whether the image belongs to this diagram. Only if they agree, call publish_diagram with overwrite: true to replace it.",
         });
 }
 

@@ -135,7 +135,7 @@ Never run `helm install`, `helm upgrade` or anything else that changes a cluster
 ## Publish the diagram
 
 - Only publish when the user asks.
-- Call `publish_diagram` with the latest `revision`. A `STALE_REVISION` error has the same meaning as for `set_view`, and the user may have switched renders: check that the active render is the one to publish before you retry. With no `target`, the image goes to `docs/diagrams/<release>.<profile>.svg`. Any `target` must be an `.svg` below `docs/diagrams/`.
+- Call `publish_diagram` with the latest `revision`. A `STALE_REVISION` error has the same meaning as for `set_view`, and the user may have switched renders: check that the active render is the one to publish before you retry. With no `target`, the image goes to `docs/diagrams/<release>.<profile>.svg`. Any `target` must be an `.svg` below `docs/diagrams/`. If it is refused because the image already exists and may belong to another diagram, ask the user whether to replace it; only if they agree, publish again with `overwrite: true`.
 - Pass `updateDocs: true` only when the user wants `docs/architecture.md` updated. The canvas replaces only the lines between its `<!-- cloud-architecture-designer:<release>.<profile>:start -->` and `:end -->` markers.
   - Report `docsStatus`.
   - If it is `missing_or_ambiguous` or `conflict`, give the user the returned `markdown` snippet and ask before you create `docs/architecture.md` or add markers. Asking to update the docs is not permission to create the file.
@@ -149,7 +149,7 @@ The view (`groupBy`, `direction`, `hiddenKinds`) is kept in `docs/diagrams/<rele
   - `file`: the saved view was used (`viewPath`)
   - `session`: the view already in the canvas was kept
   - `default`: a new canvas with no saved view
-- A `VIEW_FILE_OWNER_MISMATCH` warning means the file of that name belongs to another release and profile (for example `checkout-api`/`prod` and `checkout`/`api-prod` both give `checkout-api-prod`). The diagram is shown without that view; publishing and saving it are refused. Tell the user that renaming one release or profile fixes it.
+- A `VIEW_FILE_OWNER_MISMATCH` warning means the file of that name names another release and profile (it was copied or edited by hand). The diagram is shown without that view; publishing and saving it are refused. Tell the user.
 - `unmatchedHiddenKinds` lists hidden kinds that the chart does not contain. They stay in the view, so they hide again if the kind comes back. Mention them, since one may be a typo such as `Secrets`.
 - **Only two actions write the file**, and only when the user asks:
   - `publish_diagram` writes the image, then the view file. Report `viewFileStatus`; `write_failed` or `cancelled` means the image is new and the view file is not, so tell the user and publish again.

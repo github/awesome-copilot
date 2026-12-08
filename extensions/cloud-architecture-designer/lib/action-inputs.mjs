@@ -86,14 +86,17 @@ export function validateCompareInput(input) {
     return value;
 }
 
-/** publish_diagram: { expectedRevision, target?, updateDocs? }. */
+/** publish_diagram: { expectedRevision, target?, updateDocs?, overwrite? }. */
 export function validatePublishInput(input) {
-    const value = objectInput(input, ["expectedRevision", "target", "updateDocs"]);
+    const value = objectInput(input, ["expectedRevision", "target", "updateDocs", "overwrite"]);
     if (!Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0) {
         throw new CodedError("INVALID_INPUT", "expectedRevision is required: the revision whose image should be published.");
     }
     if (value.updateDocs !== undefined && typeof value.updateDocs !== "boolean") {
         throw new CodedError("INVALID_INPUT", "updateDocs must be true or false.");
+    }
+    if (value.overwrite !== undefined && typeof value.overwrite !== "boolean") {
+        throw new CodedError("INVALID_INPUT", "overwrite must be true or false.");
     }
     if (value.target !== undefined) parseTarget(value.target);
     return value;

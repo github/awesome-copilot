@@ -1234,7 +1234,7 @@ export class CanvasInstance {
     // --- publish_diagram -----------------------------------------------------------
 
     /**
-     * publish_diagram: { expectedRevision, target?, updateDocs? }.
+     * publish_diagram: { expectedRevision, target?, updateDocs?, overwrite? }.
      * Writes the exact SVG of the current, ready revision. Serialized with
      * view changes; the revision is checked again just before the rename.
      */
@@ -1246,7 +1246,7 @@ export class CanvasInstance {
         return run;
     }
 
-    async #publish({ expectedRevision, target, updateDocs = false }) {
+    async #publish({ expectedRevision, target, updateDocs = false, overwrite = false }) {
         this.#requireCurrent(expectedRevision, "publish");
         const snapshot = this.activeSnapshot;
         const { svg, revision } = this;
@@ -1289,6 +1289,7 @@ export class CanvasInstance {
                 return refused;
             };
             const checkImage = () => {
+                if (overwrite) return; // the user agreed to replace the existing image
                 try {
                     this.#checkImageOwner(existingView, join(realDir, name), segments.join("/"));
                 } catch (err) {
