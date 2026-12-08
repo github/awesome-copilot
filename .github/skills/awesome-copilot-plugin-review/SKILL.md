@@ -85,7 +85,9 @@ Partial uplift can support inclusion when the useful core is worth listing and
 there is no decision-changing blocker. Identify both that core and the generic
 or promotional remainder; do not hold solely because some content is generic.
 Request focused changes only when the core merits inclusion; otherwise identify
-the unresolved fit question or recommend declining the current offering.
+the unresolved fit question or recommend declining the current offering. When
+the evidence establishes weak fit, do not require proof that no conceivable
+revision could belong or replace the decision with a speculative repair plan.
 
 Do not recommend acceptance when uplift is none. Evaluate the package's
 contribution, not its length, resource count, polish or framework name.
