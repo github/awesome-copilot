@@ -93,6 +93,20 @@ changes:
 
 Use the available evidence for this comparison. Do not invent benchmark
 results or require a new evaluation campaign for every prose resource.
+Identify the strongest source-supported counterevidence as well as the
+deciding evidence: a useful constraint, method, or tool-specific workflow may
+make a contribution worthwhile even when other sections are generic.
+Specific, correct audit checks or edge cases are not automatically non-obvious:
+explain what the resource would change compared with both baselines, rather
+than treating a detailed checklist itself as proof. Do not assume mainstream
+topics lack uplift without inspecting their actual content.
+
+For a wrapper, assess what the submitted resource itself adds beyond invoking
+the tool. If it only installs or calls the tool, uncertainty about the tool's
+uninspected implementation does not by itself establish a distinctive shipped
+workflow or require a fit hold. A concrete workflow that depends on the tool
+may require further inspection; separately investigate decision-changing
+execution or trust questions, especially for automatic hooks.
 
 Count as real uplift:
 
@@ -124,12 +138,18 @@ Classify the result as:
 - **undetermined** — material source or comparison evidence is unavailable,
   so the reviewer cannot establish the delta
 
-Do not recommend approval when uplift is **none**. For **partial**, ask the
-author to cut the named generic sections and expand the specific ones.
+Do not recommend approval when uplift is **none**. When the evidence establishes
+weak fit for the current offering, recommend declining it rather than inventing
+a broad repair plan or speculating about a different future submission. For
+**partial**, judge whether the useful core is worth including: it can support
+acceptance without a decision-changing blocker, or focused changes when a
+concrete fix is needed. A thin core need not be rescued by generic additions.
 For **undetermined**, hold the recommendation unless independent evidence
 already warrants declining, and identify the bounded evidence gap.
 Missing access is not proof of no value or an author-fixable defect; do not
 invent an assessment or require a new evaluation campaign to fill the gap.
+Assess correctness, specification, trust and validation blockers separately;
+an inclusion case does not waive them.
 
 ## AI-authored submissions
 
@@ -177,6 +197,13 @@ purpose and behavior, not only names.
 Only report duplication when the overlap is substantial. Related resources can
 coexist when they target different frameworks, audiences, constraints, or
 stages of a workflow.
+
+When native Copilot capabilities are a relevant comparator, verify them using
+current, reliable evidence for the applicable product and context. Compare the
+actual user outcome, required setup, and any source-supported differentiator;
+do not assume a native feature replaces the entire contribution. If the
+comparison cannot be established and would change the decision, state that
+bounded gap rather than inventing a capability.
 
 When configured MCP context is relevant, use the GitHub MCP server to inspect
 linked issues, prior submissions, or repository history. Cite the specific
