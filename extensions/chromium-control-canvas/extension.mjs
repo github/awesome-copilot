@@ -31,6 +31,7 @@ import {
 	createCanvas,
 	joinSession,
 } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { chromium } from "playwright";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -534,111 +535,53 @@ async function closeInstance(instanceId) {
 }
 
 // Wrap a canvas action handler so every agent-driven call is audited.
-function action(name, description, run, inputSchema) {
-	return {
-		name,
-		description,
-		...(inputSchema ? { inputSchema } : {}),
-		handler: async (ctx) => {
-			const entry = getInstance(ctx.instanceId);
-			try {
-				const page = await livePage(entry);
-				const result = await run(page, ctx.input, entry);
-				const state = result?.url ? result : await pageState(page);
-				await audit({ source: "agent", instanceId: ctx.instanceId, action: name, input: redactInput(ctx.input), url: state.url, ok: true });
-				return result;
-			} catch (err) {
-				await audit({ source: "agent", instanceId: ctx.instanceId, action: name, input: redactInput(ctx.input), ok: false, error: publicErrorMessage(err, "Action failed.") });
-				throw err;
-			}
-		},
+function wrapActionHandler(name, run) {
+	return async (ctx) => {
+		const entry = getInstance(ctx.instanceId);
+		try {
+			const page = await livePage(entry);
+			const result = await run(page, ctx.input, entry);
+			const state = result?.url ? result : await pageState(page);
+			await audit({ source: "agent", instanceId: ctx.instanceId, action: name, input: redactInput(ctx.input), url: state.url, ok: true });
+			return result;
+		} catch (err) {
+			await audit({ source: "agent", instanceId: ctx.instanceId, action: name, input: redactInput(ctx.input), ok: false, error: publicErrorMessage(err, "Action failed.") });
+			throw err;
+		}
 	};
 }
+
+const [canvasDeclaration] = manifest.canvases;
+
+const actionRunners = {
+	navigate: (page, input) => navigate(page, input?.url),
+	back: async (page) => {
+		await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {});
+		return pageState(page);
+	},
+	forward: async (page) => {
+		await page.goForward({ waitUntil: "domcontentloaded" }).catch(() => {});
+		return pageState(page);
+	},
+	reload: async (page) => {
+		await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+		return pageState(page);
+	},
+	current_url: (page) => pageState(page),
+	snapshot: (page) => snapshot(page),
+	click: (page, input) => clickTarget(page, input),
+	type: (page, input) => typeTarget(page, input),
+	screenshot: (page, input) => screenshot(page, { fullPage: input?.fullPage }),
+};
 
 const session = await joinSession({
 	canvases: [
 		createCanvas({
-			id: "chromium-control-canvas",
-			displayName: "Chromium Control Canvas",
-			description:
-				"Opens a real Chromium window you can navigate and interact with from a Copilot canvas control panel and agent actions.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					url: { type: "string", description: "Optional URL to open on launch." },
-					cdpUrl: {
-						type: "string",
-						description:
-							"Optional CDP endpoint (e.g. http://localhost:9222) to attach to an existing Chrome instead of launching one.",
-					},
-				},
-			},
-			actions: [
-				action(
-					"navigate",
-					"Navigate to a URL or search query (blocklist enforced).",
-					(page, input) => navigate(page, input?.url),
-					{
-						type: "object",
-						properties: { url: { type: "string", description: "URL (https assumed) or search query." } },
-						required: ["url"],
-					},
-				),
-				action("back", "Go back in history.", async (page) => {
-					await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {});
-					return pageState(page);
-				}),
-				action("forward", "Go forward in history.", async (page) => {
-					await page.goForward({ waitUntil: "domcontentloaded" }).catch(() => {});
-					return pageState(page);
-				}),
-				action("reload", "Reload the current page.", async (page) => {
-					await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-					return pageState(page);
-				}),
-				action("current_url", "Get the current URL and page title.", (page) => pageState(page)),
-				action(
-					"snapshot",
-					"List visible interactive elements with stable refs (e1, e2, ...) for click/type.",
-					(page) => snapshot(page),
-				),
-				action(
-					"click",
-					"Click an element by `ref` (from snapshot) or CSS `selector`.",
-					(page, input) => clickTarget(page, input),
-					{
-						type: "object",
-						properties: {
-							ref: { type: "string", description: "Element ref from a snapshot, e.g. e3." },
-							selector: { type: "string", description: "CSS selector (takes priority over ref)." },
-						},
-					},
-				),
-				action(
-					"type",
-					"Fill text into an input by `ref` or `selector`; set submit to press Enter.",
-					(page, input) => typeTarget(page, input),
-					{
-						type: "object",
-						properties: {
-							text: { type: "string", description: "Text to enter." },
-							ref: { type: "string", description: "Element ref from a snapshot." },
-							selector: { type: "string", description: "CSS selector (takes priority over ref)." },
-							submit: { type: "boolean", description: "Press Enter after filling." },
-						},
-						required: ["text"],
-					},
-				),
-				action(
-					"screenshot",
-					"Capture a PNG of the page, saved under the extension artifacts dir.",
-					(page, input) => screenshot(page, { fullPage: input?.fullPage }),
-					{
-						type: "object",
-						properties: { fullPage: { type: "boolean", description: "Capture the full scrollable page." } },
-					},
-				),
-			],
+			...canvasDeclaration,
+			actions: canvasDeclaration.actions.map((declaredAction) => ({
+				...declaredAction,
+				handler: wrapActionHandler(declaredAction.name, actionRunners[declaredAction.name]),
+			})),
 			open: async (ctx) => {
 				let entry = instances.get(ctx.instanceId);
 				if (!entry) {

@@ -399,8 +399,10 @@ async function loadCanvas(t, f, { send, scanInventoryOverride } = {}) {
         let exports;
         if (specifier === "@github/copilot-sdk/extension") exports = sdk;
         else {
-            exports = await import(specifier.startsWith(".")
-                ? pathToFileURL(path.resolve(extensionDir, specifier)).href : specifier);
+            const target = specifier.startsWith(".")
+                ? pathToFileURL(path.resolve(extensionDir, specifier)).href : specifier;
+            exports = specifier.endsWith(".json")
+                ? await import(target, { with: { type: "json" } }) : await import(target);
             if (specifier === "./lib/inventory.mjs") {
                 exports = {
                     ...exports,
@@ -749,6 +751,7 @@ async function rendererFixture(items = [{
     const context = vm.createContext({
         URL,
         document,
+        renderReviewMarkdown: (text) => { const node = document.createElement("div"); node.textContent = text; return node; },
         EventSource: class {
             addEventListener(name, handler) { events[name] = handler; }
             set onerror(handler) { events.error = handler; }
@@ -788,6 +791,7 @@ async function rendererFixture(items = [{
             return { ok: true, json: async () => state };
         },
     });
+    vm.runInContext(await readFile(path.join(extensionDir, "..", "shared", "review-focus.js"), "utf8"), context);
     vm.runInContext(await readFile(path.join(extensionDir, "public", "app.js"), "utf8"), context);
     await new Promise((resolve) => setImmediate(resolve));
     return {
@@ -1052,11 +1056,11 @@ test("publication confirmation dialog labels its heading", async () => {
     assert.equal(dialog[1].match(/aria-labelledby="([^"]+)"/)?.[1], heading?.[1]);
 });
 
-test("renderer confirmation sends the exact prepared hash and renders untrusted evidence as text", async () => {
+test("renderer confirmation sends the exact prepared hash and passes untrusted evidence to the Markdown renderer", async () => {
     const { node, requests } = await rendererFixture();
     node("resources").children[0].children[1].click();
     const evidence = node("detail").children.find((entry) => entry.textContent.includes("<img"));
-    assert.equal(evidence.tag, "p");
+    assert.equal(evidence.tag, "div");
     assert.equal(evidence.children.length, 0);
     await new Promise((resolve) => setImmediate(resolve));
     const read = requests.find((entry) => entry.url.endsWith("read_file"));

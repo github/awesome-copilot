@@ -45,6 +45,17 @@ const routes = [
   '/learning-hub/app-for-beginners/05-mcp-plugins/',
   '/learning-hub/app-for-beginners/06-canvases/',
   '/learning-hub/app-for-beginners/07-automations/',
+  '/learning-hub/copilot-jetbrains-workshop/',
+  '/learning-hub/copilot-jetbrains-workshop/01-fundamentals/',
+  '/learning-hub/copilot-jetbrains-workshop/01-fundamentals/solution/',
+  '/learning-hub/copilot-jetbrains-workshop/02-tooling/',
+  '/learning-hub/copilot-jetbrains-workshop/02-tooling/solution/',
+  '/learning-hub/copilot-jetbrains-workshop/03-secure-execution/',
+  '/learning-hub/copilot-jetbrains-workshop/03-secure-execution/solution/',
+  '/learning-hub/copilot-jetbrains-workshop/04-ai-finops/',
+  '/learning-hub/copilot-jetbrains-workshop/04-ai-finops/solution/',
+  '/learning-hub/copilot-jetbrains-workshop/05-app-modernization/',
+  '/learning-hub/copilot-jetbrains-workshop/05-app-modernization/solution/',
   // Representative dedicated detail pages (one per resource type) so the audit
   // covers the shared detail layout, sidebar, install buttons, and file browser.
   '/agent/accessibility/',
@@ -278,7 +289,7 @@ async function auditSite(browser, baseUrl) {
   }
 
   async function verifyCourseAnchors(page, route) {
-    if (!route.startsWith('/learning-hub/app-for-beginners/')) return;
+    if (!/^\/learning-hub\/(?:app-for-beginners|copilot-jetbrains-workshop)\//.test(route)) return;
     const duplicateIds = await page.locator('main [id]').evaluateAll((elements) => {
       const ids = elements.map((element) => element.id);
       return ids.filter((id, index) => ids.indexOf(id) !== index);

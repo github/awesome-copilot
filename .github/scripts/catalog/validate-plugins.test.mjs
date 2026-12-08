@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { isReusableExtensionRegistered, validateCompositionNamespace, validateMcpConfig } from "./validate-plugins.mjs";
+import {
+  isReusableExtensionRegistered,
+  validateCompositionNamespace,
+  validateExtensionManifest,
+  validateExtensionManifestFile,
+  validateMcpConfig,
+} from "./validate-plugins.mjs";
 
 const MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
@@ -75,6 +81,29 @@ test("rejects a legacy .mcp.json location", () => {
   assert.deepEqual(validateMcpConfig(dir), [
     "MCP configuration must live at mcp.json in the plugin root, not .mcp.json",
   ]);
+});
+
+test("accepts a .mcp.json beside a spec-compliant mcp.json", () => {
+  const dir = makePluginDir({
+    "mcp.json": {
+      $schema: MCP_SCHEMA,
+      mcpServers: { demo: { type: "stdio", command: "docker" } },
+    },
+    ".mcp.json": { mcpServers: { demo: { command: "docker" } } },
+  });
+  assert.deepEqual(validateMcpConfig(dir), []);
+});
+
+test("reports only the mcp.json errors when a .mcp.json sits beside an invalid mcp.json", () => {
+  const dir = makePluginDir({
+    "mcp.json": { mcpServers: {}, inputs: [] },
+    ".mcp.json": { mcpServers: {} },
+  });
+  const errors = validateMcpConfig(dir);
+  fs.unlinkSync(path.join(dir, ".mcp.json"));
+  const errorsWithoutLegacyFile = validateMcpConfig(dir);
+  assert.ok(errorsWithoutLegacyFile.length > 0);
+  assert.deepEqual(errors, errorsWithoutLegacyFile);
 });
 
 test("rejects mcp.json with a wrong $schema and an unknown top-level field", () => {
@@ -449,4 +478,85 @@ test("rejects an orphaned reusable extension", () => {
     ),
     false
   );
+});
+
+test("accepts an extension directory with no extension.json", () => {
+  const dir = makePluginDir({ "extension.mjs": "export {};\n" });
+  assert.deepEqual(validateExtensionManifestFile(dir), { exists: false, errors: [], value: null });
+});
+
+test("accepts a valid extension.json in an extension directory", () => {
+  const dir = makePluginDir({
+    "extension.mjs": "export {};\n",
+    "extension.json": {
+      schemaVersion: 1,
+      initialization: "module",
+      canvases: [{
+        id: "focus-board",
+        displayName: "Focus Board",
+        description: "Track daily tasks",
+        actions: [{ name: "add_task", description: "Add a task" }],
+      }],
+    },
+  });
+  const result = validateExtensionManifestFile(dir);
+  assert.equal(result.exists, true);
+  assert.deepEqual(result.errors, []);
+});
+
+test("rejects invalid extension.json files in an extension directory", () => {
+  const dir = makePluginDir({
+    "extension.mjs": "export {};\n",
+    "extension.json": {
+      schemaVersion: 1,
+      version: 2,
+      initialization: "module",
+      canvases: [{
+        id: "focus-board",
+        displayName: "Focus Board",
+        description: "Track daily tasks",
+        icon: null,
+        actions: [{ name: "canvas.close" }],
+      }],
+      unknownKey: true,
+    },
+  });
+  const result = validateExtensionManifestFile(dir);
+  assert.equal(result.exists, true);
+  const joined = result.errors.join("\n");
+  assert.match(joined, /unknown property "unknownKey"/);
+  assert.match(joined, /schemaVersion and version must match/);
+  assert.match(joined, /canvases\[0\]\.icon must not be null/);
+  assert.match(joined, /reserved prefix "canvas\."/);
+});
+
+test("rejects extension.json with empty contribution lists or missing required fields", () => {
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 1, initialization: "module", canvases: [] }).join("\n"),
+    /at least one non-empty array/,
+  );
+  const errors = validateExtensionManifest({
+    schemaVersion: 1,
+    initialization: "module",
+    tools: [{ name: "demo" }],
+    commands: [{}],
+  }).join("\n");
+  assert.match(errors, /tools\[0\]\.description is required/);
+  assert.match(errors, /commands\[0\]\.name is required/);
+});
+
+test("rejects a symlinked extension.json", (t) => {
+  const dir = makePluginDir({ "extension.mjs": "export {};\n" });
+  const outside = makePluginDir({
+    "extension.json": { schemaVersion: 1, initialization: "module", commands: [{ name: "demo" }] },
+  });
+  try {
+    fs.symlinkSync(path.join(outside, "extension.json"), path.join(dir, "extension.json"), "file");
+  } catch {
+    t.skip("symlink creation is not available");
+    return;
+  }
+  assert.deepEqual(validateExtensionManifestFile(dir).errors, [
+    "extension.json: must be a regular file (not a symbolic link)",
+  ]);
 });

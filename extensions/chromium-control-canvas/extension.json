@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "chromium-control-canvas",
+      "displayName": "Chromium Control Canvas",
+      "description": "Opens a real Chromium window you can navigate and interact with from a Copilot canvas control panel and agent actions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Optional URL to open on launch."
+          },
+          "cdpUrl": {
+            "type": "string",
+            "description": "Optional CDP endpoint (e.g. http://localhost:9222) to attach to an existing Chrome instead of launching one."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "navigate",
+          "description": "Navigate to a URL or search query (blocklist enforced).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL (https assumed) or search query."
+              }
+            },
+            "required": ["url"]
+          }
+        },
+        {
+          "name": "back",
+          "description": "Go back in history."
+        },
+        {
+          "name": "forward",
+          "description": "Go forward in history."
+        },
+        {
+          "name": "reload",
+          "description": "Reload the current page."
+        },
+        {
+          "name": "current_url",
+          "description": "Get the current URL and page title."
+        },
+        {
+          "name": "snapshot",
+          "description": "List visible interactive elements with stable refs (e1, e2, ...) for click/type."
+        },
+        {
+          "name": "click",
+          "description": "Click an element by `ref` (from snapshot) or CSS `selector`.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "description": "Element ref from a snapshot, e.g. e3."
+              },
+              "selector": {
+                "type": "string",
+                "description": "CSS selector (takes priority over ref)."
+              }
+            }
+          }
+        },
+        {
+          "name": "type",
+          "description": "Fill text into an input by `ref` or `selector`; set submit to press Enter.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Text to enter."
+              },
+              "ref": {
+                "type": "string",
+                "description": "Element ref from a snapshot."
+              },
+              "selector": {
+                "type": "string",
+                "description": "CSS selector (takes priority over ref)."
+              },
+              "submit": {
+                "type": "boolean",
+                "description": "Press Enter after filling."
+              }
+            },
+            "required": ["text"]
+          }
+        },
+        {
+          "name": "screenshot",
+          "description": "Capture a PNG of the page, saved under the extension artifacts dir.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "fullPage": {
+                "type": "boolean",
+                "description": "Capture the full scrollable page."
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

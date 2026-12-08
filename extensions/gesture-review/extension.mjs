@@ -1,6 +1,7 @@
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 // The extension should query PRs from the active workspace repository.
 
@@ -194,71 +195,45 @@ const port = await new Promise((resolve) => {
 
 let session;
 
+const [declaration] = manifest.canvases;
+
+const actionHandlers = {
+	show_pr({ input }) {
+		currentPR = {
+			title: input.title,
+			number: input.number,
+			author: input.author,
+			description: input.description || "",
+			additions: input.additions || 0,
+			deletions: input.deletions || 0,
+		};
+		// Add to list if not already there
+		if (!prList.find((p) => p.number === currentPR.number)) {
+			prList.push(currentPR);
+			broadcast("prlist", prList);
+		}
+		gestureState = "idle";
+		broadcast("pr", currentPR);
+		broadcast("state", { state: "idle" });
+		return { ok: true, pr: currentPR };
+	},
+	get_status() {
+		return {
+			gestureState,
+			currentPR,
+			lastDecision,
+		};
+	},
+};
+
 const canvas = createCanvas({
-	id: "gesture-review",
-	displayName: "Gesture PR Review",
-	description:
-		"Users review pull requests with a live camera feed and approve or reject using thumbs-up/thumbs-down gestures.",
-	actions: [
-		{
-			name: "show_pr",
-			description:
-				"Display a PR for the user to gesture-review. Shows PR info and activates gesture detection.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					title: { type: "string", description: "PR title" },
-					number: { type: "number", description: "PR number" },
-					author: { type: "string", description: "PR author username" },
-					description: {
-						type: "string",
-						description: "Short PR description",
-					},
-					additions: {
-						type: "number",
-						description: "Lines added",
-					},
-					deletions: {
-						type: "number",
-						description: "Lines deleted",
-					},
-				},
-				required: ["title", "number", "author"],
-			},
-			handler({ input }) {
-				currentPR = {
-					title: input.title,
-					number: input.number,
-					author: input.author,
-					description: input.description || "",
-					additions: input.additions || 0,
-					deletions: input.deletions || 0,
-				};
-				// Add to list if not already there
-				if (!prList.find((p) => p.number === currentPR.number)) {
-					prList.push(currentPR);
-					broadcast("prlist", prList);
-				}
-				gestureState = "idle";
-				broadcast("pr", currentPR);
-				broadcast("state", { state: "idle" });
-				return { ok: true, pr: currentPR };
-			},
-		},
-		{
-			name: "get_status",
-			description:
-				"Returns current gesture detection state and last decision made.",
-			inputSchema: { type: "object", properties: {} },
-			handler() {
-				return {
-					gestureState,
-					currentPR,
-					lastDecision,
-				};
-			},
-		},
-	],
+	...declaration,
+	actions: declaration.actions.map((action) => {
+		if (!Object.hasOwn(actionHandlers, action.name)) {
+			throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+		}
+		return { ...action, handler: actionHandlers[action.name] };
+	}),
 	open({ instanceId }) {
 		// Refresh open PRs each time the canvas is opened so the drawer is current.
 		loadOpenPRs();
