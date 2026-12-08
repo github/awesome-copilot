@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
+import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
 import { convertSessionToImportEvents, summarizeEvents } from "./converters.mjs";
 import { recordImport } from "./state.mjs";
 
@@ -88,7 +88,7 @@ function resolveCopilotCliPath() {
     }
     const exeName = process.platform === "win32" ? "copilot.exe" : "copilot";
     try {
-        const sdkEntry = fileURLToPath(import.meta.resolve("@microsoft/copilot-sdk"));
+        const sdkEntry = fileURLToPath(import.meta.resolve("@github/copilot-sdk"));
         const pkgRoot = dirname(dirname(sdkEntry));
         for (const name of ["index.js", exeName]) {
             const candidate = join(pkgRoot, name);
