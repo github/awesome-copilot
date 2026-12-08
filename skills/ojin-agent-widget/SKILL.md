@@ -37,12 +37,10 @@ older release and its compatibility has been checked.
    server secret.
 3. Follow the embed contract in this skill; consult the published
    [`@ojin/agent` README](https://www.npmjs.com/package/@ojin/agent) only when
-   the task depends on behavior not covered here. For a local preview or smoke
-   test, use the jsDelivr `@latest` bundle without a separate version lookup,
-   and tell the user it is unpinned. For a production-site change, prefer a
-   fixed package version and check npm for the version before pinning it. If
-   you cannot verify a version, ask whether to use an already approved version
-   or intentionally follow `latest`.
+   the task depends on behavior not covered here. Always pin an exact package
+   version: check the newest one with `npm view @ojin/agent version` and use it
+   in the script URL. If you cannot verify a version, ask the user which
+   approved version to use.
 4. Explain the small integration plan and then make the narrowest change that
    fits the existing app. Preserve its layout, styling, and user interaction
    patterns.
@@ -53,16 +51,14 @@ The published bundle is available from jsDelivr. A plain HTML page can load it
 once and place the custom element where the agent should appear:
 
 ```html
-<!-- unpinned @latest: fine for a smoke test; pin a version in production -->
-<script src="https://cdn.jsdelivr.net/npm/@ojin/agent@latest/dist/ojin-agent.js"></script>
+<!-- pinned version: check `npm view @ojin/agent version` for the newest -->
+<script src="https://cdn.jsdelivr.net/npm/@ojin/agent@0.1.137/dist/ojin-agent.js"></script>
 <ojin-agent agent-id="PUBLIC_AGENT_ID" stage="production"></ojin-agent>
 ```
 
-For a production-site deployment, replace `latest` with the verified package
-version. `stage` is optional and defaults to production; set
+Replace `0.1.137` with the version you verified. `stage` is optional and defaults to production; set
 other `stage` values only when the user's own Ojin documentation says so. The
-`stage` value and the bundle version (`@latest` or pinned) are independent
-choices.
+`stage` value and the bundle version are independent choices.
 
 ## React and Next.js
 
