@@ -41,6 +41,7 @@ import { MAX_INLINE_DIAGNOSTICS, MAX_RETAINED_DIAGNOSTICS, boundDiagnostics, dia
 import { DEFAULT_VIEW, normalizeView, projectView } from "./view.mjs";
 import { buildDiagram } from "./diagram.mjs";
 import { ReportStore, ensureCacheIgnored } from "./reports.mjs";
+import { AGENT_INSTRUCTIONS_PATH } from "./extension-dir.mjs";
 import {
     CursorCodec, MAX_DETAIL_ENTRIES, MAX_DETAIL_RESPONSE_BYTES, PAGE_SIZE, boundDetail, elementDetail, outlineEntries,
 } from "./inspect.mjs";
@@ -317,6 +318,8 @@ export class CanvasInstance {
             diagnostics: [],
             diagnosticCount: 0,
             diagnosticsTruncated: false,
+            // Where the full workflow is: the descriptions in extension.json cannot know the install folder.
+            workflowPath: AGENT_INSTRUCTIONS_PATH,
             ...fields,
         };
     }

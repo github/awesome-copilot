@@ -1,6 +1,6 @@
 // Smoke test for the Cloud Architecture Designer canvas.
 // Run from this extension's folder:  node --test
-//   - always: the canvas opens, serves its panel, and its action descriptions name the AGENT-INSTRUCTIONS.md beside it
+//   - always: the canvas opens, serves its panel, and its responses name the AGENT-INSTRUCTIONS.md beside it (workflowPath)
 //   - before `npm ci`: submitting gives the exact install command for this folder
 //   - after `npm ci`: a small rendered chart is drawn with its relationships, and a planted Secret value
 //     never comes out in the result, the outline, the panel state or the image
@@ -123,7 +123,7 @@ const assertNoSecret = (label, text) => {
 };
 
 test("the canvas opens, serves its panel, and names the AGENT-INSTRUCTIONS.md beside it", async () => {
-    const { c, url } = await open();
+    const { url, call } = await open();
     const page = await fetch(url);
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'none'/);
@@ -131,8 +131,8 @@ test("the canvas opens, serves its panel, and names the AGENT-INSTRUCTIONS.md be
 
     const instructions = join(EXT, "AGENT-INSTRUCTIONS.md");
     assert.ok(existsSync(instructions), "AGENT-INSTRUCTIONS.md ships with the extension");
-    const naming = [c.options.description, ...c.options.actions.map((a) => a.description)].filter((d) => d.includes(instructions));
-    assert.equal(naming.length, 4, "the canvas and three actions point Copilot to the workflow file");
+    // Before or after npm ci, every response points Copilot to the workflow file.
+    assert.equal((await call("submit_manifests", { contractPath: "render/contract.json" })).workflowPath, instructions);
 });
 
 test("before npm ci, submitting gives the install command for this folder", { skip: INSTALLED && "the libraries are installed" }, async () => {
