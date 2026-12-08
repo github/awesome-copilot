@@ -102,10 +102,14 @@ function resolveCopilotCliPath() {
     return exeName;
 }
 
+function isNetworkPath(p) {
+    return typeof p === "string" && (p.startsWith("\\\\") || p.startsWith("//"));
+}
+
 function resolveWorkingDirectory(preferredCwd, workspacePath, fallbackCwd) {
-    if (preferredCwd && existsSync(preferredCwd)) return preferredCwd;
-    if (workspacePath && !workspacePath.startsWith("repo:") && existsSync(workspacePath)) return workspacePath;
-    if (fallbackCwd && existsSync(fallbackCwd)) return fallbackCwd;
+    if (preferredCwd && !isNetworkPath(preferredCwd) && existsSync(preferredCwd)) return preferredCwd;
+    if (workspacePath && !workspacePath.startsWith("repo:") && !isNetworkPath(workspacePath) && existsSync(workspacePath)) return workspacePath;
+    if (fallbackCwd && !isNetworkPath(fallbackCwd) && existsSync(fallbackCwd)) return fallbackCwd;
     return homedir();
 }
 

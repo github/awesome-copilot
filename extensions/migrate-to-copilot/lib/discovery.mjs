@@ -119,6 +119,10 @@ function verifyRepoRemoteMatches(repoDir, repository) {
     }
 }
 
+function isNetworkPath(p) {
+    return typeof p === "string" && (p.startsWith("\\\\") || p.startsWith("//"));
+}
+
 export function resolveCanonicalWorkspace(cwd, repository = "") {
     const cleanCwd = stripTrailingSlashesKeepRoot(stripWindowsExtendedPrefix(cwd || ""));
     const cacheKey = `${normalizeWorkspaceKey(cleanCwd)}|${(repository || "").toLowerCase()}`;
@@ -128,7 +132,8 @@ export function resolveCanonicalWorkspace(cwd, repository = "") {
     let isWorktree = false;
     let isGitRepo = Boolean(repository);
 
-    if (cleanCwd && existsSync(cleanCwd)) {
+    // Never probe transcript-provided UNC/network paths on disk during automatic discovery (prevents unintended SMB auth).
+    if (cleanCwd && !isNetworkPath(cleanCwd) && existsSync(cleanCwd)) {
         let dir = cleanCwd;
         while (true) {
             const dotGit = join(dir, ".git");
@@ -976,6 +981,7 @@ export async function paginateEntries(entries, hydrateFn, {
             const entryIndex = idx;
             const entry = entries[idx];
             idx += 1;
+            if (!entry) continue;
             if (matchesSourceFast(entry.kind, source)) {
                 batch.push({ entryIndex, entry });
             }
@@ -1075,11 +1081,12 @@ export async function getSessionPage({
     };
 }
 
-export function removeDeletedFromCatalog({ key, source, deletedPaths = [] }) {
+export function removeDeletedFromCatalog({ key, source, deletedPaths = [], partial = false }) {
     const normSet = new Set(
         deletedPaths.map((p) => (process.platform === "win32" ? p.toLowerCase() : p))
     );
     const matchesDeleted = (entry) => {
+        if (!entry) return false;
         const ep = process.platform === "win32" ? entry.filePath.toLowerCase() : entry.filePath;
         if (normSet.has(ep)) return true;
         if (entry.dirPath) {
@@ -1091,28 +1098,37 @@ export function removeDeletedFromCatalog({ key, source, deletedPaths = [] }) {
     if (catalogCache.entries.length) {
         catalogCache.entries = catalogCache.entries.filter((e) => !matchesDeleted(e));
     }
+    // Preserve snapshot array index positions using null tombstones so active pagination cursors never shift.
     for (const snap of snapshots.values()) {
         if (Array.isArray(snap.entries)) {
-            snap.entries = snap.entries.filter((e) => !matchesDeleted(e));
+            snap.entries = snap.entries.map((e) => (matchesDeleted(e) ? null : e));
         }
     }
     for (const [ck, val] of hydratedCache.entries()) {
-        if (val && (val.key === key || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
+        if (val && ((!partial && val.key === key) || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
             hydratedCache.delete(ck);
         }
     }
     for (const [ck, val] of countMetaCache.entries()) {
-        if (val && (val.key === key || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
+        if (val && ((!partial && val.key === key) || normSet.has(process.platform === "win32" ? (val.filePath || "").toLowerCase() : (val.filePath || "")))) {
             countMetaCache.delete(ck);
         }
     }
     if (countsState.codexRolloutsByKey && key) {
-        countsState.codexRolloutsByKey.delete(key);
+        if (partial) {
+            const remaining = (countsState.codexRolloutsByKey.get(key) || []).filter(
+                (p) => !normSet.has(process.platform === "win32" ? p.toLowerCase() : p)
+            );
+            if (remaining.length > 1) countsState.codexRolloutsByKey.set(key, remaining);
+            else countsState.codexRolloutsByKey.delete(key);
+        } else {
+            countsState.codexRolloutsByKey.delete(key);
+        }
     }
-    if (countsState.liveSourceKeys && key) {
+    if (!partial && countsState.liveSourceKeys && key) {
         countsState.liveSourceKeys.delete(key);
     }
-    if (source && countsState.counts && countsState.counts[source] > 0) {
+    if (!partial && source && countsState.counts && countsState.counts[source] > 0) {
         countsState.counts = { ...countsState.counts, [source]: countsState.counts[source] - 1 };
     }
 }

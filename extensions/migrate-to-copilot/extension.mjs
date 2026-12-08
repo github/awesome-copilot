@@ -148,7 +148,15 @@ await joinSession({
                                     throw err;
                                 }
                                 const rolloutPaths = await findRolloutPathsForSession(target, state.imported);
-                                const res = await deleteSessionFiles({ ...target, rolloutPaths });
+                                let res;
+                                try {
+                                    res = await deleteSessionFiles({ ...target, rolloutPaths });
+                                } catch (err) {
+                                    if (Array.isArray(err?.deletedPaths) && err.deletedPaths.length > 0) {
+                                        removeDeletedFromCatalog({ key: target.key, source: target.source, deletedPaths: err.deletedPaths, partial: true });
+                                    }
+                                    throw err;
+                                }
                                 removeDeletedFromCatalog({ key: target.key, source: target.source, deletedPaths: res.deletedPaths });
                                 return { ok: true, key, ...res };
                             },

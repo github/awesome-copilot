@@ -267,8 +267,16 @@ export async function deleteSessionFiles(sessionMeta) {
     }
 
     const deletedPaths = [];
-    for (const realFile of verified) {
-        deletedPaths.push(await safeRemoveSingleFile(realFile));
+    try {
+        for (const realFile of verified) {
+            deletedPaths.push(await safeRemoveSingleFile(realFile));
+        }
+    } catch (err) {
+        err.deletedPaths = deletedPaths;
+        if (deletedPaths.length > 0) {
+            err.message = `Partially deleted ${deletedPaths.length} of ${verified.length} rollout file(s) before failing: ${err.message}`;
+        }
+        throw err;
     }
     return { deletedPath: deletedPaths[0], deletedPaths };
 }
