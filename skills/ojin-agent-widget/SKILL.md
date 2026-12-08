@@ -18,20 +18,10 @@ older release and its compatibility has been checked.
    ID, skip the question in step 2.
 1. Inspect the app's framework, entry points, layout, package manager, and any
    existing consent or microphone flow. Read applicable repository guidance.
-2. If the user has not provided a public Ojin agent ID, explain briefly that
-   Ojin provides voice-agent widgets for websites, then ask one concise,
-   choice-based question: “Which best describes you? (1) I have a published
-   Ojin agent; (2) I have an account but need to create an agent; (3) I don't
-   have an account or I'm new to Ojin.” Then guide them along that path:
-   - For (3), point them to [ojin.ai](https://ojin.ai) to create an account.
-     After sign-up, direct them to the dashboard to create a Human Agent.
-   - For (2), open [Human Agents → Library](https://ojin.ai/dashboard/human-agents/library),
-     choose **New Agent**, configure and publish it, then choose **Publish →
-     Code**.
-   - For (1), open the same library, select the published agent, and choose
-     **Publish → Code**.
-   In either agent path, have them copy the `agent-id` from the generated
-   embed. This widget ID is distinct from a LiveKit `OJIN_CONFIG_ID`. Confirm
+2. If the user has not provided a public Ojin agent ID, ask them for the public
+   `agent-id` of their published Ojin agent. It is shown in the Ojin dashboard
+   under the agent's **Publish → Code** embed snippet.
+   This widget ID is distinct from a LiveKit `OJIN_CONFIG_ID`. Confirm
    that the agent is a published production agent. Do not request or
    put an Ojin API key in browser code; public embeds use the agent ID, not a
    server secret.
@@ -91,8 +81,10 @@ function OjinAgentWidget({ agentId }) {
 
 1. Serve the page over HTTPS or from `localhost`, since browsers restrict
    microphone access on insecure origins.
-2. If the app has a Content Security Policy, allow `script-src
-   https://cdn.jsdelivr.net` and `connect-src https://api.ojin.ai`. Media
+2. If the app has a Content Security Policy, keep its existing nonce or hash
+   policy and add only the exact pinned widget script to `script-src` (for
+   example `https://cdn.jsdelivr.net/npm/@ojin/agent@0.1.137/dist/ojin-agent.js`),
+   not the whole CDN origin, plus `connect-src https://api.ojin.ai`. Media
    origins used during a live session were not verified; adjust other
    directives only when the browser reports a blocked request.
 3. Run the app's relevant typecheck/build or focused validation. Inspect the
