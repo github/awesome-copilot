@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCORM test player</title>
+<!-- Local mini-LMS for checking a package before upload. Part of the scorm-packager skill. MIT License. -->
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#e2e5ea; --ink:#1d2330; --mute:#6b7280; --ok:#0f7b4d; --bad:#b42318; --warn:#a15c00; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 13px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: 100%; }
+  .stage { display: flex; flex-direction: column; min-width: 0; }
+  header { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header b { font-size: 14px; }
+  .pill { padding: 2px 8px; border-radius: 99px; background: #eef0f3; color: var(--mute); font-size: 12px; white-space: nowrap; }
+  .pill.ok { background: #e6f4ed; color: var(--ok); } .pill.bad { background: #fdecea; color: var(--bad); }
+  header .sp { flex: 1; }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+  aside { display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
+  aside h2 { margin: 0; padding: 10px 12px 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 3px 12px; vertical-align: top; border-bottom: 1px solid #f0f1f4; word-break: break-all; }
+  td:first-child { color: var(--mute); width: 46%; }
+  #state { max-height: 40%; overflow: auto; }
+  #log { flex: 1; overflow: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 12px 12px; }
+  #log div { padding: 1px 0; border-bottom: 1px dotted #eef0f3; }
+  .m { color: #3949ab; } .err { color: var(--bad); } .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <header>
+      <b id="title">Loading package…</b>
+      <span class="pill" id="ver">SCORM ?</span>
+      <span class="pill" id="status">not attempted</span>
+      <span class="pill" id="score">no score</span>
+      <span class="sp"></span>
+      <button id="relaunch" title="Close the session and launch again with the saved data">Relaunch</button>
+      <button id="reset" title="Clear all saved data and launch fresh">Reset</button>
+    </header>
+    <iframe id="sco" title="SCORM content"></iframe>
+  </div>
+  <aside>
+    <h2>Data model</h2>
+    <div id="state"><table id="tbl"></table></div>
+    <h2>API calls</h2>
+    <div id="log"></div>
+  </aside>
+</div>
+<script>
+(function () {
+  'use strict';
+  var PKG = 'pkg/';
+  var params = new URLSearchParams(location.search);
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'scorm-test-player:' + location.pathname;
+
+  // Everything the package sends, for inspection and automated checks.
+  var calls = window.__scormCalls = [];
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { store = {}; }
+
+  function line(cls, text) {
+    var d = document.createElement('div');
+    d.className = cls; d.textContent = text;
+    $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight;
+  }
+  function render() {
+    var keys = Object.keys(store).sort();
+    $('tbl').innerHTML = '';
+    keys.forEach(function (k) {
+      var tr = document.createElement('tr');
+      var a = document.createElement('td'), b = document.createElement('td');
+      a.textContent = k; b.textContent = store[k];
+      tr.appendChild(a); tr.appendChild(b); $('tbl').appendChild(tr);
+    });
+    var success = store['cmi.success_status'];
+    var st = store['cmi.core.lesson_status'] ||
+      (success && success !== 'unknown' ? success : store['cmi.completion_status']) || 'not attempted';
+    $('status').textContent = st;
+    $('status').className = 'pill' + (/passed|completed/.test(st) ? ' ok' : /failed/.test(st) ? ' bad' : '');
+    var raw = store['cmi.core.score.raw'] || store['cmi.score.raw'];
+    var max = store['cmi.core.score.max'] || store['cmi.score.max'];
+    $('score').textContent = raw !== undefined && raw !== '' ? 'score ' + raw + (max ? ' / ' + max : '') : 'no score';
+  }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
+
+  // ---- in-memory LMS ----
+  var state = 'new'; // new | running | done
+  var lastError = '0';
+  function rec(method, args, result, err) {
+    calls.push({ method: method, args: args, result: result, error: err || '0', t: Date.now() });
+    line(err && err !== '0' ? 'err' : 'm', method + '(' + args.map(function (a) { return JSON.stringify(a); }).join(', ') + ') → ' + JSON.stringify(result) + (err && err !== '0' ? '  [error ' + err + ']' : ''));
+  }
+  function count(prefix) {
+    var max = -1, re = new RegExp('^' + prefix.replace(/\./g, '\\.') + '(\\d+)\\.');
+    Object.keys(store).forEach(function (k) { var m = re.exec(k); if (m) max = Math.max(max, +m[1]); });
+    return String(max + 1);
+  }
+  function answerFits(is12, type, val) {
+    var id12 = /^[0-9a-z]$/, id04 = /^[\w.:\/-]{1,250}$/, num = /^-?\d+(\.\d+)?$/;
+    var re = is12
+      ? { 'choice': id12, 'sequencing': id12, 'likert': id12, 'true-false': /^[01tf]$/, 'matching': /^[0-9a-z]\.[0-9a-z]$/, 'numeric': num }[type]
+      : { 'choice': id04, 'sequencing': id04, 'likert': id04, 'true-false': /^(true|false)$/, 'matching': /^[\w.:\/-]+\[\.\][\w.:\/-]+$/,
+          'numeric': /^(-?\d+(\.\d+)?)?(\[:\](-?\d+(\.\d+)?)?)?$/ }[type];
+    if (!re || val === '') return true;
+    var vals = val.split(is12 ? ',' : '[,]');
+    if ((type === 'true-false' || type === 'numeric' || type === 'likert') && vals.length > 1) return false;
+    return vals.every(function (x) { return re.test(x); });
+  }
+  var READ_ONLY_12 = /^cmi\.core\.(student_id|student_name|credit|entry|total_time|lesson_mode)$|_count$|_children$/;
+  var READ_ONLY_04 = /^cmi\.(learner_id|learner_name|credit|entry|total_time|mode|launch_data|scaled_passing_score)$|_count$|_children$/;
+
+  function makeApi(v) {
+    var is12 = v === '1.2';
+    function init() {
+      if (state === 'running') { lastError = is12 ? '101' : '103'; return 'false'; }
+      state = 'running'; lastError = '0';
+      if (is12) {
+        store['cmi.core.entry'] = store['cmi.suspend_data'] ? 'resume' : 'ab-initio';
+        if (!store['cmi.core.lesson_status']) store['cmi.core.lesson_status'] = 'not attempted';
+        store['cmi.core.student_id'] = 'test-learner'; store['cmi.core.student_name'] = 'Learner, Test';
+        store['cmi.core.credit'] = 'credit'; store['cmi.core.lesson_mode'] = 'normal';
+      } else {
+        store['cmi.entry'] = store['cmi.suspend_data'] ? 'resume' : 'ab-initio';
+        if (!store['cmi.completion_status']) store['cmi.completion_status'] = 'not attempted';
+        if (!store['cmi.success_status']) store['cmi.success_status'] = 'unknown';
+        store['cmi.learner_id'] = 'test-learner'; store['cmi.learner_name'] = 'Learner, Test';
+        store['cmi.credit'] = 'credit'; store['cmi.mode'] = 'normal';
+      }
+      render(); return 'true';
+    }
+    function finish() {
+      if (state !== 'running') { lastError = is12 ? '301' : '112'; return 'false'; }
+      state = 'done'; persist(); render(); return 'true';
+    }
+    function getv(k) {
+      if (state !== 'running') { lastError = is12 ? '301' : '122'; return ''; }
+      lastError = '0';
+      if (k === 'cmi.interactions._count') return count('cmi.interactions.');
+      if (k === 'cmi.objectives._count') return count('cmi.objectives.');
+      if (k in store) return store[k];
+      return '';
+    }
+    function setv(k, val) {
+      if (state !== 'running') { lastError = is12 ? '301' : '132'; return 'false'; }
+      if ((is12 ? READ_ONLY_12 : READ_ONLY_04).test(k)) { lastError = is12 ? '403' : '404'; return 'false'; }
+      if (is12 && k.indexOf('cmi.core.') !== 0 && k.indexOf('cmi.') === 0 && /^cmi\.(completion_status|success_status|score\.|learner_)/.test(k)) {
+        lastError = '401'; line('warn', 'SCORM 2004 key sent to a 1.2 API: ' + k); return 'false';
+      }
+      if (is12 && /^cmi\.interactions\.\d+\.description$/.test(k)) {
+        // Not in SCORM 1.2. Strict LMSs reject it like this; ScormRT then stops sending it.
+        lastError = '401'; expected = true; return 'false';
+      }
+      if (!is12 && /^cmi\.core\./.test(k)) { lastError = '401'; line('warn', 'SCORM 1.2 key sent to a 2004 API: ' + k); return 'false'; }
+      if (/^cmi\.interactions\.\d+\.(time|timestamp)$/.test(k) && !(is12
+          ? /^\d{2}:\d{2}:\d{2}(\.\d{1,2})?$/
+          : /^\d{4}(-\d{2}(-\d{2}(T\d{2}(:\d{2}(:\d{2}(\.\d{1,2}(Z|[+-]\d{2}(:\d{2})?)?)?)?)?)?)?)?$/).test(String(val))) {
+        lastError = is12 ? '405' : '406';
+        line('warn', k + ' = ' + JSON.stringify(String(val)) + ' is not a valid ' + (is12 ? 'CMITime (hh:mm:ss)' : 'SCORM 2004 time (a time zone needs fractional seconds before it: 12:00:03.25Z)'));
+        return 'false';
+      }
+      var im = /^cmi\.interactions\.(\d+)\.(student_response|learner_response|correct_responses\.\d+\.pattern)$/.exec(k);
+      if (im && !answerFits(is12, store['cmi.interactions.' + im[1] + '.type'], String(val))) {
+        // Strict LMSs (SCORM Cloud) reject answers that do not match the interaction type.
+        lastError = is12 ? '405' : '406';
+        line('warn', k + ' = ' + JSON.stringify(String(val)) + ' does not match type "' + store['cmi.interactions.' + im[1] + '.type'] +
+          '". ' + (is12 ? 'SCORM 1.2 choice, likert and sequencing answers are single characters a-z or 0-9; true-false is t or f.' : 'SCORM 2004 true-false is true or false; choice ids have no spaces.'));
+        return 'false';
+      }
+      if (k === 'cmi.suspend_data' && String(val).length > (is12 ? 4096 : 64000)) {
+        line('warn', 'suspend_data is ' + String(val).length + ' characters, over the ' + (is12 ? '4,096' : '64,000') + ' limit');
+      }
+      store[k] = String(val); lastError = '0'; render(); return 'true';
+    }
+    function commit() { if (state !== 'running') { lastError = is12 ? '301' : '142'; return 'false'; } persist(); return 'true'; }
+    var expected = false;
+    function wrap(name, fn) {
+      return function () {
+        var args = [].slice.call(arguments);
+        expected = false;
+        var r = fn.apply(null, args);
+        if (expected) {
+          calls.push({ method: name, args: args, result: r, error: lastError, expected: true, t: Date.now() });
+          line('warn', name + '(' + JSON.stringify(args[0]) + ') → "false": interaction description is not part of SCORM 1.2. ' +
+            'Strict LMSs reject it (as here) and ScormRT stops sending it; hosts such as Mini Course Generator accept it as the question text.');
+        } else {
+          rec(name, args, r, lastError);
+        }
+        return r;
+      };
+    }
+    var err = function () { return lastError; };
+    var str = function (c) { return { '0': 'No error', '101': 'General exception', '103': 'Already initialized', '112': 'Termination before initialization', '122': 'Retrieve before initialization', '132': 'Store before initialization', '142': 'Commit before initialization', '201': 'Invalid argument', '301': 'Not initialized', '401': 'Not implemented / undefined element', '403': 'Element is read only', '404': 'Element is read only', '405': 'Incorrect data type', '406': 'Data model element type mismatch' }[c] || 'Unknown error'; };
+    if (is12) return { LMSInitialize: wrap('LMSInitialize', init), LMSFinish: wrap('LMSFinish', finish), LMSGetValue: wrap('LMSGetValue', getv), LMSSetValue: wrap('LMSSetValue', setv), LMSCommit: wrap('LMSCommit', commit), LMSGetLastError: err, LMSGetErrorString: str, LMSGetDiagnostic: str };
+    return { Initialize: wrap('Initialize', init), Terminate: wrap('Terminate', finish), GetValue: wrap('GetValue', getv), SetValue: wrap('SetValue', setv), Commit: wrap('Commit', commit), GetLastError: err, GetErrorString: str, GetDiagnostic: str };
+  }
+
+  function launch(entry) {
+    state = 'new';
+    $('sco').src = PKG + entry + (entry.indexOf('?') < 0 ? '?' : '&') + '_t=' + Date.now();
+  }
+
+  // ---- read the manifest ----
+  fetch(PKG + 'imsmanifest.xml').then(function (r) {
+    if (!r.ok) throw new Error('imsmanifest.xml not found at the package root (HTTP ' + r.status + ')');
+    return r.text();
+  }).then(function (text) {
+    var doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('imsmanifest.xml is not valid XML');
+    var sv = (doc.getElementsByTagName('schemaversion')[0] || {}).textContent || '';
+    var version = /2004|CAM 1\.3/i.test(sv) ? '2004' : '1.2';
+    var title = (doc.querySelector('organization > title') || doc.getElementsByTagName('title')[0] || {}).textContent || 'Untitled';
+    var items = doc.getElementsByTagName('item'), entry = null;
+    for (var i = 0; i < items.length && !entry; i++) {
+      var ref = items[i].getAttribute('identifierref');
+      if (!ref) continue;
+      var resources = doc.getElementsByTagName('resource');
+      for (var j = 0; j < resources.length; j++) {
+        if (resources[j].getAttribute('identifier') === ref) {
+          entry = resources[j].getAttribute('href') + (items[i].getAttribute('parameters') || '');
+          break;
+        }
+      }
+    }
+    if (!entry) throw new Error('No launchable item: no <item identifierref> points at a <resource href>');
+    $('title').textContent = title.trim();
+    var both = params.has('both');
+    $('ver').textContent = 'SCORM ' + version + (both ? ' (+ both APIs)' : '');
+    $('ver').className = 'pill ok';
+    // Expose the API that matches the manifest, as a real LMS would.
+    if (version === '1.2' || both) window.API = makeApi('1.2');
+    if (version === '2004' || both) window.API_1484_11 = makeApi('2004');
+    line('m', 'Launching ' + entry + ' with the SCORM ' + version + ' API');
+    window.__scormPlayer = { version: version, entry: entry, title: title.trim(), store: store };
+    render();
+    launch(entry);
+    // Unload the content first so it can finish its own session, as an LMS would.
+    function unloadThen(next) {
+      var frame = $('sco');
+      frame.onload = function () {
+        frame.onload = null;
+        if (state === 'running') {
+          line('warn', 'The content closed without calling ' + (window.API_1484_11 ? 'Terminate' : 'LMSFinish') + '; the player closed the session for it');
+          state = 'done'; persist();
+        }
+        next();
+      };
+      frame.src = 'about:blank';
+    }
+    $('relaunch').onclick = function () { unloadThen(function () { launch(entry); }); };
+    $('reset').onclick = function () {
+      unloadThen(function () {
+        store = {}; window.__scormPlayer.store = store; persist(); $('log').innerHTML = ''; calls.length = 0;
+        state = 'new'; render(); launch(entry);
+      });
+    };
+  }).catch(function (e) {
+    $('title').textContent = 'Could not load the package';
+    line('err', e.message);
+    window.__scormPlayer = { error: e.message };
+  });
+})();
+</script>
+</body>
+</html>

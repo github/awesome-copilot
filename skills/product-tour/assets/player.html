@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="/*LANG*/">
+<head>
+<meta charset="utf-8">
+<!--RUNTIME-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/*TITLE*/</title>
+<style>
+  /* product-tour player, part of the product-tour skill by Mini Course Generator. MIT License.
+     Theme colors and font come from the tour file and are set on :root at startup. */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  :root {
+    --ink: #172033; --accent: #5b5bd6; --ring: #9db8ff; --track: #e9edf7;
+    --shade: rgba(0, 0, 0, .35); --muted: #5b6b82; --green: #19a974; --red: #e5484d;
+    --radius: 20px; --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --ar: 16 / 10; --arn: 1.6;
+  }
+  html, body { margin: 0; background: transparent; color: var(--ink); font-family: var(--font); }
+  .wrap { width: 100%; max-width: 1180px; margin: 0 auto; padding: 2px 2px 6px; }
+  .frame { position: relative; border-radius: 12px; overflow: hidden; background: #fff;
+    border: 1px solid #dfe4ec; box-shadow: 0 8px 28px rgba(10, 36, 71, .12); }
+
+  /* The captured screen at its own aspect ratio. Never zoomed or panned. */
+  .viewport { position: relative; width: 100%; aspect-ratio: var(--ar); overflow: hidden; background: #fff; container-type: inline-size; }
+  .cam { position: absolute; inset: 0; }
+  .cam img { position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    user-select: none; -webkit-user-drag: none; }
+
+  /* Highlight: dimmed page with a cut-out, a ring and a pulsing beacon */
+  .spot { position: absolute; border-radius: 6px; pointer-events: none; z-index: 2; box-shadow: 0 0 0 9999px var(--shade); }
+  .spot.ring { box-shadow: 0 0 0 3px var(--ring), 0 0 0 9999px var(--shade); }
+  .pulse { position: absolute; border-radius: 6px; pointer-events: none; z-index: 3; animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 75%, transparent); }
+    70% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--accent) 0%, transparent); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  .shade { position: absolute; inset: 0; background: var(--shade); z-index: 2; pointer-events: none; }
+  .ripple { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+    pointer-events: none; z-index: 6; animation: rip .5s ease-out forwards; border: 3px solid var(--red); }
+  @keyframes rip { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
+
+  /* Tooltip and modal share one card style */
+  .tip { position: absolute; z-index: 8; width: 300px; max-width: calc(100% - 20px); background: #fff; border-radius: var(--radius);
+    filter: drop-shadow(0 3px 10.5px rgba(0, 0, 0, .15)); visibility: hidden; pointer-events: none; }
+  .tip.show { visibility: visible; pointer-events: auto; }
+  .tip.modal { width: 400px; }
+  .tip .arrow { position: absolute; width: 16px; height: 16px; background: #fff; transform: rotate(45deg); border-radius: 2px; }
+  .tip.free .arrow { display: none; }
+  /* The progress bar is clipped by the card's own corners, so both follow one curve */
+  .tclip { position: relative; border-radius: var(--radius); overflow: hidden; background: #fff; }
+  .tbar { height: 6px; background: var(--track); position: relative; }
+  .tbar b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); transition: width .35s ease; }
+  .tbody { padding: 18px 22px 14px; }
+  .tip .count { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+  .tip .count:empty { display: none; }
+  .rich { font-size: 16px; line-height: 24px; color: var(--ink); overflow-wrap: anywhere; }
+  .rich p { margin: 0 0 12px; } .rich p:last-child { margin-bottom: 0; }
+  .rich ul, .rich ol { margin: 0 0 12px; padding-left: 18px; } .rich li { margin: 0; }
+  .rich b, .rich strong { font-weight: 700; }
+  .rich a { color: var(--accent); }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px;
+    border-top: 1px solid rgba(209, 213, 219, .35); }
+  .nav .hint { font-size: 13px; line-height: 17px; color: var(--muted); margin-right: auto; min-width: 0; }
+  .nav .hint:empty { display: none; }
+  .tip.shake { animation: shake .4s; }
+  @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+  button { font: inherit; cursor: pointer; }
+  .pill { font-size: 16px; font-weight: 500; line-height: 24px; padding: 6px 20px; border-radius: 30px;
+    background: var(--ink); color: #fff; border: .5px solid var(--ink); text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; flex-shrink: 0; }
+  .pill.ghost { background: #fff; color: var(--accent); border-color: var(--accent); }
+  .pill:focus-visible, .link:focus-visible, .fs-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+
+  /* Intro and outro cards */
+  .card-layer { position: absolute; inset: 0; z-index: 10; display: flex; align-items: safe center; justify-content: center;
+    background: var(--shade); padding: 14px; transition: opacity .25s; overflow-y: auto; }
+  .card-layer.hide { opacity: 0; pointer-events: none; }
+  .card { width: 400px; max-width: 100%; margin: auto 0; background: #fff; border-radius: var(--radius); text-align: center; overflow: hidden;
+    filter: drop-shadow(0 3px 10.5px rgba(0, 0, 0, .15)); }
+  .card .tbody { padding: 20px 26px 16px; }
+  .card .logo { max-width: 160px; height: 56px; object-fit: contain; display: block; margin: 0 auto 10px; }
+  .card h1 { font-size: 32px; line-height: 1.2; font-weight: 400; margin: 0 0 16px; }
+  .card h2 { font-size: 22px; line-height: 1.3; font-weight: 500; margin: 0 0 14px; }
+  .card .rich { text-align: left; margin-bottom: 18px; }
+  .card .score { font-size: 15px; color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, #fff); border-radius: 12px; padding: 9px 12px; margin: 0 0 16px; }
+  .card .score b { color: var(--accent); font-size: 18px; }
+  .links { margin-top: 12px; display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+  .link { background: none; border: 0; padding: 0; font-size: 14px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  .link.test { color: var(--accent); }
+
+  .toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 9; background: var(--ink); color: #fff;
+    padding: 8px 16px; border-radius: 30px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+  .toast.show { opacity: 1; } .toast.top { bottom: auto; top: 16px; }
+
+  /* Full screen button and layout */
+  .fs-btn { position: absolute; top: 8px; right: 8px; z-index: 12; width: 32px; height: 32px; border-radius: 8px; border: 0; padding: 0;
+    display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ink) 72%, transparent); color: #fff; }
+  .fs-btn:hover { background: var(--ink); }
+  .fs-btn .exit { display: none; } .is-fs .fs-btn .enter { display: none; } .is-fs .fs-btn .exit { display: block; }
+  .wrap.is-fs { max-width: none; width: 100vw; height: 100vh; padding: 0; margin: 0; background: #0b1424;
+    display: flex; align-items: center; justify-content: center; }
+  .wrap.is-fs .frame { width: min(100vw, calc(100vh * var(--arn))); border-radius: 0; border: 0; box-shadow: none; }
+
+  /* Smaller embeds: same look, scaled down */
+  @container (max-width: 900px) {
+    .tip { width: 270px; } .tip.modal, .card { width: 360px; }
+    .rich { font-size: 14.5px; line-height: 21px; } .rich p, .rich ul, .rich ol { margin-bottom: 9px; }
+    .tbody { padding: 14px 18px 12px; } .card .tbody { padding: 16px 20px 14px; }
+    .pill { font-size: 14.5px; padding: 4px 16px; } .nav { padding: 8px 10px; }
+    .card h1 { font-size: 26px; margin-bottom: 12px; } .card h2 { font-size: 19px; margin-bottom: 10px; }
+    .card .logo { height: 44px; margin-bottom: 6px; } .card .rich { margin-bottom: 14px; }
+  }
+  @container (max-width: 760px) {
+    .tip { width: 250px; } .tip.modal, .card { width: 340px; } .rich { font-size: 13.5px; line-height: 19px; }
+    .card .tbody { padding: 12px 18px 10px; } .card h1 { font-size: 21px; margin-bottom: 8px; }
+    .card .logo { height: 32px; margin-bottom: 4px; } .card .rich { margin-bottom: 10px; }
+    .card .rich p { margin-bottom: 6px; } .pill { font-size: 13.5px; padding: 3px 14px; }
+    .card h2 { font-size: 17px; margin-bottom: 8px; } .card .score { font-size: 13.5px; padding: 6px 10px; margin-bottom: 10px; }
+    .card .score b { font-size: 15px; }
+  }
+  @container (max-width: 560px) {
+    .tip, .tip.modal, .card { width: 250px; } .rich { font-size: 13px; line-height: 18px; }
+    .card h1 { font-size: 21px; } .card .logo { display: none; } .pill { font-size: 13px; padding: 3px 13px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; box-shadow: 0 0 0 2px var(--accent); } .tbar b, .card-layer { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="frame" id="frame">
+    <div class="viewport" id="viewport">
+      <div class="cam" id="cam"><img id="shot" alt=""></div>
+
+      <div class="tip" id="tip" role="dialog" aria-live="polite">
+        <div class="arrow" id="arrow"></div>
+        <div class="tclip">
+          <div class="tbar"><b id="tbar"></b></div>
+          <div class="tbody">
+            <div class="count" id="count"></div>
+            <div class="rich" id="text"></div>
+          </div>
+          <div class="nav">
+            <button class="pill ghost" id="back" type="button"></button>
+            <span class="hint" id="hint"></span>
+            <button class="pill" id="next" type="button"></button>
+          </div>
+        </div>
+      </div>
+      <div class="toast" id="toast" role="status"></div>
+
+      <div class="card-layer" id="intro">
+        <div class="card">
+          <div class="tbar"><b id="introBar"></b></div>
+          <div class="tbody">
+            <img class="logo" id="introLogo" alt="" hidden>
+            <h1 id="introTitle"></h1>
+            <div class="rich" id="introText"></div>
+            <button class="pill" id="startGuide" type="button"></button>
+            <div class="links" id="introLinks"><button class="link test" id="startTest" type="button"></button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-layer hide" id="outro">
+        <div class="card">
+          <div class="tbar"><b style="width:100%"></b></div>
+          <div class="tbody">
+            <h2 id="outroTitle"></h2>
+            <div class="score" id="score" hidden></div>
+            <div class="rich" id="outroBody"></div>
+            <a class="pill" id="cta" target="_blank" rel="noopener" hidden></a>
+            <div class="links">
+              <button class="link" id="again" type="button"></button>
+              <button class="link test" id="switchMode" type="button"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button class="fs-btn" id="fsBtn" type="button">
+        <svg class="enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        <svg class="exit" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+/* ------------------------------------------------------------------
+   The tour, written by tour.py from tour.json. Screens are W x H image
+   pixels; boxes are [x1, y1, x2, y2] in those pixels. A step is a click
+   step (target) or, with info: true, a read-and-continue modal with an
+   optional focus box and an optional position (at).
+------------------------------------------------------------------ */
+var TOUR = /*TOUR*/;
+
+var LABELS = {
+  start: 'Get started', test: 'Or test yourself, without highlights', next: 'Next', back: 'Back',
+  showMe: 'Show me', findIt: 'Find it on the screen', stepOf: 'Step {n} of {total}',
+  notThere: 'Not there. Try once more.', hereItIs: 'Here it is. Click the highlighted spot.',
+  clickSpot: 'Click the highlighted spot.', score: 'You found <b>{n} of {total}</b> steps on the first try, without highlights.',
+  restart: 'Restart', guideAgain: 'Go through it with guidance', testAgain: 'Test yourself, without highlights',
+  fullScreen: 'Full screen', exitFullScreen: 'Exit full screen'
+};
+for (var k in (TOUR.labels || {})) LABELS[k] = TOUR.labels[k];
+function L(key, vars) { var s = LABELS[key] || ''; for (var v in (vars || {})) s = s.split('{' + v + '}').join(vars[v]); return s; }
+
+var $ = function (id) { return document.getElementById(id); };
+var vp = $('viewport'), shot = $('shot'), tip = $('tip'), cam = $('cam');
+var W = TOUR.W, H = TOUR.H, N = TOUR.steps.length, TOTAL = N + 2;
+var SCORED = TOUR.steps.filter(function (s) { return !s.info; }).length;
+var HAS_TEST = TOUR.test !== false && SCORED > 0;
+var step = -1, misses = 0, firstTry = 0, clicked = [], layers = [], revealed = false, stepT0 = Date.now();
+var TEST = false;
+
+(function theme() {
+  var t = TOUR.theme || {}, root = document.documentElement.style;
+  var map = { ink: '--ink', accent: '--accent', ring: '--ring', track: '--track', shade: '--shade', muted: '--muted' };
+  for (var key in map) if (t[key]) root.setProperty(map[key], t[key]);
+  if (t.radius !== undefined) root.setProperty('--radius', t.radius + 'px');
+  if (t.font) root.setProperty('--font', t.font);
+  if (t.fontFace) {                                       // a bundled font file: { family, src }
+    var st = document.createElement('style');
+    st.textContent = "@font-face { font-family: '" + t.fontFace.family + "'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('" + t.fontFace.src + "'); }";
+    document.head.appendChild(st);
+  }
+  root.setProperty('--ar', W + ' / ' + H); root.setProperty('--arn', String(W / H));
+})();
+
+function pct(v, of) { return (v / of * 100) + '%'; }
+function place(el, b) {
+  el.style.left = pct(b[0], W); el.style.top = pct(b[1], H);
+  el.style.width = pct(b[2] - b[0], W); el.style.height = pct(b[3] - b[1], H);
+}
+var CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function add(cls, box) {
+  var el = document.createElement('div'); el.className = cls; if (box) place(el, box);
+  cam.appendChild(el); layers.push(el);
+  if (cls === 'pulse' && !CALM && el.animate) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400 });
+  return el;
+}
+function clearLayers() { layers.forEach(function (n) { n.remove(); }); layers = []; }
+function pad(b, p) { var q = p * W / 1000; return [b[0] - q, b[1] - q, b[2] + q, b[3] + q]; }
+function boxOf(s) { return s.target || s.focus || null; }
+function toast(msg) {
+  var t = $('toast'), s = TOUR.steps[step], b = s && boxOf(s);
+  t.classList.toggle('top', !!b && (b[1] + b[3]) / 2 > H * 0.55);   // keep it away from the spot
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 1800);
+}
+function boxRect(b) {
+  var r = vp.getBoundingClientRect();
+  return { l: b[0] / W * r.width, t: b[1] / H * r.height, r: b[2] / W * r.width, b: b[3] / H * r.height, vw: r.width, vh: r.height };
+}
+
+/* Place the card next to its target and return the side it went on. */
+function placeTip(s) {
+  var a = $('arrow'), gap = 14, b = boxOf(s);
+  tip.style.left = '0px'; tip.style.top = '0px';
+  var tw = tip.offsetWidth, th = tip.offsetHeight, r = vp.getBoundingClientRect();
+  var hidden = TEST && !s.info && !revealed;
+  tip.classList.toggle('free', !!s.info || hidden || !b);
+  if (s.info && s.focus && !s.at) b = s.focus;          // read step with a spotlight: sit beside it, like a click step
+  else if (s.info || !b) {                              // modal: centered, or where the step says
+    var at = s.at || 'center', lx = (r.width - tw) / 2, ly = (r.height - th) / 2;
+    if (/top/.test(at)) ly = 16; if (/bottom/.test(at)) ly = r.height - th - 16;
+    if (/left/.test(at)) lx = 16; if (/right/.test(at)) lx = r.width - tw - 16;
+    if (at instanceof Array) { lx = at[0] / 100 * r.width; ly = at[1] / 100 * r.height; }
+    tip.style.left = Math.max(8, Math.min(r.width - tw - 8, lx)) + 'px';
+    tip.style.top = Math.max(8, Math.min(r.height - th - 8, ly)) + 'px'; return 'modal';
+  }
+  var tr = boxRect(b);
+  if (hidden) {                                         // Test mode: park in the corner farthest from the answer
+    var cx0 = (tr.l + tr.r) / 2, cy0 = (tr.t + tr.b) / 2;
+    tip.style.left = (cx0 > tr.vw / 2 ? 10 : tr.vw - tw - 10) + 'px';
+    tip.style.top = (cy0 > tr.vh / 2 ? 10 : tr.vh - th - 10) + 'px'; return 'corner';
+  }
+  var cx = (tr.l + tr.r) / 2, cy = (tr.t + tr.b) / 2, side;
+  if (s.side) side = s.side;
+  else if (tr.vw - tr.r - gap >= tw + 8) side = 'right';
+  else if (tr.l - gap >= tw + 8) side = 'left';
+  else if (tr.vh - tr.b - gap >= th + 8) side = 'bottom';
+  else side = 'top';
+  var x, y;
+  if (side === 'right') { x = tr.r + gap; y = cy - th / 2; }
+  if (side === 'left') { x = tr.l - gap - tw; y = cy - th / 2; }
+  if (side === 'bottom') { x = cx - tw / 2; y = tr.b + gap; }
+  if (side === 'top') { x = cx - tw / 2; y = tr.t - gap - th; }
+  x = Math.max(8, Math.min(tr.vw - tw - 8, x)); y = Math.max(8, Math.min(tr.vh - th - 8, y));
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  a.style.left = a.style.top = a.style.right = a.style.bottom = '';
+  if (side === 'right') { a.style.left = '-7px'; a.style.top = Math.max(16, Math.min(th - 30, cy - y - 8)) + 'px'; }
+  if (side === 'left') { a.style.right = '-7px'; a.style.top = Math.max(16, Math.min(th - 30, cy - y - 8)) + 'px'; }
+  if (side === 'bottom') { a.style.top = '-7px'; a.style.left = Math.max(16, Math.min(tw - 30, cx - x - 8)) + 'px'; }
+  if (side === 'top') { a.style.bottom = '-7px'; a.style.left = Math.max(16, Math.min(tw - 30, cx - x - 8)) + 'px'; }
+  return side;
+}
+
+/* Step changes: the old card goes at once, the screen swaps in place (already decoded, so there
+   is never a blank or dimmed frame), then the new card fades in while sliding 15px toward its
+   target. The screen itself never fades; a fade reads as a flash. */
+var SLIDE = { bottom: '0 15px', top: '0 -15px', right: '15px 0', left: '-15px 0' };
+function hideTip() { tip.getAnimations().forEach(function (an) { an.cancel(); }); tip.classList.remove('show'); }
+function showTip(s) {
+  var side = placeTip(s); tip.classList.add('show');
+  if (!CALM && tip.animate) tip.animate([{ opacity: 0, translate: SLIDE[side] || '0 0' }, { opacity: 1, translate: '0 0' }],
+    { duration: 200, easing: 'ease-out' });
+}
+var decoded = {};
+function ready(src) {
+  if (!decoded[src]) {
+    var im = new Image();
+    decoded[src] = new Promise(function (done) {          // loaded, then decoded if the browser does it quickly
+      var settle = function () {
+        if (!im.decode) return done();
+        var t = setTimeout(done, 250); im.decode().then(function () { clearTimeout(t); done(); }, done);
+      };
+      im.onload = settle; im.onerror = function () { done(); }; im.src = src;
+      if (im.complete && im.naturalWidth) settle();
+    });
+  }
+  return decoded[src];
+}
+
+/* The number shown in test mode counts only the click steps. */
+function clickNo(i) { var n = 0; for (var k = 0; k <= i; k++) if (!TOUR.steps[k].info) n++; return n; }
+
+var renderToken = 0, shownImg = '';
+function draw(s) {
+  clearLayers();
+  if (s.info) {
+    if (s.focus) { add('spot', pad(s.focus, 2.5)); add('pulse', pad(s.focus, 2.5)); } else add('shade');
+  } else if (!TEST || revealed) {
+    add('spot ring', pad(s.target, 2.5)); add('pulse', pad(s.target, 2.5));
+  }
+}
+function fillTip(s) {
+  var hidden = TEST && !s.info && !revealed;
+  $('count').textContent = TEST && !s.info ? L('stepOf', { n: clickNo(step), total: SCORED }) : '';
+  $('text').innerHTML = s.html;
+  tip.classList.toggle('modal', !!s.info);
+  $('tbar').style.width = ((step + 2) / TOTAL * 100) + '%';
+  $('hint').textContent = hidden ? L('findIt') : '';
+  $('next').textContent = hidden ? L('showMe') : L('next');
+}
+function render() {
+  var s = TOUR.steps[step], token = ++renderToken;
+  misses = 0; revealed = false; stepT0 = Date.now();
+  hideTip(); fillTip(s);
+  ready(s.img).then(function () {
+    if (token !== renderToken) return;
+    if (shownImg !== s.img) { shot.src = s.img; shownImg = s.img; }
+    shot.alt = s.alt || ''; draw(s);                    // screen and highlight change in the same frame
+    setTimeout(function () { if (token !== renderToken) return; showTip(s);
+      try { $('next').focus({ preventScroll: true }); } catch (e) {} }, 150);
+  });
+}
+/* overflow:hidden still scrolls on focus or scrollIntoView; keep the screen still. */
+['viewport', 'frame'].forEach(function (id) { var el = $(id);
+  el.addEventListener('scroll', function () { if (el.scrollTop || el.scrollLeft) { el.scrollTop = 0; el.scrollLeft = 0; } }); });
+
+/* Test mode: show the answer after two misses or on "Show me". */
+function reveal() {
+  var s = TOUR.steps[step]; if (revealed || s.info) return;
+  revealed = true; hideTip(); draw(s); fillTip(s);
+  var token = renderToken;
+  setTimeout(function () { if (token === renderToken) showTip(s); }, 150);
+}
+function showImage(src) { if (src) { shot.src = src; shownImg = src; } }
+function showIntro() {
+  step = -1; renderToken++; clearLayers(); hideTip();
+  showImage(TOUR.intro.img || TOUR.steps[0].img);
+  $('outro').classList.add('hide'); $('intro').classList.remove('hide');
+}
+function go(i) {
+  if (i >= N) return finish();
+  if (i < 0) return showIntro();
+  step = i; render();
+}
+function plain(h) { var d = document.createElement('div'); d.innerHTML = h; return (d.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 250); }
+function advance(viaTarget) {
+  var s = TOUR.steps[step];
+  if (!s.info && clicked[step] === undefined) {
+    clicked[step] = !!viaTarget && misses === 0 && !revealed;
+    if (clicked[step]) firstTry++;
+    if (TEST && window.ScormRT) try {
+      ScormRT.interaction({ id: 'step-' + clickNo(step), type: 'performance', description: plain(s.html),
+        response: clicked[step] ? 'found' : 'shown', correct: 'found', result: clicked[step], latencyMs: Date.now() - stepT0 });
+    } catch (e) {}
+  }
+  go(step + 1);
+}
+
+vp.addEventListener('click', function (e) {
+  if (step < 0 || step >= N || e.target.closest('.tip, .card-layer, .fs-btn')) return;
+  var s = TOUR.steps[step]; if (s.info) return;
+  var r = vp.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  var tr = boxRect(s.target), m = TEST ? 4 : 6;
+  var ok = px >= tr.l - m && px <= tr.r + m && py >= tr.t - m && py <= tr.b + m;
+  if (ok) { setTimeout(function () { advance(true); }, 120); return; }
+  misses++;
+  if (!TEST) return;                                    // guided mode: a click elsewhere does nothing
+  var rp = document.createElement('div'); rp.className = 'ripple';
+  rp.style.left = px + 'px'; rp.style.top = py + 'px'; vp.appendChild(rp);
+  setTimeout(function () { rp.remove(); }, 550);
+  tip.classList.remove('shake'); void tip.offsetWidth; tip.classList.add('shake');
+  if (!revealed && misses >= 2) { toast(L('hereItIs')); reveal(); }
+  else toast(revealed ? L('clickSpot') : L('notThere'));
+});
+$('next').addEventListener('click', function () {
+  var s = TOUR.steps[step];
+  if (TEST && !s.info && !revealed) { misses++; reveal(); return; }
+  advance(false);
+});
+$('back').addEventListener('click', function () { go(step - 1); });
+$('startGuide').addEventListener('click', function () { start(false); });
+$('startTest').addEventListener('click', function () { start(true); });
+$('again').addEventListener('click', function () { start(TEST); });
+$('switchMode').addEventListener('click', function () { start(!TEST); });
+addEventListener('keydown', function (e) {
+  if (step < 0 || step >= N) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); $('next').click(); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); go(step - 1); }
+});
+addEventListener('resize', function () { if (step >= 0 && step < N) placeTip(TOUR.steps[step]); });
+
+function start(test) {
+  TEST = !!test && HAS_TEST; firstTry = 0; clicked = [];
+  $('intro').classList.add('hide'); $('outro').classList.add('hide');
+  go(0);
+}
+function finish() {
+  step = N; renderToken++; clearLayers(); hideTip();
+  var o = TOUR.outro;
+  $('outroTitle').textContent = o.title || '';
+  $('outroBody').innerHTML = o.html || '';
+  $('score').hidden = !TEST;
+  $('score').innerHTML = L('score', { n: firstTry, total: SCORED });
+  if (o.cta && o.cta.url) { $('cta').textContent = o.cta.text || o.cta.url; $('cta').href = o.cta.url; $('cta').hidden = false; }
+  showImage(o.img);
+  $('again').textContent = L('restart');
+  $('switchMode').textContent = TEST ? L('guideAgain') : L('testAgain');
+  $('switchMode').hidden = !HAS_TEST;
+  $('outro').classList.remove('hide');
+  if (window.ScormRT) try { if (TEST) ScormRT.score(firstTry, 0, SCORED); ScormRT.complete(); } catch (e) {}
+}
+
+/* Full screen: the whole player goes full screen. Where the host blocks it (no allowfullscreen
+   on the iframe, iPhone Safari), the tour opens in a new tab instead. */
+function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function syncFs() {
+  var on = !!fsEl(); $('wrap').classList.toggle('is-fs', on);
+  $('fsBtn').setAttribute('aria-label', on ? L('exitFullScreen') : L('fullScreen')); $('fsBtn').title = on ? L('exitFullScreen') : L('fullScreen');
+  setTimeout(function () { if (step >= 0 && step < N) placeTip(TOUR.steps[step]); scheduleHeight(); }, 120);
+}
+$('fsBtn').addEventListener('click', function () {
+  var w = $('wrap');
+  if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  var req = w.requestFullscreen || w.webkitRequestFullscreen;
+  var ok = req && (document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  if (!ok) { window.open(location.href, '_blank', 'noopener'); return; }
+  try { var pr = req.call(w); if (pr && pr.catch) pr.catch(function () { window.open(location.href, '_blank', 'noopener'); }); }
+  catch (e) { window.open(location.href, '_blank', 'noopener'); }
+});
+document.addEventListener('fullscreenchange', syncFs);
+document.addEventListener('webkitfullscreenchange', syncFs);
+
+/* Hosts that size their iframe from a "scorm-height" message (Mini Course Generator, others)
+   get the tour's real height; elsewhere the message is ignored. */
+function reportHeight() {
+  try {
+    if (fsEl()) return;
+    var h = Math.ceil($('wrap').getBoundingClientRect().height) + 2;
+    window.top.postMessage({ type: 'scorm-height', height: Math.max(h, 300) }, '*');
+  } catch (e) {}
+}
+var _rh = null;
+function scheduleHeight() { clearTimeout(_rh); _rh = setTimeout(reportHeight, 60); }
+try { new ResizeObserver(scheduleHeight).observe($('wrap')); } catch (e) {}
+addEventListener('load', scheduleHeight);
+
+/* Draw first. Tracking (scorm-runtime.js) connects after load and never blocks the tour. */
+$('introTitle').textContent = TOUR.intro.title || TOUR.title;
+$('introText').innerHTML = TOUR.intro.html || '';
+$('introBar').style.width = (1 / TOTAL * 100) + '%';
+if (TOUR.logo) { $('introLogo').src = TOUR.logo; $('introLogo').hidden = false; }
+$('startGuide').textContent = L('start'); $('startTest').textContent = L('test');
+$('introLinks').hidden = !HAS_TEST;
+$('back').textContent = L('back');
+$('fsBtn').setAttribute('aria-label', L('fullScreen')); $('fsBtn').title = L('fullScreen');
+showImage(TOUR.intro.img || TOUR.steps[0].img); shot.alt = TOUR.steps[0].alt || '';
+TOUR.steps.forEach(function (s) { ready(s.img); }); if (TOUR.outro.img) ready(TOUR.outro.img);
+</script>
+</body>
+</html>
