@@ -53,8 +53,10 @@ The remote MCP server (Streamable HTTP) at `https://agentsvc.io/mcp` offers `fin
 ### Example 1: Web page to Markdown with curl
 
 ```bash
+# The token is passed on stdin (-H @-), so it never shows up in the process list
+printf 'Authorization: Bearer %s\n' "$AGENTSVC_TOKEN" | \
 curl -X POST https://agentsvc.io/api/v1/proxy/web-scrape \
-  -H "Authorization: Bearer $AGENTSVC_TOKEN" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"url":"https://example.com"}'
 ```
@@ -96,8 +98,9 @@ Add to `.vscode/mcp.json`; VS Code prompts for the token and stores it securely:
 ### Pattern: Batch several pages in one call
 
 ```bash
+printf 'Authorization: Bearer %s\n' "$AGENTSVC_TOKEN" | \
 curl -X POST https://agentsvc.io/api/v1/proxy/web-scrape-batch \
-  -H "Authorization: Bearer $AGENTSVC_TOKEN" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"urls":["https://example.com","https://example.org"]}'
 ```
@@ -110,7 +113,15 @@ import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-const client = new x402Client();
+// Sign only what the user approved: the price from the service list, on the expected network.
+const APPROVED = { network: "eip155:8453", maxAmount: 2000n }; // 0.002 USDC (6 decimals) for web-scrape
+const client = new x402Client((_version, accepts) => {
+  const offer = accepts.find(
+    (a) => a.network === APPROVED.network && BigInt(a.amount ?? a.maxAmountRequired) <= APPROVED.maxAmount,
+  );
+  if (!offer) throw new Error("Payment request does not match the approved price or network; not signing.");
+  return offer;
+});
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.EVM_PRIVATE_KEY) });
 const payFetch = wrapFetchWithPayment(fetch, client);
 
