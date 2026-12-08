@@ -1514,6 +1514,31 @@
       }
     },
     {
+      "name": "docspring-agent-playbook",
+      "description": "DocSpring's engineering principles, AGENTS.md templates and six workflow skills (ticket kickoff, PR review, second-opinion review, fix CI, browser QA, session wrap-up) for Claude Code, Codex and other agents.",
+      "version": "1.0.0",
+      "author": {
+        "name": "DocSpring",
+        "url": "https://docspring.com"
+      },
+      "repository": "https://github.com/DocSpring/docspring-agent-playbook",
+      "license": "MIT",
+      "keywords": [
+        "agents-md",
+        "code-review",
+        "ci",
+        "qa",
+        "workflow",
+        "skills"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "DocSpring/docspring-agent-playbook",
+        "ref": "v1.0.0",
+        "sha": "124980551d359e2f62ae9c17d64ff38882fc15e2"
+      }
+    },
+    {
       "name": "dotnet",
       "description": "C# language server (LSP) integration for coding agents and high-level .NET development skills.",
       "version": "0.2.5",
