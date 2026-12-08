@@ -1,0 +1,400 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "open-pr-board",
+      "displayName": "Open PR Board",
+      "icon": "icon.png",
+      "description": "Review board for open pull requests: AI reviews with persistent state tracking, visible labels and checks, and confirmed GitHub review, close, and merge-when-ready actions.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+            "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "close_pr",
+          "description": "Close PR: close the explicitly selected PRs and post their supplied closing comments. Requires explicit scoped user authorization, not a recommendation or bucket. A confirmed bulk request covers the listed targets without repeated per-PR prompts. Empty comments are allowed; no suggested text is inserted automatically.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", "description": "Must match the open board repository." },
+              "confirmed": { "type": "boolean", "const": true, "description": "Only true after explicit user authorization of this action, target scope and public text. An explicit scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1, "description": "Exact displayed head SHA; changed targets fail without writing." },
+                    "comment": { "type": "string", "maxLength": 60000, "description": "Exact authorized public closing comment; empty means close without a comment." }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "submit_feedback",
+          "description": "Submit feedback: publish COMMENT reviews with the supplied public text for explicitly selected PRs. Requires explicit scoped user authorization, not a recommendation or bucket. One confirmed bulk request covers the listed targets; results report each failure or partial outcome without automatic retries.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit user authorization of this action, target scope and public text is required. A scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1 },
+                    "comment": { "type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 60000 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "request_changes",
+          "description": "Request changes: publish REQUEST_CHANGES reviews with the supplied public text for explicitly selected PRs. Requires explicit scoped user authorization, not a recommendation or bucket. One confirmed bulk request covers the listed targets; results report individual failures without automatic retries.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit user authorization of this action, target scope and public text is required. A scoped bulk request suffices; AI recommendations do not." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1 },
+                    "comment": { "type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 60000 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "approve_and_auto_merge",
+          "description": "Approve + merge when ready: submit approvals at the supplied heads, approve eligible workflow runs explicitly associated with each PR, then merge immediately when eligible or enable auto-merge with a merge commit. Required merge queues are respected; no admin override is used. Matches the board button: confirmation authorizes contributor-code execution and immediate merging; unassociated runs need separate confirmation and required checks are not bypassed. Requires explicit scoped user authorization, not an approve recommendation or bucket. A confirmed bulk request covers all listed targets. The action name is retained for compatibility.",
+          "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["repo", "confirmed", "items"],
+            "properties": {
+              "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit authorization covers approval, associated workflow execution, immediate merge when eligible or auto-merge, target scope and public text. A scoped bulk request suffices; never infer this from AI reviews or buckets." },
+              "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["number", "headRefOid", "comment"],
+                  "properties": {
+                    "number": { "type": "integer", "minimum": 1 },
+                    "headRefOid": { "type": "string", "minLength": 1, "description": "Exact reviewed/displayed SHA; changed targets fail without writing." },
+                    "comment": { "type": "string", "maxLength": 60000, "description": "Exact authorized public approval text; empty permits approval without a comment." }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "get_board",
+          "description": "Return every pull request on the board with its column, AI recommendation, labels, checks, and decision.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              }
+            }
+          }
+        },
+        {
+          "name": "refresh",
+          "description": "Fetch open pull requests; adds new ones and removes any that were merged or closed.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              }
+            }
+          }
+        },
+        {
+          "name": "start_review",
+          "description": "Queue eligible pull requests for AI review. Parked recommendations and manual holds are excluded; use guided re-review to revisit them.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              },
+              "numbers": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "start_rereview",
+          "description": "Queue one pull request for a guided re-review; new evidence or maintainer direction is required for parked or unchanged pull requests.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              },
+              "number": {
+                "type": "integer"
+              },
+              "guidance": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            }
+          }
+        },
+        {
+          "name": "record_review",
+          "description": "Record AI review results for one or more pull requests; moves each card into its recommended bucket.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reviews"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              },
+              "reviews": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "number",
+                    "queueId",
+                    "recommendation",
+                    "rationale",
+                    "suggestedComment"
+                  ],
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "description": "Pull request number."
+                    },
+                    "queueId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The current queueId handed out when the review was requested; must match exactly."
+                    },
+                    "recommendation": {
+                      "type": "string",
+                      "enum": [
+                        "close",
+                        "probably-reject",
+                        "request-changes",
+                        "needs-insight",
+                        "approve"
+                      ],
+                      "description": "Which bucket the pull request belongs in."
+                    },
+                    "rationale": {
+                      "type": "string",
+                      "description": "Internal: one sentence explaining the deciding factor, shown on the card."
+                    },
+                    "summary": {
+                      "type": "string",
+                      "description": "What the pull request actually changes."
+                    },
+                    "repoFit": {
+                      "type": "string",
+                      "description": "Concrete Copilot relevance and specific user value across supported workflows and modalities."
+                    },
+                    "compliance": {
+                      "type": "string",
+                      "description": "Deterministic checks: frontmatter, naming, README regeneration, manifests."
+                    },
+                    "differentiation": {
+                      "type": "string",
+                      "description": "Knowledge-uplift verdict (high / partial / none / undetermined) with source evidence and overlap with existing resources; undetermined identifies a material evidence gap, not no value."
+                    },
+                    "risks": {
+                      "type": "string",
+                      "description": "Internal: correctness, security, licensing, or harmful-content concerns."
+                    },
+                    "validation": {
+                      "type": "string",
+                      "description": "Evidence the contributor tested or validated the change."
+                    },
+                    "confidence": {
+                      "type": "string",
+                      "enum": [
+                        "low",
+                        "medium",
+                        "high"
+                      ],
+                      "description": "Confidence in the recommendation."
+                    },
+                    "checkNext": {
+                      "type": "string",
+                      "description": "Internal: what a maintainer should verify by hand before acting; not instructions for the PR author."
+                    },
+                    "suggestedComment": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "description": "`suggestedComment` is required for every recommendation and must contain non-whitespace public text ready to post verbatim as the maintainer addressing the PR author directly, in a natural maintainer voice, not an agent report to the maintainer.\nState concrete evidence (files, lines, or links where available) and actionable changes the author can make, or a clear evidence-backed decision about the contribution.\nKeep maintainer-only advice, verification tasks, and uncertainty about how to act in internal fields such as `rationale`, `risks`, and `checkNext`, not in the public comment.\nDo not tell the maintainer what to do: avoid phrases such as 'I recommend closing this submission', 'Have a maintainer confirm...', or 'Confirm the required approval'. Do not mention board buckets, queue tokens, internal calibration, or internal recommendation labels.\nPreserve uncertainty: distinguish observed facts from unresolved questions, ask the author only for information they can reasonably provide, and do not turn a tentative internal recommendation into a settled public decision.\nDo not invent claims of completed remote actions (for example, 'I closed this PR', 'approved', or 'enabled auto-merge'); recording a review performs none of them.\nWhen there is no corrective feedback, write a brief courteous author-facing comment that thanks the author and states only what the evidence supports. For an `approve` recommendation, encourage the contributor without claiming the PR has been approved or merged. Do not invent individualized praise, validation, or feedback."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "move_item",
+          "description": "Manually move a pull request to a bucket. Moving to 'unreviewed' clears its AI review.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number",
+              "column"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              },
+              "number": {
+                "type": "integer"
+              },
+              "column": {
+                "type": "string",
+                "enum": [
+                  "unreviewed",
+                  "close",
+                  "probably-reject",
+                  "needs-attention",
+                  "approve",
+                  "request-changes",
+                  "needs-insight"
+                ]
+              },
+              "headRefOid": {
+                "type": "string",
+                "description": "Commit SHA displayed when choosing the bucket; required for a current manual approval choice."
+              }
+            }
+          }
+        },
+        {
+          "name": "reset_board",
+          "description": "Clear all local AI reviews, queued reviews, manual moves, recorded actions, and history, then reload open pull requests. Does not change anything on GitHub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              }
+            }
+          }
+        },
+        {
+          "name": "get_pr",
+          "description": "Fetch a pull request's rendered description, comments, submitted reviews, and changed files, plus its stored AI review.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                "description": "Repository in owner/repo form. Defaults to github/awesome-copilot."
+              },
+              "number": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "name": "record_error_handoff",
+          "description": "Confirm the actual child-session ID or creation failure for a pending Send to agent request. Never confirm message dispatch as child creation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requestId",
+              "status"
+            ],
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "created",
+                  "failed"
+                ]
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

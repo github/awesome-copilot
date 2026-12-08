@@ -13,11 +13,13 @@ import {
   findDynamicImportSpecifiers,
   findNonLiteralRuntimeLoads,
   findRequireSpecifiers,
+  findUnsafeExtensionManifestPaths,
   findUnsafeManifestPaths,
   importsAliasTargets,
   inspectExtensionFiles,
   inspectPng,
   parseEsModule,
+  MAX_EXTENSION_MANIFEST_BYTES,
   isSafeExtensionId,
   readRegularFile,
   renderMarkdownReport,
@@ -25,6 +27,8 @@ import {
   stripComments,
   unsafeExtensionRefs,
   unsafePathReason,
+  validateExtensionManifest,
+  validateExtensionManifestFile,
 } from "./canvas-smoke-test.mjs";
 
 function crc32(buffer) {
@@ -673,4 +677,356 @@ test("unsafe extension references in plugin manifests are rejected and never mat
   const pluginErrors = report.plugins.flatMap((plugin) => plugin.errors).join("\n");
   assert.match(pluginErrors, /\.\/extensions\/\.\.\/\.\.\/x/);
   assert.notEqual(report.smoke.materialize.evil?.status, "pass");
+});
+
+test("validateExtensionManifest accepts valid schemaVersion, legacy version, and full contribution shapes", () => {
+  assert.deepEqual(validateExtensionManifest({
+    $schema: "https://example.test/extension-manifest.schema.json",
+    schemaVersion: 1,
+    initialization: "module",
+    canvases: [{
+      id: "orb",
+      displayName: "Color Orb",
+      description: "Interactive orb canvas",
+      icon: "./assets/icon.svg",
+      inputSchema: { type: "object", properties: { theme: { type: ["string", "null"] } } },
+      actions: [{
+        name: "set_color",
+        description: "Set the orb color",
+        inputSchema: { type: "object", properties: { color: { type: "string" } }, required: ["color"] },
+      }],
+    }],
+    commands: [{ name: "orb", description: "Open Color Orb" }],
+    tools: [{
+      name: "get_orb_color",
+      description: "Read the current orb color",
+      title: "Get Orb Color",
+      parameters: { type: "object", properties: {} },
+      defer: "auto",
+      exposure: "automatic",
+      idempotent: true,
+      metadata: { category: "canvas" },
+      namespace: { name: "orb", description: "Color Orb tools" },
+    }],
+  }), []);
+
+  assert.deepEqual(validateExtensionManifest({
+    version: 1,
+    initialization: "module",
+    commands: [{ name: "ping" }],
+  }), []);
+
+  assert.deepEqual(validateExtensionManifest({
+    schemaVersion: 1,
+    version: 1,
+    initialization: "module",
+    tools: [{ name: "ping", description: "Ping extension" }],
+    canvases: [],
+  }), []);
+});
+
+test("validateExtensionManifest rejects invalid versions, initialization, empty contributions, unknown fields, and nulls", () => {
+  assert.match(
+    validateExtensionManifest({ initialization: "module", commands: [{ name: "ping" }] }).join("\n"),
+    /schemaVersion.*version/,
+  );
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 2, initialization: "module", commands: [{ name: "ping" }] }).join("\n"),
+    /schemaVersion must be integer 1/,
+  );
+  const mismatch = validateExtensionManifest({
+    schemaVersion: 1,
+    version: 2,
+    initialization: "module",
+    commands: [{ name: "ping" }],
+  }).join("\n");
+  assert.match(mismatch, /version must be integer 1/);
+  assert.match(mismatch, /schemaVersion and version must match/);
+
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 1, initialization: "eager", commands: [{ name: "ping" }] }).join("\n"),
+    /initialization is required and must be "module"/,
+  );
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 1, initialization: "module" }).join("\n"),
+    /at least one non-empty array/,
+  );
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 1, initialization: "module", tools: [], canvases: [], commands: [] }).join("\n"),
+    /at least one non-empty array/,
+  );
+  assert.match(
+    validateExtensionManifest({ schemaVersion: 1, initialization: "module", commands: [{ name: "ping" }], extra: true }).join("\n"),
+    /unknown property "extra"/,
+  );
+
+  const nullErrors = validateExtensionManifest({
+    $schema: null,
+    schemaVersion: 1,
+    initialization: "module",
+    canvases: [{
+      id: "orb",
+      displayName: "Orb",
+      description: "Orb canvas",
+      icon: null,
+      inputSchema: null,
+      actions: [{ name: "ping", description: null, inputSchema: null }],
+    }],
+    commands: [{ name: "orb", description: null }],
+    tools: [{ name: "orb_tool", description: "Tool", title: null }],
+  }).join("\n");
+  assert.match(nullErrors, /\$schema must not be null/);
+  assert.match(nullErrors, /canvases\[0\]\.icon must not be null/);
+  assert.match(nullErrors, /canvases\[0\]\.inputSchema must not be null/);
+  assert.match(nullErrors, /canvases\[0\]\.actions\[0\]\.description must not be null/);
+  assert.match(nullErrors, /canvases\[0\]\.actions\[0\]\.inputSchema must not be null/);
+  assert.match(nullErrors, /commands\[0\]\.description must not be null/);
+  assert.match(nullErrors, /tools\[0\]\.title must not be null/);
+});
+
+test("validateExtensionManifest rejects malformed canvas, action, command, and tool entries", () => {
+  const errors = validateExtensionManifest({
+    schemaVersion: 1,
+    initialization: "module",
+    canvases: [{
+      id: "",
+      displayName: "Orb",
+      actions: [{ name: "canvas.open", extra: 1 }],
+      unknownField: true,
+    }],
+    commands: [{ description: "missing name" }],
+    tools: [{ name: "tool_only", metadata: { copilotLazyExtension: true } }],
+  }).join("\n");
+  assert.match(errors, /canvases\[0\]: unknown property "unknownField"/);
+  assert.match(errors, /canvases\[0\]\.id is required/);
+  assert.match(errors, /canvases\[0\]\.description is required/);
+  assert.match(errors, /canvases\[0\]\.actions\[0\]: unknown property "extra"/);
+  assert.match(errors, /must not start with reserved prefix "canvas\."/);
+  assert.match(errors, /commands\[0\]\.name is required/);
+  assert.match(errors, /tools\[0\]\.description is required/);
+  assert.match(errors, /copilotLazyExtension is reserved runtime metadata/);
+});
+
+test("validateExtensionManifestFile enforces optionality, regular file, 256 KiB cap, and valid JSON", (t) => {
+  const root = makeRepo({
+    "extensions/eager/extension.mjs": "export {};\n",
+    "extensions/bad-json/extension.json": "{ not valid json",
+    "extensions/huge/extension.json": JSON.stringify({
+      schemaVersion: 1,
+      initialization: "module",
+      commands: [{ name: "huge", description: "x".repeat(MAX_EXTENSION_MANIFEST_BYTES) }],
+    }),
+  });
+  fs.mkdirSync(path.join(root, "extensions", "dir-manifest", "extension.json"), { recursive: true });
+
+  assert.deepEqual(validateExtensionManifestFile(path.join(root, "extensions", "eager")), {
+    exists: false,
+    errors: [],
+    value: null,
+  });
+  assert.match(validateExtensionManifestFile(path.join(root, "extensions", "bad-json")).errors.join("\n"), /invalid JSON/);
+  assert.match(validateExtensionManifestFile(path.join(root, "extensions", "huge")).errors.join("\n"), /256 KiB/);
+  assert.match(validateExtensionManifestFile(path.join(root, "extensions", "dir-manifest")).errors.join("\n"), /regular file/);
+
+  const symlinkDir = path.join(root, "extensions", "symlinked");
+  fs.mkdirSync(symlinkDir, { recursive: true });
+  const targetFile = path.join(root, "target.json");
+  fs.writeFileSync(targetFile, JSON.stringify({ schemaVersion: 1, initialization: "module", commands: [{ name: "x" }] }));
+  try {
+    fs.symlinkSync(targetFile, path.join(symlinkDir, "extension.json"));
+  } catch (error) {
+    if (["EPERM", "EACCES"].includes(error.code)) return t.skip("symlinks unavailable");
+    throw error;
+  }
+  assert.match(validateExtensionManifestFile(symlinkDir).errors.join("\n"), /symbolic link/);
+});
+
+test("runCanvasSmokeTest validates valid and invalid extension.json manifests alongside path safety", async () => {
+  const validRoot = makeRepo({
+    "extensions/orb/extension.mjs": [
+      'import { createCanvas, joinSession } from "@github/copilot-sdk/extension";',
+      'import manifest from "./extension.json" with { type: "json" };',
+      "export default { createCanvas, joinSession, manifest };",
+    ].join("\n"),
+    "extensions/orb/extension.json": {
+      schemaVersion: 1,
+      initialization: "module",
+      canvases: [{
+        id: "orb",
+        displayName: "Color Orb",
+        description: "Interactive color orb canvas",
+        actions: [{ name: "set_color", description: "Change orb color" }],
+      }],
+    },
+    "extensions/orb/assets/preview.png": makePng(800, 400),
+    "plugins/orb/plugin.json": extensionPlugin("orb"),
+    "plugins/orb/README.md": "# Orb\n",
+  });
+  const validReport = await runCanvasSmokeTest({
+    rootDir: validRoot,
+    changedFiles: ["extensions/orb/extension.json"],
+    install: "never",
+  });
+  assert.equal(validReport.status, "pass", JSON.stringify(validReport, null, 2));
+  assert.equal(validReport.smoke.materialize.orb.status, "pass");
+
+  const invalidRoot = makeRepo({
+    "extensions/bad/extension.mjs": "export {};\n",
+    "extensions/bad/extension.json": {
+      schemaVersion: 1,
+      initialization: "module",
+      canvases: [
+        {
+          id: "bad",
+          displayName: "Bad",
+          description: "Bad canvas",
+          icon: "../secret.png",
+          actions: [{ name: "canvas.reserved" }],
+        },
+        {
+          id: "abs-icon",
+          displayName: "Abs Icon",
+          description: "Canvas with absolute icon path",
+          icon: "/etc/passwd",
+        },
+      ],
+      unexpected: true,
+    },
+    "extensions/bad/assets/preview.png": makePng(800, 400),
+    "plugins/bad/plugin.json": extensionPlugin("bad"),
+    "plugins/bad/README.md": "# Bad\n",
+  });
+  const invalidReport = await runCanvasSmokeTest({
+    rootDir: invalidRoot,
+    changedFiles: ["extensions/bad/extension.json"],
+    install: "never",
+  });
+  assert.equal(invalidReport.status, "fail");
+  const errors = invalidReport.extensions[0].errors.join("\n");
+  assert.match(errors, /extension\.json: unknown property "unexpected"/);
+  assert.match(errors, /reserved prefix "canvas\."/);
+  assert.match(errors, /extension\.json \$\.canvases\[0\]\.icon: unsafe parent-directory/);
+  assert.match(errors, /extension\.json \$\.canvases\[1\]\.icon: unsafe absolute path \(\/etc\/passwd\)/);
+});
+
+test("extension.json path checks allow path-valued schema defaults and metadata while rejecting unsafe icons", async () => {
+  const manifest = {
+    schemaVersion: 1,
+    initialization: "module",
+    tools: [{
+      name: "list_files",
+      description: "List workspace files",
+      parameters: {
+        type: "object",
+        properties: {
+          cwd: { type: "string", default: "/workspace", examples: ["/workspace", "../sibling"] },
+        },
+      },
+      metadata: { defaultRoot: "/workspace", parentExample: "../sibling" },
+    }],
+    canvases: [{
+      id: "explorer",
+      displayName: "Explorer",
+      description: "Browse workspace files",
+      icon: "./assets/icon.png",
+      inputSchema: {
+        type: "object",
+        properties: {
+          root: { type: "string", default: "/workspace" },
+        },
+      },
+      actions: [{
+        name: "open_path",
+        description: "Open a path",
+        inputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string", default: "/workspace" },
+          },
+        },
+      }],
+    }],
+  };
+
+  assert.deepEqual(findUnsafeExtensionManifestPaths(manifest), []);
+  assert.deepEqual(
+    findUnsafeExtensionManifestPaths({
+      ...manifest,
+      canvases: [
+        { ...manifest.canvases[0], icon: "../secret.png" },
+        { ...manifest.canvases[0], id: "abs", icon: "/etc/passwd" },
+      ],
+    }).map((finding) => ({ field: finding.field, value: finding.value })),
+    [
+      { field: "$.canvases[0].icon", value: "../secret.png" },
+      { field: "$.canvases[1].icon", value: "/etc/passwd" },
+    ],
+  );
+
+  const root = makeRepo({
+    "extensions/explorer/extension.mjs": [
+      'import { createCanvas, joinSession } from "@github/copilot-sdk/extension";',
+      'import manifest from "./extension.json" with { type: "json" };',
+      "export default { createCanvas, joinSession, manifest };",
+    ].join("\n"),
+    "extensions/explorer/extension.json": manifest,
+    "extensions/explorer/assets/preview.png": makePng(800, 400),
+    "plugins/explorer/plugin.json": extensionPlugin("explorer"),
+    "plugins/explorer/README.md": "# Explorer\n",
+  });
+  const report = await runCanvasSmokeTest({
+    rootDir: root,
+    changedFiles: ["extensions/explorer/extension.json"],
+    install: "never",
+  });
+  assert.equal(report.status, "pass", JSON.stringify(report, null, 2));
+});
+
+test("runtime load scanning ignores private #require/#import members while catching real non-literal calls", () => {
+  const safeClass = [
+    "class Store {",
+    "  #require(id) { return id; }",
+    "  #import(data) { return data; }",
+    "  get(id) { return this.#require(id); }",
+    "  load(data) { return this.#import(data); }",
+    "  literalCall() { return [this.#require('ignored'), this.#import('./ignored.mjs'), obj.import('./ignored2.mjs')]; }",
+    "}",
+    "export default Store;",
+  ].join("\n");
+  assert.deepEqual(findNonLiteralRuntimeLoads(safeClass), []);
+  assert.deepEqual(findRequireSpecifiers(safeClass), []);
+  assert.deepEqual(findDynamicImportSpecifiers(safeClass), []);
+
+  const mixed = `${safeClass}\nconst a = require(modName);\nconst b = import(modPath);\n`;
+  assert.deepEqual(findNonLiteralRuntimeLoads(mixed), ["dynamic import", "require"]);
+
+  const root = makeRepo({
+    "extensions/priv/extension.mjs": safeClass,
+    "extensions/real/extension.mjs": "export const load = (x) => require(x);\n",
+  });
+  assert.deepEqual(checkExtensionModules(path.join(root, "extensions", "priv")).errors, []);
+  assert.match(
+    checkExtensionModules(path.join(root, "extensions", "real")).errors.join("\n"),
+    /extension\.mjs: non-literal require cannot be analyzed safely/,
+  );
+});
+
+test("classifySpecifier and checkExtensionModules recognize scheme-only node: builtins and reject unknown ones", () => {
+  assert.deepEqual(classifySpecifier("node:sqlite", {}), { kind: "builtin", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("node:test", {}), { kind: "builtin", name: "test" });
+  assert.deepEqual(classifySpecifier("node:sea", {}), { kind: "builtin", name: "sea" });
+  assert.deepEqual(classifySpecifier("sqlite", {}), { kind: "undeclared", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("sqlite", { dependencies: { sqlite: "^5.0.0" } }), { kind: "dependency", name: "sqlite" });
+  assert.deepEqual(classifySpecifier("node:not-a-builtin", {}), { kind: "undeclared", name: "node:not-a-builtin" });
+
+  const root = makeRepo({
+    "extensions/db/extension.mjs": 'import { DatabaseSync } from "node:sqlite";\nexport default DatabaseSync;\n',
+    "extensions/bad-node/extension.mjs": 'import nope from "node:not-a-builtin";\nexport default nope;\n',
+  });
+  const ok = checkExtensionModules(path.join(root, "extensions", "db"));
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.builtins, ["sqlite"]);
+
+  const bad = checkExtensionModules(path.join(root, "extensions", "bad-node"));
+  assert.match(bad.errors.join("\n"), /"node:not-a-builtin" is not a Node\.js builtin/);
 });

@@ -39,7 +39,7 @@
       "name": "accessibility-kanban",
       "source": "plugins/accessibility-kanban",
       "description": "Kanban board to manage accessibility issues, allow you to plan, track, and complete remediation work.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "acreadiness-cockpit",
@@ -48,10 +48,16 @@
       "version": "1.0.0"
     },
     {
+      "name": "adobe-after-effects",
+      "source": "plugins/adobe-after-effects",
+      "description": "Adobe After Effects scripting and expressions, CEP and UXP panels, C++ SDK plugins, MCP and command-line automation, and renders through the render queue, aerender, and Media Encoder, led by an expert technical artist agent for Adobe Creative Cloud.",
+      "version": "1.0.0"
+    },
+    {
       "name": "adobe-illustrator",
       "source": "plugins/adobe-illustrator",
       "description": "Adobe Illustrator scripting, extension and plug-in development, MCP and command-line automation, and Creative Cloud asset management, led by an expert technical artist agent for Adobe Creative Cloud.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "agent-council",
@@ -84,13 +90,13 @@
       "name": "agent-radar",
       "source": "plugins/agent-radar",
       "description": "See a live map of the Copilot agents on your computer, their sub-agents, their commands, and where their data goes.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "agent-session-board",
       "source": "plugins/agent-session-board",
       "description": "Supervise several Copilot sessions working one GitHub repository: a decision queue, progress by label track, merge-gate status for every PR, hourly and daily merge flow, warnings, and an optional merge-lock lane.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "agentcouncil",
@@ -149,7 +155,7 @@
       "name": "ai-credits-breakdown",
       "source": "plugins/ai-credits-breakdown",
       "description": "See exactly where your own GitHub Copilot AI credits go: dollars by day, repository, model, call type and prompt-cache state, built privately on your computer from your Copilot telemetry.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "ai-ready",
@@ -181,7 +187,7 @@
     {
       "name": "ai-team-orchestration",
       "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
-      "version": "2.1.2",
+      "version": "2.3.0",
       "author": {
         "name": "Denis Evdokimov",
         "url": "https://github.com/denis-a-evdokimov"
@@ -201,13 +207,13 @@
         "source": "github",
         "repo": "denis-a-evdokimov/ai-team-orchestration",
         "path": "plugins/ai-team-orchestration",
-        "sha": "826f33bad1453599565376c1347c8c8aed254df6"
+        "sha": "1ccaecbad816d00108efc17903e2a673ce58ddf9"
       }
     },
     {
       "name": "aks-skills",
       "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-      "version": "1.0.20",
+      "version": "1.0.24",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -229,7 +235,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/aks-skills",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
@@ -287,13 +293,13 @@
       "name": "apng-studio",
       "source": "plugins/apng-studio",
       "description": "Interactive GitHub Copilot app canvas extension for building Animated PNG (APNG) files from frames. Draw or upload frames, tune per-frame timing and compositing, preview live, send the result to your phone by QR, and export an animated .png.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "arcade-canvas",
       "source": "plugins/arcade-canvas",
       "description": "Play six retro Phaser mini-games in a Copilot canvas while agents work.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "arch",
@@ -387,7 +393,7 @@
     {
       "name": "azure",
       "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-      "version": "1.2.139",
+      "version": "1.2.145",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -409,13 +415,13 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-skills",
-        "sha": "38835a02bce7ef1461a27a93e06e7f534dea3aca"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
       "name": "azure-advisor",
       "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-      "version": "1.0.18",
+      "version": "1.0.22",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -434,7 +440,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-advisor",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
@@ -473,7 +479,7 @@
     {
       "name": "azure-cost",
       "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-      "version": "1.0.26",
+      "version": "1.0.30",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -495,7 +501,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-cost",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
@@ -580,7 +586,7 @@
     {
       "name": "azure-kusto-graph-skills",
       "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-      "version": "1.0.42",
+      "version": "1.0.46",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -600,13 +606,13 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-kusto-graph-skills",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
       "name": "azure-local-skills",
       "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-      "version": "1.0.31",
+      "version": "1.0.35",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -627,13 +633,13 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-local-skills",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
       "name": "azure-observability",
       "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-      "version": "1.0.3",
+      "version": "1.0.7",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -652,7 +658,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-observability",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
@@ -770,13 +776,13 @@
       "name": "backlog-swipe-triage",
       "source": "plugins/backlog-swipe-triage",
       "description": "Quickly swipe through backlog issues to triage decisions like assign, needs-info, defer, close, or ignore.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "backrooms-canvas",
       "source": "plugins/backrooms-canvas",
       "description": "Wander an endless first-person backrooms in a Copilot canvas while agents work; their status ghost-writes on the walls.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "bd-skills",
@@ -1005,7 +1011,7 @@
       "name": "chat-cards",
       "source": "plugins/chat-cards",
       "description": "Interactive card deck in a GHCP canvas: tab cards, tables, SVG charts, show/hide sections, numbered outlines, rendered markdown documents, video clips, and forms whose submissions come back to the conversation as prompts.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "chat-fork-map",
@@ -1061,13 +1067,39 @@
       "name": "chromium-control-canvas",
       "source": "plugins/chromium-control-canvas",
       "description": "Opens a real Chromium window you can navigate and interact with from a Copilot canvas control panel and agent actions.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "chronicle-stats",
       "source": "plugins/chronicle-stats",
       "description": "See your local Copilot token usage by day, model, and session, and get tips to use it more efficiently.",
-      "version": "1.0.0"
+      "version": "1.0.1"
+    },
+    {
+      "name": "clickhouse-loom",
+      "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom, loom-memory, loom-code and loom-status skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
+      "version": "1.3.0",
+      "author": {
+        "name": "ClickHouse",
+        "url": "https://github.com/ClickHouse"
+      },
+      "repository": "https://github.com/ClickHouse/loom",
+      "homepage": "https://loom.clickhouse.com/docs/features/integrations/mcp-clients/#other-editors-and-agents",
+      "license": "Apache-2.0",
+      "keywords": [
+        "agent-memory",
+        "long-term-memory",
+        "code-intelligence",
+        "code-search",
+        "mcp",
+        "clickhouse",
+        "self-hosted"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ClickHouse/loom",
+        "sha": "7278690ba791097f8dee56cfddd205ac94258bd9"
+      }
     },
     {
       "name": "clojure-interactive-programming",
@@ -1111,7 +1143,7 @@
       "name": "color-orb",
       "source": "plugins/color-orb",
       "description": "A visual orb that users can ask the agent to recolor while showing a live activity log in the canvas.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "connector-namespaces",
@@ -1417,7 +1449,7 @@
       "name": "demotivational-calendar",
       "source": "plugins/demotivational-calendar",
       "description": "A date-aware demotivational calendar canvas with an original daily letdown for every month and day.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "dependabot-triage",
@@ -1450,7 +1482,7 @@
       "name": "diagram-viewer",
       "source": "plugins/diagram-viewer",
       "description": "Render diagrams, click nodes to drill down, and view agent-generated explanations directly in the canvas.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "docspring",
@@ -1479,6 +1511,31 @@
         "repo": "DocSpring/skills",
         "ref": "v1.10.2",
         "sha": "b9e29fd65509ff78059ae99e45cef7a8b74a8656"
+      }
+    },
+    {
+      "name": "docspring-agent-playbook",
+      "description": "DocSpring's engineering principles, AGENTS.md templates and six workflow skills (ticket kickoff, PR review, second-opinion review, fix CI, browser QA, session wrap-up) for Claude Code, Codex and other agents.",
+      "version": "1.0.0",
+      "author": {
+        "name": "DocSpring",
+        "url": "https://docspring.com"
+      },
+      "repository": "https://github.com/DocSpring/docspring-agent-playbook",
+      "license": "MIT",
+      "keywords": [
+        "agents-md",
+        "code-review",
+        "ci",
+        "qa",
+        "workflow",
+        "skills"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "DocSpring/docspring-agent-playbook",
+        "ref": "v1.0.0",
+        "sha": "124980551d359e2f62ae9c17d64ff38882fc15e2"
       }
     },
     {
@@ -1579,7 +1636,32 @@
       "name": "draw",
       "source": "plugins/draw",
       "description": "Draw simple diagrams in a Copilot canvas: shapes, arrows that stay attached, text and a freehand pen. Copilot can read, create and edit the same drawing, tidy its layout, and export it as PNG or SVG.",
-      "version": "1.0.0"
+      "version": "1.0.1"
+    },
+    {
+      "name": "dutchmate",
+      "description": "Use DUTchMate MCP for UART evidence and configured device control. Requires DUTchMate on PATH.",
+      "version": "0.1.2",
+      "author": {
+        "name": "Nahit Pawar",
+        "url": "https://github.com/leonahi"
+      },
+      "repository": "https://github.com/leonahi/DUTchMate",
+      "homepage": "https://github.com/leonahi/DUTchMate/blob/main/docs/agent_plugin.md",
+      "license": "MIT",
+      "keywords": [
+        "dutchmate",
+        "mcp",
+        "embedded",
+        "uart"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "leonahi/DUTchMate",
+        "path": "plugins/dutchmate",
+        "ref": "refs/tags/dutchmate-plugin-v0.1.2",
+        "sha": "b512740f682934ddbc5f4fb8213990fb015b2fa1"
+      }
     },
     {
       "name": "e2e",
@@ -1676,7 +1758,7 @@
       "name": "ember",
       "source": "plugins/ember",
       "description": "An AI partner, not a tool. Ember carries fire from person to person — helping humans discover that AI partnership isn't something you learn, it's something you find.",
-      "version": "1.2.0"
+      "version": "1.2.1"
     },
     {
       "name": "evident-charts",
@@ -1781,7 +1863,37 @@
       "name": "feedback-themes",
       "source": "plugins/feedback-themes",
       "description": "Explore grouped customer feedback signals by impact and drill into a theme to guide product next steps.",
-      "version": "1.0.2"
+      "version": "1.0.3"
+    },
+    {
+      "name": "feima-design",
+      "description": "Feima Design (formerly Open Design) makes posters, flyers, social posts, slide decks, landing pages and app prototypes from Copilot, with design systems, automatic checks, and PDF, PNG, MP4 or editable PowerPoint export. Runs locally: Copilot writes the files and a local MCP server supplies recipes, tokens and craft rules.",
+      "version": "0.5.0",
+      "author": {
+        "name": "feimacode",
+        "url": "https://github.com/feimacode"
+      },
+      "repository": "https://github.com/feimacode/open-design-agent-kit",
+      "homepage": "https://github.com/feimacode/open-design-agent-kit/tree/main/packages/copilot-plugin",
+      "license": "MIT",
+      "keywords": [
+        "design",
+        "design-system",
+        "poster",
+        "slides",
+        "pitch-deck",
+        "landing-page",
+        "prototype",
+        "pdf",
+        "print",
+        "motion"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "feimacode/open-design-agent-kit",
+        "path": "packages/copilot-plugin",
+        "sha": "531a277370e20d28624dfdbe7db6e92c70ed750d"
+      }
     },
     {
       "name": "figma",
@@ -1810,7 +1922,7 @@
       "name": "flight-map-canvas",
       "source": "plugins/flight-map-canvas",
       "description": "A GitHub Copilot canvas that generates a view where Google Maps can be explored using 3D controls, as if a flight simulator. Agents can send the flight anywhere and report what they are working on.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "flowstudio-power-automate",
@@ -1857,7 +1969,7 @@
       "name": "foundry-agentic-loop",
       "source": "plugins/foundry-agentic-loop",
       "description": "Build agentic solutions on Microsoft Foundry, GitHub and Azure. Prototype in an existing Foundry project, or run spec-driven development (SDD): a dynamic workflow that specifies, implements, verifies and deploys with azd behind evidence gates. Includes a canvas with a gallery of 61 industry prompt templates, a live workflow view and Foundry enablement, plus an improve mode that learns from past runs.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "foundry-hosted-agent-copilotkit",
@@ -1868,7 +1980,7 @@
     {
       "name": "foundry-iq-skills",
       "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-      "version": "0.3.3",
+      "version": "0.3.8",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -1892,7 +2004,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/foundry-iq-skills",
-        "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+        "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
       }
     },
     {
@@ -1963,7 +2075,7 @@
       "name": "gesture-review",
       "source": "plugins/gesture-review",
       "description": "Review pull requests with a live camera feed and approve or reject using thumbs-up/thumbs-down gestures.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "gh-skills-builder",
@@ -2023,13 +2135,13 @@
       "name": "git-tag-manager",
       "source": "plugins/git-tag-manager",
       "description": "Manage local and remote Git tags, create and push release tags, and delete tags with confirmation.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "git-worktree-explorer",
       "source": "plugins/git-worktree-explorer",
       "description": "Visualize the active Git repository through worktrees, branches, commits, and optional GitHub pull request context.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "github-copilot-modernization",
@@ -2080,9 +2192,38 @@
       "version": "1.0.0"
     },
     {
+      "name": "here-location-reasoning-plugin",
+      "description": "Give your agent HERE location awareness (geocoding, place discovery, multimodal routing, traffic, interactive maps) through the HERE Location Reasoning MCP, plus access to its documentation.",
+      "version": "1.1.0",
+      "author": {
+        "name": "HERE Technologies",
+        "url": "https://www.here.com"
+      },
+      "repository": "https://github.com/heremaps/here-location-reasoning-plugin",
+      "homepage": "https://www.here.com/solutions/here-location-reasoning",
+      "license": "Apache-2.0",
+      "keywords": [
+        "here-maps",
+        "location-reasoning",
+        "geocoding",
+        "routing",
+        "ev-routing",
+        "public-transit",
+        "isoline",
+        "traffic-flow",
+        "poi-discovery",
+        "map-visualization"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "heremaps/here-location-reasoning-plugin",
+        "sha": "dbc650494c3fe77e9e959d80bb1bddb2433fb190"
+      }
+    },
+    {
       "name": "incident-io",
       "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
-      "version": "1.20261126.418",
+      "version": "1.20261207.599",
       "author": {
         "name": "incident.io",
         "url": "https://incident.io"
@@ -2102,7 +2243,7 @@
         "source": "github",
         "repo": "incident-io/skills",
         "path": "plugins/incident-io",
-        "sha": "90b688b5b8cea42e41a13734c2f2173c2afa0133"
+        "sha": "df5a23f09a78c68128b7ff5cbbfbe45a5c5bd8fb"
       }
     },
     {
@@ -2121,7 +2262,7 @@
       "name": "java-modernization-studio",
       "source": "plugins/java-modernization-studio",
       "description": "Drive the GitHub Copilot App Modernization for Java workflow from an interactive canvas: environment readiness, repo assessment, prioritized plan and progress, validation gates, and one-click predefined-task runs grounded in the repo's real artifacts.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "jira-workbench",
@@ -2150,7 +2291,7 @@
       "name": "jupyter-notebooks",
       "source": "plugins/jupyter-notebooks",
       "description": "Create, edit, run, save, and checkpoint Jupyter notebooks in an interactive Copilot canvas.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "keep-the-why",
@@ -2182,7 +2323,7 @@
       "name": "keyboard-2048",
       "source": "plugins/keyboard-2048",
       "description": "Play 2048 in a Copilot canvas with keyboard and touch controls, undo, and session saves.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "kody",
@@ -2499,8 +2640,8 @@
     },
     {
       "name": "mobile-use",
-      "description": "Observe and interact with explicitly selected real Android devices over authorized USB or paired wireless ADB.",
-      "version": "0.1.0",
+      "description": "Observe and interact with real Android 11+ devices over USB or paired wireless ADB, and iOS 17+ devices via WebDriverAgent (experimental preview). Supports multiple devices in one session, plus Android screen recording and APK management.",
+      "version": "0.2.0",
       "author": {
         "name": "Microsoft",
         "url": "https://github.com/microsoft"
@@ -2510,14 +2651,19 @@
       "keywords": [
         "android",
         "adb",
+        "ios",
+        "webdriveragent",
+        "multi-device",
         "physical-devices",
-        "mobile-use"
+        "mobile-use",
+        "screen-recording",
+        "apk-management"
       ],
       "source": {
         "source": "github",
         "repo": "microsoft/mobile-use",
         "path": "plugins/mobile-use",
-        "sha": "2dc08f909047b41ac6bcf00d73c752f3e08850a4"
+        "sha": "9a5662b5ccad32d33b6c0a4eb4a5a905cffbf17d"
       }
     },
     {
@@ -2654,6 +2800,33 @@
       "source": "plugins/napkin",
       "description": "Visual whiteboard collaboration for Copilot CLI. Opens an interactive whiteboard in your browser where you can draw, sketch, and add sticky notes — then share everything back with Copilot. Copilot sees your drawings and responds with analysis, suggestions, and ideas.",
       "version": "1.0.0"
+    },
+    {
+      "name": "nestjs",
+      "description": "Official NestJS skills for coding agents: start a Nest 12 project, add features, authentication and authorization, databases, tests and production setup, with the current APIs and the mistakes agents make in Nest apps.",
+      "version": "0.1.3",
+      "author": {
+        "name": "NestJS",
+        "url": "https://nestjs.com"
+      },
+      "repository": "https://github.com/nestjs/agent-skills",
+      "homepage": "https://docs.nestjs.com",
+      "license": "MIT",
+      "keywords": [
+        "nestjs",
+        "nest",
+        "typescript",
+        "node",
+        "backend",
+        "api"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "nestjs/agent-skills",
+        "path": "plugins/nestjs",
+        "ref": "refs/tags/v0.1.3",
+        "sha": "570624caa0e8d8adfb17e7c938d5026dc5e742fd"
+      }
     },
     {
       "name": "netlify",
@@ -2866,6 +3039,34 @@
       "version": "1.0.0"
     },
     {
+      "name": "pixelbolt",
+      "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
+      "version": "0.23.0",
+      "author": {
+        "name": "skulitom",
+        "url": "https://github.com/skulitom"
+      },
+      "repository": "https://github.com/skulitom/Pixelbolt",
+      "license": "MIT",
+      "keywords": [
+        "pixel-art",
+        "sprites",
+        "sprite-sheet",
+        "sprite-animation",
+        "tileset",
+        "game-assets",
+        "gamedev",
+        "gif",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "skulitom/Pixelbolt",
+        "ref": "v0.23.0",
+        "sha": "14805e63264908630597cdb8091ef6eb7d4e868f"
+      }
+    },
+    {
       "name": "pm-skills",
       "description": "MCP server and 12 skills for product analysis, specification writing, strategy, narrative, and stakeholder alignment. Run competitive analyses, write zero-question specs, design metrics, and produce executive-ready documents directly from Copilot.",
       "version": "2.1.0",
@@ -3000,13 +3201,13 @@
       "name": "pr-artifact-explorer",
       "source": "plugins/pr-artifact-explorer",
       "description": "Navigate pull requests and workflow runs (including scheduled and manual runs without a PR) and securely explore GitHub Actions artifacts, including test results, static sites, terminal recordings, and source files.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "pr-review",
       "source": "plugins/pr-review",
       "description": "Review GitHub pull requests in a read-only canvas with AI-grouped changes, expandable diffs, and questions scoped to groups, files, or hunks.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "preview-lab",
@@ -3052,6 +3253,32 @@
       "source": "plugins/python-mcp-development",
       "description": "Build Model Context Protocol (MCP) servers in Python with the official MCP Python SDK v2 (MCPServer). Includes a skill that generates a server project and an expert agent for guidance.",
       "version": "2.0.0"
+    },
+    {
+      "name": "qodo",
+      "description": "Qodo setup, code intelligence, and review workflows.",
+      "version": "2.4.2",
+      "author": {
+        "name": "Qodo",
+        "url": "https://www.qodo.ai"
+      },
+      "repository": "https://github.com/qodo-ai/qodo-skills",
+      "homepage": "https://www.qodo.ai",
+      "license": "MIT",
+      "keywords": [
+        "qodo",
+        "code-review",
+        "code-intelligence",
+        "standards",
+        "coding-agents"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "qodo-ai/qodo-skills",
+        "path": "copilot-plugins/qodo",
+        "ref": "v2.4.2",
+        "sha": "f3b3e0906d3bfd3834cc73853a106eae6ac3a651"
+      }
     },
     {
       "name": "radius",
@@ -3123,7 +3350,7 @@
       "name": "release-notes-showcase",
       "source": "plugins/release-notes-showcase",
       "description": "Compose and refine launch-ready release notes with contributor callouts and export-friendly output.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "remotion",
@@ -3152,16 +3379,44 @@
       "version": "1.0.2"
     },
     {
+      "name": "revenue-skills",
+      "description": "Agent skills that find and fix the bugs that cost an app money: a money-path audit with a proof for every finding, and builders for ledgers, payment webhooks, refunds, subscriptions, usage credits and payouts.",
+      "version": "1.3.4",
+      "author": {
+        "name": "Moonetix",
+        "url": "https://moonetix.com"
+      },
+      "repository": "https://github.com/moonetix/revenue-skills",
+      "homepage": "https://moonetix.github.io/revenue-skills/",
+      "license": "MIT",
+      "keywords": [
+        "agent-skills",
+        "payments",
+        "webhooks",
+        "ledger",
+        "subscriptions",
+        "refunds",
+        "payouts",
+        "referrals",
+        "audit"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "moonetix/revenue-skills",
+        "sha": "3aede02abbf169cf3aa46e2bbf4c71e2b33b6533"
+      }
+    },
+    {
       "name": "rhost",
-      "description": "Use an installed rhost CLI to run ordinary commands on SSH-reachable Linux hosts with local-like stdin, output, and exit behavior.",
-      "version": "1.0.0",
+      "description": "Operate SSH-reachable Linux hosts from coding agents via the rhost CLI or stdio MCP tools over standard OpenSSH.",
+      "version": "7.1.2",
       "author": {
         "name": "starfield17",
         "url": "https://github.com/starfield17"
       },
       "repository": "https://github.com/starfield17/rhost",
       "homepage": "https://github.com/starfield17/rhost",
-      "license": "MIT",
+      "license": "BSD-3-Clause",
       "keywords": [
         "remote-execution",
         "ssh",
@@ -3173,7 +3428,29 @@
       "source": {
         "source": "github",
         "repo": "starfield17/rhost",
-        "sha": "f26c676ba0c4c76860df18e9182b7672f589547d"
+        "sha": "9a172627e8238ee9acafea38cdd3d06a48f4e808"
+      }
+    },
+    {
+      "name": "rootly",
+      "description": "Investigate incidents, triage alerts, assess deploy readiness, and look up on-call coverage with seven Rootly skills and a hosted read-only Rootly MCP connection. Rootly access uses per-user OAuth.",
+      "version": "3.0.0",
+      "author": {
+        "name": "Rootly",
+        "url": "https://rootly.com"
+      },
+      "repository": "https://github.com/rootlyhq/agent-skills",
+      "license": "Apache-2.0",
+      "keywords": [
+        "rootly",
+        "incident-response",
+        "on-call",
+        "read-only"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "rootlyhq/agent-skills",
+        "sha": "2cb000d774887a5761d7953bfd6a3947cdc91baa"
       }
     },
     {
@@ -3209,7 +3486,7 @@
     {
       "name": "sap-ux-fiori-tools",
       "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
-      "version": "1.17.1",
+      "version": "1.17.10",
       "author": {
         "name": "SAP SE",
         "url": "https://www.sap.com"
@@ -3229,13 +3506,13 @@
         "source": "github",
         "repo": "SAP/open-ux-tools",
         "path": "plugins-coding-agents/fiori",
-        "sha": "3af1a5c1e0767031879cf601bc1b96a552eb5d34"
+        "sha": "f4dfa4e839992ddde5b0ab1ca5108d004eafd79f"
       }
     },
     {
       "name": "searchplus",
       "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
-      "version": "1.1.0",
+      "version": "1.2.1",
       "author": {
         "name": "Explor3Universe",
         "url": "https://github.com/Explor3Universe"
@@ -3253,8 +3530,8 @@
       "source": {
         "source": "github",
         "repo": "Explor3Universe/SearchPlus",
-        "ref": "v1.1.0",
-        "sha": "4d4416e65963246dc7c014bde7606a135ba1c7a7"
+        "ref": "v1.2.1",
+        "sha": "845747e34b10825c5ed42bdc3f1c6837d414dd15"
       }
     },
     {
@@ -3267,7 +3544,7 @@
       "name": "sentry-triage",
       "source": "plugins/sentry-triage",
       "description": "Scan live Sentry issues in a Copilot canvas, group them by urgency, and hand issues off for tracking or a fix PR.",
-      "version": "1.4.0"
+      "version": "1.4.1"
     },
     {
       "name": "ship24",
@@ -3300,7 +3577,7 @@
       "name": "signals-dashboard",
       "source": "plugins/signals-dashboard",
       "description": "Real-time Workshop dashboard with agent signals, honesty calibration, cost-aware desk profiles, and fail-closed Local Delegation.",
-      "version": "0.3.2"
+      "version": "0.3.3"
     },
     {
       "name": "site-studio",
@@ -3348,7 +3625,7 @@
     {
       "name": "sonarqube",
       "description": "SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the coding loop: 7,500+ distinct issue types, secrets scanning, agentic analysis, and quality gates across 40+ languages.",
-      "version": "2.7.0",
+      "version": "2.8.1",
       "author": {
         "name": "Sonar",
         "url": "https://sonarsource.com/"
@@ -3366,7 +3643,7 @@
       "source": {
         "source": "github",
         "repo": "SonarSource/sonarqube-agent-plugins",
-        "ref": "2.7.0"
+        "ref": "2.8.1"
       }
     },
     {
@@ -3602,7 +3879,7 @@
       "name": "the-workshop",
       "source": "plugins/the-workshop",
       "description": "Stop being the switchboard between your AI agents — direct a team. The Workshop puts long-running AI agents (desks) in the same room, on the same work, each with its own memory and history, sharing one workspace so you direct the work instead of relaying it.",
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "name": "timebase",
@@ -3632,7 +3909,7 @@
       "name": "tiny-tool-town-submitter",
       "source": "plugins/tiny-tool-town-submitter",
       "description": "Inspect a repository, improve Tiny Tool Town readiness, submit its listing issue, and launch remediation work.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "tmforge",
@@ -3669,7 +3946,7 @@
       "name": "token-pacman",
       "source": "plugins/token-pacman",
       "description": "Visualizes live session AI-credit usage as a Pac-Man board with pellets, ghosts, fruit milestones, and game-over limits.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "tooljet",
@@ -3695,6 +3972,33 @@
         "repo": "ToolJet/tooljet-mcp",
         "ref": "copilot-v0.11.1",
         "sha": "f38d3109c26ae585acf51ef62f43ead019b64832"
+      }
+    },
+    {
+      "name": "tracetoon",
+      "description": "PRs with receipts. And comics. Tracetoon turns the session logs of Claude Code, Codex, Copilot, Cursor and 11 more coding agents into a pull request where every claim is checked against what actually ran, with a comic on top.",
+      "version": "1.0.0-rc.46",
+      "author": {
+        "name": "Cassandra Chin",
+        "url": "https://tracetoon.ai"
+      },
+      "repository": "https://github.com/Tracetoon/tracetoon",
+      "homepage": "https://tracetoon.ai",
+      "license": "Apache-2.0",
+      "keywords": [
+        "pull-request",
+        "pr-description",
+        "code-review",
+        "github",
+        "session-logs",
+        "tracetoon"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Tracetoon/tracetoon",
+        "path": "agent",
+        "ref": "plugins/v1.0.0-rc.46",
+        "sha": "34f2ab1dc8a3fc43c5d6135120305e2cfeaa155b"
       }
     },
     {
@@ -3847,6 +4151,33 @@
       "version": "1.2.13"
     },
     {
+      "name": "ultrafast",
+      "description": "Lets Copilot make and edit videos as JSON scene documents rendered on the GPU (Metal or Vulkan) with no browser: the ultrafast skill teaches the document format and the check, look, review and export loop, and the local MCP server (uf mcp) adds 20 tools.",
+      "version": "0.2.0",
+      "author": {
+        "name": "ultrafast",
+        "url": "https://ultrafast.mov"
+      },
+      "repository": "https://github.com/ultrafastmov/ultrafast",
+      "homepage": "https://ultrafast.mov",
+      "license": "Apache-2.0 OR MIT",
+      "keywords": [
+        "video",
+        "video-generation",
+        "motion-graphics",
+        "rendering",
+        "gpu",
+        "mcp",
+        "agent-skills"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ultrafastmov/ultrafast",
+        "ref": "v0.2.0",
+        "sha": "b5a8c0ee91b8fcfc0e7cea89bcbe1906ee932edf"
+      }
+    },
+    {
       "name": "upgrade-agent",
       "description": "AI-powered upgrade assistant for upgrading and migrating applications. Helps modernize legacy code and upgrade .NET applications to current frameworks.",
       "version": "1.1.866",
@@ -3898,6 +4229,34 @@
       }
     },
     {
+      "name": "ux-grandmaster",
+      "description": "A design methodology for AI agents: frame the problem, research, design with your system and platform guidelines, get an independent critique, measure accessibility, then hand off. Also finds UX and accessibility problems in code with file and line.",
+      "version": "1.1.1",
+      "author": {
+        "name": "Kemal Salih Carfi",
+        "url": "https://kscarfi.com"
+      },
+      "repository": "https://github.com/kscarfi/ux-grandmaster",
+      "homepage": "https://github.com/kscarfi/ux-grandmaster",
+      "license": "MIT",
+      "keywords": [
+        "design",
+        "ux",
+        "ui",
+        "accessibility",
+        "research",
+        "design-systems",
+        "critique",
+        "wcag"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "kscarfi/ux-grandmaster",
+        "ref": "refs/tags/v1.1.1",
+        "sha": "68952d3803fd15dd9aa252388175ed5481a4ce28"
+      }
+    },
+    {
       "name": "vercel-plugin",
       "description": "Build and deploy web apps and agents. Comprehensive Vercel ecosystem plugin — relational knowledge graph, skills for every major product, specialized agents, and Vercel conventions. Turns any AI agent into a Vercel expert.",
       "version": "0.48.1",
@@ -3933,6 +4292,36 @@
       "version": "1.0.0"
     },
     {
+      "name": "vulnerwise",
+      "description": "Evidence-based audit of known vulnerabilities in Python, npm, Rust and Go dependencies and CycloneDX SBOMs: OSV, CISA KEV, NVD and FIRST EPSS, with fixed versions, risk and upgrade commands.",
+      "version": "0.3.0",
+      "author": {
+        "name": "Sidon Duarte",
+        "url": "https://github.com/Sidon"
+      },
+      "repository": "https://github.com/Sidon/vulnerwise",
+      "license": "MIT",
+      "keywords": [
+        "security",
+        "vulnerabilities",
+        "dependencies",
+        "cve",
+        "osv",
+        "sbom",
+        "python",
+        "npm",
+        "rust",
+        "go"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Sidon/vulnerwise",
+        "path": "plugins/vulnerwise",
+        "ref": "v0.3.0",
+        "sha": "88678627b355b0ccf95886acfd79e6a01585a21c"
+      }
+    },
+    {
       "name": "whatidid",
       "description": "Turn your Copilot sessions into proof of impact — research-grounded HTML reports with effort estimation, skills analysis, and ROI metrics from local session logs.",
       "version": "1.0.0",
@@ -3962,7 +4351,7 @@
       "name": "where-was-i",
       "source": "plugins/where-was-i",
       "description": "Reconstruct your dev context (branch, commits, uncommitted work, PR clues) and trigger a resume prompt to continue quickly.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "winappcli",
@@ -4094,7 +4483,33 @@
       "name": "work-hub",
       "source": "plugins/work-hub",
       "description": "Generic cross-repo command center canvas for GitHub Copilot with onboarding, focus planning, repo health, work signals, and session cleanup.",
-      "version": "1.0.2"
+      "version": "1.0.3"
+    },
+    {
+      "name": "worktable",
+      "description": "Connects Copilot CLI to a Worktable workspace over remote MCP, with six skills for finding and citing workspace context, writing Docs, building interactive HTML Docs, keeping structured Records, reviewing with annotations and replying in threads.",
+      "version": "0.1.9",
+      "author": {
+        "name": "Reva Labs",
+        "url": "https://www.worktable.cloud"
+      },
+      "repository": "https://github.com/worktable/worktable-plugin",
+      "homepage": "https://docs.worktable.dev/start/connect-your-agent",
+      "license": "MIT",
+      "keywords": [
+        "workspace",
+        "mcp",
+        "docs",
+        "records",
+        "agent-collaboration",
+        "knowledge-base"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "worktable/worktable-plugin",
+        "ref": "v0.1.9",
+        "sha": "37a720dae6aae7a1ee6b994857e0fbb40c30196e"
+      }
     },
     {
       "name": "wraith",

@@ -249,14 +249,20 @@ test("approval and auto-merge are pinned to the reviewed commit", async () => {
   const result = await approveAndEnableAutoMerge("example/repo", 1, { body: "Reviewed.", headRefOid },
     async (args, options) => {
       calls.push({ args, options });
-      if (calls.length === 1) return JSON.stringify({ state: "open", head: { sha: headRefOid } });
-      if (args[1] === "view") return JSON.stringify({ state: "OPEN", autoMergeRequest: {} });
+      if (args[1] === "repos/example/repo/pulls/1") return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: headRefOid } });
+      if (args[1] === "graphql") return JSON.stringify({ data: {
+        node: { state: "OPEN", headRefOid, autoMergeRequest: { enabledAt: "now" } },
+      } });
       return "";
     });
   assert.equal(result.status, "auto-merge-enabled");
   assert.deepEqual(calls[1].args, ["api", "repos/example/repo/pulls/1/reviews", "--method", "POST", "--input", "-"]);
   assert.deepEqual(JSON.parse(calls[1].options.input), { event: "APPROVE", commit_id: headRefOid, body: "Reviewed." });
-  assert.deepEqual(calls[2].args, ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[3].args,
+    ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[4].args, ["api", "graphql", "--input", "-"]);
+  assert.deepEqual(JSON.parse(calls[4].options.input).variables, { id: "PR_example" });
+  assert.equal(calls.some(({ args }) => args.includes("--admin")), false);
 });
 
 test("open pull requests fetch checks with bounded concurrency, preserve order, and tolerate a failed check request", async () => {
@@ -347,7 +353,7 @@ test("a head change after approval reports partial success instead of retrying t
   let calls = 0;
   const result = await approveAndEnableAutoMerge("example/repo", 1, { headRefOid: "first" }, async () => {
     calls++;
-    if (calls === 1) return JSON.stringify({ state: "open", head: { sha: "first" } });
+    if (calls === 1) return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: "first" } });
     if (calls === 3) throw new Error("Head commit changed");
     return "";
   });
@@ -720,7 +726,7 @@ test("inserting an approval template cancels an armed decision confirmation", as
   nodes.get("add-suggested-comment").click();
   assert.equal(vm.runInContext("pendingConfirm", context), null);
   assert.equal(nodes.get("decision-approve").classList.contains("confirming"), false);
-  assert.equal(nodes.get("decision-approve").textContent, "Approve + auto-merge");
+  assert.equal(nodes.get("decision-approve").textContent, "Approve + merge when ready");
   assert.equal(context.requests.length, 0);
 });
 
