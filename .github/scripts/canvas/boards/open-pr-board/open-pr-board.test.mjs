@@ -250,18 +250,19 @@ test("approval and auto-merge are pinned to the reviewed commit", async () => {
     async (args, options) => {
       calls.push({ args, options });
       if (args[1] === "repos/example/repo/pulls/1") return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: headRefOid } });
-      if (args[1] === "graphql") return JSON.stringify({ data: { enablePullRequestAutoMerge: {
-        pullRequest: { state: "OPEN", autoMergeRequest: { enabledAt: "now" } },
-      } } });
+      if (args[1] === "graphql") return JSON.stringify({ data: {
+        node: { state: "OPEN", headRefOid, autoMergeRequest: { enabledAt: "now" } },
+      } });
       return "";
     });
   assert.equal(result.status, "auto-merge-enabled");
   assert.deepEqual(calls[1].args, ["api", "repos/example/repo/pulls/1/reviews", "--method", "POST", "--input", "-"]);
   assert.deepEqual(JSON.parse(calls[1].options.input), { event: "APPROVE", commit_id: headRefOid, body: "Reviewed." });
-  assert.deepEqual(calls[3].args, ["api", "graphql", "--input", "-"]);
-  assert.deepEqual(JSON.parse(calls[3].options.input).variables.input,
-    { pullRequestId: "PR_example", expectedHeadOid: headRefOid, mergeMethod: "MERGE" });
-  assert.equal(calls.some(({ args }) => args[1] === "merge"), false);
+  assert.deepEqual(calls[3].args,
+    ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[4].args, ["api", "graphql", "--input", "-"]);
+  assert.deepEqual(JSON.parse(calls[4].options.input).variables, { id: "PR_example" });
+  assert.equal(calls.some(({ args }) => args.includes("--admin")), false);
 });
 
 test("open pull requests fetch checks with bounded concurrency, preserve order, and tolerate a failed check request", async () => {
@@ -725,7 +726,7 @@ test("inserting an approval template cancels an armed decision confirmation", as
   nodes.get("add-suggested-comment").click();
   assert.equal(vm.runInContext("pendingConfirm", context), null);
   assert.equal(nodes.get("decision-approve").classList.contains("confirming"), false);
-  assert.equal(nodes.get("decision-approve").textContent, "Approve + auto-merge");
+  assert.equal(nodes.get("decision-approve").textContent, "Approve + merge when ready");
   assert.equal(context.requests.length, 0);
 });
 
