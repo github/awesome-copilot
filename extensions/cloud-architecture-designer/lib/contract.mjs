@@ -15,6 +15,13 @@ export const CONTRACT_SCHEMA_VERSION = 1;
 export const IDENTIFIER = /^[a-z][a-z0-9-]{0,39}$/;
 /** A release name: Helm's rule (at most 53 characters; dot-separated parts of a-z, 0-9 and -, each starting and ending with a letter or digit). */
 export const RELEASE = /^(?=.{1,53}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
+
+/**
+ * The name of a diagram's files and docs markers: <release>.<profile>. A profile never has a dot,
+ * so the last dot separates the two and different pairs never share a name (joined with "-",
+ * checkout-api/prod and checkout/api-prod would both be checkout-api-prod).
+ */
+export const diagramName = (p) => `${p.release}.${p.profile}`;
 export const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?([Zz]|([+-])(\d{2}):(\d{2}))$/;
 

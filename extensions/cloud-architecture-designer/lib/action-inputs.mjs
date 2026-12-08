@@ -99,7 +99,7 @@ export function validatePublishInput(input) {
     return value;
 }
 
-/** save_view: { expectedRevision }. No path: the view file is always docs/diagrams/<release>-<profile>.view.yaml. */
+/** save_view: { expectedRevision }. No path: the view file is always docs/diagrams/<release>.<profile>.view.yaml. */
 export function validateSaveViewInput(input) {
     const value = objectInput(input, ["expectedRevision"]);
     if (!Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0) {

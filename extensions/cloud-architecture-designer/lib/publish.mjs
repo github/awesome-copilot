@@ -21,6 +21,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CodedError } from "./worker-jobs.mjs";
+import { diagramName } from "./contract.mjs";
 import { ensureDirInside, folderGuard, isInside, isRegularFile, openInside, realWorkspaceRoot } from "./paths.mjs";
 import { isPrintable, safeText } from "./diagnostics.mjs";
 
@@ -33,7 +34,7 @@ const MAX_TARGET_LENGTH = 512;
 
 // --- Paths -----------------------------------------------------------------------
 
-export const defaultTarget = (p) => `docs/diagrams/${p.release}-${p.profile}.svg`;
+export const defaultTarget = (p) => `docs/diagrams/${diagramName(p)}.svg`;
 
 /**
  * Validates a publish target and returns its segments, e.g. ["docs", "diagrams", "checkout-prod.svg"].
@@ -62,8 +63,8 @@ export function markdownEmbed(segments, provenance) {
 }
 
 export const markers = (p) => ({
-    start: `<!-- cloud-architecture-designer:${p.release}-${p.profile}:start -->`,
-    end: `<!-- cloud-architecture-designer:${p.release}-${p.profile}:end -->`,
+    start: `<!-- cloud-architecture-designer:${diagramName(p)}:start -->`,
+    end: `<!-- cloud-architecture-designer:${diagramName(p)}:end -->`,
 });
 
 // --- Locks -----------------------------------------------------------------------

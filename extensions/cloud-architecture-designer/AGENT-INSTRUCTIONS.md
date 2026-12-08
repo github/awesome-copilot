@@ -135,15 +135,15 @@ Never run `helm install`, `helm upgrade` or anything else that changes a cluster
 ## Publish the diagram
 
 - Only publish when the user asks.
-- Call `publish_diagram` with the latest `revision`. A `STALE_REVISION` error has the same meaning as for `set_view`, and the user may have switched renders: check that the active render is the one to publish before you retry. With no `target`, the image goes to `docs/diagrams/<release>-<profile>.svg`. Any `target` must be an `.svg` below `docs/diagrams/`.
-- Pass `updateDocs: true` only when the user wants `docs/architecture.md` updated. The canvas replaces only the lines between its `<!-- cloud-architecture-designer:<release>-<profile>:start -->` and `:end -->` markers.
+- Call `publish_diagram` with the latest `revision`. A `STALE_REVISION` error has the same meaning as for `set_view`, and the user may have switched renders: check that the active render is the one to publish before you retry. With no `target`, the image goes to `docs/diagrams/<release>.<profile>.svg`. Any `target` must be an `.svg` below `docs/diagrams/`.
+- Pass `updateDocs: true` only when the user wants `docs/architecture.md` updated. The canvas replaces only the lines between its `<!-- cloud-architecture-designer:<release>.<profile>:start -->` and `:end -->` markers.
   - Report `docsStatus`.
   - If it is `missing_or_ambiguous` or `conflict`, give the user the returned `markdown` snippet and ask before you create `docs/architecture.md` or add markers. Asking to update the docs is not permission to create the file.
 - Publishing the same revision again writes identical bytes and never adds a second embed.
 
 ## Saved views
 
-The view (`groupBy`, `direction`, `hiddenKinds`) is kept in `docs/diagrams/<release>-<profile>.view.yaml`, next to the published image.
+The view (`groupBy`, `direction`, `hiddenKinds`) is kept in `docs/diagrams/<release>.<profile>.view.yaml`, next to the published image.
 
 - **Loading is automatic.** `submit_manifests` applies the saved view when the canvas was showing another release and profile, or nothing, so the diagram first appears with it. There is no load action. Report `viewSource`:
   - `file`: the saved view was used (`viewPath`)

@@ -1,4 +1,4 @@
-// Saved view files: docs/diagrams/<release>-<profile>.view.yaml.
+// Saved view files: docs/diagrams/<release>.<profile>.view.yaml.
 //
 // The format:
 //
@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { CodedError } from "./worker-jobs.mjs";
 import { diagnostic, safeText } from "./diagnostics.mjs";
 import { DEFAULT_VIEW, VIEW_LIMITS, normalizeView } from "./view.mjs";
-import { IDENTIFIER, RELEASE } from "./contract.mjs";
+import { IDENTIFIER, RELEASE, diagramName } from "./contract.mjs";
 
 // The YAML parser is loaded the first time a view file is read, not when the
 // extension starts, so the canvas can open (and say what to install) before
@@ -65,7 +65,7 @@ const DIAGRAM_KEYS = ["release", "profile"];
 
 /** Path segments of the view file for a release and profile. */
 export function viewFileSegments(provenance) {
-    return ["docs", "diagrams", `${provenance.release}-${provenance.profile}.view.yaml`];
+    return ["docs", "diagrams", `${diagramName(provenance)}.view.yaml`];
 }
 
 /** Workspace-relative path of the view file for a release and profile. */
