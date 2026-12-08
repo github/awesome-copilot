@@ -161,7 +161,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.20",
+    "version": "1.0.24",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -183,7 +183,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -327,7 +327,7 @@
   {
     "name": "azure-advisor",
     "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-    "version": "1.0.18",
+    "version": "1.0.22",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -346,7 +346,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-advisor",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -379,7 +379,7 @@
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.26",
+    "version": "1.0.30",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -401,7 +401,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -486,7 +486,7 @@
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.42",
+    "version": "1.0.46",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -506,13 +506,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
     "name": "azure-local-skills",
     "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-    "version": "1.0.31",
+    "version": "1.0.35",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -533,13 +533,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-local-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.3",
+    "version": "1.0.7",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -558,7 +558,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -2518,7 +2518,7 @@
   {
     "name": "pixelbolt",
     "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-    "version": "0.21.0",
+    "version": "0.23.0",
     "author": {
       "name": "skulitom",
       "url": "https://github.com/skulitom"
@@ -2539,8 +2539,8 @@
     "source": {
       "source": "github",
       "repo": "skulitom/Pixelbolt",
-      "ref": "v0.21.0",
-      "sha": "4d48768d3e4a41e2d577d914e9fdede4badef36e"
+      "ref": "v0.23.0",
+      "sha": "14805e63264908630597cdb8091ef6eb7d4e868f"
     }
   },
   {
