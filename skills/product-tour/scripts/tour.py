@@ -37,6 +37,9 @@ AT_WORDS = {"center", "top", "bottom", "left", "right", "top-left", "top-right",
 MAX_ZIP_ENTRIES = 20000
 MAX_ZIP_FILE = 1024 ** 3          # 1 GB per file
 MAX_ZIP_TOTAL = 4 * 1024 ** 3     # 4 GB in all
+# Bounds for the coordinate grid, so a bogus image size cannot build a huge page.
+MAX_GRID_SIDE = 20000
+MAX_GRID_LINES = 2000
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
@@ -169,12 +172,23 @@ def outside_root(src_dir):
     def ignore(dirpath, names):
         skip = set()
         for n in names:
-            real = (Path(dirpath) / n).resolve()
+            path = Path(dirpath) / n
+            real = path.resolve()
             if real != top and top not in real.parents:
                 skip.add(n)
-                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (Path(dirpath, n), top))
+                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (path, top))
+            elif path.is_symlink() and real.is_dir():
+                # copytree follows links to folders; one pointing back up would copy forever.
+                skip.add(n)
+                print(paint("33", "note: ") + "skipped %s: it links to a folder" % path)
         return skip
     return ignore
+
+
+def overlaps(a, b):
+    """True if paths a and b are the same or one contains the other."""
+    a, b = Path(a).resolve(), Path(b).resolve()
+    return a == b or a in b.parents or b in a.parents
 
 
 def safe_extract(z, dest):
@@ -398,13 +412,32 @@ def cmd_build(a):
         print("error: SCORM version must be 1.2 or 2004")
         return 2
     mastery = a.mastery if a.mastery is not None else tour.get("scorm", {}).get("mastery")
+    if mastery is not None and (isinstance(mastery, bool) or not isinstance(mastery, (int, float)) or not 0 <= mastery <= 100):
+        print("error: the passing score (--mastery or scorm.mastery) must be a number from 0 to 100")
+        return 2
+    if mastery is not None:
+        mastery = int(round(mastery))
     test_on = tour.get("test", True) is not False and any(not s.get("info") for s in tour["steps"])
     if mastery is not None and not test_on:
         rep.warn("a passing score only applies to test mode, which this tour does not have; ignoring mastery")
         mastery = None
 
-    out_root = Path(a.out).expanduser().resolve() if a.out else Path(a.tour).expanduser().resolve().parent / "dist"
+    src = Path(a.tour).expanduser().resolve().parent
+    if a.out:
+        out_root = Path(a.out).expanduser().resolve()
+    else:
+        out_root = (src / "dist").resolve()
+        if out_root != src / "dist":
+            print("error: %s links to %s; pass --out to build there on purpose" % (src / "dist", out_root))
+            return 2
     out = out_root / slug
+    if out.is_symlink():
+        print("error: %s is a link; remove it or pass another --out" % out)
+        return 2
+    # The build folder is emptied first, so it must not be (or hold) the tour's own files.
+    if out.resolve() == src or out.resolve() in src.parents:
+        print("error: the build folder %s would contain the tour files in %s; pass another --out" % (out, src))
+        return 2
     if out.exists():
         shutil.rmtree(str(out))
     (out / "screens").mkdir(parents=True)
@@ -531,6 +564,17 @@ h1 { font-size: 20px; margin: 0 0 4px; } .sub { color: #6b7280; margin-bottom: 2
 """
 
 
+def grid_problem(w, h, step):
+    """Why a grid of this size cannot be drawn, or None."""
+    if step < 1:
+        return "the grid step must be at least 1 pixel"
+    if w > MAX_GRID_SIDE or h > MAX_GRID_SIDE:
+        return "the image is %dx%d, larger than a screen (limit %d px a side)" % (w, h, MAX_GRID_SIDE)
+    if w // step + h // step > MAX_GRID_LINES:
+        return "a grid every %d px on %dx%d needs too many lines; use a larger step" % (step, w, h)
+    return None
+
+
 def grid_svg(w, h, step):
     lines = []
     for x in range(0, w + 1, step):
@@ -577,6 +621,10 @@ def cmd_sheet(a):
         rep.print()
         return 1
     w, h = wh
+    problem = grid_problem(w, h, a.grid) if a.grid else None
+    if problem:
+        print("error: %s" % problem)
+        return 2
     out = Path(a.out).expanduser().resolve() if a.out else base / "tour-sheet.html"
     body = ['<h1>%s</h1><div class="sub">%d steps, screens %dx%d. Red = click target, green = focus. Boxes are [x1, y1, x2, y2] in image pixels.</div>'
             % (html.escape(tour.get("title", "")), len(tour["steps"]), w, h)]
@@ -606,6 +654,10 @@ def cmd_grid(a):
         print("error: cannot read %s" % a.image)
         return 2
     w, h = size
+    problem = grid_problem(w, h, a.step)
+    if problem:
+        print("error: %s" % problem)
+        return 2
     boxes = []
     for i, raw in enumerate(a.box or [], 1):
         try:
@@ -630,6 +682,14 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp",
         ".woff2": "font/woff2", ".woff": "font/woff"})
 
+    def do_GET(self):
+        # Refuse service worker scripts: one registered by a package would outlive the preview
+        # and intercept the next package served on this port.
+        if self.headers.get("Service-Worker") == "script":
+            self.send_error(403, "Service workers are disabled in the preview")
+            return
+        super().do_GET()
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -643,6 +703,9 @@ def cmd_preview(a):
     p = Path(a.path).expanduser().resolve()
     root = Path(a.dir).expanduser().resolve() if a.dir else Path(tempfile.mkdtemp(prefix="tour-preview-"))
     pkg = root / "pkg"
+    if overlaps(p, pkg):
+        print("error: the preview folder %s and %s overlap; pick another --dir" % (pkg, p))
+        return 2
     if pkg.exists():
         shutil.rmtree(str(pkg))
     if p.is_dir():

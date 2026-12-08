@@ -218,13 +218,23 @@
     try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { store = {}; }
     var title = (doc.querySelector('organization > title') || doc.getElementsByTagName('title')[0] || {}).textContent || 'Untitled';
     var items = doc.getElementsByTagName('item'), entry = null;
+    // xml:base on the manifest, <resources> and <resource> all prefix the launch href.
+    function launchPath(res, href) {
+      var u = new URL('http://pkg.invalid/'), chain = [];
+      for (var n = res; n && n.nodeType === 1; n = n.parentNode) {
+        var b = n.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'base') || n.getAttribute('xml:base');
+        if (b) chain.unshift(b);
+      }
+      chain.concat(href).forEach(function (b) { u = new URL(b, u); });
+      return u.host === 'pkg.invalid' ? u.pathname.slice(1) + u.search + u.hash : u.href;
+    }
     for (var i = 0; i < items.length && !entry; i++) {
       var ref = items[i].getAttribute('identifierref');
       if (!ref) continue;
       var resources = doc.getElementsByTagName('resource');
       for (var j = 0; j < resources.length; j++) {
         if (resources[j].getAttribute('identifier') === ref) {
-          entry = resources[j].getAttribute('href') + (items[i].getAttribute('parameters') || '');
+          entry = launchPath(resources[j], resources[j].getAttribute('href') || '') + (items[i].getAttribute('parameters') || '');
           break;
         }
       }

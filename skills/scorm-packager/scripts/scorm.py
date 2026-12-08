@@ -106,18 +106,29 @@ def escaping_links(root, files):
 
 
 def outside_root(src_dir):
-    """An ignore function for copytree that skips links pointing outside src_dir."""
+    """An ignore function for copytree that skips links pointing outside src_dir, and links to
+    folders, which copytree would follow (a link back to a parent would copy forever)."""
     top = Path(src_dir).resolve()
 
     def ignore(dirpath, names):
         skip = set(n for n in names if n in JUNK_DIRS or n in JUNK_NAMES)
         for n in names:
-            real = (Path(dirpath) / n).resolve()
+            path = Path(dirpath) / n
+            real = path.resolve()
             if real != top and top not in real.parents:
                 skip.add(n)
-                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (Path(dirpath, n), top))
+                print(paint("33", "note: ") + "skipped %s: it links outside %s" % (path, top))
+            elif path.is_symlink() and real.is_dir():
+                skip.add(n)
+                print(paint("33", "note: ") + "skipped %s: it links to a folder" % path)
         return skip
     return ignore
+
+
+def overlaps(a, b):
+    """True if paths a and b are the same or one contains the other."""
+    a, b = Path(a).resolve(), Path(b).resolve()
+    return a == b or a in b.parents or b in a.parents
 
 
 def safe_extract(z, dest):
@@ -151,10 +162,8 @@ def read_text(path):
 
 # ----------------------------------------------------------------------------- lint
 
-ATTR_RE = re.compile(
-    r"""<(?P<tag>[a-zA-Z][\w-]*)\b[^>]*?\s(?P<attr>src|href|poster|data|srcset)\s*=\s*(?P<q>["'])(?P<val>.*?)(?P=q)""",
-    re.S,
-)
+TAG_RE = re.compile(r"""<(?P<tag>[a-zA-Z][\w-]*)\b(?P<attrs>(?:[^>"']|"[^"]*"|'[^']*')*)>""", re.S)
+URL_ATTR_RE = re.compile(r"""\s(?P<attr>src|href|poster|data|srcset)\s*=\s*(?P<q>["'])(?P<val>.*?)(?P=q)""", re.S | re.I)
 CSS_URL_RE = re.compile(r"""url\(\s*(?P<q>["']?)(?P<val>[^"')]+?)(?P=q)\s*\)""")
 CSS_IMPORT_RE = re.compile(r"""@import\s+(?P<q>["'])(?P<val>[^"']+)(?P=q)""")
 SCRIPT_BLOCK_RE = re.compile(r"<script\b(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S | re.I)
@@ -177,6 +186,18 @@ def classify(url):
     return "local", u
 
 
+def tag_refs(tag, attr, val):
+    """(kind, url, tag) references in one URL attribute of an HTML tag."""
+    if attr == "srcset":
+        return [classify(part.split()[0]) + (tag,) for part in val.split(",") if part.strip()]
+    if tag == "base":
+        return []
+    kind, u = classify(val)
+    if tag == "a" and attr == "href" and kind == "remote":
+        return []  # outbound links are fine
+    return [(kind, u, tag)]
+
+
 def collect_refs(rel, text):
     """(kind, url, tag) references found in an HTML or CSS file."""
     refs = []
@@ -185,23 +206,11 @@ def collect_refs(rel, text):
         # Ignore code inside <script> bodies (string literals are not references).
         stripped = SCRIPT_BLOCK_RE.sub(lambda m: "<script%s></script>" % m.group("attrs"), text)
         stripped = re.sub(r"<!--.*?-->", "", stripped, flags=re.S)
-        for m in ATTR_RE.finditer(stripped):
-            tag, attr, val = m.group("tag").lower(), m.group("attr").lower(), html.unescape(m.group("val"))
-            if attr == "srcset":
-                for part in val.split(","):
-                    bits = part.strip().split()
-                    if bits:
-                        refs.append(classify(bits[0]) + (tag,))
-                continue
-            if tag == "a" and attr == "href":
-                kind, u = classify(val)
-                if kind == "remote":
-                    continue  # outbound links are fine
-                refs.append((kind, u, tag))
-                continue
-            if tag in ("base",):
-                continue
-            refs.append(classify(val) + (tag,))
+        # Every URL attribute on a tag is checked: <img src srcset> has two references.
+        for tm in TAG_RE.finditer(stripped):
+            tag = tm.group("tag").lower()
+            for m in URL_ATTR_RE.finditer(tm.group("attrs")):
+                refs.extend(tag_refs(tag, m.group("attr").lower(), html.unescape(m.group("val"))))
         for m in STYLE_BLOCK_RE.finditer(text):
             for mm in list(CSS_URL_RE.finditer(m.group("body"))) + list(CSS_IMPORT_RE.finditer(m.group("body"))):
                 refs.append(classify(mm.group("val")) + ("css",))
@@ -700,6 +709,14 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp",
         ".woff2": "font/woff2", ".vtt": "text/vtt", ".mp4": "video/mp4"})
 
+    def do_GET(self):
+        # Refuse service worker scripts: one registered by a package would outlive the preview
+        # and intercept the next package served on this port.
+        if self.headers.get("Service-Worker") == "script":
+            self.send_error(403, "Service workers are disabled in the preview")
+            return
+        super().do_GET()
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -713,6 +730,9 @@ def cmd_preview(a):
     p = Path(a.path).expanduser().resolve()
     root = Path(a.dir).expanduser().resolve() if a.dir else Path(tempfile.mkdtemp(prefix="scorm-preview-"))
     pkg = root / "pkg"
+    if overlaps(p, pkg):
+        print("error: the preview folder %s and %s overlap; pick another --dir" % (pkg, p))
+        return 2
     if pkg.exists():
         shutil.rmtree(str(pkg))
     if p.is_dir():

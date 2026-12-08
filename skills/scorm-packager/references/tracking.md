@@ -14,7 +14,7 @@ The script connects to the LMS on its own once the page has loaded. A method cal
 | `ScormRT.score(raw, min = 0, max = 100)` | The score. With `--mastery`, also passed or failed. Without it, also completed. Returns the percentage. |
 | `ScormRT.pass()` / `ScormRT.fail()` | Passed or failed, set explicitly. |
 | `ScormRT.interaction({...})` | One question or task. See below. |
-| `ScormRT.bookmark(where)` / `ScormRT.resumeLocation()` | Saves and reads a position, such as a slide number. |
+| `ScormRT.bookmark(where)` / `ScormRT.resumeLocation()` | Saves and reads a position, such as a slide number. Bookmarking sets the exit to suspend, so the LMS keeps the position for the next launch. |
 | `ScormRT.save(obj)` / `ScormRT.load()` | Saves and reads resumable state as JSON. Keep it under 4,096 characters for SCORM 1.2. |
 | `ScormRT.learner()` | `{ id, name }` from the LMS, or `null`. |
 | `ScormRT.connected`, `ScormRT.version` | Whether an LMS was found, and which version (`'1.2'` or `'2004'`). |

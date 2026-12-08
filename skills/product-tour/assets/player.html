@@ -219,6 +219,9 @@ var W = TOUR.W, H = TOUR.H, N = TOUR.steps.length, TOTAL = N + 2;
 var SCORED = TOUR.steps.filter(function (s) { return !s.info; }).length;
 var HAS_TEST = TOUR.test !== false && SCORED > 0;
 var step = -1, misses = 0, firstTry = 0, clicked = [], layers = [], revealed = false, stepT0 = Date.now();
+/* Misses and reveals per step, kept until the next attempt: going Back and returning to a step
+   must not turn an earlier miss into first-try credit. */
+var missesAt = [], revealedAt = [];
 var TEST = false;
 
 (function theme() {
@@ -353,7 +356,7 @@ function fillTip(s) {
 }
 function render() {
   var s = TOUR.steps[step], token = ++renderToken;
-  misses = 0; revealed = false; stepT0 = Date.now();
+  misses = missesAt[step] || 0; revealed = !!revealedAt[step]; stepT0 = Date.now();
   hideTip(); fillTip(s);
   ready(s.img).then(function () {
     if (token !== renderToken) return;
@@ -370,7 +373,7 @@ function render() {
 /* Test mode: show the answer after two misses or on "Show me". */
 function reveal() {
   var s = TOUR.steps[step]; if (revealed || s.info) return;
-  revealed = true; hideTip(); draw(s); fillTip(s);
+  revealed = revealedAt[step] = true; hideTip(); draw(s); fillTip(s);
   var token = renderToken;
   setTimeout(function () { if (token === renderToken) showTip(s); }, 150);
 }
@@ -416,7 +419,7 @@ function hitAt(px, py) {
     var token = renderToken; if (pendingToken === token) return; pendingToken = token;
     setTimeout(function () { if (token === renderToken) advance(true); }, 120); return;
   }
-  misses++;
+  misses = missesAt[step] = misses + 1;
   if (!TEST) return;                                    // guided mode: a click elsewhere does nothing
   var rp = document.createElement('div'); rp.className = 'ripple';
   rp.style.left = px + 'px'; rp.style.top = py + 'px'; vp.appendChild(rp);
@@ -449,7 +452,7 @@ vp.addEventListener('keydown', function (e) {
 });
 $('next').addEventListener('click', function () {
   var s = TOUR.steps[step];
-  if (TEST && !s.info && !revealed) { misses++; reveal(); return; }
+  if (TEST && !s.info && !revealed) { misses = missesAt[step] = misses + 1; reveal(); return; }
   advance(false);
 });
 $('back').addEventListener('click', function () { go(step - 1); });
@@ -465,7 +468,7 @@ addEventListener('keydown', function (e) {
 addEventListener('resize', function () { if (step >= 0 && step < N) placeTip(TOUR.steps[step]); });
 
 function start(test) {
-  TEST = !!test && HAS_TEST; firstTry = 0; clicked = [];
+  TEST = !!test && HAS_TEST; firstTry = 0; clicked = []; missesAt = []; revealedAt = [];
   layer('intro', false); layer('outro', false);
   go(0);
 }

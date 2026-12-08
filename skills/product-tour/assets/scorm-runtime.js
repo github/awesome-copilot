@@ -287,8 +287,8 @@
       return n;
     },
 
-    /** Bookmark a position (slide number, section id). */
-    bookmark: function (where) { ensure(); if (lms) { set(k('location'), String(where)); commit(); } },
+    /** Bookmark a position (slide number, section id). Suspends on exit so the LMS keeps it. */
+    bookmark: function (where) { ensure(); if (lms) { set(k('location'), String(where)); set(k('exit'), 'suspend'); commit(); } },
     resumeLocation: function () { ensure(); return lms ? get(k('location')) : ''; },
 
     /**
@@ -341,7 +341,8 @@
   if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
 
   window.addEventListener('pagehide', function () { try { RT.finish(); } catch (e) {} });
-  window.addEventListener('beforeunload', function () { try { RT.finish(); } catch (e) {} });
+  // beforeunload can still be canceled (a "leave site?" prompt), so it only saves; pagehide closes.
+  window.addEventListener('beforeunload', function () { try { commit(); } catch (e) {} });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') { try { commit(); } catch (e) {} }
   });
