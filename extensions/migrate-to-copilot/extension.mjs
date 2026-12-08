@@ -3,7 +3,7 @@
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
-import { assertSessionPathsInAllowedRoots, findRolloutPathsForSession, findSessionByKey, getSessionPage, getSourceCounts, listSessionsForAction, removeDeletedFromCatalog } from "./lib/discovery.mjs";
+import { assertSessionPathsInAllowedRoots, findSessionByKey, getSessionPage, getSourceCounts, listSessionsForAction, removeDeletedFromCatalog } from "./lib/discovery.mjs";
 import { previewSession } from "./lib/converters.mjs";
 import { loadImportState } from "./lib/state.mjs";
 import { deleteSessionFiles, startCanvasServer } from "./lib/server.mjs";
@@ -14,7 +14,7 @@ async function getImporter() {
     return import("./lib/importer.mjs");
 }
 
-async function importSessionByKey(key, options, { currentSessionId, fallbackCwd, logSession, filePath = "" }) {
+async function resolveTargetSession(key, { currentSessionId, filePath = "" }) {
     const state = await loadImportState();
     const target = await findSessionByKey(key, { currentSessionId, filePath, imported: state.imported });
     if (!target) {
@@ -22,6 +22,11 @@ async function importSessionByKey(key, options, { currentSessionId, fallbackCwd,
         err.statusCode = 404;
         throw err;
     }
+    return target;
+}
+
+async function importSessionByKey(key, options, { currentSessionId, fallbackCwd, logSession, filePath = "" }) {
+    const target = await resolveTargetSession(key, { currentSessionId, filePath });
     const validatedTarget = await assertSessionPathsInAllowedRoots(target);
     const { importIntoNewSession } = await getImporter();
     return importIntoNewSession(validatedTarget, options, { fallbackCwd, logSession });
@@ -118,13 +123,7 @@ await joinSession({
                                 };
                             },
                             getPreview: async (key, { filePath = "", signal } = {}) => {
-                                const state = await loadImportState();
-                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath, imported: state.imported });
-                                if (!target) {
-                                    const err = new Error(`Session not found: ${key}`);
-                                    err.statusCode = 404;
-                                    throw err;
-                                }
+                                const target = await resolveTargetSession(key, { currentSessionId: ctx.session.sessionId, filePath });
                                 const validatedTarget = await assertSessionPathsInAllowedRoots(target);
                                 return previewSession(validatedTarget, { maxItems: 60, signal });
                             },
@@ -137,22 +136,15 @@ await joinSession({
                                 });
                             },
                             deleteByKey: async (key, { filePath = "" } = {}) => {
-                                const state = await loadImportState();
-                                const target = await findSessionByKey(key, { currentSessionId: ctx.session.sessionId, filePath, imported: state.imported });
-                                if (!target) {
-                                    const err = new Error(`Session not found: ${key}`);
-                                    err.statusCode = 404;
-                                    throw err;
-                                }
+                                const target = await resolveTargetSession(key, { currentSessionId: ctx.session.sessionId, filePath });
                                 if (target.isCurrent) {
                                     const err = new Error("Cannot delete the currently active session.");
                                     err.statusCode = 400;
                                     throw err;
                                 }
-                                const rolloutPaths = await findRolloutPathsForSession(target, state.imported);
                                 let res;
                                 try {
-                                    res = await deleteSessionFiles({ ...target, rolloutPaths });
+                                    res = await deleteSessionFiles(target);
                                 } catch (err) {
                                     if (Array.isArray(err?.deletedPaths) && err.deletedPaths.length > 0) {
                                         removeDeletedFromCatalog({ key: target.key, source: target.source, deletedPaths: err.deletedPaths, partial: true });

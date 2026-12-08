@@ -16,7 +16,7 @@
             "properties": {
               "source": {
                 "type": "string",
-                "enum": ["all", "codex", "claude", "copilot-cli", "copilot-acp", "copilot-vscode", "copilot-sdk", "copilot-app"],
+                "enum": ["all", "codex", "claude", "cursor", "gemini", "antigravity", "kiro", "codebuddy", "opencode", "cline", "roo-code", "copilot-cli", "copilot-acp", "copilot-vscode", "copilot-sdk", "copilot-app"],
                 "description": "Optional source filter"
               },
               "limit": {

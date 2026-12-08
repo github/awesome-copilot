@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
 import { convertSessionToImportEvents, summarizeEvents } from "./converters.mjs";
 import { getCopilotHome, recordImport } from "./state.mjs";
+import { isNetworkPath } from "./providers/shared.mjs";
 
 export function sanitizeSessionName(raw, fallback = "Imported session", maxUtf8Bytes = 60) {
     if (typeof raw !== "string") return fallback;
@@ -100,10 +101,6 @@ function resolveCopilotCliPath() {
     const fromPkg = findNewestPkgRuntime();
     if (fromPkg) return fromPkg;
     return exeName;
-}
-
-function isNetworkPath(p) {
-    return typeof p === "string" && (p.startsWith("\\\\") || p.startsWith("//"));
 }
 
 function resolveWorkingDirectory(preferredCwd, workspacePath, fallbackCwd) {

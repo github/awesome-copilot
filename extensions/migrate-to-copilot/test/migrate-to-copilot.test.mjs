@@ -1,14 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { paginateEntries, parseSimpleYaml, classifyCopilotClient, stripWindowsExtendedPrefix, resolveCanonicalWorkspace } from "../lib/discovery.mjs";
+import { paginateEntries, findSessionInEntries, resolveCanonicalWorkspace } from "../lib/discovery.mjs";
 import { loadImportState, recordImport, isSafeSessionId } from "../lib/state.mjs";
 import { convertSessionToImportEvents, previewSession } from "../lib/converters.mjs";
 import { startCanvasServer, deleteSessionFiles } from "../lib/server.mjs";
 import { renderUiHtml } from "../lib/ui.mjs";
+import { getAllSessionRoots } from "../lib/providers/index.mjs";
+import { stripWindowsExtendedPrefix, uriToLocalPath } from "../lib/providers/shared.mjs";
+import { classifyCopilotClient, parseSimpleYaml } from "../lib/providers/copilot.mjs";
+import * as gemini from "../lib/providers/gemini.mjs";
+import * as antigravity from "../lib/providers/antigravity.mjs";
+import * as codebuddy from "../lib/providers/codebuddy.mjs";
+import * as opencode from "../lib/providers/opencode.mjs";
+import * as cline from "../lib/providers/cline.mjs";
+import * as cursor from "../lib/providers/cursor.mjs";
+import * as kiro from "../lib/providers/kiro.mjs";
 
 test("paginateEntries does not skip sessions when page fills mid-batch", async () => {
     const total = 56;
@@ -207,29 +218,260 @@ test("deleteSessionFiles rejects missing paths with 404 and outside-root paths w
     }
 });
 
-test("renderUiHtml produces syntactically valid inline JavaScript with accessible modal and checkbox labels", () => {
+test("renderUiHtml produces syntactically valid inline JavaScript", () => {
     const html = renderUiHtml("test-token-123");
     const m = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(m, "missing <script> block");
     new Function(m[1]);
-    assert.ok(html.includes('aria-label="Select session: '), "row checkbox should include session title in aria-label");
-    assert.ok(html.includes('openModalDialog("importModal", "importModalOpenBtn")'), "bulk and single import modals should use openModalDialog");
 });
 
-test("convertSessionToImportEvents replays multi-segment Codex rollouts in order without duplicating overlap", async () => {
+test("extra provider adapters discover, hydrate, and convert Gemini, Antigravity, CodeBuddy, OpenCode, Cline, Cursor, and Kiro fixtures", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mtc-providers-"));
+    try {
+        // 1. Gemini CLI fixture
+        const gemChats = join(dir, "gemini", "hash1", "chats");
+        await mkdir(gemChats, { recursive: true });
+        await writeFile(join(gemChats, "session-1.json"), JSON.stringify({
+            sessionId: "gem-1",
+            startTime: "2026-12-01T10:00:00Z",
+            messages: [
+                { id: "u1", type: "user", content: "Explain event loop" },
+                { id: "a1", type: "gemini", content: "Checking docs", model: "gemini-2.5-pro", toolCalls: [{ id: "tc1", name: "read_file", args: { path: "a.js" }, result: "ok", status: "success" }] },
+            ],
+        }));
+        const gemItems = await gemini.index({ root: join(dir, "gemini") });
+        assert.equal(gemItems.length, 1);
+        const gemMeta = await gemini.hydrate(gemItems[0]);
+        assert.equal(gemMeta.model, "gemini-2.5-pro");
+        const gemConv = await convertSessionToImportEvents(gemMeta, { includeTools: true });
+        assert.equal(gemConv.events.length, 4);
+
+        // 2. Antigravity fixture
+        const agDir = join(dir, "ag", "ag-uuid-1");
+        await mkdir(agDir, { recursive: true });
+        await writeFile(join(agDir, "transcript_full.jsonl"), [
+            JSON.stringify({ role: "user", content: "Build API", cwd: "/proj/api" }),
+            JSON.stringify({ role: "assistant", content: "Done!", model: "gemini-3" }),
+        ].join("\n"));
+        const agItems = await antigravity.index({ root: join(dir, "ag") });
+        assert.equal(agItems.length, 1);
+        const agMeta = await antigravity.hydrate(agItems[0]);
+        assert.equal(agMeta.title, "Build API");
+        const agConv = await convertSessionToImportEvents(agMeta, { includeTools: true });
+        assert.equal(agConv.events.length, 2);
+
+        // 3. CodeBuddy fixture
+        const cbDir = join(dir, "cb", "proj-a");
+        await mkdir(cbDir, { recursive: true });
+        await writeFile(join(cbDir, "cb-1.jsonl"), [
+            JSON.stringify({ type: "user", cwd: "/proj/a", content: "Run tests" }),
+            JSON.stringify({ type: "function_call", call_id: "fc1", name: "Bash", arguments: "{\"cmd\":\"npm test\"}" }),
+            JSON.stringify({ type: "function_call_result", call_id: "fc1", output: "all pass" }),
+        ].join("\n"));
+        const cbItems = await codebuddy.index({ root: join(dir, "cb") });
+        const cbMeta = await codebuddy.hydrate(cbItems[0]);
+        const cbConv = await convertSessionToImportEvents(cbMeta, { includeTools: true });
+        assert.equal(cbConv.events.length, 4);
+
+        // 4. OpenCode fixture
+        const ocRoot = join(dir, "oc");
+        await mkdir(join(ocRoot, "session", "p1"), { recursive: true });
+        await mkdir(join(ocRoot, "message", "ses_1"), { recursive: true });
+        await mkdir(join(ocRoot, "part", "msg_1"), { recursive: true });
+        await mkdir(join(ocRoot, "part", "msg_2"), { recursive: true });
+        await writeFile(join(ocRoot, "session", "p1", "ses_1.json"), JSON.stringify({ id: "ses_1", title: "Fix CSS", directory: "/proj/web" }));
+        await writeFile(join(ocRoot, "message", "ses_1", "msg_1.json"), JSON.stringify({ id: "msg_1", role: "user" }));
+        await writeFile(join(ocRoot, "part", "msg_1", "prt_1.json"), JSON.stringify({ type: "text", text: "Fix button alignment" }));
+        await writeFile(join(ocRoot, "message", "ses_1", "msg_2.json"), JSON.stringify({ id: "msg_2", role: "assistant", modelID: "claude-sonnet-4" }));
+        await writeFile(join(ocRoot, "part", "msg_2", "prt_2.json"), JSON.stringify({ type: "text", text: "Fixed it." }));
+        const ocItems = await opencode.index({ storageRoot: ocRoot, dbPath: join(dir, "nonexistent-opencode.db") });
+        const ocMeta = await opencode.hydrate(ocItems[0]);
+        assert.equal(ocMeta.deletable, false);
+        const ocConv = await convertSessionToImportEvents(ocMeta, { includeTools: true });
+        assert.equal(ocConv.events.length, 2);
+
+        // 4b. OpenCode SQLite (opencode.db) fixture
+        const { DatabaseSync } = await import("node:sqlite");
+        const ocDbPath = join(dir, "opencode.db");
+        const ocDb = new DatabaseSync(ocDbPath);
+        ocDb.exec("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER)");
+        ocDb.exec("CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)");
+        ocDb.exec("CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)");
+        ocDb.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, NULL)").run("ses_sql_1", "/proj/oc", "Refactor auth", 1700000000000, 1700000002000);
+        ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run("m1", "ses_sql_1", 1700000000100, JSON.stringify({ role: "user" }));
+        ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?)").run("p1", "m1", "ses_sql_1", 1700000000101, JSON.stringify({ type: "text", text: "Add JWT check" }));
+        ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run("m2", "ses_sql_1", 1700000000200, JSON.stringify({ role: "assistant", modelID: "gpt-5.4" }));
+        ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?)").run("p2", "m2", "ses_sql_1", 1700000000201, JSON.stringify({ type: "text", text: "Added JWT middleware." }));
+        ocDb.close();
+        const ocSqlItems = await opencode.index({ storageRoot: join(dir, "missing-oc"), dbPath: ocDbPath });
+        assert.equal(ocSqlItems.length, 1);
+        const ocSqlMeta = await opencode.hydrate(ocSqlItems[0]);
+        assert.equal(ocSqlMeta.deletable, false);
+        const ocSqlConv = await convertSessionToImportEvents(ocSqlMeta, { includeTools: true });
+        assert.equal(ocSqlConv.events.length, 2);
+
+        // 5. Cline fixture
+        const clineTask = join(dir, "cline", "1700000001");
+        await mkdir(clineTask, { recursive: true });
+        await writeFile(join(clineTask, "api_conversation_history.json"), JSON.stringify([
+            { role: "user", content: [{ type: "text", text: "Add health endpoint" }] },
+            { role: "assistant", content: [{ type: "text", text: "Added /healthz" }] },
+        ]));
+        const clItems = await cline.index({ tasksRoot: join(dir, "cline") });
+        const clMeta = await cline.hydrate(clItems[0]);
+        const clConv = await convertSessionToImportEvents(clMeta, { includeTools: true });
+        assert.equal(clConv.events.length, 2);
+
+        // 6 & 7. Cursor + Kiro SQLite fixtures (via built-in node:sqlite)
+        const cursorUser = join(dir, "Cursor", "User");
+        await mkdir(join(cursorUser, "globalStorage"), { recursive: true });
+        const curDb = new DatabaseSync(join(cursorUser, "globalStorage", "state.vscdb"));
+        curDb.exec("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)");
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("composerData:comp-1", JSON.stringify({
+            composerId: "comp-1",
+            name: "Refactor router",
+            fullConversationHeadersOnly: [{ bubbleId: "b1", type: 1 }, { bubbleId: "b2", type: 2 }],
+        }));
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("bubbleId:comp-1:b1", JSON.stringify({ bubbleId: "b1", type: 1, text: "Split routes" }));
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("bubbleId:comp-1:b2", JSON.stringify({ bubbleId: "b2", type: 2, text: "Done splitting routes." }));
+        curDb.close();
+        const curItems = await cursor.index({ cursorUserDir: cursorUser });
+        const curMeta = await cursor.hydrate(curItems[0]);
+        assert.equal(curMeta.deletable, false);
+        const curConv = await convertSessionToImportEvents(curMeta, { includeTools: true });
+        assert.equal(curConv.events.length, 2);
+
+        const kiroDbPath = join(dir, "kiro.sqlite3");
+        const kiroDb = new DatabaseSync(kiroDbPath);
+        kiroDb.exec("CREATE TABLE conversations_v2 (key TEXT, conversation_id TEXT, value TEXT, created_at INTEGER, updated_at INTEGER)");
+        kiroDb.prepare("INSERT INTO conversations_v2 VALUES (?, ?, ?, ?, ?)").run("/proj/aws", "kiro-1", JSON.stringify({
+            latest_summary: "Deploy Lambda",
+            history: [
+                { user: { content: { Prompt: { prompt: "Deploy stack" } } }, assistant: { Response: { message_id: "km1", content: "Deployed!" } } },
+            ],
+        }), 1700000000000, 1700000001000);
+        kiroDb.close();
+        const kiroItems = await kiro.index({ dbPath: kiroDbPath });
+        const kiroMeta = await kiro.hydrate(kiroItems[0]);
+        assert.equal(kiroMeta.deletable, false);
+        const kiroConv = await convertSessionToImportEvents(kiroMeta, { includeTools: true });
+        assert.equal(kiroConv.events.length, 2);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("findSessionInEntries resolves non-newest SQLite sessions sharing the same filePath", async () => {
+    const sharedDb = "/fake/Cursor/User/globalStorage/state.vscdb";
+    const entries = [
+        { kind: "cursor", id: "comp-newest", filePath: sharedDb, mtimeMs: 3000, size: 100 },
+        { kind: "cursor", id: "comp-older", filePath: sharedDb, mtimeMs: 2000, size: 100 },
+        { kind: "cursor", id: "comp-oldest", filePath: sharedDb, mtimeMs: 1000, size: 100 },
+    ];
+    let hydratedCount = 0;
+    const hydrate = async (e) => {
+        hydratedCount += 1;
+        return { key: `cursor:${e.id}`, source: "cursor", sessionId: e.id, filePath: e.filePath };
+    };
+
+    const found = await findSessionInEntries(entries, hydrate, "cursor:comp-oldest", { filePath: sharedDb });
+    assert.equal(found?.sessionId, "comp-oldest");
+    assert.equal(hydratedCount, 1, "should prioritize matching entry.id in O(1)");
+});
+
+test("uriToLocalPath decodes file URIs cleanly on Windows and POSIX", () => {
+    if (process.platform === "win32") {
+        assert.equal(uriToLocalPath("file:///c%3A/Users/alice/my%20repo"), "c:\\Users\\alice\\my repo");
+    } else {
+        assert.equal(uriToLocalPath("file:///Users/alice/my%20repo"), "/Users/alice/my repo");
+    }
+    assert.equal(uriToLocalPath("/plain/path"), "/plain/path");
+    assert.equal(uriToLocalPath(""), "");
+});
+
+test("OpenCode deduplicates SQLite + legacy JSON and Antigravity deletion removes sibling transcript", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { existsSync } = await import("node:fs");
+    const dir = await mkdtemp(join(tmpdir(), "mtc-design-"));
+    try {
+        // OpenCode dual-store dedup: same session ID in both opencode.db and legacy storage/
+        const ocStorage = join(dir, "opencode", "storage");
+        await mkdir(join(ocStorage, "session", "proj1"), { recursive: true });
+        await writeFile(join(ocStorage, "session", "proj1", "oc-dup.json"), JSON.stringify({ id: "oc-dup", title: "Legacy copy" }));
+        await writeFile(join(ocStorage, "session", "proj1", "oc-only-json.json"), JSON.stringify({ id: "oc-only-json", title: "JSON only" }));
+
+        const ocDbPath = join(dir, "opencode", "opencode.db");
+        const ocDb = new DatabaseSync(ocDbPath);
+        ocDb.exec("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER)");
+        ocDb.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, NULL)").run("oc-dup", "/repo", "SQLite copy", 1700000000000, 1700000002000);
+        ocDb.close();
+
+        const ocItems = await opencode.index({ storageRoot: ocStorage, dbPath: ocDbPath });
+        assert.equal(ocItems.length, 2);
+        assert.equal(ocItems.filter((i) => i.id === "oc-dup").length, 1);
+        assert.equal(ocItems.find((i) => i.id === "oc-dup")?.isSqlite, true);
+
+        // OpenCode rejects path-traversal sessionId / msgId in legacy JSON
+        await writeFile(join(ocStorage, "session", "proj1", "oc-escape.json"), JSON.stringify({ id: "../../outside", title: "Escape" }));
+        const ocEscItems = await opencode.index({ storageRoot: ocStorage, dbPath: join(dir, "missing.db") });
+        const ocEscItem = ocEscItems.find((i) => i.id === "oc-escape");
+        const ocEscMeta = await opencode.hydrate(ocEscItem);
+        assert.equal(ocEscMeta.sessionId, "oc-escape", "unsafe id in JSON must fall back to safe filename id");
+
+        // Antigravity deletion cleans up both transcript_full.jsonl and transcript.jsonl
+        const agRoot = join(dir, "antigravity-brain");
+        const agSess = join(agRoot, "uuid-123");
+        await mkdir(agSess, { recursive: true });
+        const fullPath = join(agSess, "transcript_full.jsonl");
+        const compactPath = join(agSess, "transcript.jsonl");
+        await writeFile(fullPath, '{"role":"user","content":"hi"}\n');
+        await writeFile(compactPath, '{"role":"user","content":"hi"}\n');
+
+        await deleteSessionFiles(
+            { source: "antigravity", filePath: fullPath, deletable: true },
+            { allowedDeleteRoots: [agRoot] }
+        );
+        assert.equal(existsSync(fullPath), false);
+        assert.equal(existsSync(compactPath), false);
+
+        // Session roots keep SQLite/shared DBs revealable without adding them to deleteRoots
+        const roots = getAllSessionRoots();
+        assert.ok(roots.revealRoots.some((r) => r.toLowerCase().includes("cursor")));
+        assert.equal(roots.deleteRoots.some((r) => r.toLowerCase().includes("cursor")), false);
+
+        // Cline task deletion removes the entire task directory safely
+        const clineRoot = join(dir, "cline-tasks");
+        const clineTaskDir = join(clineRoot, "task-999");
+        await mkdir(clineTaskDir, { recursive: true });
+        const clineHist = join(clineTaskDir, "api_conversation_history.json");
+        await writeFile(clineHist, "[]");
+        await writeFile(join(clineTaskDir, "ui_messages.json"), "[]");
+        await deleteSessionFiles(
+            { source: "cline", filePath: clineHist, deletable: true },
+            { allowedDeleteRoots: [clineRoot] }
+        );
+        assert.equal(existsSync(clineTaskDir), false);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("convertSessionToImportEvents replays multi-segment Codex rollouts preserving repeated prompts and trimming turn-ID boundary overlap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mtc-codex-multi-"));
     try {
         const seg1 = join(dir, "rollout-1.jsonl");
         const seg2 = join(dir, "rollout-2.jsonl");
         writeFileSync(seg1, [
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
+            JSON.stringify({ type: "turn_context", payload: { turn_id: "turn-1" } }),
+            JSON.stringify({ type: "response_item", payload: { id: "u1", type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
+            JSON.stringify({ type: "response_item", payload: { id: "a1", type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
         ].join("\n") + "\n");
         writeFileSync(seg2, [
-            // True boundary overlap ("First answer") plus a legitimate repeated "continue" prompt in a later turn
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
-            JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Second answer" }] } }),
+            JSON.stringify({ type: "turn_context", payload: { turn_id: "turn-1" } }),
+            JSON.stringify({ type: "response_item", payload: { id: "a1", type: "message", role: "assistant", content: [{ type: "output_text", text: "First answer" }] } }),
+            JSON.stringify({ type: "turn_context", payload: { turn_id: "turn-2" } }),
+            JSON.stringify({ type: "response_item", payload: { id: "u2", type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] } }),
+            JSON.stringify({ type: "response_item", payload: { id: "a2", type: "message", role: "assistant", content: [{ type: "output_text", text: "Second answer" }] } }),
         ].join("\n") + "\n");
 
         const conv = await convertSessionToImportEvents({
@@ -244,4 +486,87 @@ test("convertSessionToImportEvents replays multi-segment Codex rollouts in order
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test("resolveCanonicalWorkspace ignores UNC gitdir pointers without probing network shares", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mtc-unc-git-"));
+    try {
+        writeFileSync(join(dir, ".git"), "gitdir: //nonexistent-smb-host/share/.git/worktrees/wt1\n");
+        const ws = resolveCanonicalWorkspace(dir);
+        assert.equal(ws.isWorktree, false);
+        assert.equal(ws.workspacePath, dir);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("Codex long overlap (>64 stable-ID events) deduplicates cleanly and skips malformed Cursor/OpenCode records", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const dir = mkdtempSync(join(tmpdir(), "mtc-long-overlap-"));
+    try {
+        // 65 overlapping stable-ID messages in seg1 + seg2, plus 1 new message in seg2 => 66 total
+        const seg1 = join(dir, "rollout-a.jsonl");
+        const seg2 = join(dir, "rollout-b.jsonl");
+        const sharedLines = Array.from({ length: 65 }, (_, i) => JSON.stringify({
+            type: "response_item",
+            payload: { id: `m-${i}`, type: "message", role: i % 2 === 0 ? "user" : "assistant", content: [{ type: i % 2 === 0 ? "input_text" : "output_text", text: `msg-${i}` }] },
+        }));
+        writeFileSync(seg1, sharedLines.join("\n") + "\n");
+        writeFileSync(seg2, [
+            ...sharedLines,
+            JSON.stringify({ type: "response_item", payload: { id: "m-65", type: "message", role: "assistant", content: [{ type: "output_text", text: "msg-65" }] } }),
+        ].join("\n") + "\n");
+
+        const conv = await convertSessionToImportEvents({ source: "codex", filePath: seg2, rolloutPaths: [seg1, seg2] });
+        assert.equal(conv.events.length, 66);
+
+        // Cursor with one corrupt bubble JSON still converts valid bubbles and reports skippedLines
+        const cursorUser = join(dir, "Cursor", "User");
+        mkdirSync(join(cursorUser, "globalStorage"), { recursive: true });
+        const curDb = new DatabaseSync(join(cursorUser, "globalStorage", "state.vscdb"));
+        curDb.exec("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)");
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("composerData:c-bad", JSON.stringify({
+            composerId: "c-bad",
+            name: "Partial corrupt",
+            fullConversationHeadersOnly: [{ bubbleId: "b1" }, { bubbleId: "b-bad" }, { bubbleId: "b2" }],
+        }));
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("bubbleId:c-bad:b1", JSON.stringify({ bubbleId: "b1", type: 1, text: "Hello" }));
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("bubbleId:c-bad:b-bad", "{not-json");
+        curDb.prepare("INSERT INTO cursorDiskKV VALUES (?, ?)").run("bubbleId:c-bad:b2", JSON.stringify({ bubbleId: "b2", type: 2, text: "World" }));
+        curDb.close();
+        const curItems = await cursor.index({ cursorUserDir: cursorUser });
+        const curMeta = await cursor.hydrate(curItems[0]);
+        const curConv = await convertSessionToImportEvents(curMeta);
+        assert.equal(curConv.events.length, 2);
+        assert.equal(curConv.skippedLines, 1);
+
+        // OpenCode SQLite with a valid JSON null message row skips it cleanly and converts the remaining valid message
+        const ocDbPath = join(dir, "oc-null.db");
+        const ocDb = new DatabaseSync(ocDbPath);
+        ocDb.exec("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER)");
+        ocDb.exec("CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)");
+        ocDb.exec("CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)");
+        ocDb.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, NULL)").run("s-null", "/proj", "Null row", 1700000000000, 1700000001000);
+        ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run("m-null", "s-null", 1700000000001, "null");
+        ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run("m-ok", "s-null", 1700000000002, JSON.stringify({ role: "user" }));
+        ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?)").run("p-ok", "m-ok", "s-null", 1700000000003, JSON.stringify({ type: "text", text: "Survived null" }));
+        ocDb.close();
+        const ocItems = await opencode.index({ storageRoot: join(dir, "missing-oc"), dbPath: ocDbPath });
+        const ocMeta = await opencode.hydrate(ocItems[0]);
+        const ocConv = await convertSessionToImportEvents(ocMeta);
+        assert.equal(ocConv.events.length, 1);
+        assert.equal(ocConv.skippedLines, 1);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("renderUiHtml includes accessible modal dialogs, session checkbox labels, and opt-in multi-select mode", () => {
+    const html = renderUiHtml("test-token-123");
+    assert.ok(html.includes('aria-label="Select session: '));
+    assert.ok(html.includes('role="dialog" aria-modal="true"'));
+    assert.ok(html.includes('openModalDialog("importModal", "importModalOpenBtn"'));
+    assert.ok(html.includes('id="optMultiSelect"'), "View menu should expose opt-in Multi-select mode toggle");
+    assert.ok(html.includes('multiSelectMode: false'), "Multi-select mode must be off by default");
+    assert.ok(html.includes('if (state.multiSelectMode && row'), "Row click should only select in multi-select mode");
 });

@@ -2,6 +2,7 @@ import { chmod, mkdir, open, readFile, rename, stat, unlink } from "node:fs/prom
 import { randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { isPidAlive } from "./providers/shared.mjs";
 
 export function getCopilotHome() {
     const configured = process.env.COPILOT_HOME?.trim();
@@ -70,31 +71,46 @@ export async function loadImportState(statePath = getDefaultStatePath()) {
     }
 }
 
-function isPidAlive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
+function createLockToken() {
+    return `${process.pid}:${randomBytes(8).toString("hex")}`;
+}
+
+async function unlinkIfOwned(filePath, expectedToken) {
     try {
-        process.kill(pid, 0);
-        return true;
-    } catch (err) {
-        return err?.code === "EPERM";
+        const current = (await readFile(filePath, "utf8")).trim();
+        if (current === expectedToken) {
+            await unlink(filePath);
+        }
+    } catch {
+        // Already removed or unreadable.
     }
 }
 
 async function tryReclaimStaleLock(lockPath) {
-    // Mutually exclusive recovery guard so two processes cannot both observe a dead lock
-    // and have the second process unlink the first process's live replacement lock.
+    // Ownership-safe recovery guard: write a unique owner token into .recover and check holder PID / token before unlinking.
     const recoverPath = `${lockPath}.recover`;
-    let recoverHandle;
+    const recoverToken = createLockToken();
+    let acquiredRecover = false;
     try {
-        recoverHandle = await open(recoverPath, "wx", 0o600);
-        await recoverHandle.close();
+        const recoverHandle = await open(recoverPath, "wx", 0o600);
+        try {
+            await recoverHandle.writeFile(recoverToken, "utf8");
+        } finally {
+            await recoverHandle.close();
+        }
+        acquiredRecover = true;
     } catch (err) {
         if (err?.code === "EEXIST") {
-            // Reclaim an abandoned recovery guard only if it is very old.
             try {
-                const rst = await stat(recoverPath);
-                if (Date.now() - rst.mtimeMs > LOCK_STALE_MS * 2) {
-                    await unlink(recoverPath).catch(() => {});
+                const [rst, rcontent] = await Promise.all([stat(recoverPath), readFile(recoverPath, "utf8")]);
+                const ageMs = Date.now() - rst.mtimeMs;
+                const trimmed = rcontent.trim();
+                const holderPid = trimmed ? Number.parseInt(trimmed.split(":")[0], 10) : NaN;
+                const holderDead = Number.isInteger(holderPid) && !isPidAlive(holderPid);
+                // Only reclaim an abandoned recovery guard when its recorded owner is dead or it has been empty/stale for > 2x LOCK_STALE_MS.
+                if (ageMs > LOCK_STALE_MS * 2 && (!trimmed || holderDead)) {
+                    if (trimmed) await unlinkIfOwned(recoverPath, trimmed);
+                    else await unlink(recoverPath).catch(() => {});
                 }
             } catch {
                 // ignore
@@ -107,30 +123,35 @@ async function tryReclaimStaleLock(lockPath) {
         const [st, content] = await Promise.all([stat(lockPath), readFile(lockPath, "utf8")]);
         const ageMs = Date.now() - st.mtimeMs;
         const trimmed = content.trim();
-        // Incomplete/empty lock (process died between wx open and writeFile): reclaim only after full stale threshold.
         if (!trimmed) {
             if (ageMs > LOCK_STALE_MS) {
-                await unlink(lockPath).catch(() => {});
-                return true;
+                const recheck = (await readFile(lockPath, "utf8").catch(() => "")).trim();
+                if (!recheck) {
+                    await unlink(lockPath).catch(() => {});
+                    return true;
+                }
             }
             return false;
         }
         const holderPid = Number.parseInt(trimmed.split(":")[0], 10);
         if (ageMs > 2_000 && Number.isInteger(holderPid) && !isPidAlive(holderPid)) {
-            await unlink(lockPath).catch(() => {});
+            // Re-verify the lock still holds the same dead token before removing it.
+            await unlinkIfOwned(lockPath, trimmed);
             return true;
         }
         return false;
     } catch {
         return false;
     } finally {
-        await unlink(recoverPath).catch(() => {});
+        if (acquiredRecover) {
+            await unlinkIfOwned(recoverPath, recoverToken);
+        }
     }
 }
 
 async function acquireFileLock(lockPath) {
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
-    const ownerToken = `${process.pid}:${randomBytes(8).toString("hex")}`;
+    const ownerToken = createLockToken();
     await mkdir(dirname(lockPath), { recursive: true });
     while (true) {
         try {
@@ -140,17 +161,7 @@ async function acquireFileLock(lockPath) {
             } finally {
                 await handle.close();
             }
-            return async () => {
-                // Ownership-safe release: only unlink if this writer still owns the lock.
-                try {
-                    const current = (await readFile(lockPath, "utf8")).trim();
-                    if (current === ownerToken) {
-                        await unlink(lockPath);
-                    }
-                } catch {
-                    // Best-effort unlock.
-                }
-            };
+            return () => unlinkIfOwned(lockPath, ownerToken);
         } catch (err) {
             if (err?.code !== "EEXIST") throw err;
             if (Date.now() >= deadline) {
