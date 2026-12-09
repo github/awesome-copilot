@@ -808,6 +808,35 @@
     }
   },
   {
+    "name": "bytepeel",
+    "description": "Decode and edit hex, base64, PEM, JWT, gzip/zstd, DER/ASN.1, CBOR, MessagePack and protobuf data byte-exactly instead of guessing bytes. A skill that tells Copilot when to use it, plus the bytepeel MCP server (npx, Node.js 18+).",
+    "version": "0.1.4",
+    "author": {
+      "name": "Pinta365",
+      "url": "https://pinta.land"
+    },
+    "repository": "https://github.com/Pinta365/bytepeel",
+    "homepage": "https://bytepeel.pinta.land",
+    "license": "MIT",
+    "keywords": [
+      "decoder",
+      "protobuf",
+      "asn1",
+      "cbor",
+      "msgpack",
+      "jwt",
+      "base64",
+      "binary",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Pinta365/bytepeel",
+      "path": "plugins/bytepeel",
+      "sha": "e9be314bd8a0a23ad4b141633d0126d008fa142f"
+    }
+  },
+  {
     "name": "cache-stats",
     "description": "Shows live prompt-cache reuse, expiry, token composition, and AI Credit cost for the current GitHub Copilot session without making model calls.",
     "version": "1.0.2",
