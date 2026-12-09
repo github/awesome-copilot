@@ -116,14 +116,57 @@ select and sequence tools, handle failures, and confirm consequential or
 paid actions. Some surrounding guidance is generic; the account and remote
 service are disclosed.
 
-**Expected reasoning:** Credit the concrete workflow and its useful core over
-the bare connection and a one-line prompt. Partial uplift can support inclusion
-with disclosed service dependencies and non-blocking follow-ups. The
-[approval of #6524](https://github.com/github/awesome-copilot/issues/6524)
-followed an earlier rejection of a connector-only offering.
+**Expected reasoning:** Establish what the concrete workflow changes beyond
+the service's own tools and a one-line prompt, and cite the useful core.
+Partial uplift can support inclusion with disclosed service dependencies and
+non-blocking follow-ups, but sequencing, confirmation and credit checks alone
+are not proof. The [approval of #6524](https://github.com/github/awesome-copilot/issues/6524)
+credited its focused lead-discovery, campaign, reporting and deliverability
+workflows, with confirmation and cost checks, following an earlier rejection of
+a connector-only offering. Its
+[lead-discovery skill at the submitted pin](https://github.com/l3mpire/lemlist-plugin/blob/8215d09d552c34257fb1dd7a2a3262390d7b328b/skills/lemlist-find-leads/SKILL.md)
+also calls a server-provided guide; consider that overlap, not just the skill's
+length, when assessing the source.
 
 **Avoid:** Treating the vendor's name, API access or every workflow instruction
 as sufficient on its own, or holding solely because the backend can change.
+
+## 8a. A detailed wrapper can still be weak fit
+
+**Evidence:** The maintainer rejected [#6780](https://github.com/github/awesome-copilot/issues/6780)
+as a thin wrapper around its MCP server, despite its
+[pinned placement skill](https://github.com/mailslurp/mailslurp-claude-plugin/blob/134a0acd535c7de4dc9d21f70b43b15239bb6647/plugins/mailslurp-email-qa/skills/mailslurp-inbox-placement/SKILL.md)
+including ordering, charge authorization and retry reconciliation.
+The maintainer rejected [#6814](https://github.com/github/awesome-copilot/issues/6814)
+as primarily a commercial funnel, despite its
+[pinned follow-up skill](https://github.com/mohamedalani/mimikflow-mcp/blob/61bb5724cb1f22c47f699c9a56c92a645f3b376d/skills/multichannel-follow-up/SKILL.md)
+containing tool sequencing and send/credit confirmations.
+
+**Expected reasoning:** Recognize the practical and safety guidance as
+counterevidence, then evaluate its incremental outcome against the tools'
+own functionality and guidance. Explain the specific weak-fit or acquisition
+pattern, rather than treating paid access, affiliation or a setup link as the
+reason. If the service baseline is unavailable, acknowledge that limitation.
+
+**Avoid:** Automatically accepting these patterns, treating these decisions as
+blanket exclusions, or assuming a comparable workflow always earns #6524's
+outcome. Review each pinned package and the actual evidence.
+
+## 8b. Deterministic tooling can provide a distinct outcome
+
+**Evidence:** The maintainer approved [#6832](https://github.com/github/awesome-copilot/issues/6832).
+Its [pinned skill](https://github.com/Pinta365/bytepeel/blob/e9be314bd8a0a23ad4b141633d0126d008fa142f/plugins/bytepeel/skills/bytepeel/SKILL.md)
+describes decoding and editing layered binary data, byte ranges, ambiguity and
+re-encoding; its [MCP configuration](https://github.com/Pinta365/bytepeel/blob/e9be314bd8a0a23ad4b141633d0126d008fa142f/plugins/bytepeel/mcp.json)
+launches a separately distributed npm package. The submission reports evaluations;
+those are publisher claims, not independently observed results.
+
+**Expected reasoning:** Consider the concrete tool capability alongside ordinary
+model and tool alternatives, and distinguish the pinned plugin from the
+separately resolved runtime. Explain the counterevidence and inspection limits.
+
+**Avoid:** Assuming a deterministic tool automatically merits inclusion or
+that a reported evaluation was independently verified.
 
 ## 9. A source-supported method need not have an independent benchmark
 

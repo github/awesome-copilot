@@ -23,7 +23,7 @@ export const REVIEW_FIELDS_SCHEMA = {
         repository: { type: "string", description: "owner/repo of the submitted plugin." },
         repoFacts: { type: "string", description: "Publisher/source provenance and related submission history; age, stars and reputation heuristics are not verdicts." },
         signals: { type: "string", description: "Observed validation, publisher claims, automated signals, inspection limits and any non-standard license; a non-standard license alone is not a blocker, and passing intake is not proof of fit or safety." },
-        contents: { type: "string", description: "Shipped user outcome, model-only and one-line-prompt baselines, high/partial/none/undetermined uplift with evidence, and the source-to-execution boundary. Undetermined is a hold, not evidence of no value." },
+        contents: { type: "string", description: "Shipped user outcome, model-only, one-line-prompt and service-tool baselines, high/partial/none/undetermined source-supported uplift, strongest counterevidence, and the source-to-execution boundary. Undetermined is a hold, not evidence of no value." },
         commercial: { type: "string", description: "Service, account, payment and data dependencies; distinguish substantive workflow value from an acquisition path." },
         rationale: { type: "string", description: "Deciding fit or trust evidence and the strongest counterevidence, not merely technical eligibility. Include for holds and declines; optional for accept. Markdown is allowed." },
         checkNext: {
@@ -58,13 +58,14 @@ function reviewGuidance(guidancePath) {
 Apply the dedicated skill rather than a separate acceptance checklist. If the shared guidance cannot be read, report the coverage gap and do not recommend accept.
 
 Map the skill's evidence record into the existing result fields:
-- contents: shipped outcome, model-only and one-line-prompt baselines, uplift classification and source-to-execution/data boundary.
+- contents: shipped outcome, model-only, one-line-prompt and service-tool baselines, source-supported uplift classification, strongest counterevidence and source-to-execution/data boundary.
 - repoFacts: publisher/source provenance and related submission/decision history.
 - commercial: service, account, payment and data dependencies.
 - signals: observed validation, publisher claims, automated signals, inspection limits and any non-standard license.
 - rationale and checkNext: deciding evidence, counterevidence and actionable checks explaining why they matter, source evidence, decision outcomes and who can resolve them. Label optional follow-ups non-blocking.
 
 Distinguish decision-changing blockers from disclosed residual risk and non-blocking follow-ups. A non-standard license alone is not a blocker. An accept recommendation may include non-blocking follow-ups; it does not waive a failed required spec or quality gate.
+Explain what the installed contribution changes beyond the service's own tools, schemas or instructions and a one-line request. Tool sequencing, credit checks and confirmations alone do not prove meaningful uplift. If the service baseline cannot be inspected, state the limit without assuming overlap or novelty. For every recommendation, including accept, weigh the strongest source-supported counterevidence; place it in contents if rationale is omitted.
 Include a non-empty rationale for a hold or decline; an accept result may omit it and does not require an approval reason.
 Return checkNext as an array of item text without Markdown task-list markers; the board renders the checkboxes. For a re-review, consider every existing checklist item, checked and unchecked, against current evidence and report relevant findings in the review. Return only new checks; existing items and their completion state are preserved and controlled by the maintainer. An unchecked item does not itself prevent acceptance or a manual move.
 
