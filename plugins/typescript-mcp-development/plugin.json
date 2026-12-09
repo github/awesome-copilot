@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "typescript-mcp-development",
+  "displayName": "TypeScript MCP Server Development Plugin",
   "description": "Build Model Context Protocol (MCP) servers in TypeScript with the official MCP TypeScript SDK 2.x. The plugin includes a skill that generates a server project and an expert agent for guidance.",
   "version": "2.0.0",
   "author": {
