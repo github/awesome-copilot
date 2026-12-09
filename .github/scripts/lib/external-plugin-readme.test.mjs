@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchExternalPluginReadme, loadExternalPluginReadmes } from "./external-plugin-readme.mjs";
+import {
+  fetchExternalPluginMetadata,
+  fetchExternalPluginReadme,
+  loadExternalPluginReadmes,
+} from "./external-plugin-readme.mjs";
 
 const source = { source: "github", repo: "owner/repo", path: "plugins/example", ref: "v1.0.0" };
 
@@ -102,15 +106,148 @@ test("does not fetch non-GitHub sources or malformed GitHub paths", async () => 
   assert.ok(f.warnings.every((message) => message.includes("Invalid GitHub source")));
 });
 
+test("loads Agent Plugins 1.1 display name, policies, and an optional root icon", async () => {
+  const calls = [];
+  const metadata = await fetchExternalPluginMetadata(source, {
+    warn: assert.fail,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, method: options.method ?? "GET" });
+      if (url.endsWith("/plugins/example/plugin.json")) {
+        return new Response(JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          displayName: "Example Plugin",
+          privacyPolicyUrl: "https://example.com/privacy",
+          termsOfServiceUrl: "https://example.com/terms",
+        }));
+      }
+      if (options.method === "HEAD" && url.endsWith("/assets/icon.webp")) {
+        return new Response("", { status: 200 });
+      }
+      return new Response("", { status: 404 });
+    },
+  });
+
+  assert.deepEqual(metadata, {
+    displayName: "Example Plugin",
+    privacyPolicyUrl: "https://example.com/privacy",
+    termsOfServiceUrl: "https://example.com/terms",
+    iconUrl: "https://raw.githubusercontent.com/owner/repo/v1.0.0/plugins/example/assets/icon.webp",
+  });
+  assert.deepEqual(calls.map(({ method }) => method), ["GET", "HEAD", "HEAD", "HEAD", "HEAD"]);
+});
+
+test("does not use a legacy logo as a fallback for Agent Plugins 1.1 without an icon", async () => {
+  const calls = [];
+  const warnings = [];
+  const metadata = await fetchExternalPluginMetadata(source, {
+    warn: (message) => warnings.push(message),
+    fetchImpl: async (url, options) => {
+      calls.push({ url, method: options.method ?? "GET" });
+      if (options.method !== "HEAD") {
+        return new Response(JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          displayName: "Example Plugin",
+          privacyPolicyUrl: "https://example.com/privacy",
+          extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+        }));
+      }
+      return new Response("", { status: 403 });
+    },
+  });
+
+  assert.equal(metadata.displayName, "Example Plugin");
+  assert.equal(metadata.privacyPolicyUrl, "https://example.com/privacy");
+  assert.equal(metadata.iconUrl, undefined);
+  assert.equal(warnings.length, 1);
+  assert.ok(calls.every(({ url }) => !url.endsWith("/assets/preview.png")));
+});
+
+test("keeps the legacy custom logo for Agent Plugins 1.0 external plugins", async () => {
+  const calls = [];
+  const metadata = await fetchExternalPluginMetadata(source, {
+    warn: assert.fail,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, method: options.method ?? "GET" });
+      if (options.method !== "HEAD") {
+        return new Response(JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+          extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+        }));
+      }
+      return new Response("", { status: 200 });
+    },
+  });
+
+  assert.equal(
+    metadata.iconUrl,
+    "https://raw.githubusercontent.com/owner/repo/v1.0.0/plugins/example/assets/preview.png",
+  );
+  assert.deepEqual(calls.map(({ method }) => method), ["GET", "HEAD"]);
+});
+
+test("finds legacy nested manifests without losing the plugin-root icon path", async () => {
+  const calls = [];
+  const metadata = await fetchExternalPluginMetadata(source, {
+    warn: assert.fail,
+    fetchImpl: async (url, options) => {
+      calls.push(url);
+      if (url.endsWith("/.github/plugin/plugin.json")) {
+        return new Response(JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+          extensions: { "com.github.copilot": { logo: "assets/logo.png" } },
+        }));
+      }
+      if (options.method === "HEAD") return new Response("", { status: 200 });
+      return new Response("", { status: 404 });
+    },
+  });
+
+  assert.equal(metadata.iconUrl, "https://raw.githubusercontent.com/owner/repo/v1.0.0/plugins/example/assets/logo.png");
+  assert.ok(calls.some((url) => url.endsWith("/plugins/example/plugin.json")));
+  assert.ok(calls.some((url) => url.endsWith("/plugins/example/.github/plugin/plugin.json")));
+});
+
+test("adds remote manifest metadata to external catalog records", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/plugin.json")) {
+      return new Response(JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        displayName: "Example Plugin",
+        privacyPolicyUrl: "https://example.com/privacy",
+      }));
+    }
+    if (options.method === "HEAD") {
+      return new Response("", { status: url.endsWith("/assets/icon.png") ? 200 : 404 });
+    }
+    return new Response("# Remote");
+  });
+  const plugin = {
+    external: true,
+    source,
+    name: "example",
+    searchText: "example",
+  };
+
+  await loadExternalPluginReadmes([plugin]);
+
+  assert.equal(plugin.name, "Example Plugin");
+  assert.equal(plugin.iconUrl, "https://raw.githubusercontent.com/owner/repo/v1.0.0/plugins/example/assets/icon.png");
+  assert.equal(plugin.privacyPolicyUrl, "https://example.com/privacy");
+  assert.match(plugin.searchText, /example plugin/);
+  assert.equal(plugin.readme.markdown, "# Remote");
+});
+
 test("loads only external plugins with bounded concurrency", async (t) => {
   let active = 0;
   let maximum = 0;
-  t.mock.method(globalThis, "fetch", async () => {
+  t.mock.method(globalThis, "fetch", async (url) => {
     active++;
     maximum = Math.max(maximum, active);
     await new Promise((resolve) => setTimeout(resolve, 5));
     active--;
-    return new Response("# Remote");
+    return url.endsWith("/plugin.json")
+      ? new Response("", { status: 404 })
+      : new Response("# Remote");
   });
   const plugins = [
     { id: "built-in", readmeFile: "plugins/built-in/README.md" },
