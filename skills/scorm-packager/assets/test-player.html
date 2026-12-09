@@ -106,7 +106,8 @@
     var re = is12
       ? { 'choice': id12, 'sequencing': id12, 'likert': id12, 'true-false': /^[01tf]$/, 'matching': /^[0-9a-z]\.[0-9a-z]$/, 'numeric': num }[type]
       : { 'choice': id04, 'sequencing': id04, 'likert': id04, 'true-false': /^(true|false)$/, 'matching': /^[\w.:\/-]+\[\.\][\w.:\/-]+$/,
-          'numeric': /^(-?\d+(\.\d+)?)?(\[:\](-?\d+(\.\d+)?)?)?$/ }[type];
+          'numeric': /^(-?\d+(\.\d+)?)?(\[:\](-?\d+(\.\d+)?)?)?$/,
+          'performance': /^[^\[]{0,250}\[\.\][\s\S]*$/ }[type];  // step_name[.]step_answer
     if (!re || val === '') return true;
     var vals = val.split(is12 ? ',' : '[,]');
     if ((type === 'true-false' || type === 'numeric' || type === 'likert') && vals.length > 1) return false;
@@ -120,13 +121,19 @@
     function init() {
       if (state === 'running') { lastError = is12 ? '101' : '103'; return 'false'; }
       state = 'running'; lastError = '0';
+      // Entry follows the previous session: ab-initio the first time, resume after an exit of
+      // suspend, and empty otherwise.
+      var launches = 0;
+      try { launches = Number(localStorage.getItem(KEY + ':launches')) || 0; localStorage.setItem(KEY + ':launches', String(launches + 1)); } catch (e) {}
+      var prevExit = store[is12 ? 'cmi.core.exit' : 'cmi.exit'];
+      var entryValue = launches === 0 ? 'ab-initio' : prevExit === 'suspend' ? 'resume' : '';
       if (is12) {
-        store['cmi.core.entry'] = store['cmi.suspend_data'] ? 'resume' : 'ab-initio';
+        store['cmi.core.entry'] = entryValue;
         if (!store['cmi.core.lesson_status']) store['cmi.core.lesson_status'] = 'not attempted';
         store['cmi.core.student_id'] = 'test-learner'; store['cmi.core.student_name'] = 'Learner, Test';
         store['cmi.core.credit'] = 'credit'; store['cmi.core.lesson_mode'] = 'normal';
       } else {
-        store['cmi.entry'] = store['cmi.suspend_data'] ? 'resume' : 'ab-initio';
+        store['cmi.entry'] = entryValue;
         if (!store['cmi.completion_status']) store['cmi.completion_status'] = 'not attempted';
         if (!store['cmi.success_status']) store['cmi.success_status'] = 'unknown';
         store['cmi.learner_id'] = 'test-learner'; store['cmi.learner_name'] = 'Learner, Test';
@@ -268,6 +275,7 @@
     $('reset').onclick = function () {
       unloadThen(function () {
         store = {}; window.__scormPlayer.store = store; persist(); $('log').innerHTML = ''; calls.length = 0;
+        try { localStorage.removeItem(KEY + ':launches'); } catch (e) {}
         state = 'new'; render(); launch(entry);
       });
     };

@@ -46,7 +46,7 @@ Settle these with the user. Use the defaults when they have no preference, and s
    ```bash
    python3 scripts/scorm.py package <folder> --runtime --title "Course title" [--version 2004] [--completion manual] [--mastery 80] --out <name>.zip
    ```
-   The script copies the folder to a staging area, so it never modifies your source. It then injects `scorm-runtime.js` and writes `imsmanifest.xml` listing every file. The identifier is unique to the title, so it does not collide with other courses. Finally it zips everything with the files at the zip root and checks the result. It refuses to package while the content check finds errors, unless you pass `--force`.
+   The script copies the folder to a staging area, so it never modifies your source. It then injects `scorm-runtime.js` and writes `imsmanifest.xml` listing every file. The identifier comes from the title, and stays the same on every rebuild so an LMS can treat a new upload as an update. Two different courses with the same title would share it, so give them different `--id` values. Finally it zips everything with the files at the zip root and checks the result. It refuses to package while the content check finds errors, unless you pass `--force`.
 6. **Preview and verify** (section 3). Only then hand the zip to the user.
 
 ### Checking or repairing an existing package

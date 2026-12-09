@@ -83,7 +83,7 @@ python3 scripts/tour.py preview dist/<name>-scorm12.zip
 - **Test mode:** no highlight. A wrong click shakes the card and says "Not there". After two misses, or on "Show me", the answer appears and that step counts as missed.
 - **Transitions:** the screen changes at once with no flash or blank frame, and the card slides in toward its target.
 - **The outro** shows the score in test mode and the CTA if there is one.
-- **In the test LMS panel:** status `completed` (or `passed`/`failed` with a mastery score), a score in test mode, one `step-N` interaction per click step, and no rows marked as errors. In SCORM 1.2 a rejected `description` row is expected and harmless.
+- **In the test LMS panel:** status `completed` (or `passed`/`failed` with a mastery score), a score in test mode, one `step-N` interaction per click step, and no rows marked as errors. In SCORM 1.2 a rejected `description` row is expected and harmless; for a strict LMS whose admins read its logs, build with `--strict-12` so it is never sent.
 - **Narrow embed:** resize the window to about 700 px wide. Cards and text scale down and nothing is cut off.
 - **Full screen:** the button in the top-right corner. Where the host blocks full screen (an LMS iframe without `allowfullscreen`), a tracked tour stays in place and says so, because a new tab could not report to the LMS. The web build opens in a new tab instead.
 - **Keyboard:** Tab to the screen, move the round pointer with the arrow keys and press Enter on the target. Test mode scores this like a mouse click.

@@ -14,6 +14,7 @@
  *   data-completion     "launch" | "manual"  launch = completed as soon as it opens (default)
  *   data-mastery        0-100                passing score; enables passed/failed
  *   data-storage-key    string               localStorage key for the save() fallback
+ *   data-description    "off"                SCORM 1.2: never send question text (see interaction())
  *   data-debug          present              log every LMS call to the console
  */
 (function () {
@@ -42,7 +43,8 @@
   var t0 = Date.now();
   var nextIx = 0;        // interaction slot; some hosts report _count = 0 forever
   var lastStatus = null;
-  var desc12 = null;      // SCORM 1.2: does this LMS accept interaction descriptions?
+  // SCORM 1.2: does this LMS accept interaction descriptions? null = not tried yet.
+  var desc12 = attr('description', '') === 'off' ? false : null;
 
   function log() {
     if (!DEBUG) return;
@@ -222,6 +224,11 @@
         if (v === false || /^(false|f|no|n|0)$/.test(s)) return ver === '1.2' ? 'f' : 'false';
         return null;
       }
+      function perf04(v) {  // 'found' -> '[.]found'
+        if (v === undefined) return v;
+        var a = (Array.isArray(v) ? v : [v]).map(function (x) { x = String(x); return x.indexOf('[.]') < 0 ? '[.]' + x : x; });
+        return Array.isArray(v) ? a : a[0];
+      }
       function pairs04(v) {  // 'a.1' -> 'a[.]1'
         if (v === undefined) return v;
         var conv = function (x) { x = String(x); return x.indexOf('[.]') < 0 ? x.replace('.', '[.]') : x; };
@@ -258,6 +265,8 @@
         else { resp = r2; corr = c2; }
       }
       if (ver === '2004' && type === 'matching') { resp = pairs04(resp); corr = pairs04(corr); }
+      // A SCORM 2004 performance answer is step_name[.]step_answer; the name may be empty, the [.] may not.
+      if (ver === '2004' && type === 'performance') { resp = perf04(resp); corr = perf04(corr); }
       // A SCORM 2004 numeric key is a range, min[:]max; a single number means an exact answer.
       if (ver === '2004' && type === 'numeric' && corr !== undefined && String(corr).indexOf('[:]') < 0) corr = corr + '[:]' + corr;
       if (!fits(type, resp) || !fits(type, corr)) {
@@ -277,6 +286,7 @@
       // row has neither question nor answer and is dropped, and the result row carries the
       // question, the answer, and the key. SCORM 1.2 has no description element: it is still
       // offered once for those hosts, and dropped for the session if the LMS rejects it.
+      // data-description="off" never sends it in 1.2, for LMSs that log the rejection.
       if (q.description && (ver === '2004' || desc12 !== false)) {
         var ok = set(p + 'description', String(q.description).slice(0, 250));
         if (ver === '1.2') desc12 = String(ok) === 'true' || ok === true;

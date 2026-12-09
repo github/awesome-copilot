@@ -438,6 +438,18 @@ def cmd_build(a):
     if out.resolve() == src or out.resolve() in src.parents:
         print("error: the build folder %s would contain the tour files in %s; pass another --out" % (out, src))
         return 2
+    sec = [tour.get("intro") or {}, tour.get("outro") or {}]
+    refs = [s.get("image") for s in tour["steps"]] + [x.get("image") for x in sec]
+    refs += [tour.get("logo"), (tour.get("theme") or {}).get("fontFile")]
+    held = sorted(set(r for r in refs if isinstance(r, str) and r and out.resolve() in (base / r).resolve().parents))
+    if held:
+        print("error: the build folder %s holds files the tour uses (%s); move them or pass another --out"
+              % (out, ", ".join(held[:3])))
+        return 2
+    zpath = out_root / ("%s-scorm%s.zip" % (slug, "".join(version.split("."))))
+    if zpath.is_symlink():
+        print("error: %s is a link; remove it or pass another --out" % zpath)
+        return 2
     if out.exists():
         shutil.rmtree(str(out))
     (out / "screens").mkdir(parents=True)
@@ -513,6 +525,8 @@ def cmd_build(a):
         attrs = ' data-scorm-version="%s" data-completion="manual"' % version
         if mastery is not None:
             attrs += ' data-mastery="%d"' % int(mastery)
+        if a.strict_12 and version == "1.2":
+            attrs += ' data-description="off"'
         slots["<!--RUNTIME-->"] = '<script src="%s"%s></script>' % (RUNTIME_NAME, attrs)
         shutil.copy2(str(ASSETS / RUNTIME_NAME), str(out / RUNTIME_NAME))
     page = fill_slots(page, slots)
@@ -532,7 +546,6 @@ def cmd_build(a):
     ident = make_ident(slug, title)
     (out / "imsmanifest.xml").write_text(
         build_manifest(ident, title, version, files, mastery, tour.get("description")), encoding="utf-8")
-    zpath = out_root / ("%s-scorm%s.zip" % (slug, "".join(version.split("."))))
     with zipfile.ZipFile(str(zpath), "w", zipfile.ZIP_DEFLATED) as z:
         for rel in ["imsmanifest.xml"] + files:
             z.write(str(out / rel), rel)
@@ -625,7 +638,11 @@ def cmd_sheet(a):
     if problem:
         print("error: %s" % problem)
         return 2
-    out = Path(a.out).expanduser().resolve() if a.out else base / "tour-sheet.html"
+    out = Path(a.out).expanduser() if a.out else base / "tour-sheet.html"
+    if out.is_symlink():
+        print("error: %s is a link; remove it or pass another --out" % out)
+        return 2
+    out = out.resolve()
     body = ['<h1>%s</h1><div class="sub">%d steps, screens %dx%d. Red = click target, green = focus. Boxes are [x1, y1, x2, y2] in image pixels.</div>'
             % (html.escape(tour.get("title", "")), len(tour["steps"]), w, h)]
     for i, s in enumerate(tour["steps"], 1):
@@ -667,7 +684,11 @@ def cmd_grid(a):
             print("error: --box takes x1,y1,x2,y2")
             return 2
         boxes.append((b, "", "%d: %s" % (i, raw)))
-    out = Path(a.out).expanduser().resolve() if a.out else img.with_name(img.stem + "-grid.html")
+    out = Path(a.out).expanduser() if a.out else img.with_name(img.stem + "-grid.html")
+    if out.is_symlink():
+        print("error: %s is a link; remove it or pass another --out" % out)
+        return 2
+    out = out.resolve()
     page = '<!doctype html><meta charset="utf-8"><title>Grid</title><style>%s</style><h1>%s</h1><div class="sub">%dx%d px, grid every %d px (labels every %d). Read a control\'s box as [x1, y1, x2, y2].</div>%s' % (
         SHEET_CSS, html.escape(img.name), w, h, a.step, a.step * 2, screen_html(rel_src(img, out.parent), w, h, boxes, a.step))
     out.write_text(page, encoding="utf-8")
@@ -682,7 +703,23 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp",
         ".woff2": "font/woff2", ".woff": "font/woff"})
 
+    def host_ok(self):
+        """Only answer requests addressed to this machine, so a web page cannot reach the
+        preview through a DNS name that points at 127.0.0.1 (DNS rebinding)."""
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").lower()
+        if host in ("127.0.0.1:%d" % port, "localhost:%d" % port, "[::1]:%d" % port):
+            return True
+        self.send_error(403, "Unexpected Host header")
+        return False
+
+    def do_HEAD(self):
+        if self.host_ok():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.host_ok():
+            return
         # Refuse service worker scripts: one registered by a package would outlive the preview
         # and intercept the next package served on this port.
         if self.headers.get("Service-Worker") == "script":
@@ -748,6 +785,9 @@ def main(argv=None):
     b.add_argument("tour", help="tour.json")
     b.add_argument("--version", choices=["1.2", "2004"], help="SCORM version (default: tour.json scorm.version, else 1.2)")
     b.add_argument("--mastery", type=int, help="passing score 0-100 for test mode (default: tour.json scorm.mastery)")
+    b.add_argument("--strict-12", action="store_true",
+                   help="SCORM 1.2: never send step text as the interaction description. It is not in the 1.2 data "
+                        "model, so strict LMSs log an error for it, but some hosts (Mini Course Generator among them) show it")
     b.add_argument("--web", action="store_true", help="plain web build: no SCORM runtime or manifest")
     b.add_argument("--jpeg", action="store_true", help="convert PNG/WebP screens to JPEG (needs Pillow); much smaller packages")
     b.add_argument("--out", help="output folder (default: dist/ next to tour.json)")

@@ -530,13 +530,15 @@ def html_title(path):
     return html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
 
 
-def inject_runtime(entry_path, version, completion, mastery, runtime_rel):
+def inject_runtime(entry_path, version, completion, mastery, runtime_rel, strict12=False):
     text = read_text(entry_path)
     if RUNTIME_NAME in text:
         return False
     attrs = ' data-scorm-version="%s" data-completion="%s"' % (version, completion)
     if mastery is not None:
         attrs += ' data-mastery="%d"' % mastery
+    if strict12 and version == "1.2":
+        attrs += ' data-description="off"'
     tag = '<script src="%s"%s></script>' % (runtime_rel, attrs)
     # After <meta charset> when present (it must stay early), else right after <head>.
     m = re.search(r"<meta\b[^>]*charset[^>]*>", text, re.I) or re.search(r"<head\b[^>]*>", text, re.I)
@@ -582,11 +584,18 @@ def cmd_package(a):
     title = a.title or html_title(src / entry) or src.name.replace("-", " ").replace("_", " ").title()
     if out is None:
         out = Path.cwd() / ("%s-scorm%s.zip" % (slugify(title)[:60], a.version.replace(".", "")))
+    # Writing through a link would overwrite whatever file it points at.
+    if (Path(a.out).expanduser() if a.out else out).is_symlink():
+        print("error: %s is a link; remove it or pass another --out" % (a.out or out))
+        return 2
     # Leave out the package itself (and earlier builds of it) when the zip is written inside the source.
     if src in out.parents:
         mine = out.relative_to(src).as_posix()
         files = [f for f in files if f != mine]
     ident = a.id or make_ident(title)
+    if not a.id:
+        print(paint("2", "note: ") + "the identifier %s comes from the title; give two courses with the same title "
+              "different --id values so an LMS does not treat one as an update of the other" % ident)
     if not re.match(r"^[A-Za-z_][\w.-]*$", ident):
         print("error: --id must start with a letter and use only letters, digits, - _ .")
         return 2
@@ -613,7 +622,7 @@ def cmd_package(a):
             entry_dir = PurePosixPath(entry).parent
             runtime_rel_path = (entry_dir / RUNTIME_NAME).as_posix() if str(entry_dir) != "." else RUNTIME_NAME
             shutil.copy2(str(ASSETS / RUNTIME_NAME), str(stage / runtime_rel_path))
-            if inject_runtime(stage / entry, a.version, a.completion, a.mastery, RUNTIME_NAME):
+            if inject_runtime(stage / entry, a.version, a.completion, a.mastery, RUNTIME_NAME, a.strict_12):
                 print("runtime: added %s and a <script> tag in %s (completion: %s)" % (runtime_rel_path, entry, a.completion))
             else:
                 print("runtime: %s already references %s, left as is" % (entry, RUNTIME_NAME))
@@ -687,8 +696,13 @@ def cmd_check(a):
             check_manifest(p, files, rep)
         else:
             rep.note("no imsmanifest.xml yet; checking the content only (run `package` to create one)")
-        for rel in escaping_links(p, files)[:5]:
+        # Files reached through links out of the folder are reported, never read.
+        escaping = escaping_links(p, files)
+        for rel in escaping[:5]:
             rep.error("%s links to a file outside the folder; `package` refuses links like this" % rel)
+        if len(escaping) > 5:
+            rep.error("%d more files link outside the folder" % (len(escaping) - 5))
+        files = [f for f in files if f not in set(escaping)]
         own = own_scorm_files(p, files)
         if own:
             rep.note("content already has SCORM API code (%s); package it without --runtime" % ", ".join(own[:3]))
@@ -709,7 +723,23 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp",
         ".woff2": "font/woff2", ".vtt": "text/vtt", ".mp4": "video/mp4"})
 
+    def host_ok(self):
+        """Only answer requests addressed to this machine, so a web page cannot reach the
+        preview through a DNS name that points at 127.0.0.1 (DNS rebinding)."""
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").lower()
+        if host in ("127.0.0.1:%d" % port, "localhost:%d" % port, "[::1]:%d" % port):
+            return True
+        self.send_error(403, "Unexpected Host header")
+        return False
+
+    def do_HEAD(self):
+        if self.host_ok():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.host_ok():
+            return
         # Refuse service worker scripts: one registered by a package would outlive the preview
         # and intercept the next package served on this port.
         if self.headers.get("Service-Worker") == "script":
@@ -782,6 +812,9 @@ def main(argv=None):
     p.add_argument("--mastery", type=int, help="passing score 0-100; makes the LMS record passed/failed")
     p.add_argument("--id", help="manifest identifier (default: from the title)")
     p.add_argument("--description", help="short description (written to SCORM 2004 metadata)")
+    p.add_argument("--strict-12", action="store_true",
+                   help="SCORM 1.2 with --runtime: never send question text. It is not in the 1.2 data model, so strict "
+                        "LMSs log an error for it, but some hosts (Mini Course Generator among them) show it in reports")
     p.add_argument("--out", help="output zip path")
     p.add_argument("--force", action="store_true", help="package even if the content check finds errors")
 
