@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
-import { generateAgentsData, generateSamplesData } from "./generate-website-data.mjs";
+import {
+  generateAgentsData,
+  generatePluginsData,
+  resolveExtensionScreenshots,
+  generateSamplesData,
+} from "./generate-website-data.mjs";
 
 function createAgent(t, toolsField) {
   const agentsDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-agents-"));
@@ -15,6 +20,94 @@ function createAgent(t, toolsField) {
   );
   return agentsDir;
 }
+
+function createPlugin(t, name, manifest, assets = []) {
+  const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-plugins-"));
+  t.after(() => fs.rmSync(pluginsDir, { recursive: true, force: true }));
+  const pluginDir = path.join(pluginsDir, name);
+  fs.mkdirSync(path.join(pluginDir, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify(manifest));
+  for (const asset of assets) {
+    fs.writeFileSync(path.join(pluginDir, "assets", asset), "image");
+  }
+  return pluginsDir;
+}
+
+test("generates Agent Plugins 1.1 display name, declared icon and policy URLs", (t) => {
+  const pluginsDir = createPlugin(t, "sample-plugin", {
+    $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+    name: "sample-plugin",
+    displayName: "Sample Plugin",
+    description: "A sample plugin",
+    privacyPolicyUrl: "https://example.com/privacy",
+    termsOfServiceUrl: "https://example.com/terms",
+  }, ["icon.png", "preview.png"]);
+  const data = generatePluginsData(new Map(), {}, "test-commit", pluginsDir);
+  const plugin = data.items.find((item) => item.id === "sample-plugin");
+
+  assert.equal(plugin.name, "Sample Plugin");
+  assert.equal(
+    plugin.iconUrl,
+    "https://raw.githubusercontent.com/github/awesome-copilot/test-commit/plugins/sample-plugin/assets/icon.png",
+  );
+  assert.equal(plugin.privacyPolicyUrl, "https://example.com/privacy");
+  assert.equal(plugin.termsOfServiceUrl, "https://example.com/terms");
+});
+
+test("does not infer a 1.1 icon from previews or legacy logos", (t) => {
+  const pluginsDir = createPlugin(t, "no-icon", {
+    $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+    name: "no-icon",
+    description: "No icon",
+    extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+  }, ["preview.png"]);
+  const data = generatePluginsData(new Map(), {}, "test-commit", pluginsDir);
+  assert.equal(data.items.find((item) => item.id === "no-icon").iconUrl, null);
+});
+
+test("does not infer a 1.1 extension icon when its plugin has no icon asset", (t) => {
+  const pluginDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-plugin-no-icon-"));
+  const extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-extension-preview-"));
+  t.after(() => {
+    fs.rmSync(pluginDir, { recursive: true, force: true });
+    fs.rmSync(extensionDir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(pluginDir, "assets"));
+  fs.mkdirSync(path.join(extensionDir, "assets"));
+  fs.writeFileSync(path.join(pluginDir, "assets", "preview.png"), "image");
+  fs.writeFileSync(path.join(extensionDir, "assets", "preview.png"), "image");
+
+  const result = resolveExtensionScreenshots({
+    $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+    extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+  }, pluginDir, extensionDir, "extensions/sample", "test-commit");
+
+  assert.equal(result.screenshots.icon, null);
+  assert.equal(result.imageUrl, null);
+  assert.equal(result.screenshots.gallery.path, "extensions/sample/assets/preview.png");
+});
+
+test("keeps custom-logo and inferred icon behavior for legacy 1.0 extensions", (t) => {
+  const pluginDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-plugin-legacy-"));
+  const extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), "website-extension-legacy-"));
+  t.after(() => {
+    fs.rmSync(pluginDir, { recursive: true, force: true });
+    fs.rmSync(extensionDir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(extensionDir, "assets"));
+  fs.writeFileSync(path.join(extensionDir, "assets", "preview.png"), "image");
+
+  const customLogo = resolveExtensionScreenshots({
+    $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+  }, pluginDir, extensionDir, "extensions/sample", "test-commit");
+  assert.equal(customLogo.screenshots.icon.path, "extensions/sample/assets/preview.png");
+
+  const inferred = resolveExtensionScreenshots({
+    $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  }, pluginDir, extensionDir, "extensions/sample", "test-commit");
+  assert.equal(inferred.screenshots.icon.path, "extensions/sample/assets/preview.png");
+});
 
 for (const [name, field, expected] of [
   ["scalar MCP wildcard", "tools: new-relic-mcp-server/*", ["new-relic-mcp-server/*"]],

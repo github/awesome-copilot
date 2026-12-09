@@ -15,7 +15,7 @@ import {
 } from "@primer/react-brand";
 import { clsx } from "clsx";
 
-import type { ExternalSource } from "../../lib/external-source";
+import { sanitizeHttpUrl, type ExternalSource } from "../../lib/external-source";
 import { DetailChassis, type DetailSibling } from "./DetailChassis";
 import { ResourceMeta } from "./ResourceMeta";
 import { pageHref } from "./pageHref";
@@ -38,6 +38,7 @@ export type PluginDetailItem = {
   description?: string;
   path: string;
   version?: string | null;
+  iconUrl?: string | null;
   tags?: string[];
   itemCount?: number;
   items?: PluginIncludedItem[];
@@ -46,6 +47,8 @@ export type PluginDetailItem = {
   homepage?: string | null;
   license?: string | null;
   author?: { name?: string; url?: string } | null;
+  privacyPolicyUrl?: string | null;
+  termsOfServiceUrl?: string | null;
   source?: ExternalSource | null;
 };
 
@@ -194,20 +197,48 @@ export function PluginDetail({
     </>
   );
 
+  const iconUrl = sanitizeHttpUrl(item.iconUrl);
+  const privacyPolicyUrl = sanitizeHttpUrl(item.privacyPolicyUrl);
+  const termsOfServiceUrl = sanitizeHttpUrl(item.termsOfServiceUrl);
+
   // Provenance sits in the hero: whether the plugin ships from this repository
   // or from a third-party repo is the first thing a reader needs to know.
   const heroExtras = (
-    <div className={styles.metaValues} role="group" aria-label="Plugin provenance">
-      <Label color={item.external ? "purple" : "green"} size="medium">
-        {item.external ? "External plugin" : "Built-in"}
-      </Label>
-      {item.version ? <Token>{`v${item.version}`}</Token> : null}
-      {item.author?.name ? <Token>{item.author.name}</Token> : null}
-      {item.license ? <Token>{item.license}</Token> : null}
-      {item.external && item.source?.repo ? (
-        <Token>{item.source.repo}</Token>
+    <>
+      {iconUrl !== "#" ? (
+        <img
+          className={styles.pluginIcon}
+          src={iconUrl}
+          alt=""
+          loading="lazy"
+        />
       ) : null}
-    </div>
+      <div className={styles.metaValues} role="group" aria-label="Plugin provenance">
+        <Label color={item.external ? "purple" : "green"} size="medium">
+          {item.external ? "External plugin" : "Built-in"}
+        </Label>
+        {item.version ? <Token>{`v${item.version}`}</Token> : null}
+        {item.author?.name ? <Token>{item.author.name}</Token> : null}
+        {item.license ? <Token>{item.license}</Token> : null}
+        {item.external && item.source?.repo ? (
+          <Token>{item.source.repo}</Token>
+        ) : null}
+      </div>
+      {privacyPolicyUrl !== "#" || termsOfServiceUrl !== "#" ? (
+        <div className={styles.policyLinks} aria-label={`${item.name} policies`}>
+          {privacyPolicyUrl !== "#" ? (
+            <a href={privacyPolicyUrl} target="_blank" rel="noopener noreferrer">
+              Privacy policy
+            </a>
+          ) : null}
+          {termsOfServiceUrl !== "#" ? (
+            <a href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
+              Terms of service
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 
   return (
