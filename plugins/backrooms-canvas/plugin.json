@@ -1,5 +1,6 @@
 {
   "name": "backrooms-canvas",
+  "displayName": "Backrooms Canvas Plugin",
   "description": "Wander an endless first-person backrooms in a Copilot canvas while agents work; their status ghost-writes on the walls.",
   "version": "1.0.1",
   "author": {
@@ -15,14 +16,11 @@
     "session-breaks"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/backrooms-canvas"
       ]
     }
   },
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
 }

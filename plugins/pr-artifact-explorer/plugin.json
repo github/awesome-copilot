@@ -1,5 +1,6 @@
 {
   "name": "pr-artifact-explorer",
+  "displayName": "Pr Artifact Explorer Plugin",
   "description": "Navigate pull requests and workflow runs (including scheduled and manual runs without a PR) and securely explore GitHub Actions artifacts, including test results, static sites, terminal recordings, and source files.",
   "version": "1.0.2",
   "author": {
@@ -16,9 +17,6 @@
     "test-results"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "skills": [
         "./skills/pr-artifact-explorer/"
@@ -28,5 +26,5 @@
       ]
     }
   },
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
 }

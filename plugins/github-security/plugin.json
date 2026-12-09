@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-security",
+  "displayName": "GitHub Security",
   "version": "0.2.2",
   "description": "Review your session's changes for vulnerabilities and fix code scanning alerts",
   "keywords": [
@@ -12,9 +13,6 @@
     "finding"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/github-security"
