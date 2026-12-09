@@ -530,7 +530,7 @@ def html_title(path):
     return html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
 
 
-def inject_runtime(entry_path, version, completion, mastery, runtime_rel, strict12=False):
+def inject_runtime(entry_path, version, completion, mastery, runtime_rel, strict12=False, local_save=False):
     text = read_text(entry_path)
     if RUNTIME_NAME in text:
         return False
@@ -539,6 +539,8 @@ def inject_runtime(entry_path, version, completion, mastery, runtime_rel, strict
         attrs += ' data-mastery="%d"' % mastery
     if strict12 and version == "1.2":
         attrs += ' data-description="off"'
+    if local_save:
+        attrs += ' data-local-save="on"'
     tag = '<script src="%s"%s></script>' % (runtime_rel, attrs)
     # After <meta charset> when present (it must stay early), else right after <head>.
     m = re.search(r"<meta\b[^>]*charset[^>]*>", text, re.I) or re.search(r"<head\b[^>]*>", text, re.I)
@@ -580,8 +582,13 @@ def cmd_package(a):
     if not entry:
         print("error: no index.html; pass --entry with the page that starts the course")
         return 2
+    # The launch page is read, and with --runtime rewritten, so it must be one of the files collected above.
+    entry_file = re.split(r"[?#]", entry, 1)[0]
+    if entry_file not in files or PurePosixPath(entry_file).suffix.lower() not in HTML_EXT:
+        print("error: the entry %s is not an HTML file in %s; pass --entry with a page inside the folder" % (entry, src))
+        return 2
 
-    title = a.title or html_title(src / entry) or src.name.replace("-", " ").replace("_", " ").title()
+    title = a.title or html_title(src / entry_file) or src.name.replace("-", " ").replace("_", " ").title()
     if out is None:
         out = Path.cwd() / ("%s-scorm%s.zip" % (slugify(title)[:60], a.version.replace(".", "")))
     # Writing through a link would overwrite whatever file it points at.
@@ -619,10 +626,10 @@ def cmd_package(a):
                       "Package it without --runtime so two wrappers do not fight over the LMS session,\n"
                       "or pass --force if you are sure." % ", ".join(own[:3]))
                 return 1
-            entry_dir = PurePosixPath(entry).parent
+            entry_dir = PurePosixPath(entry_file).parent
             runtime_rel_path = (entry_dir / RUNTIME_NAME).as_posix() if str(entry_dir) != "." else RUNTIME_NAME
             shutil.copy2(str(ASSETS / RUNTIME_NAME), str(stage / runtime_rel_path))
-            if inject_runtime(stage / entry, a.version, a.completion, a.mastery, RUNTIME_NAME, a.strict_12):
+            if inject_runtime(stage / entry_file, a.version, a.completion, a.mastery, RUNTIME_NAME, a.strict_12, a.local_save):
                 print("runtime: added %s and a <script> tag in %s (completion: %s)" % (runtime_rel_path, entry, a.completion))
             else:
                 print("runtime: %s already references %s, left as is" % (entry, RUNTIME_NAME))
@@ -756,9 +763,33 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
             sys.stderr.write("  %s %s\n" % (args[1], args[0]))
 
 
+def not_a_preview(root):
+    """Why --dir is not empty or an earlier preview folder, or None when preview may use it."""
+    if root.is_symlink() or (root.exists() and not root.is_dir()):
+        return "is a link or not a folder"
+    if not root.exists():
+        return None
+    names = {c.name for c in root.iterdir()}
+    extra = sorted(names - {"pkg", "index.html"})
+    if extra:
+        return "holds files a preview does not write (%s)" % ", ".join(extra[:3])
+    if any((root / n).is_symlink() for n in names):
+        return "holds links"
+    page = root / "index.html"
+    if page.exists() and "__scormPlayer" not in page.read_text(encoding="utf-8", errors="replace"):
+        return "has an index.html that is not the test player"
+    return None
+
+
 def cmd_preview(a):
     p = Path(a.path).expanduser().resolve()
     root = Path(a.dir).expanduser().resolve() if a.dir else Path(tempfile.mkdtemp(prefix="scorm-preview-"))
+    # Only an empty folder or an earlier preview: pkg/ is deleted, index.html is replaced and the
+    # whole folder is served to the package's scripts.
+    problem = not_a_preview(Path(a.dir).expanduser()) if a.dir else None
+    if problem:
+        print("error: --dir %s %s; give a new or empty folder" % (a.dir, problem))
+        return 2
     pkg = root / "pkg"
     if overlaps(p, pkg):
         print("error: the preview folder %s and %s overlap; pick another --dir" % (pkg, p))
@@ -815,6 +846,9 @@ def main(argv=None):
     p.add_argument("--strict-12", action="store_true",
                    help="SCORM 1.2 with --runtime: never send question text. It is not in the 1.2 data model, so strict "
                         "LMSs log an error for it, but some hosts (Mini Course Generator among them) show it in reports")
+    p.add_argument("--local-save", action="store_true",
+                   help="with --runtime: inside an LMS, also keep save() state in the browser's localStorage, for hosts "
+                        "that do not keep suspend data. Off by default: other courses on the same site could read it")
     p.add_argument("--out", help="output zip path")
     p.add_argument("--force", action="store_true", help="package even if the content check finds errors")
 

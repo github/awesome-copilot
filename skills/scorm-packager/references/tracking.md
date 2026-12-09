@@ -1,6 +1,6 @@
 # Tracking with ScormRT
 
-`--runtime` adds `scorm-runtime.js` to the package and a `<script>` tag at the top of the launch page. The script defines one global, `ScormRT`. Every method is safe to call when there is no LMS (a plain browser tab, a local preview). In that case the method does nothing, or for `save()` and `load()`, falls back to `localStorage`.
+`--runtime` adds `scorm-runtime.js` to the package and a `<script>` tag at the top of the launch page. The script defines one global, `ScormRT`. Every method is safe to call when there is no LMS (a plain browser tab, a local preview). In that case the method does nothing, or for `save()` and `load()`, uses `localStorage` instead.
 
 Guard calls with `if (window.ScormRT)` only if the same HTML is also used outside the package.
 
@@ -119,4 +119,5 @@ Package with the default `--completion launch` and no code at all. The learner i
 | `data-completion` | `launch` (default) or `manual`. |
 | `data-mastery` | A passing percentage, 0-100. |
 | `data-storage-key` | The `localStorage` key for the `save()` fallback. Defaults to the page path. Inside an LMS the learner id is added to it, so two learners on one browser do not share saved state. |
+| `data-local-save="on"` | Inside an LMS, also keep `save()` state in `localStorage` and read it back when the LMS has none. Off by default, because other courses served from the same site could read it. `package --local-save` adds it. Use it only for a host that does not keep `suspend_data`. |
 | `data-debug` | Logs every LMS call to the console. |

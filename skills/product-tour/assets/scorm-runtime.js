@@ -14,6 +14,7 @@
  *   data-completion     "launch" | "manual"  launch = completed as soon as it opens (default)
  *   data-mastery        0-100                passing score; enables passed/failed
  *   data-storage-key    string               localStorage key for the save() fallback
+ *   data-local-save     "on"                 inside an LMS, also keep save() state in localStorage
  *   data-description    "off"                SCORM 1.2: never send question text (see interaction())
  *   data-debug          present              log every LMS call to the console
  */
@@ -36,6 +37,9 @@
   var STORE_BASE = 'scormrt:' + attr('storage-key', location.pathname);
   var STORE_KEY = STORE_BASE;  // scoped to the learner once the LMS says who that is
   var DEBUG = script && script.hasAttribute('data-debug');
+  // Inside an LMS, state stays with the LMS unless the author opts in: other courses served from
+  // the same origin could read a localStorage copy.
+  var LOCAL_SAVE = attr('local-save', '') === 'on';
 
   var lms = null;        // the LMS API object
   var ver = null;        // '1.2' or '2004'
@@ -303,12 +307,13 @@
 
     /**
      * Save resumable state. Goes to cmi.suspend_data (4,096 chars in SCORM 1.2,
-     * 64,000 in 2004) and to localStorage as a fallback for hosts that do not persist.
+     * 64,000 in 2004). Without an LMS it goes to localStorage; inside one only with
+     * data-local-save="on", for hosts that do not persist suspend_data.
      */
     save: function (state) {
       ensure();
       var s = JSON.stringify(state);
-      try { localStorage.setItem(STORE_KEY, s); } catch (e) {}
+      if (!lms || LOCAL_SAVE) { try { localStorage.setItem(STORE_KEY, s); } catch (e) {} }
       if (!lms) return;
       var limit = ver === '1.2' ? 4096 : 64000;
       if (s.length > limit) { log('suspend_data too long (' + s.length + ' > ' + limit + '), LMS copy skipped'); return; }
@@ -319,7 +324,7 @@
     load: function () {
       ensure();
       var raw = lms ? get(k('suspend')) : '';
-      if (!raw) { try { raw = localStorage.getItem(STORE_KEY) || ''; } catch (e) {} }
+      if (!raw && (!lms || LOCAL_SAVE)) { try { raw = localStorage.getItem(STORE_KEY) || ''; } catch (e) {} }
       try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
     },
 

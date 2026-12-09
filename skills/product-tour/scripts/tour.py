@@ -398,6 +398,27 @@ def build_manifest(ident, title, version, files, mastery=None, description=None)
 
 # ----------------------------------------------------------------------------- build
 
+BUILD_ITEMS = {"index.html", "imsmanifest.xml", RUNTIME_NAME, "screens", "fonts", "brand"}
+
+
+def not_a_build(folder):
+    """Why folder is not an earlier build of a tour, or None when it is safe to replace."""
+    if folder.is_symlink() or not folder.is_dir():
+        return "is a link or not a folder"
+    names = {c.name for c in folder.iterdir()}
+    if not names:
+        return None
+    extra = sorted(names - BUILD_ITEMS)
+    if extra:
+        return "holds files a build does not write (%s)" % ", ".join(extra[:3])
+    page = folder / "index.html"
+    if page.is_symlink() or not page.is_file() or "var TOUR = " not in page.read_text(encoding="utf-8", errors="replace"):
+        return "has no tour page from an earlier build"
+    if any((folder / n).is_symlink() for n in names):
+        return "holds links"
+    return None
+
+
 def cmd_build(a):
     rep = Report()
     tour, base, wh = load_tour(a.tour, rep)
@@ -450,7 +471,11 @@ def cmd_build(a):
     if zpath.is_symlink():
         print("error: %s is a link; remove it or pass another --out" % zpath)
         return 2
-    if out.exists():
+    if out.exists() or out.is_symlink():
+        problem = not_a_build(out)
+        if problem:
+            print("error: %s %s, so it is not replaced; pass another --out or remove it yourself" % (out, problem))
+            return 2
         shutil.rmtree(str(out))
     (out / "screens").mkdir(parents=True)
 
@@ -736,9 +761,33 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
             sys.stderr.write("  %s %s\n" % (args[1], args[0]))
 
 
+def not_a_preview(root):
+    """Why --dir is not empty or an earlier preview folder, or None when preview may use it."""
+    if root.is_symlink() or (root.exists() and not root.is_dir()):
+        return "is a link or not a folder"
+    if not root.exists():
+        return None
+    names = {c.name for c in root.iterdir()}
+    extra = sorted(names - {"pkg", "index.html"})
+    if extra:
+        return "holds files a preview does not write (%s)" % ", ".join(extra[:3])
+    if any((root / n).is_symlink() for n in names):
+        return "holds links"
+    page = root / "index.html"
+    if page.exists() and "__scormPlayer" not in page.read_text(encoding="utf-8", errors="replace"):
+        return "has an index.html that is not the test player"
+    return None
+
+
 def cmd_preview(a):
     p = Path(a.path).expanduser().resolve()
     root = Path(a.dir).expanduser().resolve() if a.dir else Path(tempfile.mkdtemp(prefix="tour-preview-"))
+    # Only an empty folder or an earlier preview: pkg/ is deleted, index.html is replaced and the
+    # whole folder is served to the package's scripts.
+    problem = not_a_preview(Path(a.dir).expanduser()) if a.dir else None
+    if problem:
+        print("error: --dir %s %s; give a new or empty folder" % (a.dir, problem))
+        return 2
     pkg = root / "pkg"
     if overlaps(p, pkg):
         print("error: the preview folder %s and %s overlap; pick another --dir" % (pkg, p))
