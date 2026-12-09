@@ -3697,6 +3697,36 @@
       }
     },
     {
+      "name": "squinch",
+      "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
+      "version": "0.25.1",
+      "author": {
+        "name": "Jacob Quatier",
+        "url": "https://github.com/jquatier"
+      },
+      "repository": "https://github.com/jquatier/squinch",
+      "homepage": "https://squinch.cc/",
+      "license": "Apache-2.0",
+      "keywords": [
+        "diagrams",
+        "architecture",
+        "diagrams-as-code",
+        "architecture-diagrams",
+        "c4",
+        "svg",
+        "aws",
+        "azure",
+        "gcp",
+        "kubernetes"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "jquatier/squinch",
+        "path": "packages/skill",
+        "ref": "v0.25.1"
+      }
+    },
+    {
       "name": "stacked-prs",
       "description": "Split an existing large branch into smaller stacked PRs on GitHub, Azure DevOps or GitLab, and manage the branches as PRs are merged.",
       "version": "1.0.0",
