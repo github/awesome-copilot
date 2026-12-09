@@ -1,5 +1,5 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "author": {
     "email": "mubaidr@gmail.com",
     "name": "mubaidr",
@@ -42,6 +42,7 @@
   ],
   "license": "Apache-2.0",
   "name": "gem-team",
+  "displayName": "Gem Team",
   "repository": "https://github.com/mubaidr/gem-team",
   "version": "1.152.0"
 }

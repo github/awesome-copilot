@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "demotivational-calendar",
+  "displayName": "The Daily Letdown",
   "description": "A date-aware demotivational calendar canvas with an original daily letdown for every month and day.",
   "version": "1.0.1",
   "keywords": [
@@ -13,9 +14,6 @@
   "repository": "https://github.com/github/awesome-copilot",
   "license": "MIT",
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/demotivational-calendar"

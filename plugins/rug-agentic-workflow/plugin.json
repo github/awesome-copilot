@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "rug-agentic-workflow",
+  "displayName": "RUG Agentic Workflow Plugin",
   "description": "Three-agent workflow for orchestrated software delivery with an orchestrator plus implementation and QA subagents.",
   "version": "1.0.0",
   "author": {
