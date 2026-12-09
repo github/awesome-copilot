@@ -48,6 +48,30 @@
       "version": "1.0.0"
     },
     {
+      "name": "action-inbox",
+      "description": "A cross-session inbox of the decisions, sign-offs and manual steps you owe your agents, shared between GitHub Copilot and Claude Code sessions, with your replies routed back to the session that asked.",
+      "version": "0.5.1",
+      "author": {
+        "name": "Samuel Nyamukapa",
+        "url": "https://github.com/samuelnyamukapa"
+      },
+      "repository": "https://github.com/samuelnyamukapa/claude-code-action-inbox",
+      "license": "MIT",
+      "keywords": [
+        "inbox",
+        "decisions",
+        "actions",
+        "sessions",
+        "copilot"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "samuelnyamukapa/claude-code-action-inbox",
+        "path": "copilot",
+        "sha": "0c709f8b043ef93e4797455732b3137dc30454f9"
+      }
+    },
+    {
       "name": "adobe-after-effects",
       "source": "plugins/adobe-after-effects",
       "description": "Adobe After Effects scripting and expressions, CEP and UXP panels, C++ SDK plugins, MCP and command-line automation, and renders through the render queue, aerender, and Media Encoder, led by an expert technical artist agent for Adobe Creative Cloud.",
