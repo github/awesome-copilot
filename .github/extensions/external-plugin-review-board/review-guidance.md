@@ -41,6 +41,11 @@ and read the `/approve` / `/reject` comments on the most recent ones. Prefer
 independent maintainer decisions to the same batch's earlier AI-derived approvals.
 Local board history can be incomplete or superseded; check GitHub for the actual
 reason and subsequent decisions. A duplicate closure is not a security rejection.
+For vendor integrations, compare the pinned contribution with the service's own
+tools, schemas and instructions as well as a one-line request. Explain the
+outcome-changing delta and strongest counterevidence; tool sequencing, credit
+checks and confirmations are not sufficient by themselves. State when the
+service baseline is unavailable instead of assuming overlap or novelty.
 
 ## Recommendation buckets
 
@@ -61,10 +66,10 @@ Map the skill's evidence into the existing schema:
 | Field | Evidence |
 | --- | --- |
 | `repoFacts` | Inspected repository, source path/version/pin, publisher provenance and relevant decision history |
-| `contents` | Shipped outcome, baselines, uplift and execution/data boundary |
+| `contents` | Shipped outcome, baselines (including the service's own tools), source-supported uplift, strongest counterevidence and execution/data boundary |
 | `commercial` | Service, account, payment and data dependencies |
 | `signals` | Observed validation, publisher claims, automated signals, inspection limits and any non-standard license |
-| `rationale` | Non-empty deciding evidence and counterevidence for a hold or decline; optional for `accept` |
+| `rationale` | Non-empty deciding evidence and counterevidence for a hold or decline; optional for `accept` if counterevidence is recorded in `contents` |
 | `checkNext` | An optional array of new actionable checks and explicitly non-blocking follow-ups, kept separate from public feedback |
 | `suggestedComment` | Focused maintainer-voice feedback following the skill's comment rules |
 
@@ -87,8 +92,10 @@ rationale are rejected or skipped with an explicit reason. The previous review
 and queue token remain unchanged for a corrected result.
 Do not claim a bucket change until recording succeeds. Use `needs-review` for
 material gaps rather than inventing evidence or padding fields. Completeness
-does not prove correctness or safety. This gate does not reclassify saved
-reviews, explicit manual choices or synthetic first-party fast-tracking.
+does not prove correctness, meaningful uplift or safety; the evidence must
+support the recommendation and address counterevidence. This gate does not
+reclassify saved reviews, explicit manual choices or synthetic first-party
+fast-tracking.
 
 Use a bare `/approve` for `accept` (no approval reason is required),
 `/reject <reason>` for a decline, and a plain
