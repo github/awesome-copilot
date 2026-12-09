@@ -42,7 +42,8 @@ async function fixture(t) {
         submitPullRequestReview: (r, n, input) => github.submitPullRequestReview(r, n, input, runner),
         approveAndEnableAutoMerge: (r, n, input) => github.approveAndEnableAutoMerge(r, n, input, runner),
     };
-    let canvas;
+    let canvas, routes;
+    const prompts = [];
     const entryUrl = new URL("../../../../extensions/open-pr-board/extension.mjs", import.meta.url);
     const context = vm.createContext({ setTimeout });
     const module = new vm.SourceTextModule(await readFile(entryUrl, "utf8"), {
@@ -53,12 +54,12 @@ async function fixture(t) {
         const exports = specifier === "@github/copilot-sdk/extension" ? {
             CanvasError: class extends Error { constructor(code, message) { super(message); this.code = code; } },
             createCanvas: (value) => value,
-            joinSession: async ({ canvases }) => { [canvas] = canvases; return { workspacePath, log() {} }; },
+            joinSession: async ({ canvases }) => { [canvas] = canvases; return { workspacePath, log() {}, send: async ({ prompt }) => prompts.push(prompt) }; },
         } : specifier === "./lib/github.mjs" ? fake
             : specifier === "./lib/decisions.mjs" ? {
                 ...decisions, applyConfirmedDecisions: (args) => decisions.applyConfirmedDecisions({ ...args, github: fake }),
             } : specifier === "./lib/server.mjs" ? {
-                startBoardServer: async () => ({ url: "https://example.test", close: async () => {} }),
+                startBoardServer: async (options) => { routes = options.api.routes; return { url: "https://example.test", close: async () => {} }; },
                 expectedError: (message) => new Error(message),
             } : specifier.endsWith(".json") ? await import(url, { with: { type: "json" } }) : await import(url);
         return new vm.SyntheticModule(Object.keys(exports), function () {
@@ -69,8 +70,26 @@ async function fixture(t) {
     await canvas.open({ instanceId: "test", input: { repo } });
     const invoke = (name, input = {}) => canvas.actions.find((action) => action.name === name).handler({ instanceId: "test", input });
     await invoke("refresh");
-    return { invoke, calls, pulls, canvas, setError: (value) => { error = value; }, onWrite: (fn) => { onWrite = fn; } };
+    return { invoke, calls, pulls, canvas, routes, prompts, setError: (value) => { error = value; }, onWrite: (fn) => { onWrite = fn; } };
 }
+
+test("column re-review rejects moved or changed cards and queues guided reviews with tokens", async (t) => {
+    const f = await fixture(t);
+    await f.invoke("move_item", { number: 1, column: "approve", headRefOid: "first" });
+    const run = (body) => f.routes["POST /api/rereview"]({ body });
+    await assert.rejects(run({ number: 1, column: "close", headRefOid: "first", guidance: "Check fit" }), /moved or changed/);
+    await assert.rejects(run({ number: 1, column: "approve", headRefOid: "old", guidance: "Check fit" }), /moved or changed/);
+    await assert.rejects(run({ number: 1, column: "approve", headRefOid: "first" }), /new evidence or maintainer direction/);
+    assert.equal(f.prompts.length, 0);
+    const result = await run({ number: 1, column: "approve", headRefOid: "first", guidance: "Check fit" });
+    assert.deepEqual(Array.from(result.queued), [1]);
+    assert.match(f.prompts[0], /Maintainer guidance for this re-review/);
+    const board = await f.invoke("get_board");
+    const queued = board.items.find((item) => item.number === 1);
+    assert.equal(queued.reviewStatus, "queued");
+    await assert.rejects(run({ number: 1, column: "approve", headRefOid: "first", guidance: "Check fit" }), /already queued/);
+    assert.equal(f.calls.length, 0);
+});
 
 for (const [name, kind] of Object.entries(actions)) {
     test(`${name} registered action performs individual and scoped bulk writes`, async (t) => {
