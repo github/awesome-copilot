@@ -82,12 +82,16 @@ test("HTML reports are parsed in an inert template instead of DOMParser", () => 
 });
 
 test("closed drawers are hidden from keyboard navigation and accessibility tools", () => {
-    assert.match(html, /id="drawer" aria-hidden="true" inert/);
+    assert.match(html, /id="drawer"[^>]*aria-hidden="true"[^>]*inert/);
     assert.match(html, /#drawer/);
     assert.match(html, /\.inert = true/);
     assert.match(html, /setAttribute\("aria-hidden", "true"\)/);
     assert.match(html, /\.inert = false/);
     assert.match(html, /setAttribute\("aria-hidden", "false"\)/);
+    assert.match(html, /role="dialog" aria-modal="true" aria-labelledby="drawerTitle"/);
+    assert.match(html, /setBackgroundInert\(true\)/);
+    assert.match(html, /drawerOpener\?\.isConnected/);
+    assert.match(html, /e\.key === "Tab"/);
 });
 
 test("form reconciliation resets incompatible choices", () => {
@@ -104,11 +108,21 @@ test("workflow switches render loading immediately and ref input begins schema l
     const selectEnd = html.indexOf("\n}\n\nfunction valueForInput", selectStart);
     const select = html.slice(selectStart, selectEnd);
     assert.ok(select.indexOf('$("#content").innerHTML = skeleton();') < select.indexOf('await api("prefs?workflowId='));
-    assert.match(html, /if \(t\.id === "refInput"\)[\s\S]{0,400}refreshWorkflowSchema\(state\.ref\)/);
-    assert.match(html, /if \(!await refreshWorkflowSchema\(submittedRef\)/);
+    assert.match(html, /if \(!await flushRefRefresh\(submittedRef\)/);
     assert.match(html, /const requestedRef = state\.ref;[\s\S]{0,500}if \(generation !== state\.workflowSchemaGeneration \|\| requestedRef !== state\.ref\) return;/);
     assert.match(html, /state\.schemaError = e\.message/);
     assert.match(select, /if \(!await refreshWorkflowSchema\(savedRef\)\)[\s\S]{0,300}state\.showDispatch = true/);
+    assert.match(select, /wf && !wf\.dispatchable[\s\S]{0,100}state\.showDispatch = true/);
+    assert.match(html, /wf && \(state\.showDispatch \|\| !wf\.dispatchable\) \? renderDispatch/);
+    assert.match(html, /Choose a ref for/);
+});
+
+test("ref schema reloads are invalidated immediately and debounced before flushing", () => {
+    assert.match(html, /function invalidateWorkflowSchema\(ref\)[\s\S]*?\+\+state\.workflowSchemaGeneration/);
+    assert.match(html, /setTimeout\(\(\) => \{[\s\S]{0,300}refreshWorkflowSchema\(ref\)/);
+    assert.match(html, /invalidateWorkflowSchema\(state\.ref\);[\s\S]{0,120}scheduleRefRefresh\(state\.ref\)/);
+    assert.match(html, /await flushRefRefresh\(submittedRef\)/);
+    assert.match(html, /id === "refInput"\) flushRefRefresh\(\)/);
 });
 
 test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
@@ -172,6 +186,44 @@ test("summary cache retries errors and evicts by entry and byte limits", async (
     assert.equal(state.displayedSummary.entry, oversized);
 });
 
+test("stale summary success and error cannot replace another drawer", async () => {
+    const start = html.indexOf("const summaryKey");
+    const end = html.indexOf("\n// Allowlist sanitizer", start);
+    const source = html.slice(start, end);
+    const requests = [];
+    const api = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+    const state = {
+        summary: {},
+        drawerRun: 1,
+        drawerData: { databaseId: 1, attempt: 1 },
+        displayedSummary: null,
+    };
+    const context = vm.createContext({ state, api, renderDrawer: () => {}, Blob });
+    vm.runInContext(source, context);
+
+    const old = { databaseId: 1, attempt: 1 };
+    const pendingSuccess = context.loadSummary(old);
+    state.drawerRun = 2;
+    state.drawerData = { databaseId: 2, attempt: 1 };
+    requests.shift().resolve({ artifacts: [], reports: [{ content: "old" }] });
+    await pendingSuccess;
+    assert.equal(state.displayedSummary, null);
+
+    state.drawerRun = 1;
+    state.drawerData = old;
+    const pendingError = context.loadSummary({ databaseId: 1, attempt: 2 });
+    state.drawerRun = 2;
+    state.drawerData = { databaseId: 2, attempt: 1 };
+    requests.shift().reject(new Error("old failure"));
+    await pendingError;
+    assert.equal(state.displayedSummary, null);
+});
+
+test("workflow radio groups reference their visible labels", () => {
+    assert.match(html, /role="radiogroup" aria-labelledby="label_\$\{esc\(id\)\}"/);
+    assert.match(html, /<label id="label_\$\{esc\(id\)\}" for="\$\{esc\(id\)\}"/);
+});
+
 test("report copy resolves a displayed summary evicted from cache first", () => {
     const source = extractFunction("summaryForRun", "function renderSummaryTab");
     const displayed = {
@@ -211,6 +263,8 @@ test("drawer re-renders restore the focused stable control", () => {
 
 test("retained panels do not reload a stale token URL after provider restart", () => {
     assert.doesNotMatch(html, /location\.reload\(\)/);
-    assert.doesNotMatch(html, /location\.replace\(.*__TOKEN__/);
+    assert.match(html, /fetch\("\/reauth", \{ headers: \{ "x-canvas-token": TOKEN/);
+    assert.match(html, /location\.replace\(body\.url\)/);
+    assert.match(html, /detectProviderReload/);
 });
 

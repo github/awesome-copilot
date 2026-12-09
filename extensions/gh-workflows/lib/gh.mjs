@@ -1,6 +1,8 @@
 // Thin, repo-agnostic wrappers around the `gh` and `git` CLIs.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { parseDispatch } from "./yaml-dispatch.mjs";
 import { readArtifactReports } from "./artifact-zip.mjs";
 
@@ -35,7 +37,48 @@ export function run(cmd, args, cwd, { timeout = 60_000, stdin } = {}) {
     });
 }
 
+export async function runToFile(cmd, args, cwd, destination, { timeout = 120_000 } = {}) {
+    const child = spawn(cmd, args, {
+        cwd,
+        env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    let timedOut = false;
+    child.stderr.on("data", (chunk) => {
+        if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
+    });
+    const closed = new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", (code, signal) => resolve({ code, signal }));
+    });
+    const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGTERM");
+    }, timeout);
+    try {
+        const [exit] = await Promise.all([
+            closed,
+            pipeline(child.stdout, createWriteStream(destination)),
+        ]);
+        if (exit.code !== 0) {
+            throw new Error(timedOut
+                ? `${cmd} timed out`
+                : (stderr.trim() || `${cmd} exited with code ${exit.code ?? exit.signal}`));
+        }
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 const json = async (cmd, args, cwd) => JSON.parse((await run(cmd, args, cwd)) || "null");
+
+export function validateRepo(value) {
+    if (typeof value !== "string" || !/^[^/\s-][^/\s]*\/[^/\s]+$/.test(value)) {
+        throw new Error("Repository must be an owner/repo value that does not begin with '-'");
+    }
+    return value;
+}
 
 export async function mapLimit(items, limit, mapper) {
     const results = new Array(items.length);
@@ -61,8 +104,9 @@ export async function resolveRepo({ cwd, repo }) {
             currentBranch = (await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], root)).trim();
         } catch { /* not a git repo */ }
     }
-    const target = repo || null;
-    const args = ["repo", "view", ...(target ? [target] : []), "--json", "nameWithOwner,defaultBranchRef,url,description,viewerPermission"];
+    const target = repo ? validateRepo(repo) : null;
+    const args = ["repo", "view", "--json", "nameWithOwner,defaultBranchRef,url,description,viewerPermission",
+        ...(target ? ["--", target] : [])];
     const info = await json("gh", args, root || cwd || process.cwd());
     // If an explicit repo differs from the local checkout, don't read local files.
     let localMatches = !!root;
@@ -133,16 +177,22 @@ export async function listRuns(ctx, { workflowId, branch, limit = 25 } = {}) {
     return json("gh", args, ctx.root || process.cwd());
 }
 
-export function selectDispatchedRun(runs, { before, ref, since }) {
-    const candidates = runs.filter((run) =>
-        !before.has(String(run.databaseId)) &&
-        run.event === "workflow_dispatch" &&
-        run.headBranch === ref &&
-        Date.parse(run.createdAt) >= since - 1_000
-    );
-    return candidates.length === 1
-        ? { run: candidates[0], ambiguous: false }
-        : { run: null, ambiguous: candidates.length > 1 };
+export function dispatchedRunFromOutput(output) {
+    const text = String(output || "").trim();
+    if (!text) return null;
+    let value = null;
+    try {
+        value = JSON.parse(text);
+    } catch { /* gh may print a human-readable confirmation containing the URL. */ }
+    const object = value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    const url = String(object?.url || object?.html_url || object?.runUrl || object?.run_url || text.match(/https?:\/\/[^\s)]+\/actions\/runs\/\d+/)?.[0] || "");
+    const id = String(object?.databaseId || object?.database_id || object?.id || url.match(/\/actions\/runs\/(\d+)/)?.[1] || "");
+    if (!/^\d+$/.test(id)) return null;
+    return {
+        databaseId: Number(id),
+        ...(Number.isSafeInteger(Number(object?.number)) ? { number: Number(object.number) } : {}),
+        ...(url ? { url } : {}),
+    };
 }
 
 export async function getRun(ctx, runId) {
@@ -156,7 +206,8 @@ export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute 
         if (v === undefined || v === null || v === "") continue;
         payload[k] = String(v);
     }
-    await execute("gh", args, ctx.root || process.cwd(), { stdin: `${JSON.stringify(payload)}\n` });
+    const output = await execute("gh", args, ctx.root || process.cwd(), { stdin: `${JSON.stringify(payload)}\n` });
+    return dispatchedRunFromOutput(output);
 }
 
 export async function cancelRun(ctx, runId) {
@@ -200,7 +251,7 @@ function isReportFile(f) {
 export async function runReports(ctx, runId, {
     getRun: loadRun = getRun,
     listArtifacts: loadArtifacts = listArtifacts,
-    execute = run,
+    download = runToFile,
 } = {}) {
     const runMetadata = await loadRun(ctx, runId);
     const key = `${repoTarget(ctx)}#${runId}#${runMetadata.attempt}`;
@@ -224,12 +275,22 @@ export async function runReports(ctx, runId, {
         const dir = await mkdtemp(join(tmpdir(), "ghwf-"));
         try {
             const archive = join(dir, "artifact.zip");
-            await execute("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`, "--output", archive),
-                ctx.root || process.cwd(), { timeout: 120_000 });
-            const found = await readArtifactReports(archive, isReportFile, {
-                maxEntries: MAX_REPORT_FILES,
-                maxExpandedBytes: MAX_ARTIFACT_EXPANDED_BYTES,
-            });
+            await download(
+                "gh",
+                apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/artifacts/${a.id}/zip`),
+                ctx.root || process.cwd(),
+                archive,
+                { timeout: 120_000 },
+            );
+            let found;
+            try {
+                found = await readArtifactReports(archive, isReportFile, {
+                    maxEntries: MAX_REPORT_FILES,
+                    maxExpandedBytes: MAX_ARTIFACT_EXPANDED_BYTES,
+                });
+            } catch {
+                continue;
+            }
             for (const report of found.sort((left, right) => left.file.localeCompare(right.file))) {
                 const content = report.content.slice(0, MAX_REPORT_CHARS);
                 const contentBytes = Buffer.byteLength(content);
@@ -243,12 +304,18 @@ export async function runReports(ctx, runId, {
                 });
                 reportBytes += contentBytes;
             }
-        } catch { /* skip unreadable artifact */ }
-        finally { await rm(dir, { recursive: true, force: true }); }
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
     }
     const result = { artifacts, reports };
     const bytes = Buffer.byteLength(JSON.stringify(result));
     if (bytes <= MAX_REPORT_CACHE_BYTES) {
+        const replaced = reportCache.get(key);
+        if (replaced) {
+            reportCache.delete(key);
+            reportCacheBytes -= replaced.bytes;
+        }
         while (reportCache.size && (reportCache.size >= MAX_REPORT_CACHE_ENTRIES || reportCacheBytes + bytes > MAX_REPORT_CACHE_BYTES)) {
             const [oldestKey, oldest] = reportCache.entries().next().value;
             reportCache.delete(oldestKey);

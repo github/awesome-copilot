@@ -44,7 +44,7 @@ test("runtime action handlers cover every declared action exactly once", () => {
 
 test("declared schemas preserve the runtime canvas contract", () => {
     const canvas = manifest.canvases[0];
-    assert.equal(canvas.inputSchema.properties.repo.pattern, "(?:^)[^/\\s]+/[^/\\s]+$");
+    assert.equal(canvas.inputSchema.properties.repo.pattern, "(?:^)[^/\\s-][^/\\s]*/[^/\\s]+$");
     assert.deepEqual(canvas.actions.find((action) => action.name === "run_workflow").inputSchema.required, ["workflow"]);
     assert.deepEqual(
         canvas.actions.find((action) => action.name === "rerun").inputSchema.properties.failedOnly,
@@ -67,15 +67,23 @@ test("repository input pattern requires exactly one slash between non-whitespace
         "owner/re po",
         " owner/repo",
         "owner/repo ",
+        "-owner/repo",
+        "--owner/repo",
     ]) {
         assert.equal(pattern.test(value), false, `${value} should be rejected`);
     }
 });
 
 test("server bindings use a fresh token for each provider lifetime", () => {
-    assert.match(entrypoint, /entry = \{ token: randomBytes\(16\)\.toString\("hex"\), target, ctx: null \}/);
-    assert.doesNotMatch(entrypoint, /saved\?\.token/);
-    assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\) \}\)/);
+    assert.match(entrypoint, /previousToken: saved\?\.token/);
+    assert.doesNotMatch(entrypoint, /token:\s*saved\?\.token/);
+    assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\), token: entry\.token \}\)/);
+    assert.match(entrypoint, /pathname === "\/reauth"/);
+});
+
+test("dispatch attribution never falls back to an arbitrary concurrent run", () => {
+    assert.match(entrypoint, /const attributed = await gh\.dispatch/);
+    assert.doesNotMatch(entrypoint, /selectDispatchedRun|listRuns\(ctx, \{ workflowId, limit: 20 \}\)/);
 });
 
 test("preference keys namespace repositories by GitHub hostname", () => {

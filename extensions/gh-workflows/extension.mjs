@@ -35,21 +35,13 @@ async function contextFor(entry, force = false) {
 }
 
 async function dispatchAndLocate(ctx, { workflowId, ref, inputs }) {
-    let before = null;
+    const attributed = await gh.dispatch(ctx, { workflowId, ref, inputs });
+    if (!attributed?.databaseId) return null;
     try {
-        before = new Set((await gh.listRuns(ctx, { workflowId, limit: 20 })).map((run) => String(run.databaseId)));
-    } catch { /* Attribution is intentionally unavailable when the snapshot fails. */ }
-    const since = Date.now();
-    await gh.dispatch(ctx, { workflowId, ref, inputs });
-    if (!before) return null;
-    for (let i = 0; i < 8; i++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        const runs = await gh.listRuns(ctx, { workflowId, limit: 20 }).catch(() => []);
-        const match = gh.selectDispatchedRun(runs, { before, ref, since });
-        if (match.run) return match.run;
-        if (match.ambiguous) return null;
+        return await gh.getRun(ctx, attributed.databaseId);
+    } catch {
+        return attributed;
     }
-    return null;
 }
 
 // ---------- HTTP server ----------
@@ -74,6 +66,12 @@ function makeHandler(entry, session) {
                 return send(res, 200, html.replace("__TOKEN__", entry.token).replace("__BUILD__", BUILD_ID), "text/html; charset=utf-8");
             }
             if (req.method === "GET" && url.pathname === "/build") return send(res, 200, { build: BUILD_ID });
+            if (req.method === "GET" && url.pathname === "/reauth") {
+                if (!entry.previousToken || req.headers["x-canvas-token"] !== entry.previousToken) {
+                    return send(res, 403, { error: "forbidden" });
+                }
+                return send(res, 200, { url: `${entry.url}?t=${entry.token}` });
+            }
             if (!url.pathname.startsWith("/api/")) return send(res, 404, { error: "not found" });
             if (req.headers["x-canvas-token"] !== entry.token) return send(res, 403, { error: "forbidden" });
 
@@ -129,7 +127,7 @@ function makeHandler(entry, session) {
     };
 }
 
-// Panels keep the URL they were opened with, so reuse each instance's port and token across extension reloads.
+// Panels keep the URL they were opened with, so reuse each instance's port and hand it the refreshed token.
 const BINDINGS_FILE = join(dirname(PREFS_FILE), "bindings.json");
 async function loadBindings() {
     return readPrivateJson(BINDINGS_FILE);
@@ -247,10 +245,10 @@ session = await joinSession({
                 if (!entry) {
                     const key = `${ctx.sessionId}:${ctx.instanceId}`;
                     const saved = (await loadBindings())[key];
-                    entry = { token: randomBytes(16).toString("hex"), target, ctx: null };
+                    entry = { token: randomBytes(16).toString("hex"), previousToken: saved?.token || null, target, ctx: null };
                     await startServer(entry, session, saved?.port || 0);
                     instances.set(ctx.instanceId, entry);
-                    await saveBinding(key, { port: Number(new URL(entry.url).port) });
+                    await saveBinding(key, { port: Number(new URL(entry.url).port), token: entry.token });
                 }
                 let title = "Workflows";
                 try { title = `Workflows · ${(await contextFor(entry)).nameWithOwner.split("/")[1]}`; } catch { /* UI shows the error */ }

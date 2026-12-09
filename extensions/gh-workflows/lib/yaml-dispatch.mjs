@@ -77,6 +77,34 @@ function childBlock(lines, idx, { indentlessSequence = false, preserveEmpty = fa
     return out;
 }
 
+function collectFlowValue(lines, index, initial) {
+    if (!/^(?:\{|\[)/.test(initial.trim())) return initial;
+    let source = "";
+    let depth = 0;
+    let quote = null;
+    for (let lineIndex = index; lineIndex < lines.length; lineIndex++) {
+        const piece = lineIndex === index ? initial.trim() : lines[lineIndex].trim();
+        if (source) source += "\n";
+        source += piece;
+        for (let i = 0; i < piece.length; i++) {
+            const char = piece[i];
+            if (quote) {
+                if (quote === '"' && char === "\\") { i++; continue; }
+                if (char === quote) {
+                    if (quote === "'" && piece[i + 1] === "'") { i++; continue; }
+                    quote = null;
+                }
+                continue;
+            }
+            if (char === "'" || char === '"') { quote = char; continue; }
+            if (char === "{" || char === "[") depth++;
+            else if (char === "}" || char === "]") depth--;
+        }
+        if (depth === 0 && !quote) return source;
+    }
+    return source;
+}
+
 /** Iterate direct child keys of a block: [{key, value, index}] */
 function childKeys(block) {
     const nonEmpty = block.filter((line) => line.trim());
@@ -322,7 +350,7 @@ export function parseDispatch(text) {
     const lines = prepareLines(text);
     const onIdx = lines.findIndex((l) => /^(on|"on"|'on'|true)\s*:/.test(l));
     if (onIdx < 0) return null;
-    const inline = lines[onIdx].replace(/^[^:]+:\s*/, "");
+    const inline = collectFlowValue(lines, onIdx, lines[onIdx].replace(/^[^:]+:\s*/, ""));
     if (inline) {
         try {
             const trigger = parseFlowValue(inline);
@@ -338,30 +366,30 @@ export function parseDispatch(text) {
         }
     }
 
-    const onBlock = childBlock(lines, onIdx, { preserveEmpty: true });
+    const onBlock = childBlock(lines, onIdx, { indentlessSequence: true, preserveEmpty: true });
     const wd = childKeys(onBlock).find((k) => k.key === "workflow_dispatch");
     if (!wd) {
         // block list form: `on:\n  - push\n  - workflow_dispatch`
         return onBlock.some((l) => /^\s*-\s*workflow_dispatch\s*$/.test(l)) ? { inputs: [] } : null;
     }
-    const inlineDispatch = parseFlowMapping(wd.value);
+    const inlineDispatch = parseFlowMapping(collectFlowValue(onBlock, wd.index, wd.value));
     if (inlineDispatch) return { inputs: normalizeInputs(inlineDispatch.inputs) };
     const wdBlock = childBlock(onBlock, wd.index, { preserveEmpty: true });
     const inputsKey = childKeys(wdBlock).find((k) => k.key === "inputs");
     if (!inputsKey) return { inputs: [] };
-    const inlineInputs = parseFlowMapping(inputsKey.value);
+    const inlineInputs = parseFlowMapping(collectFlowValue(wdBlock, inputsKey.index, inputsKey.value));
     if (inlineInputs) return { inputs: normalizeInputs(inlineInputs) };
     const inputsBlock = childBlock(wdBlock, inputsKey.index, { preserveEmpty: true });
 
     const inputs = childKeys(inputsBlock).map(({ key, value, index }) => {
-        const inlineInput = parseFlowMapping(value);
+        const inlineInput = parseFlowMapping(collectFlowValue(inputsBlock, index, value));
         const props = childBlock(inputsBlock, index, { preserveEmpty: true });
         const input = inlineInput
             ? inputFromProperties(key, inlineInput)
             : { name: key, type: "string", required: false, description: "", default: undefined, options: [] };
         for (const p of childKeys(props)) {
             if (p.key === "options") {
-                if (p.value.trim().startsWith("[")) input.options = inlineList(p.value);
+                if (p.value.trim().startsWith("[")) input.options = inlineList(collectFlowValue(props, p.index, p.value));
                 else input.options = childBlock(props, p.index, { indentlessSequence: true })
                     .map((l) => l.trim()).filter((l) => l.startsWith("-"))
                     .map((l) => String(scalar(l.slice(1))));

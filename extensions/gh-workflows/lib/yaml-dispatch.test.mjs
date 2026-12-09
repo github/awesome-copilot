@@ -66,6 +66,57 @@ test("recognizes input-free flow triggers without treating them as dispatchable 
     assert.equal(parseDispatch("on: {push: {}}"), null);
 });
 
+test("parses quote-aware multiline flow values at trigger, dispatch, inputs, and input levels", () => {
+    const atTrigger = parseDispatch(`
+on: {push: {},
+     workflow_dispatch: {
+       inputs: {
+         target: {type: choice, options: ["us,east", "west}"]}
+       }
+     }}
+`);
+    assert.deepEqual(atTrigger.inputs[0].options, ["us,east", "west}"]);
+
+    const atDispatch = parseDispatch(`
+on:
+  workflow_dispatch: {inputs: {
+    target: {type: string, description: "line, with comma"}
+  }}
+`);
+    assert.equal(atDispatch.inputs[0].description, "line, with comma");
+
+    const atInputs = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs: {
+      target: {
+        type: choice,
+        options: ["east", "west"]
+      }
+    }
+`);
+    assert.deepEqual(atInputs.inputs[0].options, ["east", "west"]);
+
+    const atInput = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      target: {
+        type: choice,
+        options: ["east,1", "west"]
+      }
+`);
+    assert.deepEqual(atInput.inputs[0].options, ["east,1", "west"]);
+});
+
+test("supports indentationless workflow trigger sequences", () => {
+    assert.deepEqual(parseDispatch(`
+on:
+- push
+- workflow_dispatch
+`), { inputs: [] });
+});
+
 test("decodes double-quoted YAML separately from single-quoted scalars", () => {
     const dispatch = parseDispatch(String.raw`
 on:
