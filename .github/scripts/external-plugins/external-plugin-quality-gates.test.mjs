@@ -80,6 +80,48 @@ test("manifest compliance passes for an Agent Plugins v1.0.0 manifest", () => {
   assert.equal(result.status, "pass", result.output);
 });
 
+test("manifest compliance accepts Agent Plugins v1.1 metadata and root hooks.json", () => {
+  const pluginRoot = createPluginFixture();
+  fs.writeFileSync(path.join(pluginRoot, "plugin.json"), JSON.stringify({
+    $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+    name: "example-plugin",
+    displayName: "Example Plugin",
+    version: "1.0.0",
+    description: "An example plugin for quality gate tests.",
+    privacyPolicyUrl: "mailto:policy@example.com",
+    termsOfServiceUrl: "not constrained by the plugin schema",
+  }));
+  fs.writeFileSync(path.join(pluginRoot, "hooks.json"), JSON.stringify({
+    $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+    hooks: {
+      SessionStart: [{ command: "node", args: ["./setup.mjs"] }],
+    },
+  }));
+
+  const result = inspectAgentPluginSpecCompliance(pluginRoot);
+  assert.equal(result.status, "pass", result.output);
+  assert.match(result.output, /Agent Plugins v1\.1\.0 manifest checks passed/);
+});
+
+test("manifest compliance blocks an invalid Agent Plugins v1.1 hooks.json", () => {
+  const pluginRoot = createPluginFixture();
+  fs.writeFileSync(path.join(pluginRoot, "plugin.json"), JSON.stringify({
+    $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+    name: "example-plugin",
+    version: "1.0.0",
+    description: "An example plugin for quality gate tests.",
+  }));
+  fs.writeFileSync(path.join(pluginRoot, "hooks.json"), JSON.stringify({
+    $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+    hooks: { SessionStart: [{ command: "" }] },
+  }));
+
+  const result = inspectAgentPluginSpecCompliance(pluginRoot);
+  assert.equal(result.status, "fail", result.output);
+  assert.match(result.output, /Agent Plugins v1\.1\.0 manifest errors/);
+  assert.match(result.output, /hooks\.json.*must NOT have fewer than 1 characters/);
+});
+
 function writeLegacyManifests(pluginRoot, content) {
   for (const segments of [[".github", "plugin"], [".plugin"]]) {
     const dir = path.join(pluginRoot, ...segments);

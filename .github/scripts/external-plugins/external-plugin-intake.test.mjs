@@ -246,6 +246,34 @@ test("validateCanvasPluginMetadata accepts a nested extension entry point", asyn
   assert.deepEqual(warnings, []);
 });
 
+test("validateCanvasPluginMetadata accepts a 1.1 canvas manifest without legacy logo assets", async () => {
+  const { errors, warnings } = await runValidation({
+    contents: {
+      [`${PLUGIN_ROOT}/.github/plugin/plugin.json`]: {
+        status: 200,
+        data: fileNode(JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          name: "upgrade-agent",
+          version: "1.0.0",
+          description: "Canvas plugin",
+          extensions: { "com.github.copilot": {} },
+        })),
+      },
+      [`${PLUGIN_ROOT}/assets/preview.png`]: { status: 404 },
+    },
+    trees: buildTrees({
+      namespaceSubtree: treeResponse([
+        treeEntry("extensions", "tree"),
+        treeEntry("extensions/modernize-dashboard", "tree"),
+        treeEntry("extensions/modernize-dashboard/extension.mjs", "blob"),
+      ]),
+    }),
+  });
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(warnings, []);
+});
+
 test("validateCanvasPluginMetadata rejects a manifest missing the com.github.copilot namespace", async () => {
   const { errors } = await runValidation({
     contents: {
@@ -738,6 +766,30 @@ test("license inspection prefers the root manifest over legacy manifests", async
   };
   const result = await evaluateExternalPluginIssue({ issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) } });
   assert.equal(result.reviewSignals.license.manifest, "FSL-1.1-MIT");
+});
+
+test("reviewer signals show policy links from an Agent Plugins 1.1 manifest", async () => {
+  installMockFetch({
+    manifestContent: JSON.stringify({
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "example",
+      license: "MIT",
+      privacyPolicyUrl: "https://example.com/privacy?from=plugin",
+      termsOfServiceUrl: "javascript:alert(1)",
+    }),
+  });
+  const result = await evaluateExternalPluginIssue({
+    issue: { body: buildIssueBody({ sha: PROVIDED_SHA }) },
+  });
+
+  assert.equal(result.valid, true);
+  assert.equal(
+    result.reviewSignals.license.privacyPolicyUrl,
+    "https://example.com/privacy?from=plugin",
+  );
+  assert.equal(result.reviewSignals.license.termsOfServiceUrl, "javascript:alert(1)");
+  assert.match(result.commentBody, /\[Privacy policy\]\(<https:\/\/example\.com\/privacy\?from=plugin>\)/);
+  assert.match(result.commentBody, /Terms of service: `javascript:alert\(1\)`/);
 });
 
 test("license inspection supports legacy manifests and the submitted plugin path at its pinned SHA", async () => {
