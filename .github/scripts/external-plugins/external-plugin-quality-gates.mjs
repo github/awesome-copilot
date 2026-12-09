@@ -10,6 +10,8 @@ import { EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS } from "./external-plugin-validatio
 import { evaluateRefShaConsistency, normalizeCommitSha } from "./lib/external-plugin-source-ref-sha.mjs";
 import {
   AGENT_PLUGIN_SCHEMA_1_0_URL,
+  AGENT_PLUGIN_SCHEMA_1_1_URL,
+  validateAgentPluginHooksConfig,
   validateAgentPluginManifest,
   validateAgentPluginMcpConfig,
   validateMcpConfig,
@@ -28,6 +30,12 @@ const AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS = new Set([
   "license",
   "keywords",
   "extensions",
+]);
+const AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS_1_1 = new Set([
+  ...AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS,
+  "displayName",
+  "privacyPolicyUrl",
+  "termsOfServiceUrl",
 ]);
 const AGENT_PLUGIN_NAME_PATTERN = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
 const EXTERNAL_CANVAS_KEYWORD = "canvas";
@@ -207,7 +215,7 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
       if (!pluginJsonPath) {
         return {
           status: "fail",
-          output: "No plugin.json found in a recognized location. Agent Plugins v1.0.0 expects plugin.json at the plugin root.",
+          output: "No plugin.json found in a recognized location. Agent Plugins v1.0.0 and v1.1.0 expect plugin.json at the plugin root.",
         };
       }
 
@@ -227,11 +235,18 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
         };
       }
 
+      const schemaVersion = manifest?.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL ? "v1.1.0" : "v1.0.0";
       if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
         issues.push("plugin.json top-level value must be a JSON object");
       } else {
-        if (manifest.$schema !== AGENT_PLUGIN_SCHEMA_1_0_URL) {
-          issues.push(`$schema should be "${AGENT_PLUGIN_SCHEMA_1_0_URL}"`);
+        const isV1_1 = manifest.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL;
+        const allowedTopLevelFields = isV1_1
+          ? AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS_1_1
+          : AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS;
+        if (manifest.$schema !== AGENT_PLUGIN_SCHEMA_1_0_URL && !isV1_1) {
+          issues.push(
+            `$schema must be "${AGENT_PLUGIN_SCHEMA_1_0_URL}" or "${AGENT_PLUGIN_SCHEMA_1_1_URL}"`,
+          );
         }
 
         const pluginName = manifest.name;
@@ -253,7 +268,12 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
           }
         }
 
-        const optionalStringFields = ["homepage", "repository", "license"];
+        const optionalStringFields = [
+          "homepage",
+          "repository",
+          "license",
+          ...(isV1_1 ? ["displayName", "privacyPolicyUrl", "termsOfServiceUrl"] : []),
+        ];
         for (const field of optionalStringFields) {
           if (manifest[field] !== undefined && typeof manifest[field] !== "string") {
             issues.push(`field "${field}" must be a string when provided`);
@@ -296,9 +316,13 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
         }
 
         for (const field of Object.keys(manifest)) {
-          if (!AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS.has(field)) {
-            issues.push(`top-level field "${field}" is not part of Agent Plugins v1.0.0`);
+          if (!allowedTopLevelFields.has(field)) {
+            issues.push(`top-level field "${field}" is not part of Agent Plugins ${schemaVersion}`);
           }
+        }
+
+        if (isV1_1) {
+          issues.push(...validateRootHooksConfig(pluginRoot));
         }
       }
 
@@ -306,20 +330,66 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
         issues.push(...validateAgentPluginManifest(manifest).map((error) => `schema validation: ${error}`));
       }
 
-      // Copilot only loads MCP servers from mcp.json at the plugin root under Agent Plugins v1.0.0.
+      // Copilot loads MCP servers from mcp.json at the plugin root under both supported schema versions.
       issues.push(...validateMcpConfig(pluginRoot));
 
       if (issues.length === 0) {
         return {
           status: "pass",
-          output: `Agent Plugins v1.0.0 manifest checks passed for ${path.relative(pluginRoot, pluginJsonPath) || "plugin.json"}.`,
+          output: `Agent Plugins ${manifest.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL ? "v1.1.0" : "v1.0.0"} manifest checks passed for ${path.relative(pluginRoot, pluginJsonPath) || "plugin.json"}.`,
         };
+      }
+
+      function validateRootHooksConfig(pluginRoot) {
+        const hooksJsonPath = path.join(pluginRoot, "hooks.json");
+        let linkStat;
+        try {
+          linkStat = fs.lstatSync(hooksJsonPath);
+        } catch (error) {
+          if (error.code === "ENOENT") return [];
+          return [`hooks.json could not be inspected: ${error.message}`];
+        }
+
+        let resolvedPath;
+        try {
+          const rootPath = fs.realpathSync.native(pluginRoot);
+          resolvedPath = fs.realpathSync.native(hooksJsonPath);
+          const relativePath = path.relative(rootPath, resolvedPath);
+          if (
+            relativePath === ".." ||
+            relativePath.startsWith(`..${path.sep}`) ||
+            path.isAbsolute(relativePath)
+          ) {
+            return ["hooks.json must resolve to a file inside the plugin root"];
+          }
+        } catch (error) {
+          if (linkStat.isSymbolicLink() && error.code === "ENOENT") {
+            return ["hooks.json is a dangling symbolic link"];
+          }
+          return [`hooks.json could not be resolved: ${error.message}`];
+        }
+
+        if (!fs.statSync(resolvedPath).isFile()) {
+          return ["hooks.json must be a regular file"];
+        }
+
+        let config;
+        try {
+          config = JSON.parse(fs.readFileSync(resolvedPath, "utf8"));
+        } catch (error) {
+          return [`hooks.json failed to parse: ${error.message}`];
+        }
+        if (!config || typeof config !== "object" || Array.isArray(config)) {
+          return ["hooks.json must contain a top-level object"];
+        }
+
+        return validateAgentPluginHooksConfig(config).map((error) => `hooks.json ${error}`);
       }
 
       return {
         status: "fail",
         output: [
-          "Agent Plugins v1.0.0 manifest errors:",
+          `Agent Plugins ${schemaVersion} manifest errors:`,
           ...issues.map((issue) => `- ${issue}`),
         ].join("\n"),
       };

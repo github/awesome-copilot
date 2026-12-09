@@ -8,6 +8,10 @@ import https from "node:https";
 import { fileURLToPath } from "url";
 import { isIP } from "node:net";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
+import {
+  AGENT_PLUGIN_SCHEMA_1_1_URL,
+  validateAgentPluginManifest,
+} from "../lib/agent-plugin-schema.mjs";
 import { isRecognizedOsiSpdxExpression } from "../lib/license.mjs";
 import { inlineCode } from "../lib/markdown.mjs";
 import { readExternalPlugins, validateExternalPlugin } from "./external-plugin-validation.mjs";
@@ -879,15 +883,24 @@ export async function validateCanvasPluginMetadata(plugin, errors, warnings, tok
     return;
   }
 
-  const copilotNamespace = manifest.extensions?.[COPILOT_CLIENT_NAMESPACE];
-  if (!copilotNamespace || typeof copilotNamespace !== "object" || Array.isArray(copilotNamespace)) {
+  const isV1_1 = manifest.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL;
+  if (isV1_1) {
     errors.push(
-      `submission: plugins tagged with "canvas" must set "extensions.${COPILOT_CLIENT_NAMESPACE}.logo" to "${EXTERNAL_CANVAS_PREVIEW_PATH}" in "${manifestPath}"`,
+      ...validateAgentPluginManifest(manifest).map(
+        (error) => `submission: invalid plugin manifest "${manifestPath}" (${error})`,
+      ),
     );
-  } else if (copilotNamespace.logo !== EXTERNAL_CANVAS_PREVIEW_PATH) {
-    errors.push(
-      `submission: plugins tagged with "canvas" must set "logo" to "${EXTERNAL_CANVAS_PREVIEW_PATH}" in "extensions.${COPILOT_CLIENT_NAMESPACE}" of "${manifestPath}"`,
-    );
+  } else {
+    const copilotNamespace = manifest.extensions?.[COPILOT_CLIENT_NAMESPACE];
+    if (!copilotNamespace || typeof copilotNamespace !== "object" || Array.isArray(copilotNamespace)) {
+      errors.push(
+        `submission: plugins tagged with "canvas" must set "extensions.${COPILOT_CLIENT_NAMESPACE}.logo" to "${EXTERNAL_CANVAS_PREVIEW_PATH}" in "${manifestPath}"`,
+      );
+    } else if (copilotNamespace.logo !== EXTERNAL_CANVAS_PREVIEW_PATH) {
+      errors.push(
+        `submission: plugins tagged with "canvas" must set "logo" to "${EXTERNAL_CANVAS_PREVIEW_PATH}" in "extensions.${COPILOT_CLIENT_NAMESPACE}" of "${manifestPath}"`,
+      );
+    }
   }
 
   const unverifiableEntryPointWarning =
@@ -937,20 +950,22 @@ export async function validateCanvasPluginMetadata(plugin, errors, warnings, tok
     }
   }
 
-  const previewPath = joinRepoPath(pluginRoot, EXTERNAL_CANVAS_PREVIEW_PATH);
-  const previewResponse = await fetchGitHubFile(repo, previewPath, releaseLocator, token);
-  if (previewResponse.kind === "notFound") {
-    errors.push(
-      `submission: plugins tagged with "canvas" must include "${EXTERNAL_CANVAS_PREVIEW_PATH}" at ${releaseLocatorDescription}`,
-    );
-  } else if (previewResponse.kind === "apiError") {
-    warnings.push(
-      `submission: could not verify "${EXTERNAL_CANVAS_PREVIEW_PATH}" in GitHub repository "${repo}" at ${releaseLocatorDescription}; a maintainer should re-run intake`,
-    );
-  } else if (previewResponse.data?.type !== "file") {
-    errors.push(
-      `submission: "${EXTERNAL_CANVAS_PREVIEW_PATH}" must be a file in ${releaseLocatorDescription}`,
-    );
+  if (!isV1_1) {
+    const previewPath = joinRepoPath(pluginRoot, EXTERNAL_CANVAS_PREVIEW_PATH);
+    const previewResponse = await fetchGitHubFile(repo, previewPath, releaseLocator, token);
+    if (previewResponse.kind === "notFound") {
+      errors.push(
+        `submission: plugins tagged with "canvas" must include "${EXTERNAL_CANVAS_PREVIEW_PATH}" at ${releaseLocatorDescription}`,
+      );
+    } else if (previewResponse.kind === "apiError") {
+      warnings.push(
+        `submission: could not verify "${EXTERNAL_CANVAS_PREVIEW_PATH}" in GitHub repository "${repo}" at ${releaseLocatorDescription}; a maintainer should re-run intake`,
+      );
+    } else if (previewResponse.data?.type !== "file") {
+      errors.push(
+        `submission: "${EXTERNAL_CANVAS_PREVIEW_PATH}" must be a file in ${releaseLocatorDescription}`,
+      );
+    }
   }
 }
 
@@ -1258,9 +1273,17 @@ async function inspectPluginLicense(plugin, token) {
     } catch {
       return { output: "Manifest license unavailable (invalid manifest JSON)." };
     }
-    return typeof manifest?.license === "string" && manifest.license.trim()
+    const result = typeof manifest?.license === "string" && manifest.license.trim()
       ? { manifest: manifest.license.trim() }
       : { output: "Manifest license not specified." };
+    if (manifest?.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL) {
+      for (const field of ["privacyPolicyUrl", "termsOfServiceUrl"]) {
+        if (typeof manifest[field] === "string" && manifest[field].trim()) {
+          result[field] = manifest[field].trim();
+        }
+      }
+    }
+    return result;
   }
   return { output: "Manifest license unavailable (manifest not found)." };
 }
@@ -1288,10 +1311,30 @@ function buildLicenseSignal(plugin, reviewSignals) {
   return [...licenses, ...notices].join("; ");
 }
 
+function formatPolicyReviewLink(label, value) {
+  const text = String(value ?? "").trim().replace(/\s+/g, " ");
+  if (!text) return null;
+
+  try {
+    const url = new URL(text);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      return `[${label}](<${url.href}>)`;
+    }
+  } catch {
+    // Keep malformed spec values visible to reviewers without making them links.
+  }
+
+  return `${label}: ${inlineCode(text).replaceAll("|", "&#124;")}`;
+}
+
 function buildReviewSignalsCommentSection(reviewSignals, plugin) {
   const repository = reviewSignals?.repository;
   const homepage = reviewSignals?.homepage;
-  if (!repository && !homepage) {
+  const policyLinks = [
+    formatPolicyReviewLink("Privacy policy", reviewSignals?.license?.privacyPolicyUrl),
+    formatPolicyReviewLink("Terms of service", reviewSignals?.license?.termsOfServiceUrl),
+  ].filter(Boolean);
+  if (!repository && !homepage && policyLinks.length === 0) {
     return "";
   }
 
@@ -1304,6 +1347,9 @@ function buildReviewSignalsCommentSection(reviewSignals, plugin) {
     "|---|---|",
     `| License | ${buildLicenseSignal(plugin, reviewSignals)} |`,
   ];
+  if (policyLinks.length > 0) {
+    rows.push(`| Policy links | ${policyLinks.join(" · ")} |`);
+  }
   if (repository?.status === "pass") {
     const ownershipNote = {
       "first party": "Organization-owned (first party: Microsoft/GitHub organization)",
