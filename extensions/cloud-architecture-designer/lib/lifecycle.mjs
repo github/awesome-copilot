@@ -9,8 +9,10 @@
 //     values order, Helm version, mode) make the result inconclusive.
 
 import { execFile } from "node:child_process";
+import { resolve as resolvePath } from "node:path";
 import { CodedError } from "./worker-jobs.mjs";
 import { safeText } from "./diagnostics.mjs";
+import { EXTENSION_DIR } from "./extension-dir.mjs";
 
 export const GIT_TIMEOUT_MS = 5000;
 /** HEAD is read again on a submission at most this often. */
@@ -28,8 +30,9 @@ export function readHead(cwd, { timeoutMs = GIT_TIMEOUT_MS } = {}) {
     if (!cwd) return Promise.resolve({ status: "unavailable", reason: "no_workspace" });
     return new Promise((resolve) => {
         // --quiet: a repository without commits exits with 1 and prints nothing; other failures print an error.
-        execFile("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
-            cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096, encoding: "utf8",
+        // Started from the extension's folder: Windows may run a git.exe found in the working folder.
+        execFile("git", ["-C", resolvePath(cwd), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+            cwd: EXTENSION_DIR, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096, encoding: "utf8",
             // Never prompt, never page, never read a terminal.
             env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", GIT_OPTIONAL_LOCKS: "0" },
         }, (err, stdout, stderr) => {

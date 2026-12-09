@@ -15,9 +15,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { CodedError } from "./worker-jobs.mjs";
 import { displayPath, ensureDirInside, folderGuard, isInside, realWorkspaceRoot } from "./paths.mjs";
+import { EXTENSION_DIR } from "./extension-dir.mjs";
 
 /** The canvas's folder in the workspace: Copilot's render directories and the reports live here. */
 export const CACHE_DIR = [".cache", "cloud-architecture-designer"];
@@ -39,6 +40,8 @@ export function ensureCacheIgnored(workspaceRoot) {
         const root = realWorkspaceRoot(workspaceRoot);
         const refuse = () => new CodedError("WRITE_FAILED", "The canvas folder could not be prepared.");
         const dir = ensureDirInside(root, CACHE_DIR, { outside: refuse, failed: refuse });
+        // A link there would lead the permissions and the `*` rule to another folder of the project.
+        if (dir !== join(root, ...CACHE_DIR)) return "skipped";
         if (process.platform !== "win32") {
             try {
                 chmodSync(dir, 0o700);
@@ -62,8 +65,9 @@ export function ensureCacheIgnored(workspaceRoot) {
 export function cacheIgnoredByGit(workspaceRoot, { timeoutMs = 5000 } = {}) {
     if (!workspaceRoot) return Promise.resolve(true);
     return new Promise((resolve) => {
-        execFile("git", ["check-ignore", "-q", "--", [...CACHE_DIR, "render", "manifests.yaml"].join("/")], {
-            cwd: workspaceRoot, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096,
+        // Started from the extension's folder: Windows may run a git.exe found in the working folder.
+        execFile("git", ["-C", resolvePath(workspaceRoot), "check-ignore", "-q", "--", [...CACHE_DIR, "render", "manifests.yaml"].join("/")], {
+            cwd: EXTENSION_DIR, timeout: timeoutMs, windowsHide: true, maxBuffer: 4096,
             env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
         }, (err) => resolve(err?.code !== 1));
     });

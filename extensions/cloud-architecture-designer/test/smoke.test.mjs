@@ -4,7 +4,7 @@
 //   - before `npm ci`: submitting gives the exact install command for this folder
 //   - after `npm ci`: a small rendered chart is drawn with its relationships, and a planted Secret value
 //     never comes out in the result, the outline, the panel state or the image
-// No Copilot host, Helm or network is needed. The full test suite lives in the extension's source repository.
+// No Copilot host, Helm or network is needed.
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
