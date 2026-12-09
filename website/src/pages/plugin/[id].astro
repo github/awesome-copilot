@@ -25,6 +25,7 @@ interface PluginItem {
   readmeFile?: string | null;
   readme?: { markdown: string; sourceUrl: string; rawUrl: string } | null;
   version?: string | null;
+  iconUrl?: string | null;
   tags?: string[];
   itemCount?: number;
   items?: PluginIncludedItem[];
@@ -32,6 +33,8 @@ interface PluginItem {
   repository?: string | null;
   homepage?: string | null;
   license?: string | null;
+  privacyPolicyUrl?: string | null;
+  termsOfServiceUrl?: string | null;
   author?: { name?: string; url?: string } | null;
   source?: ExternalSource | null;
   lastUpdated?: string | null;
@@ -81,7 +84,7 @@ const githubUrl = item.external
   : `${GITHUB_TREE}/${item.path}`;
 
 const installCommand = `copilot plugin install ${item.id}@awesome-copilot`;
-const vscodeInstallUrl = buildVSCodePluginInstallUrl(item.name);
+const vscodeInstallUrl = buildVSCodePluginInstallUrl(item.id);
 
 // Deep link handled by the Copilot app's `ghapp://` protocol handler. The
 // marketplace-qualified source is encoded because the `@` separator is not

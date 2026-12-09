@@ -439,6 +439,20 @@
   padding: 0;
 }
 
+.pluginCardHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-12);
+}
+
+.pluginCardIcon {
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: var(--brand-borderRadius-medium);
+  object-fit: cover;
+}
+
 .cardDescText {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -481,6 +495,14 @@
   flex-wrap: wrap;
   gap: var(--base-size-8);
   margin-block-start: var(--base-size-16);
+}
+
+.cardPolicies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-16);
+  padding-block-start: var(--base-size-12);
+  font-size: var(--brand-text-size-100);
 }
 
 .cardMeta :global([class*="Token"]) {

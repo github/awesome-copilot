@@ -20,6 +20,10 @@ import {
   WORKFLOWS_DIR,
 } from "../lib/constants.mjs";
 import {
+  getPluginIconPath,
+  isAgentPluginV1_1,
+} from "../lib/plugin-icon.mjs";
+import {
   parseFrontmatter,
   parseHookMetadata,
   parseSkillMetadata,
@@ -553,7 +557,9 @@ function generatePluginsSection(pluginsDir) {
       }
 
       const pluginId = plugin.name || dir;
-      const name = plugin.name || dir;
+      const name = isAgentPluginV1_1(plugin)
+        ? plugin.displayName || plugin.name || dir
+        : plugin.name || dir;
       const isFeatured = plugin.featured === true;
       return { dir, pluginDir, plugin, pluginId, name, isFeatured };
     })
@@ -581,11 +587,11 @@ function generatePluginsSection(pluginsDir) {
 
   // Create table header
   let pluginsContent =
-    "| Name | Description | Items | Tags |\n| ---- | ----------- | ----- | ---- |\n";
+    "| Name | Icon | Description | Items | Tags | Policies |\n| ---- | ---- | ----------- | ----- | ---- | -------- |\n";
 
   // Generate table rows for each plugin
   for (const entry of sortedEntries) {
-    const { plugin, dir, name, isFeatured } = entry;
+    const { plugin, pluginDir, dir, name, isFeatured } = entry;
     const description = formatTableCell(plugin.description || "No description");
     const composition = plugin.extensions?.["com.github.awesome-copilot"] || {};
     const extensionReferences = Array.isArray(composition.extensions)
@@ -604,11 +610,19 @@ function generatePluginsSection(pluginsDir) {
       extensionReferences +
       implicitExtension;
     const keywords = plugin.keywords ? plugin.keywords.join(", ") : "";
+    const iconPath = getPluginIconPath(plugin, pluginDir);
+    const icon = renderPluginIcon(iconPath, dir, name);
+    const policies = isAgentPluginV1_1(plugin)
+      ? [
+        renderPolicyLink("Privacy", plugin.privacyPolicyUrl),
+        renderPolicyLink("Terms", plugin.termsOfServiceUrl),
+      ].filter(Boolean).join(" · ")
+      : "";
 
     const link = `../plugins/${dir}/README.md`;
-    const displayName = isFeatured ? `⭐ ${name}` : name;
+    const displayName = formatPluginLinkText(isFeatured ? `⭐ ${name}` : name);
 
-    pluginsContent += `| [${displayName}](${link}) | ${description} | ${itemCount} items | ${keywords} |\n`;
+    pluginsContent += `| [${displayName}](${link}) | ${icon} | ${description} | ${itemCount} items | ${keywords} | ${policies} |\n`;
   }
 
   const publishedManifestUrl = `${publishedArtifactBaseUrl}/.github/plugin/marketplace.json`;
@@ -621,6 +635,49 @@ function generatePluginsSection(pluginsDir) {
   ].join("\n");
 
   return `${TEMPLATES.pluginsSection}\n${TEMPLATES.pluginsUsage}${pluginLinkGuidance}\n\n${pluginsContent}`;
+}
+
+function renderPolicyLink(label, value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return `[${label}](<${url.href}>)`;
+  } catch {
+    return "";
+  }
+}
+
+function renderPluginIcon(iconPath, dir, name) {
+  if (!iconPath) return "";
+  let src;
+  if (/^https?:\/\//i.test(iconPath)) {
+    try {
+      const url = new URL(iconPath);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      src = url.href;
+    } catch {
+      return "";
+    }
+  } else {
+    const normalized = iconPath
+      .replace(/\\/g, "/")
+      .replace(/^\.\/+/, "");
+    if (normalized.split("/").includes("..") || normalized.startsWith("/")) return "";
+    src = `../plugins/${dir}/${normalized}`;
+  }
+  const escapedSrc = src.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const escapedAlt = `${name} icon`.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return `<img src="${escapedSrc}" alt="${escapedAlt}" width="32" height="32" />`;
+}
+
+function formatPluginLinkText(value) {
+  return String(value)
+    .replace(/\r?\n/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/\|/g, "&#124;");
 }
 
 /**
@@ -650,7 +707,10 @@ function generateFeaturedPluginsSection(pluginsDir) {
           // Only include plugins with featured: true
           if (!plugin.featured) return null;
 
-          const name = plugin.name || dir;
+          const pluginName = plugin.name || dir;
+          const name = isAgentPluginV1_1(plugin)
+            ? plugin.displayName || pluginName
+            : pluginName;
           const description = formatTableCell(
             plugin.description || "No description"
           );
@@ -660,9 +720,9 @@ function generateFeaturedPluginsSection(pluginsDir) {
             ? composition.extensions.length
             : 0;
           const implicitExtension =
-            fs.existsSync(path.join(EXTENSIONS_DIR, name, "extension.mjs")) &&
+            fs.existsSync(path.join(EXTENSIONS_DIR, pluginName, "extension.mjs")) &&
             !(Array.isArray(composition.extensions) && composition.extensions.some(
-              (reference) => reference === `./extensions/${name}`
+              (reference) => reference === `./extensions/${pluginName}`
             ))
             ? 1
             : 0;
@@ -675,7 +735,7 @@ function generateFeaturedPluginsSection(pluginsDir) {
           return {
             dir,
             plugin,
-            pluginId: name,
+            pluginId: pluginName,
             name,
             description,
             keywords,
@@ -707,7 +767,7 @@ function generateFeaturedPluginsSection(pluginsDir) {
     const { dir, name, description, keywords, itemCount } = entry;
     const readmeLink = `plugins/${dir}/README.md`;
 
-    featuredContent += `| [${name}](${readmeLink}) | ${description} | ${itemCount} items | ${keywords} |\n`;
+    featuredContent += `| [${formatPluginLinkText(name)}](${readmeLink}) | ${description} | ${itemCount} items | ${keywords} |\n`;
   }
 
   return `${TEMPLATES.featuredPluginsSection}\n\n${featuredContent}`;
