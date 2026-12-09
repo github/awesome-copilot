@@ -146,9 +146,10 @@ Canvas extensions live in `extensions/<extension-id>/` as reusable source compon
 1. **Create/update the extension source**: Add or update `extensions/<extension-id>/extension.mjs`
 2. **Register the extension plugin**: Add `plugins/<extension-id>/plugin.json`:
    - Required: `name` (matching folder name), `description`, `version`
-   - Optional: `author`, `keywords`
-   - `extensions.com.github.copilot.logo` **must** be exactly `"assets/preview.png"`
-3. **Screenshot requirements**: Create `assets/preview.png` as your primary visual, and for best results (optional):
+   - Optional: `displayName`, `author`, `keywords`, `privacyPolicyUrl`, `termsOfServiceUrl`
+   - Use the Agent Plugins v1.1.0 schema for new plugins. For legacy v1.0.0 plugins, `extensions.com.github.copilot.logo` must be exactly `"assets/preview.png"`.
+   - A v1.1.0 plugin icon is optional and, if provided, belongs at `plugins/<extension-id>/assets/icon.png`. Without an icon candidate, the website does not infer or fall back to another image.
+3. **Screenshot requirements**: Create `extensions/<extension-id>/assets/preview.png` as the gallery screenshot, and for best results (optional):
    - Image Size (px): 1280 x 720
    - Center Focus (px): 600 x 600 (focal point at center of image)
    - Ratio: 16:9
@@ -184,14 +185,17 @@ plugins/my-plugin-id/
 
 ```json
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "my-plugin-id",
+  "displayName": "My Plugin",
   "description": "Plugin description",
   "version": "1.0.0",
   "keywords": [],
   "author": { "name": "Awesome Copilot Community" },
   "repository": "https://github.com/github/awesome-copilot",
   "license": "MIT",
+  "privacyPolicyUrl": "https://example.com/privacy",
+  "termsOfServiceUrl": "https://example.com/terms",
   "extensions": {
     "com.github.awesome-copilot": {
       "agents": ["./agents/my-agent.md"],

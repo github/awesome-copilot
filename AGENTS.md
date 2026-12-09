@@ -119,10 +119,12 @@ Frontmatter must be valid YAML and meet the metadata requirements below. Any val
 #### Plugin Folders (plugins/\*)
 
 - Each plugin is a folder containing a root `plugin.json` file with metadata
-- plugin.json **must** have `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"` (Agent Plugins v1.0.0)
+- plugin.json **must** have the Agent Plugins v1.0.0 or v1.1.0 schema URL matching the fields it uses
 - plugin.json must have `name` field (matching the folder name)
 - plugin.json must have `description` field (describing the plugin's purpose)
 - plugin.json must have `version` field (semantic version, e.g., "1.0.0")
+- Agent Plugins v1.1.0 also supports optional `displayName`, `privacyPolicyUrl`, and `termsOfServiceUrl` string fields
+- Plugin icons are optional in v1.1.0; use `assets/icon.png` when provided. Do not infer or fall back to another icon when absent.
 - Plugin content is defined declaratively in plugin.json under `extensions.com.github.awesome-copilot` using source-only composition fields (`agents`, `hooks`, `skills`, and `extensions`). Source files live in top-level directories and are materialized into plugins by CI. This namespace is stripped from the served manifest — skills use the standard `skills/` directory and Copilot-specific content uses `com.github.copilot/`.
 - MCP servers are **not** a composition field. Per the Agent Plugins spec they are declared in an `mcp.json` file at the plugin root, which is committed alongside `plugin.json` and shipped as-is. Do not add `mcpServers` to `plugin.json`, and do not use the legacy `.mcp.json` filename.
 - The `marketplace.json` file is automatically generated from all plugins during build
@@ -181,18 +183,19 @@ When adding a new agent, instruction, skill, hook, workflow, or plugin:
 2. Add the matching plugin manifest under `plugins/<extension-id>/plugin.json`:
    ```json
    {
-     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+     "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
      "name": "<extension-id>",
+     "displayName": "<Display Name>",
      "description": "...",
      "version": "1.0.0",
      "extensions": {
-       "com.github.copilot": {
-         "logo": "assets/preview.png"
+       "com.github.awesome-copilot": {
+         "extensions": ["./extensions/<extension-id>"]
        }
      }
    }
    ```
-3. Ensure `assets/preview.png` exists as the primary visual asset
+3. Ensure `extensions/<extension-id>/assets/preview.png` exists as the gallery screenshot. A plugin icon is optional and, when provided, lives at `plugins/<extension-id>/assets/icon.png`.
 4. Run `npm run plugin:validate` to validate plugin and extension metadata
 5. Run `npm run build` to regenerate category READMEs and marketplace output
 
@@ -328,7 +331,7 @@ For plugins (plugins/\*/):
 
 - [ ] Directory contains a root `plugin.json` file
 - [ ] Directory contains a `README.md` file
-- [ ] `plugin.json` has `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`
+- [ ] `plugin.json` has the Agent Plugins v1.0.0 or v1.1.0 schema URL matching the fields it uses
 - [ ] `plugin.json` has `name` field matching the directory name (lowercase with hyphens)
 - [ ] `plugin.json` has non-empty `description` field
 - [ ] `plugin.json` has `version` field (semantic version, e.g., "1.0.0")
