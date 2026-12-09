@@ -1,5 +1,6 @@
 {
   "name": "signals-dashboard",
+  "displayName": "Signals Dashboard Plugin",
   "description": "Real-time Workshop dashboard with agent signals, honesty calibration, cost-aware desk profiles, and fail-closed Local Delegation.",
   "version": "0.3.3",
   "author": {
@@ -15,14 +16,11 @@
     "local-delegation"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/signals-dashboard"
       ]
     }
   },
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
 }
