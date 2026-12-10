@@ -2667,7 +2667,7 @@
     {
       "name": "microsoft-foundry",
       "description": "Skills and interactive Copilot canvas for designing, configuring, testing and deploying agents to Microsoft Foundry.",
-      "version": "1.0.21",
+      "version": "1.0.22",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2688,7 +2688,7 @@
         "source": "github",
         "repo": "microsoft/foundry-dev-tools",
         "path": "microsoft-foundry",
-        "sha": "307c85b14a145969086c86b5b5ae64914b30e882"
+        "sha": "c7d794f96a75fc55b8a23e9854e191a2877a9dbf"
       }
     },
     {
