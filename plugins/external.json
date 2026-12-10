@@ -562,7 +562,7 @@
   {
     "name": "azure-local-skills",
     "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-    "version": "1.0.35",
+    "version": "1.0.36",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -583,7 +583,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-local-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
