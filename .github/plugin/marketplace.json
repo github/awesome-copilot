@@ -4053,7 +4053,7 @@
     {
       "name": "tmforge",
       "description": "The Strider agent that comes with the tmforge plugin adds evidence-backed STRIDE threat modeling to GitHub Copilot, with structured risk assessment, deterministic validation, and Markdown reports. Optional tmforge integration supports creating, updating, and verifying Microsoft Threat Modeling Tool (.tm7) models.",
-      "version": "0.14.3",
+      "version": "0.15.3",
       "author": {
         "name": "Mark Dalton Gray",
         "url": "https://github.com/Hacks4Snacks"
@@ -4077,8 +4077,8 @@
         "source": "github",
         "repo": "Hacks4Snacks/tmforge",
         "path": "plugins/tmforge",
-        "ref": "v0.14.3",
-        "sha": "0018d145e8563a893ba07e1194ffe1cb9e67e9c5"
+        "ref": "v0.15.3",
+        "sha": "7e023305f94a6f149ff297b7467078430a4f72a6"
       }
     },
     {
