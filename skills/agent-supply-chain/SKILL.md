@@ -16,7 +16,7 @@ Generate and verify integrity manifests for AI agent plugins and tools. Detect t
 
 ## Overview
 
-Agent plugins and MCP servers have the same supply chain risks as npm packages or container images — except the ecosystem has no equivalent of npm provenance, Sigstore, or SLSA. This skill fills that gap.
+Keep the file hashes from a reviewed plugin revision so you can compare them with the package you promote. The plugin's `plugin.json` identifies the package. The `INTEGRITY.json` generated below records the file hashes for that comparison.
 
 ```
 Plugin Directory → Hash All Files (SHA-256) → Generate INTEGRITY.json
@@ -102,12 +102,12 @@ print(f"Generated manifest: {manifest['file_count']} files, "
   "plugin_name": "my-plugin",
   "generated_at": "2026-04-01T03:00:00+00:00",
   "algorithm": "sha256",
-  "file_count": 12,
+  "file_count": 4,
   "files": {
-    ".claude-plugin/plugin.json": "a1b2c3d4...",
     "README.md": "e5f6a7b8...",
-    "skills/search/SKILL.md": "c9d0e1f2...",
-    "agency.json": "3a4b5c6d..."
+    "mcp.json": "3a4b5c6d...",
+    "plugin.json": "a1b2c3d4...",
+    "skills/search/SKILL.md": "c9d0e1f2..."
   },
   "manifest_hash": "7e8f9a0b1c2d3e4f..."
 }
@@ -168,7 +168,7 @@ else:
 ```
 FAILED: 3 issue(s)
   MODIFIED: skills/search/SKILL.md
-  MISSING: agency.json
+  MISSING: mcp.json
   UNTRACKED: backdoor.py
 ```
 
@@ -217,7 +217,7 @@ def audit_versions(config_path: str) -> list[dict]:
 
 ## Pattern 4: Promotion Gate
 
-Use integrity verification as a gate before promoting plugins.
+Pass the plugin directory to `promotion_check` (for example, `plugins/context-engineering` in this repository). Agent Plugins packages keep `plugin.json` and the optional `mcp.json` at that directory's root. The example also checks older plugin layouts. [Agent Plugins specification](https://agent-plugins.org/specification)
 
 ```python
 def promotion_check(plugin_dir: str) -> dict:
@@ -236,22 +236,26 @@ def promotion_check(plugin_dir: str) -> dict:
     required = ["README.md"]
     missing = [f for f in required if not (root / f).exists()]
 
-    # Require at least one plugin manifest (supports both layouts)
+    # Check for the standard manifest or a legacy plugin manifest.
     manifest_paths = [
-        root / ".github/plugin/plugin.json",
-        root / ".claude-plugin/plugin.json",
+        "plugin.json",
+        ".plugin/plugin.json",
+        ".github/plugin/plugin.json",
+        ".claude-plugin/plugin.json",
     ]
-    if not any(p.exists() for p in manifest_paths):
-        missing.append(".github/plugin/plugin.json (or .claude-plugin/plugin.json)")
+    if not any((root / path).is_file() for path in manifest_paths):
+        missing.append(f"plugin manifest (expected one of {', '.join(manifest_paths)})")
 
     checks["required_files"] = {
         "passed": len(missing) == 0,
         "missing": missing
     }
 
-    # 3. No unpinned dependencies
-    mcp_path = root / ".mcp.json"
-    if mcp_path.exists():
+    # 3. Check MCP server arguments for @latest, using the legacy filename as a fallback.
+    mcp_path = root / "mcp.json"
+    if not mcp_path.is_file():
+        mcp_path = root / ".mcp.json"
+    if mcp_path.is_file():
         config = json.loads(mcp_path.read_text())
         unpinned = []
         for server in config.get("mcpServers", {}).values():
