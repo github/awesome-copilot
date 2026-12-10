@@ -23,6 +23,7 @@ Clone a pinned commit and wire it over stdio:
 
 ```bash
 git clone https://github.com/lukeckprobierts/hemmingway-mcp-server.git ~/.local/share/hemmingway-mcp-server
+git -C ~/.local/share/hemmingway-mcp-server checkout --detach 6cbfdaca6146ee37878295ea8b0a26e8023a3519
 node ~/.local/share/hemmingway-mcp-server/bin/hemmingway-mcp.mjs
 ```
 
@@ -41,10 +42,11 @@ Example MCP client `stdio` configuration (keyless for `scan_ai_cliches`):
 
 ## 2. Benchmarking OpenAI-Compatible SSE Endpoints
 
-[`hemmingway-bench`](https://github.com/lukeckprobierts/hemmingway-bench) is a zero-dependency Node.js CLI and library for measuring Time to First Token (TTFT), inter-token latency (ITL), end-to-end latency, and streaming tok/s (p50/p95/min/max) against any OpenAI-compatible `/v1/chat/completions` SSE endpoint (vLLM, SGLang, llama.cpp, Ollama, or hosted APIs):
+[`hemmingway-bench`](https://github.com/lukeckprobierts/hemmingway-bench) is a zero-dependency Node.js CLI and library for measuring Time to First Token (TTFT), inter-token latency (ITL), end-to-end latency, and streaming tok/s (p50/p95/min/max) against any OpenAI-compatible `/v1/chat/completions` SSE endpoint (vLLM, SGLang, llama.cpp, Ollama, or hosted APIs). Clone a pinned commit (`v1.0.1`) before running:
 
 ```bash
 git clone https://github.com/lukeckprobierts/hemmingway-bench.git ~/.local/share/hemmingway-bench
+git -C ~/.local/share/hemmingway-bench checkout --detach 84bd5b1acc2a3164ab1b20debecf453b6100765d
 node ~/.local/share/hemmingway-bench/bin/hemmingway-bench.mjs \
   --base-url http://localhost:8000/v1 \
   --model my-local-model \
