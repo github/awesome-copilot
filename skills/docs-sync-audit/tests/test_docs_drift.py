@@ -46,6 +46,13 @@ class SkillRelativeScriptTests(unittest.TestCase):
         self.assertEqual([(f["doc"], f["line"]) for f in findings],
                          [(".claude/skills/example/SKILL.md", 3)])
 
+    def test_parent_relative_helper_is_not_resolved_inside_doc_folder(self):
+        (self.skill / "SKILL.md").write_text("# Example\n```sh\npython ../scripts/checks.py\n```\n")
+        (self.skill / "scripts" / "checks.py").write_text('print("ok")\n')
+        findings = missing_script_files(self.repo)
+        self.assertEqual([(f["doc"], f["line"]) for f in findings],
+                         [(".claude/skills/example/SKILL.md", 3)])
+
 
 if __name__ == "__main__":
     unittest.main()
