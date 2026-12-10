@@ -1302,6 +1302,30 @@
       }
     },
     {
+      "name": "copilot-led",
+      "description": "Shows GitHub Copilot's status on a physical LED ring: working, waiting for you, done or failed. The hooks send only event metadata to a local tray app, which drives WLED on an ESP8266 or a Digispark or Beetle USB HID board.",
+      "version": "0.1.0",
+      "author": {
+        "name": "alekseigolikov",
+        "url": "https://github.com/alekseigolikov"
+      },
+      "repository": "https://github.com/alekseigolikov/copilot_led",
+      "license": "GPL-3.0-only",
+      "keywords": [
+        "hooks",
+        "status-light",
+        "led",
+        "wled",
+        "notifications"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "alekseigolikov/copilot_led",
+        "path": "Copilot",
+        "sha": "9228ac98da515728687088828623c74aa08875f9"
+      }
+    },
+    {
       "name": "copilot-sdk",
       "source": "plugins/copilot-sdk",
       "description": "Build applications with the Microsoft Copilot SDK, transitioning from GitHub Copilot SDK, across multiple programming languages. Includes instructions for C#, Go, Node.js/TypeScript, and Python.",
