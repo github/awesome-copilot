@@ -3726,6 +3726,33 @@
       }
     },
     {
+      "name": "skimmable",
+      "description": "Makes long pages skimmable without changing a word: marks one key sentence per paragraph, the numbers that carry the argument, and key terms in long-form HTML or Markdown, anchored to verbatim quotes. English and Chinese.",
+      "version": "0.5.1",
+      "author": {
+        "name": "weiwenlan",
+        "url": "https://github.com/weiwenlan"
+      },
+      "repository": "https://github.com/weiwenlan/skimmable",
+      "license": "MIT",
+      "keywords": [
+        "reading",
+        "highlighting",
+        "skim",
+        "markdown",
+        "html",
+        "obsidian",
+        "writing",
+        "chinese"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "weiwenlan/skimmable",
+        "ref": "v0.5.1",
+        "sha": "5953a8022b7b8777412f1fc53cbdfd34f9b23bf4"
+      }
+    },
+    {
       "name": "software-engineering-team",
       "source": "plugins/software-engineering-team",
       "description": "7 specialized agents covering the full software development lifecycle from UX design and architecture to security and DevOps.",
