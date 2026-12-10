@@ -1137,6 +1137,12 @@
       "version": "1.0.0"
     },
     {
+      "name": "cloud-architecture-designer",
+      "source": "plugins/cloud-architecture-designer",
+      "description": "Visualize, explore and redesign the Kubernetes architecture behind your Helm charts in a Copilot canvas.",
+      "version": "1.0.0"
+    },
+    {
       "name": "cms-development",
       "source": "plugins/cms-development",
       "description": "Skills for CMS development across themes, plugins, admin tooling, media workflows, markdown rendering, and static export pipelines.",
