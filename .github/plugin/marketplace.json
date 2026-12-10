@@ -3752,7 +3752,7 @@
     {
       "name": "squinch",
       "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
-      "version": "0.25.1",
+      "version": "0.26.1",
       "author": {
         "name": "Jacob Quatier",
         "url": "https://github.com/jquatier"
@@ -3776,7 +3776,7 @@
         "source": "github",
         "repo": "jquatier/squinch",
         "path": "packages/skill",
-        "ref": "v0.25.1"
+        "ref": "v0.26.1"
       }
     },
     {
