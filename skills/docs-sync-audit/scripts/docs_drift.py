@@ -304,7 +304,10 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                 if candidate.endswith("/") or any(part in SKIP_DIRS
                                                   for part in Path(candidate).parts):
                     continue
-                if candidate not in file_set and not (repo / candidate).exists():
+                # A doc's commands may run from its own folder, e.g. a SKILL.md
+                # whose bundled `scripts/` are relative to the skill directory.
+                if (candidate not in file_set and not (repo / candidate).exists()
+                        and not (repo / Path(doc).parent / candidate).exists()):
                     add("missing-script-file", "high", doc, lineno,
                         f"documents running `{candidate}`, which does not exist.")
 
