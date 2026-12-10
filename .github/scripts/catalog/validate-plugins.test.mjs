@@ -8,8 +8,14 @@ import {
   validateCompositionNamespace,
   validateExtensionManifest,
   validateExtensionManifestFile,
+  validateExtensionPluginLogo,
   validateMcpConfig,
+  validateSchema,
 } from "./validate-plugins.mjs";
+import {
+  AGENT_PLUGIN_SCHEMA_1_1_URL,
+  AGENT_PLUGIN_SCHEMA_URL,
+} from "../lib/agent-plugin-schema.mjs";
 
 const MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
@@ -21,6 +27,38 @@ function makePluginDir(files) {
   return dir;
 }
 
+test("accepts valid Agent Plugins 1.1 metadata without imposing URL or display-name constraints", () => {
+  assert.equal(validateSchema({
+    $schema: AGENT_PLUGIN_SCHEMA_1_1_URL,
+    name: "example-plugin",
+    displayName: "  ",
+    privacyPolicyUrl: "not a URL",
+    termsOfServiceUrl: "also not a URL",
+  }), null);
+});
+
+test("accepts valid Agent Plugins 1.0 and rejects unsupported manifest versions", () => {
+  assert.equal(validateSchema({ $schema: AGENT_PLUGIN_SCHEMA_URL, name: "example-plugin" }), null);
+  assert.match(validateSchema({ $schema: "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json", name: "example-plugin" }), /must be/);
+});
+
+test("requires the custom extension logo only for 1.0 plugins", () => {
+  const dir = makePluginDir({});
+  fs.mkdirSync(path.join(dir, "assets"));
+  fs.writeFileSync(path.join(dir, "assets", "preview.png"), "");
+  const legacyPlugin = {
+    $schema: AGENT_PLUGIN_SCHEMA_URL,
+    extensions: { "com.github.copilot": { logo: "assets/preview.png" } },
+  };
+  assert.deepEqual(validateExtensionPluginLogo(legacyPlugin, dir), []);
+  assert.match(validateExtensionPluginLogo({
+    $schema: AGENT_PLUGIN_SCHEMA_URL,
+  }, dir)[0], /logo must be exactly/);
+  const plugin11 = {
+    $schema: AGENT_PLUGIN_SCHEMA_1_1_URL,
+  };
+  assert.deepEqual(validateExtensionPluginLogo(plugin11, dir), []);
+});
 
 test("accepts a reusable extension bundled only by a parent plugin", () => {
   assert.equal(
