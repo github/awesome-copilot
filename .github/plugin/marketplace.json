@@ -2429,6 +2429,32 @@
       }
     },
     {
+      "name": "kendo-angular-plugin",
+      "description": "Plugin and MCP server that bring Kendo UI for Angular capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
+      "version": "1.0.6",
+      "author": {
+        "name": "Progress",
+        "url": "https://www.telerik.com/"
+      },
+      "repository": "https://github.com/telerik/ai-plugins",
+      "homepage": "https://www.telerik.com/kendo-angular-ui/components/ai-tools/agentic-ui-generator",
+      "license": "MIT",
+      "keywords": [
+        "kendo",
+        "angular",
+        "kendo-ui-for-angular",
+        "kendo-angular",
+        "mcp",
+        "progress-design-system"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "telerik/ai-plugins",
+        "path": "plugins/kendo-angular-plugin",
+        "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+      }
+    },
+    {
       "name": "keyboard-2048",
       "source": "plugins/keyboard-2048",
       "description": "Play 2048 in a Copilot canvas with keyboard and touch controls, undo, and session saves.",
