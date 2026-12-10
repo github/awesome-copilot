@@ -35,6 +35,10 @@ async function assertPluginReviewGuidance(prompt) {
     assert.match(prompt, /non-standard license alone is not a blocker/);
     assert.match(prompt, /source evidence, decision outcomes and who can resolve them/);
     assert.match(prompt, /accept result may omit it and does not require an approval reason/);
+    assert.match(prompt, /service's own tools, schemas or instructions and a one-line request/);
+    assert.match(prompt, /Tool sequencing, credit checks and confirmations alone do not prove meaningful uplift/);
+    assert.match(prompt, /strongest source-supported counterevidence; place it in contents if rationale is omitted/);
+    assert.match(prompt, /service baseline cannot be inspected, state the limit/);
 
     const skill = await readFile(skillUrl, "utf8");
     assert.match(skill, /\(references\/calibration\.md\)/);

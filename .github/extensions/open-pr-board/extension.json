@@ -6,7 +6,7 @@
       "id": "open-pr-board",
       "displayName": "Open PR Board",
       "icon": "icon.png",
-      "description": "Review board for open pull requests: AI reviews with persistent state tracking, visible labels and checks, and confirmed GitHub review, close, and auto-merge actions.",
+      "description": "Review board for open pull requests: AI reviews with persistent state tracking, visible labels and checks, and confirmed GitHub review, close, and merge-when-ready actions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -90,13 +90,13 @@
         },
         {
           "name": "approve_and_auto_merge",
-          "description": "Approve + auto-merge: submit approvals at the supplied heads, approve eligible workflow runs explicitly associated with each PR, then enable auto-merge with a merge commit. Matches the board button: confirmation authorizes contributor-code execution; unassociated runs need separate confirmation and required checks are not bypassed. Never directly merges. Requires explicit scoped user authorization, not an approve recommendation or bucket. A confirmed bulk request covers all listed targets.",
+          "description": "Approve + merge when ready: submit approvals at the supplied heads, approve eligible workflow runs explicitly associated with each PR, then merge immediately when eligible or enable auto-merge with a merge commit. Required merge queues are respected; no admin override is used. Matches the board button: confirmation authorizes contributor-code execution and immediate merging; unassociated runs need separate confirmation and required checks are not bypassed. Requires explicit scoped user authorization, not an approve recommendation or bucket. A confirmed bulk request covers all listed targets. The action name is retained for compatibility.",
           "inputSchema": {
             "type": "object", "additionalProperties": false,
             "required": ["repo", "confirmed", "items"],
             "properties": {
               "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" },
-              "confirmed": { "type": "boolean", "const": true, "description": "Explicit authorization covers approval, associated workflow execution, auto-merge, target scope and public text. A scoped bulk request suffices; never infer this from AI reviews or buckets." },
+              "confirmed": { "type": "boolean", "const": true, "description": "Explicit authorization covers approval, associated workflow execution, immediate merge when eligible or auto-merge, target scope and public text. A scoped bulk request suffices; never infer this from AI reviews or buckets." },
               "items": {
                 "type": "array", "minItems": 1, "maxItems": 100,
                 "items": {

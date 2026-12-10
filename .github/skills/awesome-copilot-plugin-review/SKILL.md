@@ -76,16 +76,25 @@ differentiator and weigh it as part of the uplift.
 
 A vendor integration can add value through source-supported tool selection,
 sequencing, failure handling, domain context or cost and confirmation guidance,
-even when the individual steps are familiar to a capable model. Credit the
-practical workflow the installed route actually enables, not just novel facts
-or the vendor's connection. A bare connector, generic instructions or an
-acquisition path still needs a substantive inclusion case.
+even when the individual steps are familiar to a capable model. These features
+are not automatically uplift: explain the concrete outcome they change beyond
+the service's own tools, exposed schemas or instructions and a reasonable
+one-line request. Cite the installed contribution responsible, and consider
+whether the server already supplies the same guidance. Credit useful
+coordination when the evidence supports it; a sequence of API calls, credit
+checks or confirmations alone does not establish a substantive inclusion case.
+If the relevant service baseline cannot be inspected, state that limit rather
+than assuming either duplication or differentiation.
 
 Partial uplift can support inclusion when the useful core is worth listing and
 there is no decision-changing blocker. Identify both that core and the generic
-or promotional remainder; do not hold solely because some content is generic.
+or promotional remainder, and explain why the core materially changes the
+outcome rather than wrapping the service; do not hold solely because some
+content is generic.
 Request focused changes only when the core merits inclusion; otherwise identify
-the unresolved fit question or recommend declining the current offering.
+the unresolved fit question or recommend declining the current offering. When
+the evidence establishes weak fit, do not require proof that no conceivable
+revision could belong or replace the decision with a speculative repair plan.
 
 Do not recommend acceptance when uplift is none. Evaluate the package's
 contribution, not its length, resource count, polish or framework name.
@@ -250,7 +259,10 @@ testing plans that do not explain how the answer would change the decision.
 
 Before supporting inclusion, provide the inspected source locator/pin, the
 source-supported outcome and uplift, the execution/data and service dependencies,
-and what validation was actually observed. A verdict and "packaging passed" are
+what validation was actually observed, and the strongest source-supported
+counterevidence to inclusion, with an explanation of how it was weighed.
+Identify a bounded uncertainty if counterevidence cannot be assessed; do not
+invent a concern. A verdict and "packaging passed" are
 not a complete evidence record. Missing material evidence requires a hold; do
 not fill the record with unsupported claims or placeholders to satisfy a gate.
 Field completeness is necessary but does not establish that the claims are true.

@@ -1,0 +1,12 @@
+{
+  "name": "cloud-architecture-designer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Visualize, explore and redesign the Kubernetes architecture behind your Helm charts in a Copilot canvas.",
+  "main": "extension.mjs",
+  "dependencies": {
+    "@viz-js/viz": "3.31.0",
+    "yaml": "2.9.1"
+  }
+}

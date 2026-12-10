@@ -27,9 +27,9 @@ async function fixture(t) {
         if (match) return JSON.stringify(pulls.get(Number(match[1])));
         if (error) throw error;
         onWrite(args);
-        if (args[1] === "graphql") return JSON.stringify({ data: { enablePullRequestAutoMerge: {
-            pullRequest: { state: "OPEN", autoMergeRequest: { enabledAt: "now" } },
-        } } });
+        if (args[1] === "graphql") return JSON.stringify({ data: {
+            node: { state: "OPEN", headRefOid: "first", autoMergeRequest: { enabledAt: "now" } },
+        } });
         return "";
     };
     const fake = {
@@ -81,7 +81,11 @@ for (const [name, kind] of Object.entries(actions)) {
         const result = await f.invoke(name, { repo, confirmed: true, items: [target(1), target(2)] });
         assert.equal(result.results.length, 2);
         assert.ok(result.results.every((r) => r.posted && r.kind === kind));
-        assert.equal(f.calls.some(({ args }) => args[1] === "merge"), false);
+        const mergeCalls = f.calls.filter(({ args }) => args[1] === "merge");
+        assert.equal(mergeCalls.length, kind === "approve" ? 2 : 0);
+        for (const { args } of mergeCalls) {
+            assert.deepEqual(args.slice(3), ["-R", repo, "--auto", "--merge", "--match-head-commit", "first"]);
+        }
         for (const number of [1, 2]) {
             if (kind === "close") {
                 assert.ok(f.calls.some(({ args, options }) => args[1] === "comment" && args[2] === String(number) && options.input === `Feedback ${number}`));
@@ -211,7 +215,7 @@ test("queued targets are denied without publishing", async (t) => {
     assert.equal(f.calls.length, 0);
 });
 
-test("auto-merge failure reports the successful approval and never retries or directly merges", async (t) => {
+test("merge request failure reports the successful approval without retry or fallback", async (t) => {
     const f = await fixture(t);
     f.onWrite((args) => {
         if (args[1]?.endsWith("/reviews")) f.setError(new Error("Auto-merge denied"));
@@ -221,8 +225,9 @@ test("auto-merge failure reports the successful approval and never retries or di
     assert.equal(result.results[0].posted, true);
     assert.match(result.results[0].warning, /Auto-merge denied/);
     assert.equal(f.calls.filter(({ args }) => args.includes("POST")).length, 1);
-    assert.equal(f.calls.filter(({ args }) => args[1] === "graphql").length, 1);
-    assert.equal(f.calls.some(({ args }) => args[1] === "merge"), false);
+    assert.equal(f.calls.filter(({ args }) => args[1] === "graphql").length, 0);
+    assert.equal(f.calls.filter(({ args }) => args[1] === "merge").length, 1);
+    assert.equal(f.calls.some(({ args }) => args.includes("--admin")), false);
 });
 
 test("unconfirmed auto-merge response is a partial outcome, not success", async () => {
@@ -236,4 +241,73 @@ test("unconfirmed auto-merge response is a partial outcome, not success", async 
     assert.equal(result.status, "approval-submitted");
     assert.match(result.warning, /not confirmed.*Check GitHub before retrying/);
     assert.equal(calls.filter((args) => args[1] === "graphql").length, 1);
+    assert.equal(calls.filter((args) => args[1] === "merge").length, 1);
 });
+
+for (const [status, state] of [
+    ["merged", { state: "MERGED", mergedAt: "now" }],
+    ["auto-merge-enabled", { state: "OPEN", autoMergeRequest: { enabledAt: "now" } }],
+    ["merge-queued", { state: "OPEN", isInMergeQueue: true }],
+]) {
+    test(`merge when ready confirms ${status} at the reviewed head`, async () => {
+        const calls = [];
+        const result = await github.approveAndEnableAutoMerge(repo, 1, { headRefOid: "first" }, async (args, options) => {
+            calls.push({ args, options });
+            if (args[1] === `repos/${repo}/pulls/1`) {
+                return JSON.stringify({ node_id: "PR_1", state: "open", head: { sha: "first" } });
+            }
+            if (args[1] === "graphql") {
+                assert.match(JSON.parse(options.input).query, /^query/);
+                return JSON.stringify({ data: { node: { headRefOid: "first", ...state } } });
+            }
+            return "";
+        });
+        assert.equal(result.status, status);
+        assert.deepEqual(calls.find(({ args }) => args[1] === "merge").args,
+            ["pr", "merge", "1", "-R", repo, "--auto", "--merge", "--match-head-commit", "first"]);
+        assert.equal(calls.filter(({ args }) => args[1] === "merge").length, 1);
+        assert.equal(calls.some(({ args }) => args.includes("--admin") || args.includes("--delete-branch")), false);
+    });
+}
+
+for (const state of [
+    { state: "OPEN", headRefOid: "first" },
+    { state: "CLOSED", headRefOid: "first", autoMergeRequest: { enabledAt: "now" } },
+    { state: "MERGED", headRefOid: "changed", mergedAt: "now" },
+    { state: "OPEN", headRefOid: "changed", autoMergeRequest: { enabledAt: "now" } },
+]) {
+    test(`unconfirmed or changed merge outcome is not success: ${JSON.stringify(state)}`, async () => {
+        let merges = 0;
+        const result = await github.approveAndEnableAutoMerge(repo, 1, { headRefOid: "first" }, async (args) => {
+            if (args[1] === `repos/${repo}/pulls/1`) {
+                return JSON.stringify({ node_id: "PR_1", state: "open", head: { sha: "first" } });
+            }
+            if (args[1] === "merge") merges++;
+            if (args[1] === "graphql") return JSON.stringify({ data: { node: state } });
+            return "";
+        });
+        assert.equal(result.status, "approval-submitted");
+        assert.match(result.warning, /not confirmed.*Check GitHub before retrying/);
+        assert.equal(merges, 1);
+    });
+}
+
+for (const message of ["Pull request is in unstable status", "Required status check failed", "Head commit changed", "network timeout"]) {
+    test(`merge errors never trigger another write: ${message}`, async () => {
+        let merges = 0;
+        const result = await github.approveAndEnableAutoMerge(repo, 1, { headRefOid: "first" }, async (args) => {
+            if (args[1] === `repos/${repo}/pulls/1`) {
+                return JSON.stringify({ node_id: "PR_1", state: "open", head: { sha: "first" } });
+            }
+            if (args[1] === "merge") {
+                merges++;
+                throw new Error(message);
+            }
+            assert.notEqual(args[1], "graphql");
+            return "";
+        });
+        assert.equal(result.status, "approval-submitted");
+        assert.ok(result.warning.includes(message));
+        assert.equal(merges, 1);
+    });
+}

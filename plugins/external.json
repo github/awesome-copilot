@@ -26,6 +26,30 @@
     }
   },
   {
+    "name": "action-inbox",
+    "description": "A cross-session inbox of the decisions, sign-offs and manual steps you owe your agents, shared between GitHub Copilot and Claude Code sessions, with your replies routed back to the session that asked.",
+    "version": "0.5.1",
+    "author": {
+      "name": "Samuel Nyamukapa",
+      "url": "https://github.com/samuelnyamukapa"
+    },
+    "repository": "https://github.com/samuelnyamukapa/claude-code-action-inbox",
+    "license": "MIT",
+    "keywords": [
+      "inbox",
+      "decisions",
+      "actions",
+      "sessions",
+      "copilot"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "samuelnyamukapa/claude-code-action-inbox",
+      "path": "copilot",
+      "sha": "0c709f8b043ef93e4797455732b3137dc30454f9"
+    }
+  },
+  {
     "name": "agent-council",
     "description": "A runtime-portable 5-agent quality gate that adjudicates text artifacts before they ship. Five role-conditioned LLM deliberators run a 2-round async protocol with cross-read rebuttal and return one verdict — SHIP, REVISE, or HOLD — plus a structured revision brief and a full audit transcript.",
     "version": "0.1.3",
@@ -161,7 +185,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.20",
+    "version": "1.0.24",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -183,7 +207,33 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+    }
+  },
+  {
+    "name": "already-fixed",
+    "description": "Find open issues your commits already fixed. Matches each issue to the commit that fixed it, checks the fix is still in the code, and drafts the closing comments for you to approve.",
+    "version": "0.1.3",
+    "author": {
+      "name": "Levanto",
+      "url": "https://github.com/levantolabs"
+    },
+    "repository": "https://github.com/levantolabs/already-fixed",
+    "homepage": "https://github.com/levantolabs/already-fixed",
+    "license": "MIT",
+    "keywords": [
+      "issues",
+      "backlog",
+      "triage",
+      "git",
+      "github",
+      "maintainers"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "levantolabs/already-fixed",
+      "ref": "v0.1.3",
+      "sha": "8f3830f0a21c5465b21be04d52b43a53d1d88786"
     }
   },
   {
@@ -299,7 +349,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.139",
+    "version": "1.2.145",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -321,13 +371,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "38835a02bce7ef1461a27a93e06e7f534dea3aca"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
     "name": "azure-advisor",
     "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-    "version": "1.0.18",
+    "version": "1.0.22",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -346,7 +396,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-advisor",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -379,7 +429,7 @@
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.26",
+    "version": "1.0.30",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -401,7 +451,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -486,7 +536,7 @@
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.42",
+    "version": "1.0.46",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -506,13 +556,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
     "name": "azure-local-skills",
     "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-    "version": "1.0.31",
+    "version": "1.0.35",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -533,13 +583,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-local-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.3",
+    "version": "1.0.7",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -558,7 +608,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -808,6 +858,35 @@
     }
   },
   {
+    "name": "bytepeel",
+    "description": "Decode and edit hex, base64, PEM, JWT, gzip/zstd, DER/ASN.1, CBOR, MessagePack and protobuf data byte-exactly instead of guessing bytes. A skill that tells Copilot when to use it, plus the bytepeel MCP server (npx, Node.js 18+).",
+    "version": "0.1.4",
+    "author": {
+      "name": "Pinta365",
+      "url": "https://pinta.land"
+    },
+    "repository": "https://github.com/Pinta365/bytepeel",
+    "homepage": "https://bytepeel.pinta.land",
+    "license": "MIT",
+    "keywords": [
+      "decoder",
+      "protobuf",
+      "asn1",
+      "cbor",
+      "msgpack",
+      "jwt",
+      "base64",
+      "binary",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Pinta365/bytepeel",
+      "path": "plugins/bytepeel",
+      "sha": "e9be314bd8a0a23ad4b141633d0126d008fa142f"
+    }
+  },
+  {
     "name": "cache-stats",
     "description": "Shows live prompt-cache reuse, expiry, token composition, and AI Credit cost for the current GitHub Copilot session without making model calls.",
     "version": "1.0.2",
@@ -937,6 +1016,32 @@
       "source": "github",
       "repo": "ChromeDevTools/chrome-devtools-mcp",
       "ref": "chrome-devtools-mcp-v1.0.1"
+    }
+  },
+  {
+    "name": "clickhouse-loom",
+    "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom, loom-memory, loom-code and loom-status skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
+    "version": "1.3.0",
+    "author": {
+      "name": "ClickHouse",
+      "url": "https://github.com/ClickHouse"
+    },
+    "repository": "https://github.com/ClickHouse/loom",
+    "homepage": "https://loom.clickhouse.com/docs/features/integrations/mcp-clients/#other-editors-and-agents",
+    "license": "Apache-2.0",
+    "keywords": [
+      "agent-memory",
+      "long-term-memory",
+      "code-intelligence",
+      "code-search",
+      "mcp",
+      "clickhouse",
+      "self-hosted"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ClickHouse/loom",
+      "sha": "7278690ba791097f8dee56cfddd205ac94258bd9"
     }
   },
   {
@@ -1072,6 +1177,30 @@
       "repo": "arjith/copilot-kubuntu-desktop-kit",
       "ref": "v0.1.0",
       "sha": "02d3a7f653c6038e92729b709c64cdb3a4135d49"
+    }
+  },
+  {
+    "name": "copilot-led",
+    "description": "Shows GitHub Copilot's status on a physical LED ring: working, waiting for you, done or failed. The hooks send only event metadata to a local tray app, which drives WLED on an ESP8266 or a Digispark or Beetle USB HID board.",
+    "version": "0.1.0",
+    "author": {
+      "name": "alekseigolikov",
+      "url": "https://github.com/alekseigolikov"
+    },
+    "repository": "https://github.com/alekseigolikov/copilot_led",
+    "license": "GPL-3.0-only",
+    "keywords": [
+      "hooks",
+      "status-light",
+      "led",
+      "wled",
+      "notifications"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "alekseigolikov/copilot_led",
+      "path": "Copilot",
+      "sha": "9228ac98da515728687088828623c74aa08875f9"
     }
   },
   {
@@ -1274,6 +1403,31 @@
     }
   },
   {
+    "name": "docspring-agent-playbook",
+    "description": "DocSpring's engineering principles, AGENTS.md templates and six workflow skills (ticket kickoff, PR review, second-opinion review, fix CI, browser QA, session wrap-up) for Claude Code, Codex and other agents.",
+    "version": "1.0.0",
+    "author": {
+      "name": "DocSpring",
+      "url": "https://docspring.com"
+    },
+    "repository": "https://github.com/DocSpring/docspring-agent-playbook",
+    "license": "MIT",
+    "keywords": [
+      "agents-md",
+      "code-review",
+      "ci",
+      "qa",
+      "workflow",
+      "skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "DocSpring/docspring-agent-playbook",
+      "ref": "v1.0.0",
+      "sha": "124980551d359e2f62ae9c17d64ff38882fc15e2"
+    }
+  },
+  {
     "name": "dotnet",
     "description": "C# language server (LSP) integration for coding agents and high-level .NET development skills.",
     "version": "0.2.5",
@@ -1359,6 +1513,31 @@
       "repo": "dotnet/skills",
       "path": "plugins/dotnet-test",
       "sha": "fbada88709c854e3ea74fb1b34dd237dea13d413"
+    }
+  },
+  {
+    "name": "dutchmate",
+    "description": "Use DUTchMate MCP for UART evidence and configured device control. Requires DUTchMate on PATH.",
+    "version": "0.1.2",
+    "author": {
+      "name": "Nahit Pawar",
+      "url": "https://github.com/leonahi"
+    },
+    "repository": "https://github.com/leonahi/DUTchMate",
+    "homepage": "https://github.com/leonahi/DUTchMate/blob/main/docs/agent_plugin.md",
+    "license": "MIT",
+    "keywords": [
+      "dutchmate",
+      "mcp",
+      "embedded",
+      "uart"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "leonahi/DUTchMate",
+      "path": "plugins/dutchmate",
+      "ref": "refs/tags/dutchmate-plugin-v0.1.2",
+      "sha": "b512740f682934ddbc5f4fb8213990fb015b2fa1"
     }
   },
   {
@@ -1612,7 +1791,7 @@
   {
     "name": "foundry-iq-skills",
     "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-    "version": "0.3.3",
+    "version": "0.3.8",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1636,7 +1815,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/foundry-iq-skills",
-      "sha": "8b76fa8910dcf7a133b2b71cf29f9e1193b50f49"
+      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
     }
   },
   {
@@ -1776,9 +1955,38 @@
     }
   },
   {
+    "name": "here-location-reasoning-plugin",
+    "description": "Give your agent HERE location awareness (geocoding, place discovery, multimodal routing, traffic, interactive maps) through the HERE Location Reasoning MCP, plus access to its documentation.",
+    "version": "1.1.0",
+    "author": {
+      "name": "HERE Technologies",
+      "url": "https://www.here.com"
+    },
+    "repository": "https://github.com/heremaps/here-location-reasoning-plugin",
+    "homepage": "https://www.here.com/solutions/here-location-reasoning",
+    "license": "Apache-2.0",
+    "keywords": [
+      "here-maps",
+      "location-reasoning",
+      "geocoding",
+      "routing",
+      "ev-routing",
+      "public-transit",
+      "isoline",
+      "traffic-flow",
+      "poi-discovery",
+      "map-visualization"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "heremaps/here-location-reasoning-plugin",
+      "sha": "dbc650494c3fe77e9e959d80bb1bddb2433fb190"
+    }
+  },
+  {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
-    "version": "1.20261203.849",
+    "version": "1.20261207.599",
     "author": {
       "name": "incident.io",
       "url": "https://incident.io"
@@ -1798,7 +2006,7 @@
       "source": "github",
       "repo": "incident-io/skills",
       "path": "plugins/incident-io",
-      "sha": "0bf0edfb20769df42e2c92d5113b29712dfb8a22"
+      "sha": "df5a23f09a78c68128b7ff5cbbfbe45a5c5bd8fb"
     }
   },
   {
@@ -2464,7 +2672,7 @@
   {
     "name": "pixelbolt",
     "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-    "version": "0.21.0",
+    "version": "0.23.0",
     "author": {
       "name": "skulitom",
       "url": "https://github.com/skulitom"
@@ -2485,8 +2693,8 @@
     "source": {
       "source": "github",
       "repo": "skulitom/Pixelbolt",
-      "ref": "v0.21.0",
-      "sha": "4d48768d3e4a41e2d577d914e9fdede4badef36e"
+      "ref": "v0.23.0",
+      "sha": "14805e63264908630597cdb8091ef6eb7d4e868f"
     }
   },
   {
@@ -2724,6 +2932,34 @@
     }
   },
   {
+    "name": "revenue-skills",
+    "description": "Agent skills that find and fix the bugs that cost an app money: a money-path audit with a proof for every finding, and builders for ledgers, payment webhooks, refunds, subscriptions, usage credits and payouts.",
+    "version": "1.3.4",
+    "author": {
+      "name": "Moonetix",
+      "url": "https://moonetix.com"
+    },
+    "repository": "https://github.com/moonetix/revenue-skills",
+    "homepage": "https://moonetix.github.io/revenue-skills/",
+    "license": "MIT",
+    "keywords": [
+      "agent-skills",
+      "payments",
+      "webhooks",
+      "ledger",
+      "subscriptions",
+      "refunds",
+      "payouts",
+      "referrals",
+      "audit"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "moonetix/revenue-skills",
+      "sha": "3aede02abbf169cf3aa46e2bbf4c71e2b33b6533"
+    }
+  },
+  {
     "name": "rhost",
     "description": "Operate SSH-reachable Linux hosts from coding agents via the rhost CLI or stdio MCP tools over standard OpenSSH.",
     "version": "7.1.2",
@@ -2746,6 +2982,28 @@
       "source": "github",
       "repo": "starfield17/rhost",
       "sha": "9a172627e8238ee9acafea38cdd3d06a48f4e808"
+    }
+  },
+  {
+    "name": "rootly",
+    "description": "Investigate incidents, triage alerts, assess deploy readiness, and look up on-call coverage with seven Rootly skills and a hosted read-only Rootly MCP connection. Rootly access uses per-user OAuth.",
+    "version": "3.0.0",
+    "author": {
+      "name": "Rootly",
+      "url": "https://rootly.com"
+    },
+    "repository": "https://github.com/rootlyhq/agent-skills",
+    "license": "Apache-2.0",
+    "keywords": [
+      "rootly",
+      "incident-response",
+      "on-call",
+      "read-only"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "rootlyhq/agent-skills",
+      "sha": "2cb000d774887a5761d7953bfd6a3947cdc91baa"
     }
   },
   {
@@ -2854,7 +3112,7 @@
   {
     "name": "sonarqube",
     "description": "SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the coding loop: 7,500+ distinct issue types, secrets scanning, agentic analysis, and quality gates across 40+ languages.",
-    "version": "2.7.0",
+    "version": "2.8.1",
     "author": {
       "name": "Sonar",
       "url": "https://sonarsource.com/"
@@ -2872,7 +3130,7 @@
     "source": {
       "source": "github",
       "repo": "SonarSource/sonarqube-agent-plugins",
-      "ref": "2.7.0"
+      "ref": "2.8.1"
     }
   },
   {
@@ -2901,7 +3159,7 @@
   {
     "name": "speckit-companion",
     "description": "A live board of every spec in your repo, next to the chat: each spec's specify → plan → tasks → implement pipeline, its documents, task progress and run history, and a button that runs the next step. Works with stock Spec Kit and with SpecKit Companion.",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "author": {
       "name": "Alfredo Perez",
       "url": "https://github.com/alfredoperez"
@@ -2921,8 +3179,38 @@
       "source": "github",
       "repo": "alfredoperez/speckit-companion",
       "path": "apps/copilot-canvas",
-      "ref": "canvas-v0.3.0",
-      "sha": "243aa7967fd507e1cdbc6600ec9cfb91342a8986"
+      "ref": "canvas-v0.3.1",
+      "sha": "8fc6285235a1700a990eb25aad119e93d95a07d7"
+    }
+  },
+  {
+    "name": "squinch",
+    "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
+    "version": "0.25.1",
+    "author": {
+      "name": "Jacob Quatier",
+      "url": "https://github.com/jquatier"
+    },
+    "repository": "https://github.com/jquatier/squinch",
+    "homepage": "https://squinch.cc/",
+    "license": "Apache-2.0",
+    "keywords": [
+      "diagrams",
+      "architecture",
+      "diagrams-as-code",
+      "architecture-diagrams",
+      "c4",
+      "svg",
+      "aws",
+      "azure",
+      "gcp",
+      "kubernetes"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "jquatier/squinch",
+      "path": "packages/skill",
+      "ref": "v0.25.1"
     }
   },
   {
@@ -3320,6 +3608,33 @@
     }
   },
   {
+    "name": "ultrafast",
+    "description": "Lets Copilot make and edit videos as JSON scene documents rendered on the GPU (Metal or Vulkan) with no browser: the ultrafast skill teaches the document format and the check, look, review and export loop, and the local MCP server (uf mcp) adds 20 tools.",
+    "version": "0.2.0",
+    "author": {
+      "name": "ultrafast",
+      "url": "https://ultrafast.mov"
+    },
+    "repository": "https://github.com/ultrafastmov/ultrafast",
+    "homepage": "https://ultrafast.mov",
+    "license": "Apache-2.0 OR MIT",
+    "keywords": [
+      "video",
+      "video-generation",
+      "motion-graphics",
+      "rendering",
+      "gpu",
+      "mcp",
+      "agent-skills"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ultrafastmov/ultrafast",
+      "ref": "v0.2.0",
+      "sha": "b5a8c0ee91b8fcfc0e7cea89bcbe1906ee932edf"
+    }
+  },
+  {
     "name": "upgrade-agent",
     "description": "AI-powered upgrade assistant for upgrading and migrating applications. Helps modernize legacy code and upgrade .NET applications to current frameworks.",
     "version": "1.1.866",
@@ -3578,7 +3893,7 @@
   {
     "name": "wiqd",
     "description": "Developer toolkit for building, validating, provisioning, and publishing Microsoft 365 Copilot plugins, including extensibility capabilities such as declarative agents, skills, and connectors, using the wiqd CLI.",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -3600,7 +3915,33 @@
       "source": "github",
       "repo": "microsoft/wiqd",
       "path": "plugins/wiqd",
-      "sha": "1d18ff4fe405440f0f2777b9f87263d236809956"
+      "sha": "7fc758ee8d645be56c562bad5d2668b7c13212b2"
+    }
+  },
+  {
+    "name": "worktable",
+    "description": "Connects Copilot CLI to a Worktable workspace over remote MCP, with six skills for finding and citing workspace context, writing Docs, building interactive HTML Docs, keeping structured Records, reviewing with annotations and replying in threads.",
+    "version": "0.1.9",
+    "author": {
+      "name": "Reva Labs",
+      "url": "https://www.worktable.cloud"
+    },
+    "repository": "https://github.com/worktable/worktable-plugin",
+    "homepage": "https://docs.worktable.dev/start/connect-your-agent",
+    "license": "MIT",
+    "keywords": [
+      "workspace",
+      "mcp",
+      "docs",
+      "records",
+      "agent-collaboration",
+      "knowledge-base"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "worktable/worktable-plugin",
+      "ref": "v0.1.9",
+      "sha": "37a720dae6aae7a1ee6b994857e0fbb40c30196e"
     }
   },
   {

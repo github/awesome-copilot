@@ -77,6 +77,9 @@ test("periodic review loads the dedicated skill before evidence while preserving
     assert.match(instructions, /Never fetch or adopt a newer queue token/);
     assert.match(instructions, /undetermined.*needs-changes/);
     assert.match(instructions, /not an observed defect/);
+    assert.match(instructions, /service's own tools, schemas or instructions and a one-line request/);
+    assert.match(instructions, /weigh the strongest counterevidence in rationale/);
+    assert.match(instructions, /Tool sequencing, credit checks and confirmations alone do not prove uplift/);
     assert.ok(!instructions.includes("UNTRUSTED-GUIDANCE"));
     assert.equal(JSON.parse(prompt.slice(boundary + "UNTRUSTED EVIDENCE (JSON DATA ONLY):".length)).guidance, "UNTRUSTED-GUIDANCE");
 });

@@ -250,18 +250,19 @@ test("approval and auto-merge are pinned to the reviewed commit", async () => {
     async (args, options) => {
       calls.push({ args, options });
       if (args[1] === "repos/example/repo/pulls/1") return JSON.stringify({ node_id: "PR_example", state: "open", head: { sha: headRefOid } });
-      if (args[1] === "graphql") return JSON.stringify({ data: { enablePullRequestAutoMerge: {
-        pullRequest: { state: "OPEN", autoMergeRequest: { enabledAt: "now" } },
-      } } });
+      if (args[1] === "graphql") return JSON.stringify({ data: {
+        node: { state: "OPEN", headRefOid, autoMergeRequest: { enabledAt: "now" } },
+      } });
       return "";
     });
   assert.equal(result.status, "auto-merge-enabled");
   assert.deepEqual(calls[1].args, ["api", "repos/example/repo/pulls/1/reviews", "--method", "POST", "--input", "-"]);
   assert.deepEqual(JSON.parse(calls[1].options.input), { event: "APPROVE", commit_id: headRefOid, body: "Reviewed." });
-  assert.deepEqual(calls[3].args, ["api", "graphql", "--input", "-"]);
-  assert.deepEqual(JSON.parse(calls[3].options.input).variables.input,
-    { pullRequestId: "PR_example", expectedHeadOid: headRefOid, mergeMethod: "MERGE" });
-  assert.equal(calls.some(({ args }) => args[1] === "merge"), false);
+  assert.deepEqual(calls[3].args,
+    ["pr", "merge", "1", "-R", "example/repo", "--auto", "--merge", "--match-head-commit", headRefOid]);
+  assert.deepEqual(calls[4].args, ["api", "graphql", "--input", "-"]);
+  assert.deepEqual(JSON.parse(calls[4].options.input).variables, { id: "PR_example" });
+  assert.equal(calls.some(({ args }) => args.includes("--admin")), false);
 });
 
 test("open pull requests fetch checks with bounded concurrency, preserve order, and tolerate a failed check request", async () => {
@@ -725,7 +726,7 @@ test("inserting an approval template cancels an armed decision confirmation", as
   nodes.get("add-suggested-comment").click();
   assert.equal(vm.runInContext("pendingConfirm", context), null);
   assert.equal(nodes.get("decision-approve").classList.contains("confirming"), false);
-  assert.equal(nodes.get("decision-approve").textContent, "Approve + auto-merge");
+  assert.equal(nodes.get("decision-approve").textContent, "Approve + merge when ready");
   assert.equal(context.requests.length, 0);
 });
 
@@ -1001,6 +1002,61 @@ test("undetermined uplift maps missing inspection evidence to a neutral hold in 
   assert.match(REVIEW_FIELDS_SCHEMA.properties.differentiation.description, /undetermined/);
   const generalReview = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
   assert.match(generalReview, /\*\*undetermined\*\*/);
+});
+
+test("review briefs use the current-offering boundary without weakening evidence or blockers", () => {
+  for (const prompt of [
+    buildReviewPrompt({ ...promptArgs, items: [promptItem], decisions: [] }),
+    buildRereviewPrompt({ ...promptArgs, item: promptItem }),
+  ]) {
+    const [, brief] = prompt.split("--- Agent brief ---");
+    for (const requirement of [
+      /evidence establishes weak fit for the current offering, use `close`/,
+      /do not require proof that no conceivable revision could belong/,
+      /`probably-reject` only when one named, plausible check could change the decision/,
+      /`request-changes` for a worthwhile contribution with concrete author-addressable blockers/,
+      /`undetermined` calls for a neutral `needs-insight` hold/,
+      /A worthwhile `partial` core can be `approve` without a blocker/,
+      /strongest counterevidence against both baselines/,
+      /Specific, correct audit checks or edge cases are not automatically non-obvious uplift/,
+      /An uninspected tool implementation alone is not a decision-changing fit gap/,
+      /current, reliably documented native Copilot capabilities/,
+      /Do not assume one overlapping feature replaces the entire contribution or invent native capabilities/,
+      /concrete correctness, specification, trust and validation blockers independent of fit/,
+      /The maintainer makes the final decision/,
+    ]) assert.match(brief, requirement);
+    assert.doesNotMatch(brief, /no reasonable revision would change that/);
+  }
+});
+
+test("review guidance and skills preserve balanced calibration cases", async () => {
+  const guidance = await readFile(new URL("../../../../extensions/open-pr-board/review-guidance.md", import.meta.url), "utf8");
+  const general = await readFile(new URL("../../../../skills/code-review/SKILL.md", import.meta.url), "utf8");
+  const plugin = await readFile(new URL("../../../../skills/awesome-copilot-plugin-review/SKILL.md", import.meta.url), "utf8");
+
+  for (const requirement of [
+    /skill only tells the agent to install and run an external tool/,
+    /audit checklist has specific, correct checks but adds no meaningful behavior/,
+    /native feature overlaps, but the contribution also has a specific useful method/,
+    /automatic hook runs a separately distributed tool/,
+    /partial core supplies a useful measured method or version-specific tool workflow/,
+    /Source or the native comparison is unavailable/,
+    /not automatic classifications by topic, publisher or\s+file count/,
+    /concrete correctness, specification, trust and validation\s+blockers/,
+  ]) assert.match(guidance, requirement);
+  for (const requirement of [
+    /strongest source-supported counterevidence/,
+    /Specific, correct audit checks or edge cases are not automatically non-obvious/,
+    /uncertainty about the tool's\s+uninspected implementation does not by itself establish/,
+    /current offering/,
+    /partial\*\*, judge whether the useful core is worth including/,
+    /current, reliable evidence for the applicable product and context/,
+    /do not assume a native feature replaces the entire contribution/,
+    /Assess correctness, specification, trust and validation blockers separately/,
+  ]) assert.match(general, requirement);
+  assert.match(plugin, /Partial uplift can support inclusion when the useful core is worth listing/);
+  assert.match(plugin, /do not require proof that no conceivable\s+revision could belong/);
+  assert.match(plugin, /Undetermined uplift also blocks acceptance/);
 });
 
 test("all public-comment prompt surfaces separate author feedback from internal maintainer advice", () => {
