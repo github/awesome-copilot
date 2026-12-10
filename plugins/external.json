@@ -185,7 +185,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.24",
+    "version": "1.0.25",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -207,7 +207,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
