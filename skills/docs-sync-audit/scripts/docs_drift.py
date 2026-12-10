@@ -298,13 +298,19 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                         f"documents `make {target}`, which is not a target in the Makefile.",
                         source="Makefile")
             for whole, inner in CMD_SCRIPT.findall(line):
-                candidate = (inner or whole).lstrip("./")
+                raw = inner or whole
+                candidate = raw.lstrip("./")
                 if not candidate or PLACEHOLDER.search(candidate):
                     continue
                 if candidate.endswith("/") or any(part in SKIP_DIRS
                                                   for part in Path(candidate).parts):
                     continue
-                if candidate not in file_set and not (repo / candidate).exists():
+                # A doc's commands may run from its own folder, e.g. a SKILL.md
+                # whose bundled `scripts/` are relative to the skill directory.
+                # Use the raw path so `../` segments are kept.
+                if (candidate not in file_set and not (repo / candidate).exists()
+                        and (raw.startswith("/")
+                             or not (repo / Path(doc).parent / raw).exists())):
                     add("missing-script-file", "high", doc, lineno,
                         f"documents running `{candidate}`, which does not exist.")
 
