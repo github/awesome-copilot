@@ -4021,6 +4021,12 @@
       "version": "0.1.3"
     },
     {
+      "name": "thought-map",
+      "source": "plugins/thought-map",
+      "description": "A live whiteboard beside the chat that maps the conversation's ideas, questions, options, decisions and risks. A background facilitator keeps it in sync after every turn, and selecting items points Copilot at them.",
+      "version": "1.0.0"
+    },
+    {
       "name": "timebase",
       "description": "Connect your AI agent to TimeBase, a high-performance database for financial market and other time-series data, via MCP tools and skills for QQL query and TimeBase client code generation.",
       "version": "0.1.7",
