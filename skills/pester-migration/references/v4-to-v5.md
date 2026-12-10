@@ -71,6 +71,20 @@ casing exact.
 > affects the test-file header pattern. See
 > https://pester.dev/docs/usage/importing-tested-functions#migrating-from-pester-v4.
 
+A `using module` or `using namespace` statement cannot come along. `using` has to be the first
+statement in the file, so leave it where it is and wrap only the rest:
+
+```powershell
+using module .\..\..\Classes\MyTypes.psm1   # stays first
+
+BeforeAll {
+    Import-Module "$PSScriptRoot/../../MyModule.psm1" -Force
+}
+```
+
+Moved inside `BeforeAll`, the file does not parse: `A 'using' statement must appear before any other
+statements in a script`, reported as a container that did not run.
+
 There is a community migration script that does the BeforeAll wrap for you (review its output):
 https://gist.github.com/nohwnd/d488bd14ab4572f92ae77e208f476ada
 
@@ -113,6 +127,45 @@ template per-item titles. Reference: https://pester.dev/docs/usage/data-driven-t
 
 ---
 
+## Fix 2b — A function that generates tests has two rules
+
+A helper that calls `Describe`, `Context` or `It` in its body is a common way to build similar tests,
+and it still works in v5. It has to obey two rules, and breaking either one is silent.
+
+1. **The function has to be called during Discovery**: from a `Describe`/`Context` body, from
+   `BeforeDiscovery`, or at file top level. Called from `BeforeAll` it registers nothing, and the
+   file reports zero tests with no error.
+2. **The body of a generated `It` cannot read the function's parameters or locals.** The body runs
+   later, in the Pester block's scope, where those names do not exist. The values have to travel as
+   `-ForEach`/`-TestCases` data.
+
+```powershell
+# BROKEN: $Expected is a parameter of the function, and $null by the time the It body runs
+function Test-Thing ($Name, $Expected) {
+    It "returns $Expected for $Name" {
+        Get-Thing $Name | Should -Be $Expected
+    }
+}
+
+# FIXED: the values travel as data
+function Test-Thing ($Name, $Expected) {
+    It "returns $Expected for $Name" -ForEach @(@{ Name = $Name; Expected = $Expected }) {
+        Get-Thing $Name | Should -Be $Expected
+    }
+}
+```
+
+Rule 2 is the dangerous one, because an assertion against `$null` often passes: `Should -Throw
+-ErrorId $null` matches any error, and `Should -Be $null` passes for an empty result. An audit of one
+suite found 11 tests that passed while asserting nothing. In another repository three such helpers
+produced 842 failures.
+
+To audit a suite for rule 1, find every call site of a test-generating function and check that none
+of them is inside a `BeforeAll`. To audit rule 2, read each generated `It` body for names that come
+from the function's own parameters rather than from `-ForEach` data or a `BeforeAll` in the block.
+
+---
+
 ## Fix 3 — `-Skip` and `-TestCases` are evaluated during Discovery
 
 Because filters and data are resolved during Discovery, conditions computed in `BeforeAll` are not
@@ -142,10 +195,35 @@ Keep Discovery-time code cheap — it runs every time the file is discovered, wh
 
 ## Fix 4 — Variables don't leak from Discovery into the test
 
+> The Discovery pass does not only fail to pass values along, it **runs** what you wrote. A
+> `Describe`-level `Mock` has not applied while a `Context` body executes, so a call there hits the
+> real command. See
+> [verifying-a-migration.md](verifying-a-migration.md#the-discovery-pass-runs-your-code-so-an-unmocked-command-runs-for-real).
+
 Variables defined during Discovery are **not** visible in `BeforeAll/-Each`, `AfterAll/-Each`, or
 `It`. If you compute something while generating tests and need it at run time, attach it to the
 test via `-ForEach`/`-TestCases`. (`TestDrive` is Run-only and likewise can't be used in
 `-ForEach`.)
+
+Two more scoping surprises in the same family:
+
+- **A variable set in one `Context` body is not visible in a sibling `Context`.** In v4 both bodies
+  ran in the same scope, so the second one inherited whatever the first had assigned. In v5 each
+  block has its own scope.
+- **A statement between two blocks is teardown for the block above it, not setup for the one
+  below.** At file top level it runs during Discovery, before any test:
+
+  ```powershell
+  Describe 'config' { It 'sets the config' { Set-Config -Uri $uri } }
+
+  Set-Config -Uri $null   # looks like a reset before the next Describe; runs before every test
+
+  Describe 'uses the config' { It 'reads it' { } }
+  ```
+
+  Move it into an `AfterAll` on the block whose tests dirty the state. Writing it as a `BeforeAll`
+  on the following block looks equivalent and is not: anything after that block still sees the dirty
+  state.
 
 ---
 
@@ -168,6 +246,19 @@ substring that used to match now needs wildcards.
 - **Scope follows placement.** In v5, mocks (and their call counts) are scoped to where you put
   them — the current block/test — not the entire `Describe`/`Context`. Define the `Mock` in the
   same `BeforeAll`/`It` scope where it applies, and assert counts in that scope.
+- **`Should -Invoke` counts calls in the current `It` by default.** This is the other half of moving
+  the call under test into a `BeforeAll`: the call now happens in the block's setup, and the
+  assertion inside the `It` sees none of it.
+
+  ```
+  Expected Invoke-BitbucketAPI in module X to be called at least 1 time, but was called 0 times
+  Performed invocations:
+    <none>
+  ```
+
+  Add `-Scope Context` or `-Scope Describe`, naming the block whose `BeforeAll` made the call. In one
+  migrated suite this applied to all 167 converted assertions, and without it every one of them
+  failed while the suite was otherwise correct.
 - **`Assert-VerifiableMocks` was removed.** Use `Should -InvokeVerifiable`. (`Assert-MockCalled`
   and `Assert-VerifiableMock` still exist but are *deprecated* in v5 and **removed in v6** — prefer
   `Should -Invoke` / `Should -InvokeVerifiable` now to save a second migration. See
@@ -184,6 +275,31 @@ substring that used to match now needs wildcards.
 Mock Get-Internal -ModuleName MyModule { 'mocked' }
 Should -Invoke Get-Internal -ModuleName MyModule -Times 1 -Exactly
 ```
+
+- **A mocked call still has to bind to the real command's parameters, in a scope the test file's own
+  types do not reach.** Pester generates a function that carries the real command's parameter
+  metadata, and that function cannot see a PowerShell `enum` or `class` declared at test-file level.
+  On v4 it worked, because the test body ran in the same scope as the declaration.
+
+  ```
+  type in body : yes, Model     <- the file level enum IS visible in the test body
+  mock         : created        <- the mock IS created
+  invocation   : failed: Unable to find type [LcsAssetFileType].
+  ```
+
+  Declare a real .NET type instead, which resolves in every scope:
+
+  ```powershell
+  BeforeAll {
+      if (-not ([System.Management.Automation.PSTypeName]'LcsAssetFileType').Type) {
+          Add-Type -TypeDefinition 'public enum LcsAssetFileType { Model = 1, Package = 10 }'
+      }
+  }
+  ```
+
+  Two fixes that look right and are not: adding `-ModuleName <the module>` to the `Mock`, and moving
+  the call into `InModuleScope`. Both make the call bind, and both do it by running the **real**
+  command. In one measured suite that deleted the folder the tests lived in.
 
 ---
 
@@ -210,7 +326,7 @@ mostly still run (with a warning), but you should move to either the **Simple** 
 
 | v4 parameter | Configuration property |
 |---|---|
-| `-Script` | `Run.Path` (paths only — no hashtables) |
+| `-Script` | `Run.Path` for paths; the hashtable form becomes a container, see below |
 | `-EnableExit` | `Run.Exit` |
 | `-TestName` | replaced by `-FullNameFilter` / `Filter.FullName` |
 | `-CodeCoverage` | `CodeCoverage.Path` (+ `CodeCoverage.Enabled = $true`) |
@@ -224,6 +340,33 @@ mostly still run (with a warning), but you should move to either the **Simple** 
 
 `-Show` value → `Output.Verbosity`: `All`/`Default`/`Detailed` → `Detailed`; `Fails`/`Normal` →
 `Normal`; `Diagnostic` → `Diagnostic`; `Minimal` → `Minimal`; `None` → `None`.
+
+**`-Script` with `Parameters` becomes a container.** A v4 runner that passes arguments into a test
+file uses the hashtable form, which has no entry in the table above because the replacement is not a
+configuration property:
+
+```powershell
+# BEFORE (v4)
+$pesterParm = @{ Path = $file.FullName; Parameters = @{ CommandPath = "$PSScriptRoot\..\functions" } }
+Invoke-Pester -Script $pesterParm -PassThru
+
+# AFTER (v5+)
+$configuration = New-PesterConfiguration
+$configuration.Run.Container = New-PesterContainer -Path $file.FullName -Data @{
+    CommandPath = "$PSScriptRoot\..\functions"
+}
+$configuration.Run.PassThru = $true
+Invoke-Pester -Configuration $configuration
+```
+
+The test file receives the values through its own `param` block exactly as before.
+
+A hand-written runner usually needs two more changes that are not parameters at all: a per-file
+report that reads `$result.TestResult` with `.Describe`/`.Context`/`.FailureMessage` has to read
+`$result.Tests`, walk the block parents for the names, and take the message from
+`.ErrorRecord[0].Exception.Message`; and a `ValidateSet` on its own `-Show`-style parameter still
+lists the v4 values (`Passed`, `Pending`, `Describe`, `Summary`, `All`, …) where v5+ has only `None`,
+`Normal`, `Detailed` and `Diagnostic`.
 
 ```powershell
 # BEFORE (v4 legacy)
@@ -243,6 +386,39 @@ Invoke-Pester -Configuration $config
 ```
 
 `-Output Diagnostic` is your best friend while migrating — it shows Discovery/Skip/Mock decisions.
+
+---
+
+## Fix 8 — A `$PSScriptRoot` parameter default in a `[CmdletBinding()]` test file
+
+On **Windows PowerShell**, a test file declared with `[CmdletBinding()]` has its parameter defaults
+evaluated in the scope that dot-sources it. Pester 4 **called** the test file; Pester 5 and 6
+**dot-source** it from inside their own module, so a default built from `$PSScriptRoot` resolves
+against the Pester module folder.
+
+- **Symptom:** a path that points into the Pester module folder.
+  ```
+  The term 'C:\Users\runneradmin\Documents\WindowsPowerShell\Modules\Pester\6.3.0\Help.Exceptions.ps1'
+  is not recognized as the name of a cmdlet, function, script file, or operable program.
+  ```
+- **Where it applies:** Windows PowerShell only, files with `[CmdletBinding()]` only, and only for a
+  parameter the runner does not pass. A plain `param()` file is correct, and PowerShell 7 is correct
+  in both cases, so a migration measured only on PowerShell 7 will not see it. Measured as correct on
+  4.10.1 and wrong on 5.9.1, 6.3.0 and `main`, so it arrives with the v5 runtime and is not a v6
+  regression. Reported as
+  [pester/Pester#3130](https://github.com/pester/Pester/issues/3130).
+- **Fix:** fill the value in at the top level of the file, where `$PSScriptRoot` is the file's own
+  folder on both editions.
+  ```powershell
+  [CmdletBinding()]
+  Param (
+      [string] $ExceptionsFile
+  )
+  if (-not $ExceptionsFile) { $ExceptionsFile = "$PSScriptRoot\Help.Exceptions.ps1" }
+  ```
+
+`$PSScriptRoot` at the top of the file, inside `BeforeDiscovery` and inside `BeforeAll` is correct in
+every version. Only the parameter defaults move.
 
 ---
 
@@ -268,7 +444,8 @@ code in one switch. Each test's `-TestCases`/`-ForEach` item is available on the
 
 ## v4 → v5 checklist
 
-- [ ] Suite runs green on v4 first (baseline).
+- [ ] Baseline captured on v4 as one row per test name and result, from a pristine checkout, not
+      as a pass/fail count ([verifying-a-migration.md](verifying-a-migration.md)).
 - [ ] File import moved into `BeforeAll`; `$MyInvocation.MyCommand.Path` replaced with
       `$PSScriptRoot`/`$PSCommandPath`.
 - [ ] No loose code in `Describe`/`Context` bodies or at file top-level; test-generating code moved
@@ -278,5 +455,11 @@ code in one switch. Each test's `-TestCases`/`-ForEach` item is available on the
 - [ ] `Should -Throw` messages use `-like` wildcards (`*...*`).
 - [ ] Mocks defined in the right scope; `Assert-VerifiableMocks` → `Should -InvokeVerifiable`;
       `InModuleScope` removed from around `Describe`/`It` in favor of `-ModuleName`.
-- [ ] `Invoke-Pester` call converted to Simple params or `New-PesterConfiguration`.
+- [ ] `Invoke-Pester` call converted to Simple params or `New-PesterConfiguration`; a `-Script`
+      hashtable with `Parameters` converted to `New-PesterContainer -Data`.
+- [ ] Test files with `[CmdletBinding()]` do not build a parameter default from `$PSScriptRoot`.
+- [ ] New run compared against the baseline test by test: tests only in the old run, tests only in
+      the new run, and changed results, with every non-zero number explained.
+- [ ] The build's failure check reads `Result`, not `FailedCount` alone, which stays at 0 when a test
+      file does not parse and when an `AfterAll` throws.
 - [ ] Suite green on v5 with `-Output Detailed`; diff reviewed; committed.

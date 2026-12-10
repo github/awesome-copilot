@@ -81,6 +81,16 @@ catches the common bug of pointing `-ForEach` at a variable that wasn't defined 
   that brings back the silent skipping it's meant to catch — prefer fixing the data or using
   `-AllowNullOrEmptyForEach` where empty is genuinely expected.
 
+  `-AllowNullOrEmptyForEach` on a block does not cover a `-ForEach` nested inside it. With empty
+  data the block body is still discovered once, so an inner `It -ForEach $someEmptyThing` throws and
+  takes the file with it. Allow it on the inner one too:
+
+  ```powershell
+  Context '<Name>' -ForEach $groups -AllowNullOrEmptyForEach {
+      It '<_.Line>' -ForEach $Items -AllowNullOrEmptyForEach { }
+  }
+  ```
+
 ### Duplicate setup/teardown blocks throw
 A block may have only one of each `BeforeAll`/`BeforeEach`/`AfterAll`/`AfterEach`. Two of the same
 (a common copy-paste bug) was silently allowed in v5; v6 throws.
@@ -216,6 +226,9 @@ value or concrete collection type.
 - [ ] `Set-ItResult -Pending` → `-Inconclusive`/`-Skipped`.
 - [ ] `<...>` test-name templates that should stay literal are backtick-escaped.
 - [ ] Each test file is self-contained (no reliance on another file's discovery-time state).
+- [ ] No test file with `[CmdletBinding()]` builds a parameter default from `$PSScriptRoot` — on
+      Windows PowerShell that resolves against the Pester module folder
+      ([v4-to-v5.md](v4-to-v5.md), Fix 8).
 - [ ] `Invoke-Pester` legacy params → `New-PesterConfiguration`.
 - [ ] Coverage `OutputFormat` is `JaCoCo`/`Cobertura`; `UseBreakpoints` set only if old numbers needed.
 - [ ] Suite green on v6; diff reviewed; committed.
