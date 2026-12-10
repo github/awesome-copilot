@@ -3241,6 +3241,33 @@
     }
   },
   {
+    "name": "sstim-sensory-reference",
+    "description": "Resolve and cite versioned sensory-stimulation terms, compare frozen releases, and validate draft SSTIM records for reproducible stimulus descriptions.",
+    "version": "0.2.0",
+    "author": {
+      "name": "SSTIM W3C Community Group",
+      "url": "https://www.w3.org/community/sstim/"
+    },
+    "repository": "https://github.com/w3c-cg/sstim",
+    "homepage": "https://w3c-cg.github.io/sstim/manual/mcp/",
+    "license": "Apache-2.0",
+    "keywords": [
+      "sensory-stimulation",
+      "neuroscience",
+      "psychoacoustics",
+      "linked-data",
+      "rdf",
+      "shacl",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "w3c-cg/sstim",
+      "path": "plugins/sstim",
+      "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
+    }
+  },
+  {
     "name": "stacked-prs",
     "description": "Split an existing large branch into smaller stacked PRs on GitHub, Azure DevOps or GitLab, and manage the branches as PRs are merged.",
     "version": "1.0.0",
