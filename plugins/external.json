@@ -2726,6 +2726,34 @@
     }
   },
   {
+    "name": "pmitz",
+    "description": "Add subscription plans, feature access and usage limits to an application with Pmitz. Includes a skill, a hosted MCP server that creates a temporary Pmitz sandbox with no account, and a local MCP server for your own Pmitz server.",
+    "version": "0.1.6",
+    "author": {
+      "name": "Terpomo Software",
+      "url": "https://terpomosoft.com/"
+    },
+    "repository": "https://github.com/terpomo-io/pmitz-plugin",
+    "homepage": "https://terpomosoft.com/pmitz/",
+    "license": "Apache-2.0",
+    "keywords": [
+      "pmitz",
+      "subscriptions",
+      "entitlements",
+      "usage-limits",
+      "feature-gating",
+      "java",
+      "rest"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "terpomo-io/pmitz-plugin",
+      "path": "plugins/pmitz",
+      "ref": "v0.1.6",
+      "sha": "b008b58a68fc265200650e6868b538109180be43"
+    }
+  },
+  {
     "name": "pmx-canvas",
     "description": "PMX Canvas is a collaborative canvas where you and your AI agent collect evidence, analyze findings, and develop ideas together. Pin material as context for your agent, then ask it to add findings, comparisons, or diagrams to the board for you to review, present, and build on.",
     "version": "0.14.1",
