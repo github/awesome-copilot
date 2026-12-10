@@ -239,6 +239,32 @@
       }
     },
     {
+      "name": "already-fixed",
+      "description": "Find open issues your commits already fixed. Matches each issue to the commit that fixed it, checks the fix is still in the code, and drafts the closing comments for you to approve.",
+      "version": "0.1.3",
+      "author": {
+        "name": "Levanto",
+        "url": "https://github.com/levantolabs"
+      },
+      "repository": "https://github.com/levantolabs/already-fixed",
+      "homepage": "https://github.com/levantolabs/already-fixed",
+      "license": "MIT",
+      "keywords": [
+        "issues",
+        "backlog",
+        "triage",
+        "git",
+        "github",
+        "maintainers"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "levantolabs/already-fixed",
+        "ref": "v0.1.3",
+        "sha": "8f3830f0a21c5465b21be04d52b43a53d1d88786"
+      }
+    },
+    {
       "name": "anarlog",
       "description": "Query Anarlog meetings locally, or connect through OAuth to read opted-in Cloud snapshots.",
       "version": "1.3.0",
@@ -1134,6 +1160,12 @@
       "name": "clojure-interactive-programming",
       "source": "plugins/clojure-interactive-programming",
       "description": "Tools for REPL-first Clojure workflows featuring Clojure instructions, the interactive programming chat mode and supporting guidance.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "cloud-architecture-designer",
+      "source": "plugins/cloud-architecture-designer",
+      "description": "Visualize, explore and redesign the Kubernetes architecture behind your Helm charts in a Copilot canvas.",
       "version": "1.0.0"
     },
     {

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "cloud-architecture-designer",
+  "description": "Visualize, explore and redesign the Kubernetes architecture behind your Helm charts in a Copilot canvas.",
+  "version": "1.0.0",
+  "keywords": [
+    "helm",
+    "kubernetes",
+    "canvas",
+    "architecture-diagrams",
+    "cloud-architecture"
+  ],
+  "author": {
+    "name": "Jahnavi Manoj",
+    "url": "https://github.com/JahnaviManoj"
+  },
+  "repository": "https://github.com/github/awesome-copilot",
+  "license": "MIT",
+  "extensions": {
+    "com.github.copilot": {
+      "logo": "assets/preview.png"
+    }
+  }
+}
