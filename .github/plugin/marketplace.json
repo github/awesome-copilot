@@ -3861,6 +3861,33 @@
       }
     },
     {
+      "name": "spellwarden",
+      "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
+      "version": "1.13.0",
+      "author": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai"
+      },
+      "repository": "https://github.com/spellwarden-ai/agent-plugin",
+      "homepage": "https://spellwarden.ai/docs/agent-plugin",
+      "license": "Apache-2.0",
+      "keywords": [
+        "security",
+        "skills",
+        "mcp",
+        "plugins",
+        "scanner",
+        "supply-chain"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "spellwarden-ai/agent-plugin",
+        "path": "plugins/spellwarden-portable",
+        "ref": "v1.13.0",
+        "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
+      }
+    },
+    {
       "name": "squinch",
       "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
       "version": "0.26.1",
