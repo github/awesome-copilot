@@ -3146,7 +3146,7 @@
   {
     "name": "searchplus",
     "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
-    "version": "1.2.1",
+    "version": "1.2.4",
     "author": {
       "name": "Explor3Universe",
       "url": "https://github.com/Explor3Universe"
@@ -3164,8 +3164,8 @@
     "source": {
       "source": "github",
       "repo": "Explor3Universe/SearchPlus",
-      "ref": "v1.2.1",
-      "sha": "845747e34b10825c5ed42bdc3f1c6837d414dd15"
+      "ref": "v1.2.4",
+      "sha": "d0cab15a440160c99bdf0efb16ad8feff14b3772"
     }
   },
   {
