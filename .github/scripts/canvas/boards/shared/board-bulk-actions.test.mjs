@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { test } from "node:test";
 
-async function createUI(boardName, items, { confirm = true, request } = {}) {
+async function createUI(boardName, items, { confirm = true, guidance = "Review the latest evidence", request } = {}) {
     const nodes = new Map();
     const node = () => ({
         content: "", value: "", dataset: {},
@@ -25,6 +25,7 @@ async function createUI(boardName, items, { confirm = true, request } = {}) {
     const context = vm.createContext({
         document, setTimeout, clearTimeout,
         confirm: (text) => { confirmations.push(text); return confirm; },
+        prompt: () => guidance,
     });
     const source = await readFile(new URL(`../../../../extensions/${boardName}/public/app.js`, import.meta.url), "utf8");
     const end = boardName === "open-pr-board" ? "const events = new EventSource" : "function connect()";
@@ -106,7 +107,7 @@ for (const boardName of ["open-pr-board", "external-plugin-review-board"]) {
         assert.equal(ui.calls.length, 0);
     });
 
-    test(`${boardName}: rereview sends one batch and excludes queued and actioned items`, async () => {
+    test(`${boardName}: rereview excludes queued and actioned items`, async () => {
         const items = [
             item(1, isPR ? { reviewStale: true } : {}),
             item(2, isPR ? { reviewStale: true } : {}),
@@ -116,8 +117,14 @@ for (const boardName of ["open-pr-board", "external-plugin-review-board"]) {
         if (!isPR) items.push(item(5, { pendingDecision: { kind: "reject" } }));
         const ui = await createUI(boardName, items);
         await ui.context.bulkAction("test", "rereview");
-        assert.equal(ui.calls.length, 1);
-        assert.deepEqual([...payload(ui.calls[0]).numbers], [1, 2]);
+        if (isPR) {
+            assert.equal(ui.calls.length, 2);
+            assert.deepEqual(ui.calls.map((args) => payload(args).number), [1, 2]);
+            assert.ok(ui.calls.every((args) => args[0] === "/api/rereview"));
+        } else {
+            assert.equal(ui.calls.length, 1);
+            assert.deepEqual([...payload(ui.calls[0]).numbers], [1, 2]);
+        }
         assert.match(ui.confirmations[0], /GitHub is not changed/);
     });
 
@@ -241,5 +248,75 @@ test("PR bulk actions keep manual insight and probable-reject recommendations of
         [...ui.context.columnItems("needs-attention", "request-changes")].map((item) => item.number),
         [1],
     );
-    assert.equal(ui.context.renderColumnActions({ id: "probably-reject", label: "Probably reject" }), null);
+    vm.runInContext('h = (tag, attrs, ...children) => ({ tag, attrs, children });', ui.context);
+    const buttons = ui.context.renderColumnActions({ id: "probably-reject", label: "Probably reject" }).children.flat();
+    assert.deepEqual(Array.from(buttons, (button) => button.children[0]), ["Re-review all"]);
+});
+
+test("PR column re-review includes current and parked cards, excludes busy cards, and shares guidance", async () => {
+    const ui = await createUI("open-pr-board", [
+        { number: 1, column: "approve", headRefOid: "a", review: { recommendation: "approve" } },
+        { number: 2, column: "approve", headRefOid: "b", manualColumn: "approve" },
+        { number: 3, column: "approve", reviewStatus: "queued" },
+        { number: 4, column: "approve", decision: { kind: "close" } },
+        { number: 5, column: "close" },
+    ]);
+    vm.runInContext('filterText = "no matches"; decisionsInFlight.add(5); h = (tag, attrs, ...children) => ({ tag, attrs, children });', ui.context);
+    const buttons = ui.context.renderColumnActions({ id: "approve", label: "Approve" }).children.flat();
+    assert.equal(buttons[0].children[0], "Re-review all");
+    assert.equal(buttons[0].attrs.disabled, false);
+    assert.match(buttons[0].attrs.title, /2 eligible PRs.*hidden search results/);
+    await ui.context.bulkAction("approve", "rereview");
+    assert.deepEqual(ui.calls.map((args) => ({ ...args[1].body })), [
+        { number: 1, guidance: "Review the latest evidence", headRefOid: "a", column: "approve" },
+        { number: 2, guidance: "Review the latest evidence", headRefOid: "b", column: "approve" },
+    ]);
+    assert.match(ui.messages.at(-1).text, /2\/2 reviews queued/);
+});
+
+test("PR column re-review requires guidance for parked cards and respects cancellation", async () => {
+    for (const guidance of [null, "  "]) {
+        const ui = await createUI("open-pr-board", [
+            { number: 1, column: "close", review: { recommendation: "close" } },
+        ], { guidance });
+        await ui.context.bulkAction("close", "rereview");
+        assert.equal(ui.calls.length, 0);
+        assert.equal(ui.confirmations.length, 0);
+        if (guidance !== null) assert.match(ui.messages[0].text, /new evidence or maintainer direction/);
+    }
+    const ui = await createUI("open-pr-board", [
+        { number: 1, column: "close", review: { recommendation: "close" } },
+    ], { confirm: false });
+    await ui.context.bulkAction("close", "rereview");
+    assert.equal(ui.confirmations.length, 1);
+    assert.equal(ui.calls.length, 0);
+});
+
+test("PR column re-review skips changed targets and reports per-item errors without retries", async () => {
+    const items = [1, 2, 3].map((number) => ({ number, column: "approve", headRefOid: "first" }));
+    const ui = await createUI("open-pr-board", items, {
+        request: async (...args) => {
+            if (args[1].body.number === 1) {
+                items[1].headRefOid = "new";
+                throw new Error("Dispatch failed");
+            }
+            return {};
+        },
+    });
+    await ui.context.bulkAction("approve", "rereview");
+    assert.deepEqual(ui.calls.map((args) => args[1].body.number), [1, 3]);
+    assert.match(ui.messages.at(-1).text, /1\/3 reviews queued/);
+    assert.match(ui.messages.at(-1).text, /#1: Dispatch failed/);
+    assert.match(ui.messages.at(-1).text, /#2: PR moved, changed/);
+});
+
+test("PR column re-review disables empty and entirely queued columns", async () => {
+    const ui = await createUI("open-pr-board", [{ number: 1, column: "approve", reviewStatus: "queued" }]);
+    vm.runInContext('h = (tag, attrs, ...children) => ({ tag, attrs, children });', ui.context);
+    for (const id of ["approve", "close"]) {
+        const button = ui.context.renderColumnActions({ id, label: id }).children.flat()[0];
+        assert.equal(button.attrs.disabled, true);
+    }
+    await ui.context.bulkAction("approve", "rereview");
+    assert.equal(ui.calls.length, 0);
 });
