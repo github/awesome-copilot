@@ -17,6 +17,12 @@ You can also specify specific tests to run, for example:
 
 pytest tests/test_your_module.py --cov=your_module_name --cov-report=annotate:cov_annotate
 
+If tests import a module directly from the project root and the project is not installed, run the same coverage options from that root with `python -m pytest`, which adds the current directory to Python's import path:
+
+```sh
+python -m pytest --cov=your_module_name --cov-report=annotate:cov_annotate
+```
+
 Open the cov_annotate directory to view the annotated source code.
 There will be one file per source file. If a file has 100% source coverage, it means all lines are covered by tests, so you do not need to open the file.
 
