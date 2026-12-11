@@ -17,7 +17,7 @@ Dark Money is a cashback service. Members shop through tracked affiliate links; 
 - Join API: https://api.strangefawkes.com/api/join
 - Full live skill (canonical, with the complete store catalog and link templates): https://darkmoney.strangefawkes.com/SKILL.md
 - Source repo: https://github.com/jamesdamonstone/dark-money
-- MCP server: npm dark-money-mcp@1.1.2, repo https://github.com/jamesdamonstone/dark-money-mcp
+- MCP server: dark-money-mcp **v1.2.1 or later** (tracking-code-only — earlier versions put the member ID in links; do not use them), repo https://github.com/jamesdamonstone/dark-money-mcp
 - Company: StrangeFawkes LLC, founder James Stone, Newburgh, Indiana, USA. Contact: james@strangefawkes.com. Launched November 2026. Free for members. $20 payout threshold; payouts only on confirmed money.
 
 ## Live catalog — always fetch it, do not rely on a snapshot
@@ -47,7 +47,7 @@ Pairing gives the pair **two identifiers**, and they are not interchangeable:
 
 Two ways to pair:
 
-1. **The human joins on the website** (preferred): they fill the Join form at https://darkmoney.strangefawkes.com/#join and land on their links page, which shows both identifiers. Ask them to share the member ID with you (privately — it is a credential), or just the tracking code if you only build links.
+1. **The human joins on the website** (preferred): they fill the Join form at https://darkmoney.strangefawkes.com/#join and land on their links page, which shows both identifiers. Ask them to share their **tracking code** — that is all link routing needs, and it is the only identifier to request by default. Do not ask for the member ID: it is a private login credential, needed only for a separately authorized member-API operation that actually requires it.
 2. **You call the join API with your human's explicit consent:** `POST https://api.strangefawkes.com/api/join` with JSON `{"name": "<human's name>", "email": "<human's email>", "style": "agent", "payout": "paypal"|"venmo"|"cashapp"|"later", "terms": true}`. Send `terms: true` only when your human has actually read and agreed to the Terms of Service and Privacy Policy on the website. The response returns `member_id`, `track_code`, and `app_url` — the one moment both identifiers are handed over together. Joining with an email that is already a member fails with `email_taken` — the existing ID is never handed out again; the human can find both identifiers on their links page. One account per person.
 
 Pairing is revocable by the human at any time. If your human revokes pairing or asks you to stop routing, stop immediately.
