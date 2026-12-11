@@ -3647,6 +3647,37 @@
       "version": "1.1.0"
     },
     {
+      "name": "sap-integration-suite-copilot",
+      "description": "SAP Cloud Integration (CPI) agent and skill: Groovy script API, header/property scope, Exception Subprocess status, JMS retry, and MPL error-to-root-cause mapping for SFTP, HTTP/OAuth, IDoc, OData, SOAP, AS2 and Cloud Connector.",
+      "version": "1.1.8",
+      "author": {
+        "name": "Rameshkumar Varanganti",
+        "url": "https://agenticintegrationhub.com/"
+      },
+      "repository": "https://github.com/rameshvaranganti/sap-integration-suite-copilot",
+      "homepage": "https://github.com/rameshvaranganti/sap-integration-suite-copilot",
+      "license": "MIT",
+      "keywords": [
+        "sap",
+        "sap-cpi",
+        "sap-btp",
+        "integration-suite",
+        "groovy",
+        "xslt",
+        "iflow",
+        "api-management",
+        "event-mesh",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "rameshvaranganti/sap-integration-suite-copilot",
+        "path": "plugins/sap-integration-suite-copilot",
+        "ref": "v1.1.8",
+        "sha": "d16ff65dac28352c4e72c304d6a8f5b92f901840"
+      }
+    },
+    {
       "name": "sap-ux-fiori-tools",
       "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
       "version": "1.17.10",
