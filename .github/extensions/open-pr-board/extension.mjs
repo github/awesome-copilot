@@ -168,11 +168,14 @@ async function startReview({ store, numbers, instanceId, send }) {
     };
 }
 
-async function startRereview({ store, number, guidance, instanceId, send }) {
+async function startRereview({ store, number, guidance, instanceId, send, headRefOid, column }) {
     const item = requireItem(store, Number(number));
     const snapshotItem = store.snapshot().items.find((entry) => entry.number === item.number);
     if (item.decision) throw expectedNotice(`#${item.number} was already actioned (${item.decision.kind}).`);
     if (item.reviewStatus === "queued") throw expectedNotice(`#${item.number} is already queued for review.`);
+    if (column !== undefined && (snapshotItem?.column !== column || (item.headRefOid ?? null) !== headRefOid)) {
+        throw expectedNotice(`#${item.number} moved or changed; review it again.`);
+    }
     const text = String(guidance ?? "")
         .trim()
         .slice(0, MAX_GUIDANCE_LENGTH);
@@ -240,7 +243,8 @@ function routesFor(instanceId, store) {
         "POST /api/reset": () => resetBoard(store),
         "POST /api/review": ({ body }) => startReview({ store, numbers: body.numbers, instanceId, send: true }),
         "POST /api/rereview": ({ body }) =>
-            startRereview({ store, number: body.number, guidance: body.guidance, instanceId, send: true }),
+            startRereview({ store, number: body.number, guidance: body.guidance, headRefOid: body.headRefOid,
+                column: body.column, instanceId, send: true }),
         "POST /api/move": ({ body }) => store.moveItem(Number(body.number), String(body.column), body.headRefOid),
         "GET /api/pr/:number": ({ number }) => getPullRequest(store, number),
         "POST /api/pr/:number": ({ number }) => getPullRequest(store, number, { force: true }),
