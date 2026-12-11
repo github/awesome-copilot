@@ -1409,7 +1409,7 @@
   {
     "name": "dependabot-triage",
     "description": "Triage Dependabot alerts and recommend safe, evidence-based dependency updates.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": {
       "name": "Aaron Powell"
     },
@@ -1424,7 +1424,7 @@
     "source": {
       "source": "github",
       "repo": "aaronpowell/github-copilot-dependabot-canvas",
-      "sha": "206c4682b6f383f631b35b9a51408fb46789eac1"
+      "sha": "a7a6019249387e4d6d5e12a0d3de0c4ef6b666ae"
     }
   },
   {
