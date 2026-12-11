@@ -30,7 +30,7 @@ SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", "bin", "obj
              "site-packages", "tests", "test", "__tests__"}
 TEXT_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte",
             ".py", ".pyw", ".cs", ".dart", ".rs", ".json", ".xml", ".yaml", ".yml", ".toml", ".gradle", ".kts",
-            ".csproj", ".txt", ".plist", ".webmanifest"}
+            ".csproj", ".txt", ".plist", ".webmanifest", ".php"}
 WEB_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte"}
 MARKUP_EXT = {".html", ".htm", ".astro", ".vue", ".svelte", ".jsx", ".tsx"}
 
