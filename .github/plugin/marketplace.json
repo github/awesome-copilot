@@ -4588,7 +4588,7 @@
     {
       "name": "ux-grandmaster",
       "description": "A design methodology for AI agents: frame the problem, research, design with your system and platform guidelines, get an independent critique, measure accessibility, then hand off. Also finds UX and accessibility problems in code with file and line.",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "author": {
         "name": "Kemal Salih Carfi",
         "url": "https://kscarfi.com"
@@ -4609,8 +4609,8 @@
       "source": {
         "source": "github",
         "repo": "kscarfi/ux-grandmaster",
-        "ref": "refs/tags/v1.1.1",
-        "sha": "68952d3803fd15dd9aa252388175ed5481a4ce28"
+        "ref": "refs/tags/v1.2.0",
+        "sha": "1d3ce59b42c784ba1eb0e7afe4c13fd919a9ac57"
       }
     },
     {
