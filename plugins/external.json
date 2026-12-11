@@ -723,6 +723,34 @@
     }
   },
   {
+    "name": "babelize",
+    "description": "Agent skills to make apps multilingual and keep translations in sync: localize React, Next.js, Vue, React Native, Django and HTML apps, fill missing keys, translate docs, pseudo-localize and check i18n in CI.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Babelize",
+      "url": "https://babelize.co"
+    },
+    "repository": "https://github.com/babelize/skills",
+    "license": "MIT",
+    "keywords": [
+      "i18n",
+      "localization",
+      "translation",
+      "next-intl",
+      "react-i18next",
+      "vue-i18n",
+      "expo",
+      "django",
+      "mdx"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "babelize/skills",
+      "ref": "v1.0.0",
+      "sha": "fbdd0e0042ddc1a238e458a97c18beb33200919f"
+    }
+  },
+  {
     "name": "bd-skills",
     "description": "Helps GitHub Copilot investigate mobile app telemetry, diagnose crashes, manage [bitdrift](bitdrift.ai) workflows and dashboards, integrate the Capture SDK into iOS, Android, and React Native apps, and configure User Journey monitoring. Includes four skills covering CLI operations, SDK instrumentation, documentation lookup, and user journey monitoring; live account operations require the bd CLI and [bitdrift](bitdrift.ai) account and authentication.",
     "version": "0.1.26",
