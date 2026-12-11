@@ -2012,6 +2012,35 @@
     }
   },
   {
+    "name": "hermoso",
+    "description": "Launch tasks that start from your repository: fix Open Graph and Twitter card tags, make social preview images and favicons, write launch posts from a release or changelog, App Store and Google Play listing copy from the app's source, and ad copy whose claims point to files. Optional Hermoso steps (image generation, ad research, posting to X) are priced first and run only after the user agrees.",
+    "version": "2.0.1",
+    "author": {
+      "name": "Hermoso AI",
+      "url": "https://hermoso.ai"
+    },
+    "repository": "https://github.com/hermoso-ai/hermoso",
+    "homepage": "https://hermoso.ai/docs/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "open-graph",
+      "social-preview",
+      "release-notes",
+      "launch",
+      "app-store",
+      "ad-copy",
+      "marketing",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "hermoso-ai/hermoso",
+      "path": "copilot-plugin",
+      "ref": "copilot-plugin-v2.0.1",
+      "sha": "f34cd8e1510f729ec179031555461587f5671283"
+    }
+  },
+  {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
     "version": "1.20261207.599",
@@ -3239,6 +3268,33 @@
     }
   },
   {
+    "name": "spellwarden",
+    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
+    "version": "1.13.0",
+    "author": {
+      "name": "Spellwarden",
+      "url": "https://spellwarden.ai"
+    },
+    "repository": "https://github.com/spellwarden-ai/agent-plugin",
+    "homepage": "https://spellwarden.ai/docs/agent-plugin",
+    "license": "Apache-2.0",
+    "keywords": [
+      "security",
+      "skills",
+      "mcp",
+      "plugins",
+      "scanner",
+      "supply-chain"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "spellwarden-ai/agent-plugin",
+      "path": "plugins/spellwarden-portable",
+      "ref": "v1.13.0",
+      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
+    }
+  },
+  {
     "name": "squinch",
     "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
     "version": "0.26.1",
@@ -3293,33 +3349,6 @@
       "repo": "w3c-cg/sstim",
       "path": "plugins/sstim",
       "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
-    }
-  },
-  {
-    "name": "spellwarden",
-    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
-    "version": "1.13.0",
-    "author": {
-      "name": "Spellwarden",
-      "url": "https://spellwarden.ai"
-    },
-    "repository": "https://github.com/spellwarden-ai/agent-plugin",
-    "homepage": "https://spellwarden.ai/docs/agent-plugin",
-    "license": "Apache-2.0",
-    "keywords": [
-      "security",
-      "skills",
-      "mcp",
-      "plugins",
-      "scanner",
-      "supply-chain"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "spellwarden-ai/agent-plugin",
-      "path": "plugins/spellwarden-portable",
-      "ref": "v1.13.0",
-      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
     }
   },
   {
