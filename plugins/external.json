@@ -2245,6 +2245,33 @@
     }
   },
   {
+    "name": "microkit",
+    "description": "Audit a React interface for missing interaction feedback and fix each gap with an accessible component from the MicroKit shadcn registry.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Henrique Barone",
+      "url": "https://github.com/henriquegpb"
+    },
+    "repository": "https://github.com/henriquegpb/microkit",
+    "homepage": "https://microkit.co",
+    "license": "MIT",
+    "keywords": [
+      "microinteractions",
+      "animation",
+      "shadcn",
+      "react",
+      "tailwindcss",
+      "ui"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "henriquegpb/microkit",
+      "path": "plugins/microkit",
+      "ref": "v1.0.0",
+      "sha": "6526e28f74487db965222b10e2ad6147dea4ec47"
+    }
+  },
+  {
     "name": "microsoft-docs",
     "description": "Access official Microsoft documentation, API references, and code samples for Azure, .NET, Windows, and more.",
     "version": "0.3.1",
@@ -3239,6 +3266,33 @@
     }
   },
   {
+    "name": "spellwarden",
+    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
+    "version": "1.13.0",
+    "author": {
+      "name": "Spellwarden",
+      "url": "https://spellwarden.ai"
+    },
+    "repository": "https://github.com/spellwarden-ai/agent-plugin",
+    "homepage": "https://spellwarden.ai/docs/agent-plugin",
+    "license": "Apache-2.0",
+    "keywords": [
+      "security",
+      "skills",
+      "mcp",
+      "plugins",
+      "scanner",
+      "supply-chain"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "spellwarden-ai/agent-plugin",
+      "path": "plugins/spellwarden-portable",
+      "ref": "v1.13.0",
+      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
+    }
+  },
+  {
     "name": "squinch",
     "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
     "version": "0.26.1",
@@ -3293,33 +3347,6 @@
       "repo": "w3c-cg/sstim",
       "path": "plugins/sstim",
       "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
-    }
-  },
-  {
-    "name": "spellwarden",
-    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
-    "version": "1.13.0",
-    "author": {
-      "name": "Spellwarden",
-      "url": "https://spellwarden.ai"
-    },
-    "repository": "https://github.com/spellwarden-ai/agent-plugin",
-    "homepage": "https://spellwarden.ai/docs/agent-plugin",
-    "license": "Apache-2.0",
-    "keywords": [
-      "security",
-      "skills",
-      "mcp",
-      "plugins",
-      "scanner",
-      "supply-chain"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "spellwarden-ai/agent-plugin",
-      "path": "plugins/spellwarden-portable",
-      "ref": "v1.13.0",
-      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
     }
   },
   {
