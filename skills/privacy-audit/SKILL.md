@@ -22,23 +22,26 @@ Many projects make explicit privacy promises: "zero cookies and zero third-party
 2. **Run the scanner:**
 
    ```bash
-   python scripts/scan_privacy.py <repo-or-build-dir> [--allow stats.example.com] [--own example.com] [--json]
+   python scripts/scan_privacy.py <repo-or-build-dir> [--allow stats.example.com] [--own example.com] [--json] [--max-mb 10]
    ```
 
    - `--allow`: hosts that are disclosed and acceptable (subdomains match too)
    - `--own`: the site's own hosts
-   - `--json`: machine-readable output; the exit code is 1 when anything was found
+   - `--json`: machine-readable output, `{"findings": [...], "incomplete": [...]}`
+   - `--max-mb`: largest file to scan (default 10 MB)
+   - Exit codes: `0` nothing found, `1` findings, `2` incomplete scan or a missing path. Files that could not be read or were over the size limit are listed under **incomplete**; never report a clean result while that list is non-empty.
+   - URLs are reported by hostname only, so tokens in query strings or credentials in URLs never reach the output. Symbolic links and junctions are not followed.
 
    It reports findings by category:
 
    | Category | What it catches |
    |---|---|
-   | **fetch** | URLs a browser loads by itself: `<script src>`, `<link href>` stylesheets and preloads, `<img>`, `<iframe>`, CSS `url()` / `@import`, `fetch()` / `XMLHttpRequest` / `navigator.sendBeacon` to an absolute URL. Plain `<a href>` links don't count, because nothing is sent until someone clicks. |
-   | **network code** | Python `requests` / `urllib` / `httpx` / `aiohttp` / `socket`, .NET `HttpClient` / `WebClient`, Dart `http` / `dio`, Node `https` / `axios` / `node-fetch`, Rust `reqwest` / `ureq` |
+   | **fetch** | URLs a browser loads by itself, absolute or protocol-relative (`//host/...`): `<script src>`, `<link href>` stylesheets and preloads, `<img src/srcset>`, `<iframe>`, `<video poster>`, CSS `url()` / `@import`, `fetch()` / `XMLHttpRequest` / `navigator.sendBeacon`. Markup is parsed with a real HTML parser, so unquoted and spaced attributes count. Plain `<a href>` links don't count, because nothing is sent until someone clicks. |
+   | **network code** | Python `requests` / `urllib` / `httpx` / `aiohttp` / `socket`, .NET `HttpClient` / `WebClient`, Dart `http` / `dio`, Node `http` / `https` / `node:https` / `net` / `axios` / `node-fetch`, Rust `reqwest` / `ureq` |
    | **dependency** | Network or telemetry packages in `requirements.txt`, `pyproject.toml`, `package.json`, `pubspec.yaml`, `Cargo.toml` |
    | **tracker** | Google Analytics / Tag Manager, Firebase, Sentry, Mixpanel, Amplitude, Segment, Hotjar, Facebook pixel, Microsoft Clarity, Crashlytics, App Center, Plausible, GoatCounter, PostHog, Matomo, Umami |
    | **permission** | Android `INTERNET`, location, camera, microphone, contacts; Tauri `http` capabilities; Electron `webSecurity: false` |
-   | **header** | HTML pages without a Content-Security-Policy meta tag |
+   | **header** | HTML pages without a `<meta http-equiv="Content-Security-Policy">` element (a CSP sent as an HTTP header by the server is not visible here, so check the server config before calling this a problem) |
 
    It skips `node_modules`, virtual environments, build caches and test folders.
 
