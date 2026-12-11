@@ -3510,6 +3510,32 @@
     }
   },
   {
+    "name": "telerik-blazor-plugin",
+    "description": "Plugin and MCP server that bring Telerik UI for Blazor capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, property validation, and layout utilities.",
+    "version": "1.1.1",
+    "author": {
+      "name": "Progress",
+      "url": "https://www.telerik.com/"
+    },
+    "repository": "https://github.com/telerik/ai-plugins",
+    "homepage": "https://www.telerik.com/blazor-ui/documentation/ai/agentic-ui-generator/overview",
+    "license": "MIT",
+    "keywords": [
+      "telerik",
+      "blazor",
+      "telerik-ui-for-blazor",
+      "telerik-blazor",
+      "mcp",
+      "progress-design-system"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "telerik/ai-plugins",
+      "path": "plugins/telerik-blazor-plugin",
+      "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+    }
+  },
+  {
     "name": "tesseract",
     "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
     "version": "1.0.0",
