@@ -33,6 +33,7 @@ function skipsAsBundledAsset(filePath) {
 }
 
 const BUILD_OUTPUT_DIRECTORIES = new Set(["bin", "obj"]);
+const FRONTMATTER_CACHE = new Map();
 
 /**
  * Parse frontmatter from a markdown file using vfile-matter
@@ -43,6 +44,15 @@ const BUILD_OUTPUT_DIRECTORIES = new Set(["bin", "obj"]);
 function parseFrontmatter(filePath) {
   return safeFileOperation(
     () => {
+      const stat = fs.statSync(filePath);
+      const signature = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+      const cacheKey = path.resolve(filePath);
+      const cached = FRONTMATTER_CACHE.get(cacheKey);
+
+      if (cached?.signature === signature) {
+        return cached.frontmatter;
+      }
+
       const content = fs.readFileSync(filePath, "utf8");
       const file = new VFile({ path: filePath, value: content });
 
@@ -69,6 +79,7 @@ function parseFrontmatter(filePath) {
         }
       }
 
+      FRONTMATTER_CACHE.set(cacheKey, { signature, frontmatter });
       return frontmatter;
     },
     filePath,

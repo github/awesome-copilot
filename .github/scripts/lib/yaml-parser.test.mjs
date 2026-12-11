@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { parseSkillMetadata } from "./yaml-parser.mjs";
+import { parseFrontmatter, parseSkillMetadata } from "./yaml-parser.mjs";
 
 const tempDirs = [];
 
@@ -31,6 +31,22 @@ description: A sample skill used to exercise bundled asset discovery.
 
 # Sample skill
 `;
+
+test("caches frontmatter while invalidating after file changes", () => {
+  const skillPath = createSkill({
+    "cached.md": "---\nname: first\ndescription: First description\n---\n",
+  });
+  const filePath = path.join(skillPath, "cached.md");
+
+  assert.equal(parseFrontmatter(filePath).name, "first");
+
+  fs.writeFileSync(
+    filePath,
+    "---\nname: second\ndescription: Second description\n---\n",
+  );
+
+  assert.equal(parseFrontmatter(filePath).name, "second");
+});
 
 for (const [style, scalar] of Object.entries({
   plain: "A sample skill description.",
