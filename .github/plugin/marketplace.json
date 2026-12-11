@@ -2179,7 +2179,7 @@
     {
       "name": "frontier-tuning",
       "description": "Create and improve AI agents tailored to your business. Frontier Tuning helps you turn domain expertise into evaluation criteria, measure quality, optimize agent performance, and deploy with confidence.",
-      "version": "1.2.24",
+      "version": "1.3.0",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2198,7 +2198,7 @@
       "source": {
         "source": "github",
         "repo": "microsoft/frontier-tuning-ghcp-plugin",
-        "sha": "efbe27478978763b490014166dc95aec033fb1b6"
+        "sha": "39ec575adcabc508807f45e595067e7c8d9ff250"
       }
     },
     {
