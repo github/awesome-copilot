@@ -10,6 +10,32 @@
   },
   "plugins": [
     {
+      "name": "a11ied",
+      "description": "Accessibility testing for coding agents. Two skills check a component or page while you build and run WCAG audits with a report, and the MCP server does axe scans, WCAG and ARIA lookups, and VoiceOver, NVDA, TalkBack, or simulated screen reader sessions.",
+      "version": "0.3.1",
+      "author": {
+        "name": "hypothesi",
+        "url": "https://github.com/hypothesi"
+      },
+      "repository": "https://github.com/hypothesi/a11ied",
+      "homepage": "https://hypothesi.github.io/a11ied/",
+      "license": "MIT",
+      "keywords": [
+        "accessibility",
+        "a11y",
+        "wcag",
+        "screen-reader",
+        "axe",
+        "audit"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "hypothesi/a11ied",
+        "path": "packages/skills",
+        "sha": "4b28588315b7e6335204f3cefe4afb35ddaea4c1"
+      }
+    },
+    {
       "name": "accessibility-agents",
       "description": "WCAG 2.2 AA enforcement as Agent Skills: six router skills that dispatch accessibility specialists for web, document, markdown, desktop and GitHub work, hooks that block edits to user-facing files until the accessibility lead has reviewed, and an MCP server with axe, Office, PDF and ePub scanners.",
       "version": "7.1.0",
