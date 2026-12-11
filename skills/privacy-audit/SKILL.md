@@ -22,9 +22,10 @@ Many projects make explicit privacy promises: "zero cookies and zero third-party
 2. **Run the scanner:**
 
    ```bash
-   python scripts/scan_privacy.py <repo-or-build-dir> [--allow stats.example.com] [--own example.com] [--json] [--max-mb 10] [--build-output]
+   python -I "<skill-dir>/scripts/scan_privacy.py" <repo-or-build-dir> [--allow stats.example.com] [--own example.com] [--json] [--max-mb 10] [--build-output]
    ```
 
+   - `<skill-dir>` is the folder this SKILL.md is in. Always run the scanner bundled with this skill by its absolute path, never a `scripts/scan_privacy.py` that belongs to the project being audited. `-I` keeps Python from importing modules from the audited project.
    - `--allow`: hosts that are disclosed and acceptable (subdomains match too)
    - `--own`: the site's own hosts
    - `--json`: machine-readable output, `{"findings": [...], "incomplete": [...]}`

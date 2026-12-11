@@ -30,9 +30,9 @@ SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", "bin", "obj
              "site-packages", "tests", "test", "__tests__"}
 TEXT_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte",
             ".py", ".pyw", ".cs", ".dart", ".rs", ".json", ".xml", ".yaml", ".yml", ".toml", ".gradle", ".kts",
-            ".csproj", ".txt", ".plist", ".webmanifest", ".php"}
-WEB_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte"}
-MARKUP_EXT = {".html", ".htm", ".astro", ".vue", ".svelte", ".jsx", ".tsx"}
+            ".csproj", ".txt", ".plist", ".webmanifest", ".php", ".svg"}
+WEB_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte", ".svg"}
+MARKUP_EXT = {".html", ".htm", ".astro", ".vue", ".svelte", ".jsx", ".tsx", ".svg"}
 
 # Absolute or protocol-relative URL. Bounded quantifiers keep every pattern linear.
 URL = r"((?:https?:)?[/\\]{2}[^\s\"'`)<>]{1,2000})"
@@ -45,9 +45,9 @@ TEXT_FETCH_PATTERNS = [
 ]
 # Tag attributes that make a browser load a resource without a click.
 RESOURCE_ATTRS = {
-    "script": {"src"}, "img": {"src", "srcset"}, "iframe": {"src"}, "frame": {"src"}, "source": {"src", "srcset"},
+    "script": {"src", "href", "xlink:href"}, "img": {"src", "srcset"}, "iframe": {"src"}, "frame": {"src"}, "source": {"src", "srcset"},
     "audio": {"src"}, "video": {"src", "poster"}, "track": {"src"}, "embed": {"src"}, "object": {"data"},
-    "input": {"src"}, "image": {"href", "xlink:href"}, "use": {"href", "xlink:href"},
+    "input": {"src"}, "image": {"href", "xlink:href"}, "use": {"href", "xlink:href"}, "feimage": {"href", "xlink:href"},
 }
 NON_FETCH_LINK_RELS = {"alternate", "canonical", "me", "sitemap", "author", "license", "help", "search", "next", "prev"}
 
