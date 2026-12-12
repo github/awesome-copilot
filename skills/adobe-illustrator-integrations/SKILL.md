@@ -49,13 +49,13 @@ From Adobe's announcement "Investing in the future of Creative Cloud extensibili
 - CEP leaves these apps from December 2029, with at least two years between each app's UXP public beta and CEP's removal from new versions.
 - ExtendScript is not affected by the transition.
 
-So a CEP extension built today has a working life of a few years. Keep its logic in plain ExtendScript files the panel calls, which carry over to a UXP plugin or an MCP server unchanged.
+So a CEP extension built today has a working life of a few years. Keeping Illustrator-specific operations in separate ExtendScript files can make them reusable by CEP panels, OS automation, and MCP servers that launch ExtendScript. However, this does not make them directly reusable in UXP plugins or native C++ plugins, which require their own host-specific implementations.
 
 ## Workflow
 
 1. **Scope**: what the user does, which Illustrator versions and OSes it must run on, and who installs it.
 2. **Pick the tier** from the table above.
-3. **Write the ExtendScript core first** with the adobe-illustrator-scripting skill, as functions that take a plain settings object and return a result string, so any front end can call them.
+3. 3. **Separate shared logic from host-specific operations**: use the adobe-illustrator-scripting skill for Illustrator operations implemented in ExtendScript when targeting CEP, OS automation, or an MCP server that launches `.jsx` scripts. Keep application-independent logic, data formats, and workflow rules separate where practical. UXP plugins and native C++ plugins need their own implementations using their respective runtimes and host APIs; treat these as ports rather than assuming ExtendScript functions can be called directly.
 4. **Add the front end**:
    - CEP panel: [references/cep-extensions.md](references/cep-extensions.md) (folder layout, manifest, `CSInterface`, debug mode, signing, install)
    - C++ plug-in: [references/cpp-plugins.md](references/cpp-plugins.md) (SDK, build, PiPL, suites, notifiers, debugging)
