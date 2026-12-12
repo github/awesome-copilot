@@ -55,7 +55,7 @@ So a CEP extension built today has a working life of a few years. Keeping Illust
 
 1. **Scope**: what the user does, which Illustrator versions and OSes it must run on, and who installs it.
 2. **Pick the tier** from the table above.
-3. 3. **Separate shared logic from host-specific operations**: use the adobe-illustrator-scripting skill for Illustrator operations implemented in ExtendScript when targeting CEP, OS automation, or an MCP server that launches `.jsx` scripts. Keep application-independent logic, data formats, and workflow rules separate where practical. UXP plugins and native C++ plugins need their own implementations using their respective runtimes and host APIs; treat these as ports rather than assuming ExtendScript functions can be called directly.
+3. **Separate shared logic from host-specific operations**: use the adobe-illustrator-scripting skill for Illustrator operations implemented in ExtendScript when targeting CEP, OS automation, or an MCP server that launches `.jsx` scripts. Keep application-independent logic, data formats, and workflow rules separate where practical. UXP plugins and native C++ plugins need their own implementations using their respective runtimes and host APIs; treat these as ports rather than assuming ExtendScript functions can be called directly.
 4. **Add the front end**:
    - CEP panel: [references/cep-extensions.md](references/cep-extensions.md) (folder layout, manifest, `CSInterface`, debug mode, signing, install)
    - C++ plug-in: [references/cpp-plugins.md](references/cpp-plugins.md) (SDK, build, PiPL, suites, notifiers, debugging)
