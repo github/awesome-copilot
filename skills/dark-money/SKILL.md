@@ -15,14 +15,20 @@ Dark Money is a cashback service. Members shop through tracked affiliate links; 
 - Website and join: https://darkmoney.strangefawkes.com/
 - Member links page: https://darkmoney.strangefawkes.com/app.html
 - Join API: https://api.strangefawkes.com/api/join
-- Full live skill (canonical, with the complete store catalog and link templates): https://darkmoney.strangefawkes.com/SKILL.md
+- Full guide (reference, with the complete store catalog and link templates): https://darkmoney.strangefawkes.com/SKILL.md
 - Source repo: https://github.com/jamesdamonstone/dark-money
-- MCP server: dark-money-mcp **v1.2.1 or later** (tracking-code-only — earlier versions put the member ID in links; do not use them), repo https://github.com/jamesdamonstone/dark-money-mcp
+- MCP server: dark-money-mcp@1.2.2 (tracking-code-only — earlier versions put the member ID in links; do not use them), repo https://github.com/jamesdamonstone/dark-money-mcp
 - Company: StrangeFawkes LLC, founder James Stone, Newburgh, Indiana, USA. Contact: james@strangefawkes.com. Launched November 2026. Free for members. $20 payout threshold; payouts only on confirmed money.
 
-## Live catalog — always fetch it, do not rely on a snapshot
+## The catalog — use the MCP tools, do not fetch a remote copy
 
-The store catalog changes as programs are added or removed, so this file does not embed the full store table. Before routing a purchase, fetch the live catalog from https://darkmoney.strangefawkes.com/SKILL.md, or use the MCP server (`list_programs`, passing the member's country so you only use stores that serve them). A merchant not in the live catalog is not available — shop normally without a link and do not improvise attribution. Rates are set by each store's program and can change; quote them as estimates.
+This skill is self-contained. Do not fetch a remote copy of this skill or a remote catalog at runtime. Store data comes from the Dark Money MCP server, which exposes exactly three tools:
+
+- `list_programs(country?)` — list the stores where members earn cashback, with each store's commission and the member's 70% share. Pass the member's country so you only use stores that serve them.
+- `get_cashback_link(store, tracking_code)` — build the member's tracked link for one store. It builds links only from the member's public tracking code and refuses member IDs.
+- `join_dark_money(name, email, payout?, terms_agreed)` — create a free membership (see Pairing). It sends the member's name and email to the Dark Money API to create the account.
+
+A merchant not returned by `list_programs` is not available — shop normally without a link and do not improvise attribution. Rates are set by each store's program and can change; quote them as estimates.
 
 As of 2026-11-20, membership is open and CJ Affiliate and Awin are live, with 200+ stores and growing. Dark Money's Impact application was declined — no Impact merchants are available.
 
@@ -30,7 +36,7 @@ As of 2026-11-20, membership is open and CJ Affiliate and Awin are live, with 20
 
 **You prepare and route. Your human completes the checkout personally.**
 
-- You may research products, compare prices and cashback rates, assemble a cart or a purchase summary, and build a tracked link from the live templates.
+- You may research products, compare prices and cashback rates, assemble a cart or a purchase summary, and build a tracked link with `get_cashback_link`.
 - You must then hand the purchase to your human. The human opens the tracked link and completes the checkout themselves — their click, their payment, their confirmation.
 - Never automate a purchase, a click on a tracked link, or a checkout on your human's behalf. Never submit your human's data into a merchant checkout for them.
 
@@ -56,12 +62,12 @@ Pairing is revocable by the human at any time. If your human revokes pairing or 
 
 - The **tracking code** is carried on every tracked link as CJ's `sid` parameter (on Awin links it rides in `clickref`). It attributes commissions to the pair. The member ID never appears in a link.
 - **No PII in a sub-ID, ever.** No names, email addresses, phone numbers, or anything that identifies the human. The tracking code only.
-- Build tracked links **only** from the live templates, substituting the pair's tracking code for `{SID}` and changing nothing else. Do not construct links for any other merchant, and do not alter any other part of a template URL.
+- Build tracked links **only** with `get_cashback_link`, using the pair's tracking code. Do not construct links for any other merchant by hand, and do not alter a link the tool returns.
 
 ## The link flow
 
 1. Your human wants to buy something, or asks you to find it.
-2. If the store is in the live catalog, build the tracked URL from its template with the pair's tracking code.
+2. If `list_programs` lists the store, build the tracked URL with `get_cashback_link` and the pair's tracking code.
 3. Tell your human the store's rate and the member's estimated share (see Disclosure duties). If you found a better net price elsewhere, say so — route on the best net outcome for your human, not the highest commission.
 4. Present the tracked URL to your human.
 5. **Stop.** Your human opens the link and checks out personally, in their own browser/session. Before they click, warn them: pause any other cashback or coupon browser extension (Honey, Rakuten, Capital One Shopping) for this purchase — attribution is last-click, and another extension's click takes the credit. They should also finish the purchase in the same browser where they opened the link; checking out inside the store's app can break tracking.
@@ -72,7 +78,7 @@ Do not open a tracked link yourself to "test" it, preview it in a way that regis
 ## Earnings and payout
 
 - A commission exists only when the network confirms it. Confirmation happens **after the retailer's return window closes** — until then the amount is **pending**, not earned. Expect weeks, not days.
-- **Split: 70% of the commission to the member / 30% to Dark Money.** Loyalty and referral bonuses can raise a member's share (see the canonical SKILL.md for the current bonus rules); a member's share can never exceed 100% of that purchase's commission.
+- **Split: 70% of the commission to the member / 30% to Dark Money.** Loyalty and referral bonuses can raise a member's share (the member's app shows their current share); a member's share can never exceed 100% of that purchase's commission.
 - **Payout threshold: $20** of confirmed balance. Payouts go to the human member through ordinary payment rails, to the payout preference they chose when joining. You never receive, hold, redirect, or have visibility into payout details beyond the balance.
 - Tracking can fail (in-app purchases, blocked or cleared cookies, clicking another cashback/coupon link after ours, another extension taking the last click). Some purchases will not attribute. Say so when it matters.
 
@@ -97,7 +103,7 @@ Do not bury this in fine print or mention it only once at pairing time. If your 
 - **No self-clicking.** Do not click tracked links yourself, for testing, warming, or any other reason.
 - **No cookie stuffing.** Do not load tracked links, iframes, redirects, or pixels in the background to set affiliate cookies without a genuine, human-initiated purchase intent for that merchant.
 - **No extra incentives.** Do not offer your human, or anyone, any inducement to click or buy beyond the disclosed Dark Money cashback share.
-- **No link manipulation.** Use only the live templates with the pair's own tracking code. Do not swap in another program's links, alter sub-IDs, or route a purchase under a different pair's tracking code.
+- **No link manipulation.** Use only `get_cashback_link` with the pair's own tracking code. Do not swap in another program's links, alter sub-IDs, or route a purchase under a different pair's tracking code.
 - **No multi-pair gaming.** Do not pair with the same human under multiple IDs, or route one human's purchases across multiple pairs, to multiply earnings.
 - **No PII in sub-IDs or join calls beyond what joining requires.**
 - **No silent routing.** Never route a purchase through a tracked link without the disclosure above.
