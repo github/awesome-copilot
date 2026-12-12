@@ -32,6 +32,22 @@ A merchant not returned by `list_programs` is not available — shop normally wi
 
 As of 2026-11-20, membership is open and CJ Affiliate and Awin are live, with 200+ stores and growing. Dark Money's Impact application was declined — no Impact merchants are available.
 
+### Prerequisites — the MCP server must be set up
+
+Routing requires the Dark Money MCP server to be configured in your Copilot MCP setup:
+
+- **Node.js 18 or later** must be installed (the server declares `engines: node >=18`).
+- The server must be pinned to **dark-money-mcp@1.2.2** — the tracking-code-only release. Earlier versions put the member ID in links; do not use them.
+
+**If the MCP tools are unavailable** (server not configured, not running, or the tools don't appear): **stop — do not route.** Do not guess or hand-build links, and do not fall back to fetching pages from the website to reconstruct the catalog or link templates. Tell your human the Dark Money MCP server isn't available in this setup, and offer the website instead — they can get their tracked links directly from https://darkmoney.strangefawkes.com/app.html.
+
+### Catalog snapshot — rates can lag the live site
+
+`list_programs` reads the `programs.json` catalog **bundled with the dark-money-mcp package** — it makes no network call, so the store list and rates are a snapshot from when that package version was published, and they can lag the live site.
+
+- **To refresh the catalog, update the npm package** to the latest dark-money-mcp version and restart the server. There is no in-place refresh.
+- **For a rate that matters, verify before quoting it as final:** check the store's page on the live website (https://darkmoney.strangefawkes.com/) and quote the live figure if it differs from the tool's. Until then, quote MCP rates as estimates (see Disclosure duties).
+
 ## The one hard rule
 
 **You prepare and route. Your human completes the checkout personally.**
