@@ -54,5 +54,40 @@ class SkillRelativeScriptTests(unittest.TestCase):
                          [(".claude/skills/example/SKILL.md", 3)])
 
 
+class ShellCommentTests(unittest.TestCase):
+    def test_ignore_comments_but_keep_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "package.json").write_text('{"scripts":{"ci:logs":"echo ok"}}')
+            (repo / "README.md").write_text(
+                "```sh\n"
+                "bun run ci:logs  # write failed-job logs to ./tmp/ci-<build>/\n"
+                "# npm run obsolete\n"
+                "./missing.sh # see ./notes.sh\n"
+                "```\n"
+            )
+            findings = dd.build(repo, ["README.md", "package.json"])["findings"]
+            self.assertEqual([(f["kind"], f["line"]) for f in findings],
+                             [("missing-script-file", 4)])
+            self.assertIn("missing.sh", findings[0]["detail"])
+
+    def test_hashes_in_shell_arguments_do_not_hide_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "README.md").write_text(
+                "```bash\n"
+                "echo 'a # b' && ./one.sh\n"
+                'echo "a # b" && ./two.sh\n'
+                "echo a#b && ./three.sh\n"
+                "echo \\# && ./four.sh\n"
+                "echo a\\ #b && ./five.sh\n"
+                "```\n"
+                "```console\n"
+                "# ./six.sh\n"
+                "```\n"
+            )
+            self.assertEqual([f["line"] for f in missing_script_files(repo)], [2, 3, 4, 5, 6, 9])
+
+
 if __name__ == "__main__":
     unittest.main()
