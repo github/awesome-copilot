@@ -20,7 +20,7 @@ This skill writes that answer before building starts. It turns a feature idea in
 
 ## When not to use it
 
-- The eval plan already exists and the work is now building the harness, writing evaluators, or running tests. Use `eval-driven-dev` to implement the pipeline.
+- The eval plan already exists and the work is now building the harness, writing evaluators, or running tests. For a Python application, use `eval-driven-dev` to implement the pipeline. For other stacks, use the harness appropriate to that stack; the plan in this skill (criteria, dataset, gates) still applies, but the `eval-driven-dev` pipeline itself is Python-only.
 - The work is improving a single agent output through self-critique or refinement loops. Use `agentic-eval` for evaluation patterns on outputs.
 - The feature is deterministic software with no model output to judge. Standard tests and acceptance criteria are enough; an eval plan adds nothing.
 - The pain behind the feature is not yet proven. Prove the pain first, then plan the evals. A well-measured feature nobody needed is still a miss.
@@ -28,6 +28,7 @@ This skill writes that answer before building starts. It turns a feature idea in
 ## How this differs from the existing eval skills
 
 - `eval-driven-dev` builds an evaluation pipeline for a Python application once it exists. This skill plans before an application exists: the criteria, dataset design, and launch bar that pipeline should test against.
+That handoff applies to Python applications; it does not send non-Python work to the Python pipeline.
 - `agentic-eval` covers patterns for evaluating and refining agent outputs after they exist. This skill decides, before building, which outputs matter, which failures are unacceptable, and what score is good enough to ship.
 - `prd` writes product requirements, including an evaluation strategy bullet for AI-powered features. This skill is the full evaluation plan behind that bullet: cases, thresholds, guardrails, and gates.
 
@@ -90,7 +91,7 @@ Write the thresholds now, while they are still honest.
 - The overall bar: a threshold on the offline set, for example a minimum pass rate on the labelled cases.
 - The per-criterion bar: a floor for each criterion that matters on its own, so a strong average cannot hide a failing safety or accuracy criterion.
 - The guardrails: the metrics that must not get worse even if the main metric improves. Typical guardrails are cost per task, latency, escalation rate, and user correction rate.
-- The comparison: the bar is derived from the cost of being wrong and the quality of the alternative the user has today, not from a round number. State that derivation in one sentence per threshold. Also record the baseline: the score of what the user has today (the prior release, or the human alternative) measured on the same offline set, and the predeclared tolerance for regression below it. If no baseline exists, say so; the first offline run establishes it, and non-regression cannot be claimed until it exists. For that first run, the non-regression condition is NOT EVALUATED and the bar alone governs Gate 1; the baseline it establishes applies from the next run onward.
+- The comparison: the bar is derived from the cost of being wrong and the quality of the alternative the user has today, not from a round number. State that derivation in one sentence per threshold. Also record the baseline: the score of what the user has today (the prior release, or the human alternative) measured on the same offline set, and the predeclared tolerance for regression below it. If no baseline exists, say so; measure the prior release or the human alternative on the same offline set before building, and record that score as the baseline. Until such an independent baseline exists, the non-regression condition is NOT EVALUATED and the bar alone governs Gate 1. A run of the new candidate itself never establishes the baseline.
 
 ### Step 5. Design online evaluation and judge validation
 
