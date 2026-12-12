@@ -36,7 +36,9 @@ Adobe's own terms:
 | MCP server | A process an AI tool calls, which runs scripts in Illustrator | The AI tool's chat | The AI tool's MCP config | A package or repo | An agent should create or inspect artwork through tools |
 | OS automation | Batch, PowerShell, bash, or AppleScript that starts scripts | None | Anywhere | Script files | Illustrator work is one step of a larger pipeline |
 
-Start with the lowest tier that meets the need. A script that works is the core of every higher tier: a CEP panel, an MCP tool, and an OS script all end up calling ExtendScript.
+Start with the lowest tier that meets the need. CEP panels commonly use ExtendScript for Illustrator operations, and OS automation can launch ExtendScript scripts. C++ plug-ins use the Illustrator SDK directly. UXP plugins use the UXP runtime and Illustrator's supported host APIs rather than the CEP-to-ExtendScript bridge. An MCP server can expose whichever automation route fits the task.
+
+Share application-independent logic, data formats, and workflow design where practical, but don't assume that ExtendScript code or its Illustrator DOM calls can be reused unchanged in UXP or native plug-ins. Treat a move from CEP to UXP as a port: review the host APIs, runtime, permissions, and UI separately.
 
 ## Extensibility Timeline
 
