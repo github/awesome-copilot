@@ -377,7 +377,6 @@ function columnItems(columnId, kind) {
         if (item.column !== columnId || item.decision || item.reviewStatus === "queued" || decisionsInFlight.has(item.number)) {
             return false;
         }
-        if (kind === "rereview") return isEligibleForAutomaticReview(item);
         if (kind === "request-changes") {
             return item.review?.recommendation === "request-changes" && !item.manualColumn;
         }
@@ -402,12 +401,14 @@ function stageDraftComment() {
 }
 
 function renderColumnActions(column) {
-    const actions = {
-        close: [["close", DECISION_LABELS.close]],
-        "needs-attention": [["request-changes", DECISION_LABELS["request-changes"]]],
-        approve: [["approve", DECISION_LABELS.approve]],
-    }[column.id] ?? [];
-    if (!actions.length) return null;
+    const actions = [
+        ["rereview", "Re-review"],
+        ...({
+            close: [["close", DECISION_LABELS.close]],
+            "needs-attention": [["request-changes", DECISION_LABELS["request-changes"]]],
+            approve: [["approve", DECISION_LABELS.approve]],
+        }[column.id] ?? []),
+    ];
     return h("div", { class: "column-actions", role: "group", "aria-label": `${column.label} bulk actions` },
         actions.map(([kind, label]) => {
             const count = columnItems(column.id, kind).length;
@@ -423,8 +424,20 @@ async function bulkAction(columnId, kind) {
     if (bulkBusy) return;
     const items = columnItems(columnId, kind).map((item) => ({
         number: item.number, headRefOid: item.headRefOid, comment: stagedComment(item),
+        needsGuidance: isReviewParked(item) || Boolean(item.review && !item.reviewStale),
     }));
     if (!items.length) return;
+    let guidance = "";
+    if (kind === "rereview") {
+        const required = items.some((item) => item.needsGuidance);
+        const input = prompt(`Guidance for all selected PRs${required ? " (required for parked or unchanged reviews)" : " (optional)"}:`, "");
+        if (input === null) return;
+        guidance = input.trim();
+        if (required && !guidance) {
+            toast("Add new evidence or maintainer direction for parked or unchanged PRs.", { error: true, handoff: false });
+            return;
+        }
+    }
     if (kind === "close" || kind === "request-changes") {
         const missing = items.filter((item) => !item.comment.trim());
         if (missing.length) {
@@ -444,11 +457,6 @@ async function bulkAction(columnId, kind) {
     const failures = [];
     let handoff = false;
     try {
-        if (kind === "rereview") {
-            const result = await api("/api/review", { method: "POST", body: { numbers: items.map((item) => item.number) } });
-            toast(result.message);
-            return;
-        }
         for (const item of items) {
             try {
                 const current = columnItems(columnId, kind).find((current) => current.number === item.number);
@@ -457,6 +465,14 @@ async function bulkAction(columnId, kind) {
                 }
                 if (kind === "approve" && (current.manualColumn === "approve" ? current.approvalStale : current.reviewStale)) {
                     throw Object.assign(new Error("PR changed since its AI review or manual approval choice; review the current commit before approving."), { handoff: false });
+                }
+                if (kind === "rereview") {
+                    await api("/api/rereview", {
+                        method: "POST",
+                        body: { number: item.number, guidance, headRefOid: item.headRefOid ?? null, column: columnId },
+                    });
+                    completed++;
+                    continue;
                 }
                 decisionsInFlight.add(item.number);
                 const result = await api("/api/decision", {
@@ -478,7 +494,7 @@ async function bulkAction(columnId, kind) {
                 decisionsInFlight.delete(item.number);
             }
         }
-        toast(`${label}: ${completed}/${items.length} actions submitted.${failures.length ? ` Attention needed: ${failures.join(" ")}` : ""}`,
+        toast(`${label}: ${completed}/${items.length} ${kind === "rereview" ? "reviews queued" : "actions submitted"}.${failures.length ? ` Attention needed: ${failures.join(" ")}` : ""}`,
             { error: failures.length > 0, handoff });
     } catch (error) {
         toast(error.message, { error: true, handoff: error.handoff !== false });

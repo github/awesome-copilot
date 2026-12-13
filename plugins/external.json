@@ -1,5 +1,31 @@
 [
   {
+    "name": "a11ied",
+    "description": "Accessibility testing for coding agents. Two skills check a component or page while you build and run WCAG audits with a report, and the MCP server does axe scans, WCAG and ARIA lookups, and VoiceOver, NVDA, TalkBack, or simulated screen reader sessions.",
+    "version": "0.3.1",
+    "author": {
+      "name": "hypothesi",
+      "url": "https://github.com/hypothesi"
+    },
+    "repository": "https://github.com/hypothesi/a11ied",
+    "homepage": "https://hypothesi.github.io/a11ied/",
+    "license": "MIT",
+    "keywords": [
+      "accessibility",
+      "a11y",
+      "wcag",
+      "screen-reader",
+      "axe",
+      "audit"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "hypothesi/a11ied",
+      "path": "packages/skills",
+      "sha": "4b28588315b7e6335204f3cefe4afb35ddaea4c1"
+    }
+  },
+  {
     "name": "accessibility-agents",
     "description": "WCAG 2.2 AA enforcement as Agent Skills: six router skills that dispatch accessibility specialists for web, document, markdown, desktop and GitHub work, hooks that block edits to user-facing files until the accessibility lead has reviewed, and an MCP server with axe, Office, PDF and ePub scanners.",
     "version": "7.1.0",
@@ -185,7 +211,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.24",
+    "version": "1.0.25",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -207,7 +233,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
@@ -349,7 +375,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.145",
+    "version": "1.2.149",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -371,13 +397,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
     "name": "azure-advisor",
     "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-    "version": "1.0.22",
+    "version": "1.0.23",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -396,7 +422,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-advisor",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
@@ -429,7 +455,7 @@
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.30",
+    "version": "1.0.31",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -451,7 +477,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
@@ -536,7 +562,7 @@
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.46",
+    "version": "1.0.47",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -556,13 +582,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
     "name": "azure-local-skills",
     "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-    "version": "1.0.35",
+    "version": "1.0.36",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -583,13 +609,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-local-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -608,7 +634,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
@@ -720,6 +746,34 @@
       "repo": "microsoft/azure-dev-tools",
       "path": "canvases/azure-storage",
       "sha": "3b4d7fc2c2a56ace4c8e10333b03fcbeb1c0b887"
+    }
+  },
+  {
+    "name": "babelize",
+    "description": "Agent skills to make apps multilingual and keep translations in sync: localize React, Next.js, Vue, React Native, Django and HTML apps, fill missing keys, translate docs, pseudo-localize and check i18n in CI.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Babelize",
+      "url": "https://babelize.co"
+    },
+    "repository": "https://github.com/babelize/skills",
+    "license": "MIT",
+    "keywords": [
+      "i18n",
+      "localization",
+      "translation",
+      "next-intl",
+      "react-i18next",
+      "vue-i18n",
+      "expo",
+      "django",
+      "mdx"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "babelize/skills",
+      "ref": "v1.0.0",
+      "sha": "fbdd0e0042ddc1a238e458a97c18beb33200919f"
     }
   },
   {
@@ -1355,7 +1409,7 @@
   {
     "name": "dependabot-triage",
     "description": "Triage Dependabot alerts and recommend safe, evidence-based dependency updates.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": {
       "name": "Aaron Powell"
     },
@@ -1370,7 +1424,7 @@
     "source": {
       "source": "github",
       "repo": "aaronpowell/github-copilot-dependabot-canvas",
-      "sha": "206c4682b6f383f631b35b9a51408fb46789eac1"
+      "sha": "a7a6019249387e4d6d5e12a0d3de0c4ef6b666ae"
     }
   },
   {
@@ -1791,7 +1845,7 @@
   {
     "name": "foundry-iq-skills",
     "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-    "version": "0.3.8",
+    "version": "0.3.9",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1815,7 +1869,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/foundry-iq-skills",
-      "sha": "2863dac2d3dfe067dfa7cee58fc202dc2044fe16"
+      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
     }
   },
   {
@@ -2059,6 +2113,32 @@
     }
   },
   {
+    "name": "kendo-react-plugin",
+    "description": "Plugin and MCP server that bring KendoReact capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
+    "version": "1.1.0",
+    "author": {
+      "name": "Progress",
+      "url": "https://www.telerik.com/"
+    },
+    "repository": "https://github.com/telerik/ai-plugins",
+    "homepage": "https://www.telerik.com/kendo-react-ui/components/ai-tools/agentic-ui-generator",
+    "license": "MIT",
+    "keywords": [
+      "kendo",
+      "react",
+      "kendoreact",
+      "kendo-ui-for-react",
+      "mcp",
+      "progress-design-system"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "telerik/ai-plugins",
+      "path": "plugins/kendo-react-plugin",
+      "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+    }
+  },
+  {
     "name": "kody",
     "description": "Your agents' cloud for individuals and teams. Search, execute, packages, jobs, credentials, and durable memory through MCP.",
     "version": "1.0.7",
@@ -2273,7 +2353,7 @@
   {
     "name": "microsoft-foundry",
     "description": "Skills and interactive Copilot canvas for designing, configuring, testing and deploying agents to Microsoft Foundry.",
-    "version": "1.0.21",
+    "version": "1.0.22",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -2294,7 +2374,7 @@
       "source": "github",
       "repo": "microsoft/foundry-dev-tools",
       "path": "microsoft-foundry",
-      "sha": "307c85b14a145969086c86b5b5ae64914b30e882"
+      "sha": "c7d794f96a75fc55b8a23e9854e191a2877a9dbf"
     }
   },
   {
@@ -3007,6 +3087,37 @@
     }
   },
   {
+    "name": "sap-integration-suite-copilot",
+    "description": "SAP Cloud Integration (CPI) agent and skill: Groovy script API, header/property scope, Exception Subprocess status, JMS retry, and MPL error-to-root-cause mapping for SFTP, HTTP/OAuth, IDoc, OData, SOAP, AS2 and Cloud Connector.",
+    "version": "1.1.8",
+    "author": {
+      "name": "Rameshkumar Varanganti",
+      "url": "https://agenticintegrationhub.com/"
+    },
+    "repository": "https://github.com/rameshvaranganti/sap-integration-suite-copilot",
+    "homepage": "https://github.com/rameshvaranganti/sap-integration-suite-copilot",
+    "license": "MIT",
+    "keywords": [
+      "sap",
+      "sap-cpi",
+      "sap-btp",
+      "integration-suite",
+      "groovy",
+      "xslt",
+      "iflow",
+      "api-management",
+      "event-mesh",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "rameshvaranganti/sap-integration-suite-copilot",
+      "path": "plugins/sap-integration-suite-copilot",
+      "ref": "v1.1.8",
+      "sha": "d16ff65dac28352c4e72c304d6a8f5b92f901840"
+    }
+  },
+  {
     "name": "sap-ux-fiori-tools",
     "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
     "version": "1.17.10",
@@ -3110,6 +3221,33 @@
     }
   },
   {
+    "name": "skimmable",
+    "description": "Makes long pages skimmable without changing a word: marks one key sentence per paragraph, the numbers that carry the argument, and key terms in long-form HTML or Markdown, anchored to verbatim quotes. English and Chinese.",
+    "version": "0.5.1",
+    "author": {
+      "name": "weiwenlan",
+      "url": "https://github.com/weiwenlan"
+    },
+    "repository": "https://github.com/weiwenlan/skimmable",
+    "license": "MIT",
+    "keywords": [
+      "reading",
+      "highlighting",
+      "skim",
+      "markdown",
+      "html",
+      "obsidian",
+      "writing",
+      "chinese"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "weiwenlan/skimmable",
+      "ref": "v0.5.1",
+      "sha": "5953a8022b7b8777412f1fc53cbdfd34f9b23bf4"
+    }
+  },
+  {
     "name": "sonarqube",
     "description": "SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the coding loop: 7,500+ distinct issue types, secrets scanning, agentic analysis, and quality gates across 40+ languages.",
     "version": "2.8.1",
@@ -3186,7 +3324,7 @@
   {
     "name": "squinch",
     "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
-    "version": "0.25.1",
+    "version": "0.26.1",
     "author": {
       "name": "Jacob Quatier",
       "url": "https://github.com/jquatier"
@@ -3210,7 +3348,61 @@
       "source": "github",
       "repo": "jquatier/squinch",
       "path": "packages/skill",
-      "ref": "v0.25.1"
+      "ref": "v0.26.1"
+    }
+  },
+  {
+    "name": "sstim-sensory-reference",
+    "description": "Resolve and cite versioned sensory-stimulation terms, compare frozen releases, and validate draft SSTIM records for reproducible stimulus descriptions.",
+    "version": "0.2.0",
+    "author": {
+      "name": "SSTIM W3C Community Group",
+      "url": "https://www.w3.org/community/sstim/"
+    },
+    "repository": "https://github.com/w3c-cg/sstim",
+    "homepage": "https://w3c-cg.github.io/sstim/manual/mcp/",
+    "license": "Apache-2.0",
+    "keywords": [
+      "sensory-stimulation",
+      "neuroscience",
+      "psychoacoustics",
+      "linked-data",
+      "rdf",
+      "shacl",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "w3c-cg/sstim",
+      "path": "plugins/sstim",
+      "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
+    }
+  },
+  {
+    "name": "spellwarden",
+    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
+    "version": "1.13.0",
+    "author": {
+      "name": "Spellwarden",
+      "url": "https://spellwarden.ai"
+    },
+    "repository": "https://github.com/spellwarden-ai/agent-plugin",
+    "homepage": "https://spellwarden.ai/docs/agent-plugin",
+    "license": "Apache-2.0",
+    "keywords": [
+      "security",
+      "skills",
+      "mcp",
+      "plugins",
+      "scanner",
+      "supply-chain"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "spellwarden-ai/agent-plugin",
+      "path": "plugins/spellwarden-portable",
+      "ref": "v1.13.0",
+      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
     }
   },
   {
@@ -3344,6 +3536,32 @@
     }
   },
   {
+    "name": "telerik-blazor-plugin",
+    "description": "Plugin and MCP server that bring Telerik UI for Blazor capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, property validation, and layout utilities.",
+    "version": "1.1.1",
+    "author": {
+      "name": "Progress",
+      "url": "https://www.telerik.com/"
+    },
+    "repository": "https://github.com/telerik/ai-plugins",
+    "homepage": "https://www.telerik.com/blazor-ui/documentation/ai/agentic-ui-generator/overview",
+    "license": "MIT",
+    "keywords": [
+      "telerik",
+      "blazor",
+      "telerik-ui-for-blazor",
+      "telerik-blazor",
+      "mcp",
+      "progress-design-system"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "telerik/ai-plugins",
+      "path": "plugins/telerik-blazor-plugin",
+      "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+    }
+  },
+  {
     "name": "tesseract",
     "description": "Connects Copilot to Tesseract's hosted MCP server to make pictures, photo and video effects, short clips and multi-scene videos from the conversation. Each job is charged to the user's own Tesseract plan (free media each month, then paid).",
     "version": "1.0.0",
@@ -3395,7 +3613,7 @@
   {
     "name": "tmforge",
     "description": "The Strider agent that comes with the tmforge plugin adds evidence-backed STRIDE threat modeling to GitHub Copilot, with structured risk assessment, deterministic validation, and Markdown reports. Optional tmforge integration supports creating, updating, and verifying Microsoft Threat Modeling Tool (.tm7) models.",
-    "version": "0.14.3",
+    "version": "0.15.3",
     "author": {
       "name": "Mark Dalton Gray",
       "url": "https://github.com/Hacks4Snacks"
@@ -3419,8 +3637,8 @@
       "source": "github",
       "repo": "Hacks4Snacks/tmforge",
       "path": "plugins/tmforge",
-      "ref": "v0.14.3",
-      "sha": "0018d145e8563a893ba07e1194ffe1cb9e67e9c5"
+      "ref": "v0.15.3",
+      "sha": "7e023305f94a6f149ff297b7467078430a4f72a6"
     }
   },
   {
