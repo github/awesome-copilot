@@ -40,11 +40,12 @@ Later: Plugin Directory → Re-Hash Files → Compare Against INTEGRITY.json
 
 Run this on the assembled package. Hash every shipped file, including bundled dependencies. Only the generated `INTEGRITY.json` at the package root is omitted. Remove local caches and repository metadata during packaging.
 
-This example rejects symbolic links in both the reviewed package and the candidate, including links to directories. If your workspace uses links, build a self-contained package with the actual files before review.
+This example rejects symbolic links in both the reviewed package and the candidate, including links to directories. If your workspace uses links, build a self-contained package with the actual files before review. If a directory cannot be listed or a file cannot be read, stop and correct the access problem before retrying.
 
 ```python
 import hashlib
 import json
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,22 +57,32 @@ def hash_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def reject_symlinks(root: Path) -> None:
-    """Check the package root and its contents before reading package files."""
-    if root.is_symlink():
-        raise ValueError(f"Symbolic link not allowed: {root}")
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise ValueError(f"Symbolic link not allowed: {path.relative_to(root)}")
+def scan_package(root: Path) -> list[Path]:
+    """Collect regular files and propagate any directory or metadata errors."""
+    pending = [root]
+    paths = []
+    while pending:
+        path = pending.pop()
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            raise ValueError(f"Symbolic link not allowed: {path}")
+        if stat.S_ISDIR(mode):
+            pending.extend(path.iterdir())
+        elif path == root:
+            raise NotADirectoryError(str(root))
+        elif stat.S_ISREG(mode):
+            paths.append(path)
+        else:
+            raise ValueError(f"Unsupported file type: {path}")
+    return sorted(paths)
 
 def generate_manifest(plugin_dir: str) -> dict:
     """Generate an integrity manifest for a plugin directory."""
     root = Path(plugin_dir)
-    reject_symlinks(root)
     files = {}
 
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path == root / "INTEGRITY.json":
+    for path in scan_package(root):
+        if path == root / "INTEGRITY.json":
             continue
         rel = path.relative_to(root).as_posix()
         files[rel] = hash_file(path)
@@ -228,7 +239,7 @@ The optional `no_at_latest_args` check only looks for the literal string `@lates
 
 1. Use your project's packaging process to build the reviewed revision. Confirm that the assembled package contains all expected files.
 2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
-3. Unpack the candidate into `my-plugin/`. Run `reject_symlinks(Path("my-plugin"))` from Pattern 1 before copying anything into the candidate. If it succeeds, copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
+3. Unpack the candidate into `my-plugin/`. Run `scan_package(Path("my-plugin"))` from Pattern 1 before copying anything into the candidate. If it succeeds, copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
 
 **Step 1 example for `github/awesome-copilot` only**
 
