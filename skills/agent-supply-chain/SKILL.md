@@ -40,6 +40,8 @@ Later: Plugin Directory → Re-Hash Files → Compare Against INTEGRITY.json
 
 Run this on the assembled package. Hash every shipped file, including bundled dependencies. Only the generated `INTEGRITY.json` at the package root is omitted. Remove local caches and repository metadata during packaging.
 
+This example rejects symbolic links in both the reviewed package and the candidate, including links to directories. If your workspace uses links, build a self-contained package with the actual files before review.
+
 ```python
 import hashlib
 import json
@@ -54,9 +56,18 @@ def hash_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+def reject_symlinks(root: Path) -> None:
+    """Check the package root and its contents before reading package files."""
+    if root.is_symlink():
+        raise ValueError(f"Symbolic link not allowed: {root}")
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Symbolic link not allowed: {path.relative_to(root)}")
+
 def generate_manifest(plugin_dir: str) -> dict:
     """Generate an integrity manifest for a plugin directory."""
     root = Path(plugin_dir)
+    reject_symlinks(root)
     files = {}
 
     for path in sorted(root.rglob("*")):
@@ -113,7 +124,7 @@ print(f"Generated manifest: {manifest['file_count']} files, "
 Check that current files match the manifest.
 
 ```python
-# Requires: hash_file() and generate_manifest() from Pattern 1 above
+# Requires the helper functions from Pattern 1 above
 import json
 from pathlib import Path
 
@@ -122,7 +133,12 @@ def verify_manifest(plugin_dir: str) -> tuple[bool, list[str]]:
     root = Path(plugin_dir)
     manifest_path = root / "INTEGRITY.json"
 
-    if not manifest_path.exists():
+    try:
+        current = generate_manifest(plugin_dir)["files"]
+    except (ValueError, OSError) as exc:
+        return False, [str(exc)]
+
+    if not manifest_path.is_file():
         return False, ["INTEGRITY.json not found"]
 
     manifest = json.loads(manifest_path.read_text())
@@ -131,17 +147,13 @@ def verify_manifest(plugin_dir: str) -> tuple[bool, list[str]]:
 
     # Check recorded files
     for rel_path, expected_hash in recorded.items():
-        full = root / rel_path
-        if not full.exists():
+        if rel_path not in current:
             errors.append(f"MISSING: {rel_path}")
-            continue
-        actual = hash_file(full)
-        if actual != expected_hash:
+        elif current[rel_path] != expected_hash:
             errors.append(f"MODIFIED: {rel_path}")
 
     # Check for new untracked files
-    current = generate_manifest(plugin_dir)
-    for rel_path in current["files"]:
+    for rel_path in current:
         if rel_path not in recorded:
             errors.append(f"UNTRACKED: {rel_path}")
 
@@ -216,7 +228,7 @@ The optional `no_at_latest_args` check only looks for the literal string `@lates
 
 1. Use your project's packaging process to build the reviewed revision. Confirm that the assembled package contains all expected files.
 2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
-3. Unpack the candidate into `my-plugin/`. Copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
+3. Unpack the candidate into `my-plugin/`. Run `reject_symlinks(Path("my-plugin"))` from Pattern 1 before copying anything into the candidate. If it succeeds, copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
 
 **Step 1 example for `github/awesome-copilot` only**
 
@@ -235,6 +247,9 @@ def promotion_check(plugin_dir: str) -> dict:
         "passed": passed,
         "errors": errors
     }
+
+    if not passed:
+        return {"ready": False, "checks": checks}
 
     # 2. Required files exist
     root = Path(plugin_dir)
@@ -291,38 +306,22 @@ else:
 
 ## CI Integration
 
-Add to your GitHub Actions workflow:
+Save the imports and function definitions from Patterns 1 and 2 in `verify_plugin.py` at the repository root. Omit the example calls that generate and verify a manifest. Use the retained manifest from review as in Pattern 4.
 
 ```yaml
 - name: Verify plugin integrity
+  env:
+    PLUGIN_DIR: ${{ matrix.plugin || '.' }}
   run: |
-    PLUGIN_DIR="${{ matrix.plugin || '.' }}"
-    cd "$PLUGIN_DIR"
-    python -c "
-    from pathlib import Path
-    import json, hashlib, sys
+    python3 - <<'PYTHON'
+    import os
+    from verify_plugin import verify_manifest
 
-    def hash_file(p):
-        h = hashlib.sha256()
-        with open(p, 'rb') as f:
-            for c in iter(lambda: f.read(8192), b''):
-                h.update(c)
-        return h.hexdigest()
-
-    manifest = json.loads(Path('INTEGRITY.json').read_text())
-    errors = []
-    for rel, expected in manifest['files'].items():
-        p = Path(rel)
-        if not p.exists():
-            errors.append(f'MISSING: {rel}')
-        elif hash_file(p) != expected:
-            errors.append(f'MODIFIED: {rel}')
-    if errors:
-        for e in errors:
-            print(f'::error::{e}')
-        sys.exit(1)
-    print(f'Verified {len(manifest[\"files\"])} files')
-    "
+    passed, errors = verify_manifest(os.environ["PLUGIN_DIR"])
+    if not passed:
+        raise SystemExit("\n".join(errors))
+    print("Plugin integrity verified")
+    PYTHON
 ```
 
 ---
