@@ -306,22 +306,27 @@ else:
 
 ## CI Integration
 
-Save the imports and function definitions from Patterns 1 and 2 in `verify_plugin.py` at the repository root. Omit the example calls that generate and verify a manifest. Use the retained manifest from review as in Pattern 4.
+Prepare two sibling directories under the runner's temporary directory before this step.
 
-```yaml
-- name: Verify plugin integrity
-  env:
-    PLUGIN_DIR: ${{ matrix.plugin || '.' }}
-  run: |
-    python3 - <<'PYTHON'
-    import os
-    from verify_plugin import verify_manifest
+- `review-tools/` holds `verify_plugin.py` from a trusted, reviewed revision. Use the imports and function definitions from Patterns 1 and 2, omit the example calls, and append the entry point below. Keep the workflow and verifier independent of the candidate.
+- `my-plugin/` holds only the unpacked candidate and the retained `INTEGRITY.json` copied from the review record following Pattern 4, step 3. Keep checkout metadata and build tools outside this directory.
 
-    passed, errors = verify_manifest(os.environ["PLUGIN_DIR"])
+```python
+if __name__ == "__main__":
+    import sys
+
+    passed, errors = verify_manifest(sys.argv[1])
     if not passed:
         raise SystemExit("\n".join(errors))
     print("Plugin integrity verified")
-    PYTHON
+```
+
+Run Python in isolated mode from the trusted tools directory. The explicit candidate path keeps the comparison scoped to the assembled package.
+
+```yaml
+- name: Verify plugin integrity
+  working-directory: ${{ runner.temp }}/review-tools
+  run: python3 -I -B verify_plugin.py ../my-plugin
 ```
 
 ---
