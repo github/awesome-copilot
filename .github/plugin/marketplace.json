@@ -4003,7 +4003,7 @@
     {
       "name": "sstim-sensory-reference",
       "description": "Resolve and cite versioned sensory-stimulation terms, compare frozen releases, and validate draft SSTIM records for reproducible stimulus descriptions.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "SSTIM W3C Community Group",
         "url": "https://www.w3.org/community/sstim/"
@@ -4024,7 +4024,7 @@
         "source": "github",
         "repo": "w3c-cg/sstim",
         "path": "plugins/sstim",
-        "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
+        "sha": "8d6bb892f94edeae52ad9bc9c5635b9e472c5464"
       }
     },
     {
