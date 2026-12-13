@@ -217,11 +217,15 @@ def audit_versions(config_path: str) -> list[dict]:
 
 ## Pattern 4: Promotion Gate
 
-Run the check on the complete package that users will install. In this repository, the source directory for `plugins/context-engineering` contains only the README and manifest. The agent and skills are added during packaging.
+Run the check on the complete package that users will install.
 
-1. In a clean checkout of the reviewed revision, run `node .github/scripts/catalog/materialize-plugins.mjs` from the repository root. Check that the assembled `plugins/context-engineering/` includes the agent and all three skills, including `skills/context-map/SKILL.md`.
+1. Use your project's packaging process to build the reviewed revision. Confirm that the assembled package contains all expected files.
 2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
 3. Unpack the candidate into `my-plugin/`. Copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
+
+**Step 1 example for `github/awesome-copilot` only**
+
+Use a disposable checkout of the reviewed revision because the script overwrites plugin source manifests in place. From the repository root, run `node .github/scripts/catalog/materialize-plugins.mjs`. Verify that `plugins/context-engineering/` now contains the agent and all three skills, including `skills/context-map/SKILL.md`.
 
 Agent Plugins packages keep `plugin.json` and the optional `mcp.json` at the package root. The example also checks older plugin layouts. [Agent Plugins specification](https://agent-plugins.org/specification)
 
