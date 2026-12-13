@@ -12,7 +12,7 @@ description: |
 
 # Agent Supply Chain Integrity
 
-Generate and verify integrity manifests for AI agent plugins and tools. Detect tampering, enforce version pinning, and establish supply chain provenance.
+Generate and verify integrity manifests for AI agent plugins and tools. Compare reviewed files with a release candidate and flag common versioning mistakes.
 
 ## Overview
 
@@ -38,16 +38,13 @@ Later: Plugin Directory → Re-Hash Files → Compare Against INTEGRITY.json
 
 ## Pattern 1: Generate Integrity Manifest
 
-Create a deterministic `INTEGRITY.json` with SHA-256 hashes of all plugin files.
+Run this on the assembled package. Hash every shipped file, including bundled dependencies. Only the generated `INTEGRITY.json` at the package root is omitted. Remove local caches and repository metadata during packaging.
 
 ```python
 import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-
-EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", ".pytest_cache"}
-EXCLUDE_FILES = {".DS_Store", "Thumbs.db", "INTEGRITY.json"}
 
 def hash_file(path: Path) -> str:
     """Compute SHA-256 hex digest of a file."""
@@ -63,11 +60,7 @@ def generate_manifest(plugin_dir: str) -> dict:
     files = {}
 
     for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        if path.name in EXCLUDE_FILES:
-            continue
-        if any(part in EXCLUDE_DIRS for part in path.relative_to(root).parts):
+        if not path.is_file() or path == root / "INTEGRITY.json":
             continue
         rel = path.relative_to(root).as_posix()
         files[rel] = hash_file(path)
@@ -217,7 +210,9 @@ def audit_versions(config_path: str) -> list[dict]:
 
 ## Pattern 4: Promotion Gate
 
-Run the check on the complete package that users will install.
+Run the check on the complete package that users will install. Include shipped directories such as `node_modules` and `.venv` in both the reviewed package and the candidate.
+
+The optional `no_at_latest_args` check only looks for the literal string `@latest` in MCP server arguments. It does not evaluate Docker tags such as `:latest` or establish that dependencies are pinned. Review version references separately. Here, `ready` means only that the checks below passed.
 
 1. Use your project's packaging process to build the reviewed revision. Confirm that the assembled package contains all expected files.
 2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
@@ -231,7 +226,7 @@ Agent Plugins packages keep `plugin.json` and the optional `mcp.json` at the pac
 
 ```python
 def promotion_check(plugin_dir: str) -> dict:
-    """Check if a plugin is ready for production promotion."""
+    """Run the example package checks."""
     checks = {}
 
     # 1. Integrity manifest exists and verifies
@@ -267,15 +262,15 @@ def promotion_check(plugin_dir: str) -> dict:
         mcp_path = root / ".mcp.json"
     if mcp_path.is_file():
         config = json.loads(mcp_path.read_text())
-        unpinned = []
+        matches = []
         for server in config.get("mcpServers", {}).values():
             if isinstance(server, dict):
                 for arg in server.get("args", []):
                     if isinstance(arg, str) and "@latest" in arg:
-                        unpinned.append(arg)
-        checks["pinned_deps"] = {
-            "passed": len(unpinned) == 0,
-            "unpinned": unpinned
+                        matches.append(arg)
+        checks["no_at_latest_args"] = {
+            "passed": not matches,
+            "matches": matches
         }
 
     # Overall
@@ -284,9 +279,9 @@ def promotion_check(plugin_dir: str) -> dict:
 
 result = promotion_check("my-plugin/")
 if result["ready"]:
-    print("Plugin is ready for production promotion")
+    print("Example package checks passed")
 else:
-    print("Plugin NOT ready:")
+    print("Example package checks failed:")
     for name, check in result["checks"].items():
         if not check["passed"]:
             print(f"  FAILED: {name}")
