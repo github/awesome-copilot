@@ -37,6 +37,19 @@ test("Markdown link parsing consumes repeated incomplete URLs linearly", () => {
     assert.match(mdInline("[docs](https://example.test)"), /^<a href="https:\/\/example\.test".*>docs<\/a>$/);
 });
 
+test("Markdown source NUL characters cannot impersonate inline-code placeholders", () => {
+    const source = extractFunction("mdInline", "const MAX_BLOCKQUOTE_DEPTH");
+    const esc = (value) => String(value);
+    const mdInline = vm.runInNewContext(`${source}\nmdInline`, { esc });
+    const code = "x".repeat(10_000);
+    const input = `\`${code}\`\n${"\u00000\u0000".repeat(50_000)}`;
+    const output = mdInline(input);
+    assert.equal(output.includes("\u0000"), false);
+    assert.equal((output.match(/<code>/g) || []).length, 1);
+    assert.ok(output.length <= input.length + 100);
+    assert.match(mdInline("plain résumé \u0000 text"), /^plain résumé � text$/);
+});
+
 test("Markdown table separator matching remains linear on whitespace-heavy misses", () => {
     const start = html.indexOf("const MAX_BLOCKQUOTE_DEPTH");
     const end = html.indexOf("const fmtBytes", start);
