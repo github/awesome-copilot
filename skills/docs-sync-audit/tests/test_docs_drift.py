@@ -15,6 +15,87 @@ def missing_script_files(repo: Path) -> list[dict]:
     return [f for f in dd.build(repo, files)["findings"] if f["kind"] == "missing-script-file"]
 
 
+class PythonEnvTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / "README.md").write_text("Set `REPORT_FORMAT` to choose the output format.\n")
+
+    def readers(self, code):
+        (self.repo / "main.py").write_text("import os\n" + code)
+        return dd.env_names_from_code(self.repo, ["main.py"])
+
+    def test_documented_key_read_via_constant(self):
+        self.readers('FORMAT_KEY = "REPORT_FORMAT"\nprint(os.environ.get(FORMAT_KEY))\n')
+        report = dd.build(self.repo, ["README.md", "main.py"])
+        self.assertEqual(report["totals"]["env_names_in_code"], 1)
+        self.assertEqual(report["findings"], [])
+
+    def test_reads_are_attributed_to_lookup_lines(self):
+        code = ('KEY: str = "REPORT_FORMAT"\n'
+                'def report():\n'
+                '    return os.getenv(KEY, "csv"), os.environ[KEY]\n'
+                'value = os.environ.get(\n    KEY\n)\n')
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:4", "main.py:4", "main.py:5"]})
+
+    def test_os_submodule_import_preserves_binding(self):
+        code = 'import os.path\nKEY = "REPORT_FORMAT"\nos.getenv(KEY)\n'
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:4"]})
+
+    def test_same_line_assignment_precedes_read(self):
+        code = 'KEY = "REPORT_FORMAT"; os.getenv(KEY)\n'
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:2"]})
+
+    def test_whitespace_around_attribute_dots(self):
+        code = 'KEY = "REPORT_FORMAT"\nos .environ .get(KEY)\n(os\n .getenv(KEY))\n'
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:3", "main.py:4"]})
+
+    def test_import_must_precede_lookup(self):
+        for code, expected in [
+            ('os.getenv(KEY); import os', {}),
+            ('import os; os.getenv(KEY)', {"REPORT_FORMAT": ["main.py:2"]}),
+        ]:
+            with self.subTest(code=code):
+                (self.repo / "main.py").write_text('KEY = "REPORT_FORMAT"\n' + code + '\n')
+                self.assertEqual(dd.env_names_from_code(self.repo, ["main.py"]), expected)
+
+    def test_uncertain_keys_do_not_count_as_reads(self):
+        for code in [
+            'KEY = "REPORT_FORMAT"\n# os.environ.get(KEY)\n',
+            'KEY = "REPORT_FORMAT"\nprint("os.getenv(KEY)")\n',
+            'KEY = "REPORT_FORMAT"\nos.environ[KEY] = "csv"\n',
+            'KEY = "REPORT_FORMAT"\nKEY = choice()\nos.getenv(KEY)\n',
+            'KEY = "REPORT_FORMAT"\ndef report(KEY):\n    return os.getenv(KEY)\n',
+            'KEY = "REPORT_FORMAT"\ndef report(os):\n    return os.getenv(KEY)\n',
+            'KEY = "REPORT_FORMAT"\nos = "OTHER"\nos.getenv(KEY)\n',
+            'KEY = "REPORT_FORMAT"\nos = other\nos.environ.get(KEY)\n',
+            'KEY = "REPORT_FORMAT"\nmatch value:\n    case KEY:\n        os.getenv(KEY)\n',
+            'os.getenv(KEY)\nKEY = "REPORT_FORMAT"\n',
+            'KEY = choose_key()\nos.getenv(KEY)\n',
+        ]:
+            with self.subTest(code=code):
+                self.assertEqual(self.readers(code), {})
+
+    def test_literal_and_constant_locations_keep_source_order(self):
+        # Keep the example literal out of the scanner's own source tree.
+        name = "REPORT_FORMAT"
+        code = f'KEY = "{name}"\nos.environ.get("{name}")\nos.getenv(KEY)\n'
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:3", "main.py:4"]})
+
+    def test_literal_scan_survives_incomplete_python(self):
+        name = "REPORT_FORMAT"
+        self.assertEqual(self.readers(f'os.environ["{name}"]\nif (\n'),
+                         {"REPORT_FORMAT": ["main.py:2"]})
+
+    def test_keyword_key_is_distinct_from_default(self):
+        code = ('KEY = "REPORT_FORMAT"\n'
+                'os.getenv(default="csv", key=KEY)\n'
+                'os.environ.get(key=KEY)\n'
+                'os.getenv(key=other, default=KEY)\n')
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:3", "main.py:4"]})
+
+
 class SkillRelativeScriptTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
