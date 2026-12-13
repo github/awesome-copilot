@@ -49,6 +49,10 @@ authenticated `gh` CLI.
   recommendations in Needs attention, or close items in Close. Parked and neutral
   maintainer-judgement cards are not automatically re-reviewed; bulk request-changes
   applies only to cards whose recommendation is `request-changes`.
+  **Re-review all** explicitly queues each eligible card in a column, including
+  cards hidden by search; one shared guidance prompt is required if any card is
+  parked or has an unchanged review. Queued and actioned cards are excluded.
+  Each PR uses the guided review workflow and reports individual failures.
   Confirmation previews the exact staged comments; requests for changes and bulk
   closes require feedback on every PR.
   Drawer edits remain staged when switching cards in the current browser session. Queued and
