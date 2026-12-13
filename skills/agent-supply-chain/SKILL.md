@@ -217,7 +217,13 @@ def audit_versions(config_path: str) -> list[dict]:
 
 ## Pattern 4: Promotion Gate
 
-Pass the plugin directory to `promotion_check` (for example, `plugins/context-engineering` in this repository). Agent Plugins packages keep `plugin.json` and the optional `mcp.json` at that directory's root. The example also checks older plugin layouts. [Agent Plugins specification](https://agent-plugins.org/specification)
+Run the check on the complete package that users will install. In this repository, the source directory for `plugins/context-engineering` contains only the README and manifest. The agent and skills are added during packaging.
+
+1. In a clean checkout of the reviewed revision, run `node .github/scripts/catalog/materialize-plugins.mjs` from the repository root. Check that the assembled `plugins/context-engineering/` includes the agent and all three skills, including `skills/context-map/SKILL.md`.
+2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
+3. Unpack the candidate into `my-plugin/`. Copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
+
+Agent Plugins packages keep `plugin.json` and the optional `mcp.json` at the package root. The example also checks older plugin layouts. [Agent Plugins specification](https://agent-plugins.org/specification)
 
 ```python
 def promotion_check(plugin_dir: str) -> dict:
@@ -330,7 +336,7 @@ Add to your GitHub Actions workflow:
 | **Include manifest in the PR** | Reviewers can verify what was hashed |
 | **Verify in CI before deploy** | Catches post-review modifications |
 | **Chain hash for tamper evidence** | Single hash represents entire plugin state |
-| **Exclude build artifacts** | Only hash source files — .git, __pycache__, node_modules excluded |
+| **Hash the assembled package** | Include the agents and skills added during packaging. Keep local caches and repository metadata out of the package. |
 | **Pin all dependency versions** | Unpinned deps = different code on every install |
 
 ---
