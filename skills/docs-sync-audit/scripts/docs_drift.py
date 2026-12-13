@@ -181,11 +181,16 @@ def python_env_constant_reads(text: str) -> dict[int, list[str]]:
         return {}
     first_import = min(os_imports.values())
     constants = {}
+    annotations = set()
     for stmt in tree.body:
         if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
             target = stmt.targets[0]
         elif isinstance(stmt, ast.AnnAssign):
             target = stmt.target
+            if stmt.value is None:
+                # A module annotation alone does not bind the name.
+                annotations.add(target)
+                continue
         else:
             continue
         value = stmt.value
@@ -199,8 +204,17 @@ def python_env_constant_reads(text: str) -> dict[int, list[str]]:
 
     # Be conservative about shadowing. A second binding anywhere in the file
     # makes the name ambiguous, even if only some uses are affected.
+    # Function bodies can read globals defined later. Defaults and decorators
+    # are evaluated immediately, so only walk statements inside the body.
+    deferred = {
+        node for fn in tree.body if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for stmt in fn.body for node in ast.walk(stmt)
+        if isinstance(node, (ast.Call, ast.Subscript))
+    }
     candidates = []
     for node in ast.walk(tree):
+        if node in annotations:
+            continue
         bound = None
         if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
             if node.id not in constants or constants[node.id][0] is not node:
@@ -231,13 +245,15 @@ def python_env_constant_reads(text: str) -> dict[int, list[str]]:
         else:
             continue
         if isinstance(obj, ast.Name) and obj.id == "os" and isinstance(key, ast.Name):
-            candidates.append((node.lineno, node.col_offset, key.id))
+            candidates.append((node, key.id))
     reads: dict[int, list[str]] = {}
-    for line, column, key in candidates:
-        if key in constants and first_import < (line, column):
-            target, name = constants[key]
-            if (target.lineno, target.col_offset) < (line, column):
-                reads.setdefault(line, []).append(name)
+    for node, key in candidates:
+        if key not in constants:
+            continue
+        target, name = constants[key]
+        last_binding = max(first_import, (target.lineno, target.col_offset))
+        if node in deferred or last_binding < (node.lineno, node.col_offset):
+            reads.setdefault(node.lineno, []).append(name)
     return reads
 
 

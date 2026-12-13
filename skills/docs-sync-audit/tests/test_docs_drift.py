@@ -60,6 +60,21 @@ class PythonEnvTests(unittest.TestCase):
                 (self.repo / "main.py").write_text('KEY = "REPORT_FORMAT"\n' + code + '\n')
                 self.assertEqual(dd.env_names_from_code(self.repo, ["main.py"]), expected)
 
+    def test_module_annotation_does_not_rebind_key(self):
+        code = 'KEY: str\nKEY = "REPORT_FORMAT"\nos.getenv(KEY)\n'
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:4"]})
+
+    def test_function_body_can_read_later_module_constant(self):
+        code = ('def report():\n    return os.getenv(KEY)\n'
+                'KEY = "REPORT_FORMAT"\nreport()\n')
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:3"]})
+
+    def test_defaults_are_eager_and_local_annotations_shadow(self):
+        self.assertEqual(self.readers(
+            'def report(fmt=os.getenv(KEY)):\n    pass\nKEY = "REPORT_FORMAT"\n'), {})
+        self.assertEqual(self.readers(
+            'KEY = "REPORT_FORMAT"\ndef report():\n    KEY: str\n    return os.getenv(KEY)\n'), {})
+
     def test_uncertain_keys_do_not_count_as_reads(self):
         for code in [
             'KEY = "REPORT_FORMAT"\n# os.environ.get(KEY)\n',
