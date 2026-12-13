@@ -202,15 +202,22 @@ def python_env_constant_reads(text: str) -> dict[int, list[str]]:
     if not constants:
         return {}
 
+    # Function and method bodies can read globals defined later. Defaults
+    # and decorators are evaluated in the enclosing scope. Traverse each
+    # subtree once, even for nested definitions.
+    deferred = set()
+    pending = [tree]
+    while pending:
+        parent = pending.pop()
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt in parent.body:
+                deferred.update(child for child in ast.walk(stmt)
+                                if isinstance(child, (ast.Call, ast.Subscript)))
+        else:
+            pending.extend(ast.iter_child_nodes(parent))
+
     # Be conservative about shadowing. A second binding anywhere in the file
     # makes the name ambiguous, even if only some uses are affected.
-    # Function bodies can read globals defined later. Defaults and decorators
-    # are evaluated immediately, so only walk statements inside the body.
-    deferred = {
-        node for fn in tree.body if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-        for stmt in fn.body for node in ast.walk(stmt)
-        if isinstance(node, (ast.Call, ast.Subscript))
-    }
     candidates = []
     for node in ast.walk(tree):
         if node in annotations:

@@ -69,6 +69,19 @@ class PythonEnvTests(unittest.TestCase):
                 'KEY = "REPORT_FORMAT"\nreport()\n')
         self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:3"]})
 
+    def test_method_can_read_later_module_constant(self):
+        code = ('class Report:\n'
+                '    def format(self):\n        return os.getenv(KEY)\n'
+                'KEY = "REPORT_FORMAT"\nReport().format()\n')
+        self.assertEqual(self.readers(code), {"REPORT_FORMAT": ["main.py:4"]})
+
+    def test_class_body_and_method_defaults_are_eager(self):
+        code = ('class Report:\n'
+                '    fmt = os.getenv(KEY)\n'
+                '    def format(self, fmt=os.getenv(KEY)):\n        return fmt\n'
+                'KEY = "REPORT_FORMAT"\n')
+        self.assertEqual(self.readers(code), {})
+
     def test_defaults_are_eager_and_local_annotations_shadow(self):
         self.assertEqual(self.readers(
             'def report(fmt=os.getenv(KEY)):\n    pass\nKEY = "REPORT_FORMAT"\n'), {})
