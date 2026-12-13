@@ -321,10 +321,8 @@ test("closing the drawer restores replacement run rows or a focusable fallback",
     assert.deepEqual(focused, [".run[tabindex]"]);
 });
 
-test("retained panels do not reload a stale token URL after provider restart", () => {
+test("retained panels never exchange an old token or autonomously poll a replacement URL", () => {
     assert.doesNotMatch(html, /location\.reload\(\)/);
-    assert.match(html, /fetch\("\/reauth", \{ headers: \{ "x-canvas-token": TOKEN/);
-    assert.match(html, /location\.replace\(body\.url\)/);
-    assert.match(html, /detectProviderReload/);
+    assert.doesNotMatch(html, /\/reauth|recoverAuthentication|detectProviderReload|location\.replace/);
 });
 

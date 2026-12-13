@@ -83,16 +83,16 @@ test("repository input pattern requires exactly one slash between non-whitespace
 });
 
 test("server bindings use a fresh token for each provider lifetime", () => {
-    assert.match(entrypoint, /previousToken: saved\?\.token/);
-    assert.doesNotMatch(entrypoint, /token:\s*saved\?\.token/);
-    assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\), token: entry\.token \}\)/);
-    assert.match(entrypoint, /pathname === "\/reauth"/);
+    assert.doesNotMatch(entrypoint, /previousToken|saved\?\.token/);
+    assert.match(entrypoint, /token: randomBytes\(16\)\.toString\("hex"\), target, ctx: null/);
+    assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\) \}\)/);
+    assert.match(entrypoint, /canvasOpenUrl\(entry\)/);
 });
 
-test("port fallback drops the previous token before reauth can be accepted", () => {
-    assert.match(entrypoint, /const reusedPort = await startServer\(entry, session, saved\?\.port \|\| 0\)/);
-    assert.match(entrypoint, /if \(!reusedPort\) entry\.previousToken = null/);
-    assert.match(entrypoint, /if \(!entry\.previousToken \|\| req\.headers\["x-canvas-token"\] !== entry\.previousToken\)/);
+test("retained panels cannot exchange a previous token over HTTP", () => {
+    assert.doesNotMatch(entrypoint, /\/reauth|previousToken|x-canvas-token.*entry\.previousToken/);
+    assert.doesNotMatch(entrypoint, /replaceAll\("__BUILD__"|pathname === "\/build"/);
+    assert.match(entrypoint, /startCanvasServer/);
 });
 
 test("HTTP body parsing preserves UTF-8 characters split across chunks", async () => {

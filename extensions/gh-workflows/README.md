@@ -41,6 +41,7 @@ Both `gh-workflows` and [`repo-actions-hub`](../repo-actions-hub/) can list work
 - [extension.mjs](extension.mjs) - Copilot SDK registration, local canvas server, durable preferences, and run actions.
 - [extension.json](extension.json) - canonical request-driven canvas/action metadata used by both the harness and runtime registration.
 - [lib/gh.mjs](lib/gh.mjs) - repository-aware wrappers around `gh` and `git`.
+- [lib/canvas-server.mjs](lib/canvas-server.mjs) - trusted canvas host URL construction and fail-closed port rebinding.
 - [lib/artifact-zip.mjs](lib/artifact-zip.mjs) - bounded ZIP indexing and report reads.
 - [lib/private-state.mjs](lib/private-state.mjs) - cross-process locked, atomic private state updates.
 - [lib/yaml-dispatch.mjs](lib/yaml-dispatch.mjs) - dependency-free extraction of `workflow_dispatch` inputs.
@@ -48,6 +49,7 @@ Both `gh-workflows` and [`repo-actions-hub`](../repo-actions-hub/) can list work
 - [assets/preview.png](assets/preview.png) - gallery preview.
 - [lib/artifact-zip.test.mjs](lib/artifact-zip.test.mjs),
   [extension-manifest.test.mjs](extension-manifest.test.mjs),
+  [lib/canvas-server.test.mjs](lib/canvas-server.test.mjs),
   [lib/gh.test.mjs](lib/gh.test.mjs), and
   [lib/private-state.test.mjs](lib/private-state.test.mjs),
   [lib/yaml-dispatch.test.mjs](lib/yaml-dispatch.test.mjs), and

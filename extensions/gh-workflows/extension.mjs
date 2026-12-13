@@ -2,7 +2,6 @@
 // Repo-aware GitHub Actions canvas: browse, dispatch, monitor, cancel and re-run
 // workflows for whichever repository the current session is working in.
 
-import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -11,13 +10,13 @@ import { fileURLToPath } from "node:url";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import * as gh from "./lib/gh.mjs";
+import { canvasOpenUrl, startCanvasServer } from "./lib/canvas-server.mjs";
 import { readPrivateJson, updatePrivateJson } from "./lib/private-state.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
 const PREFS_FILE = join(COPILOT_HOME, "extensions", "gh-workflows", "artifacts", "prefs.json");
 
-const BUILD_ID = `${process.pid}-${Date.now()}`;
 const instances = new Map(); // instanceId -> { server, url, token, target, ctx }
 
 // ---------- durable per-user prefs (last-used inputs per repo/workflow) ----------
@@ -64,14 +63,7 @@ function makeHandler(entry, session) {
             if (req.method === "GET" && url.pathname === "/") {
                 if (url.searchParams.get("t") !== entry.token) return send(res, 403, "Forbidden", "text/plain");
                 const html = await readFile(join(HERE, "ui", "index.html"), "utf8");
-                return send(res, 200, html.replace("__TOKEN__", entry.token).replace("__BUILD__", BUILD_ID), "text/html; charset=utf-8");
-            }
-            if (req.method === "GET" && url.pathname === "/build") return send(res, 200, { build: BUILD_ID });
-            if (req.method === "GET" && url.pathname === "/reauth") {
-                if (!entry.previousToken || req.headers["x-canvas-token"] !== entry.previousToken) {
-                    return send(res, 403, { error: "forbidden" });
-                }
-                return send(res, 200, { url: `${entry.url}?t=${entry.token}` });
+                return send(res, 200, html.replace("__TOKEN__", entry.token), "text/html; charset=utf-8");
             }
             if (!url.pathname.startsWith("/api/")) return send(res, 404, { error: "not found" });
             if (req.headers["x-canvas-token"] !== entry.token) return send(res, 403, { error: "forbidden" });
@@ -128,7 +120,7 @@ function makeHandler(entry, session) {
     };
 }
 
-// Panels keep the URL they were opened with, so reuse each instance's port and hand it the refreshed token.
+// The trusted canvas host reopens retained panels with the fresh URL returned by `open`.
 const BINDINGS_FILE = join(dirname(PREFS_FILE), "bindings.json");
 async function loadBindings() {
     return readPrivateJson(BINDINGS_FILE);
@@ -141,27 +133,8 @@ async function saveBinding(key, value) {
     });
 }
 
-function listenOn(server, port) {
-    return new Promise((resolve, reject) => {
-        const onError = (err) => { server.off("listening", onListening); reject(err); };
-        const onListening = () => { server.off("error", onError); resolve(); };
-        server.once("error", onError).once("listening", onListening).listen(port, "127.0.0.1");
-    });
-}
-
 async function startServer(entry, session, preferredPort = 0) {
-    const server = createServer(makeHandler(entry, session));
-    let bound = false;
-    // The previous provider process may still be releasing the port during a reload.
-    for (let attempt = 0; preferredPort && attempt < 10 && !bound; attempt++) {
-        try { await listenOn(server, preferredPort); bound = true; }
-        catch (err) { if (err.code !== "EADDRINUSE") break; await new Promise((r) => setTimeout(r, 300)); }
-    }
-    if (!bound) await listenOn(server, 0);
-    const { port } = server.address();
-    entry.server = server;
-    entry.url = `http://127.0.0.1:${port}/`;
-    return !preferredPort || port === preferredPort;
+    return startCanvasServer(entry, makeHandler(entry, session), preferredPort);
 }
 
 function targetFrom(ctx) {
@@ -246,15 +219,14 @@ session = await joinSession({
                 if (!entry) {
                     const key = `${ctx.sessionId}:${ctx.instanceId}`;
                     const saved = (await loadBindings())[key];
-                    entry = { token: randomBytes(16).toString("hex"), previousToken: saved?.token || null, target, ctx: null };
-                    const reusedPort = await startServer(entry, session, saved?.port || 0);
-                    if (!reusedPort) entry.previousToken = null;
+                    entry = { token: randomBytes(16).toString("hex"), target, ctx: null };
+                    await startServer(entry, session, saved?.port || 0);
                     instances.set(ctx.instanceId, entry);
-                    await saveBinding(key, { port: Number(new URL(entry.url).port), token: entry.token });
+                    await saveBinding(key, { port: Number(new URL(entry.url).port) });
                 }
                 let title = "Workflows";
                 try { title = `Workflows · ${(await contextFor(entry)).nameWithOwner.split("/")[1]}`; } catch { /* UI shows the error */ }
-                return { title, url: `${entry.url}?t=${entry.token}` };
+                return { title, url: canvasOpenUrl(entry) };
             },
             onClose: async (ctx) => {
                 const entry = instances.get(ctx.instanceId);

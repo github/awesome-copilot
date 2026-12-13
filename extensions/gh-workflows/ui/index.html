@@ -287,7 +287,6 @@ h1 { margin: 0; font-size: var(--text-title-medium, 20px); line-height: 28px; fo
 
 <script>
 const TOKEN = "__TOKEN__";
-const BUILD = "__BUILD__";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const encodePathSegments = (path) => String(path).split("/").map((segment) => encodeURIComponent(segment)).join("/");
@@ -300,31 +299,12 @@ const state = {
   schemaRef: null, schemaLoadingRef: null, schemaPromise: null, schemaError: null,
 };
 
-async function recoverAuthentication() {
-  const res = await fetch("/reauth", { headers: { "x-canvas-token": TOKEN } });
-  if (!res.ok) return false;
-  const body = await res.json();
-  if (body.url) location.replace(body.url);
-  return !!body.url;
-}
-
 async function api(path, opts = {}) {
   const res = await fetch("/api/" + path, { ...opts, headers: { "x-canvas-token": TOKEN, "Content-Type": "application/json", ...(opts.headers || {}) } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 403 && await recoverAuthentication()) return new Promise(() => {});
-    throw new Error(body.error || res.statusText);
-  }
+  if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
 }
-
-async function detectProviderReload() {
-  const res = await fetch("/build");
-  if (!res.ok) return;
-  const body = await res.json();
-  if (body.build && body.build !== BUILD) await recoverAuthentication();
-}
-setInterval(detectProviderReload, 2000);
 
 function toast(msg, err = false) {
   const el = document.createElement("div");
