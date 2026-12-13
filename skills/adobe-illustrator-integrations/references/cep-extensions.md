@@ -2,7 +2,7 @@
 
 A CEP extension is an HTML and JavaScript panel that runs inside Illustrator in an embedded Chromium (CEF) and calls ExtendScript in the host application. Illustrator 2026 (30.x) ships CEP 12.1, so the runtime is `CSXS` 12 and debug settings live under `CSXS.12`. Check the version your Illustrator ships with: the `CEPHtmlEngine` folder in the install has a versioned `CEPHtmlEngine.exe` on Windows.
 
-CEP is on its way out (Marketplace stops new CEP submissions for Illustrator in December 2028, CEP is disabled by default from December 2028, and removed from December 2029). Keep the drawing logic in plain ExtendScript so it moves to UXP later.
+CEP is on its way out (Marketplace stops new CEP submissions for Illustrator in December 2028, CEP is disabled by default from December 2028, and removed from December 2029). Keep Illustrator-specific operations in ExtendScript for the CEP host. These scripts can also be launched by OS automation or MCP servers that execute `.jsx` files. When moving to UXP, port host-specific drawing operations to UXP APIs rather than assuming ExtendScript code will run unchanged. Application-independent logic and data formats can still be reused where practical.
 
 ## Folder Layout
 
