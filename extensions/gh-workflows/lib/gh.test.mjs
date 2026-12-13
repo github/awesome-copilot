@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dispatch, dispatchedRunFromOutput, mapLimit, readWorkflowDefinitions, run, runReports, runToFile, validateRepo } from "./gh.mjs";
+import { dispatch, dispatchedRunFromOutput, encodePathSegments, mapLimit, readWorkflowDefinitions, run, runReports, runToFile, validateRepo, validateRunId } from "./gh.mjs";
 
 test("limits mapper concurrency while preserving result order", async () => {
     let active = 0;
@@ -98,6 +98,21 @@ test("rejects option-leading and malformed repository values", () => {
     assert.equal(validateRepo("owner/repo"), "owner/repo");
 });
 
+test("validates positive decimal run IDs before shared operations", () => {
+    for (const value of ["--web", "0", "-1", "1.5", "1e3", "01", "9007199254740992", ""]) {
+        assert.throws(() => validateRunId(value), /positive decimal integer/);
+    }
+    assert.equal(validateRunId(123), "123");
+    assert.equal(validateRunId("456"), "456");
+});
+
+test("encodes workflow path segments without encoding separators", () => {
+    assert.equal(
+        encodePathSegments(".github/workflows/release #1?.yml"),
+        ".github/workflows/release%20%231%3F.yml",
+    );
+});
+
 test("dispatch returns only authoritative run identity from command output", async () => {
     const contexts = [
         ["Created https://github.example/owner/repo/actions/runs/123\n", { databaseId: 123, url: "https://github.example/owner/repo/actions/runs/123" }],
@@ -144,7 +159,23 @@ test("dispatch sends raw inputs as JSON over stdin instead of argv", async () =>
         token: "sensitive-value",
         dryRun: "true",
         count: "7",
+        empty: "",
     });
+});
+
+test("report loading rejects invalid run IDs before fetching run metadata", async () => {
+    let metadataRead = false;
+    await assert.rejects(
+        runReports(
+            { nameWithOwner: "owner/repo", hostname: "github.com", root: process.cwd() },
+            "--web",
+            {
+                getRun: async () => { metadataRead = true; return { status: "completed", attempt: 1 }; },
+            },
+        ),
+        /positive decimal integer/,
+    );
+    assert.equal(metadataRead, false);
 });
 
 test("artifact download failures propagate instead of becoming cached empty reports", async () => {
@@ -168,9 +199,10 @@ test("replacing a cached report debits the previous byte count", async () => {
     const reads = new Map();
     const large = "x".repeat(900_000);
     const load = async (runId) => {
-        const count = (reads.get(runId) || 0) + 1;
-        reads.set(runId, count);
-        return [{ id: runId, name: large, size: 0, expired: true }];
+        const key = String(runId);
+        const count = (reads.get(key) || 0) + 1;
+        reads.set(key, count);
+        return [{ id: key, name: large, size: 0, expired: true }];
     };
     const options = {
         getRun: async () => ({ status: "completed", attempt: 1 }),
@@ -178,8 +210,8 @@ test("replacing a cached report debits the previous byte count", async () => {
         download: async () => { throw new Error("expired artifacts must not download"); },
     };
     await Promise.all([runReports(ctx, 101, options), runReports(ctx, 101, options)]);
-    assert.equal(reads.get(101), 2);
+    assert.equal(reads.get("101"), 2);
     await runReports(ctx, 102, options);
     await runReports(ctx, 101, options);
-    assert.equal(reads.get(101), 2, "the replaced entry should not consume the cache byte budget twice");
+    assert.equal(reads.get("101"), 2, "the replaced entry should not consume the cache byte budget twice");
 });

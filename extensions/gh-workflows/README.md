@@ -32,6 +32,10 @@ For a manual install, copy this folder to `~/.copilot/extensions/gh-workflows/` 
 
 The extension uses the authenticated `gh` and `git` command-line tools. GitHub and repository permissions apply to every operation.
 
+## How this differs from Repo Actions Hub
+
+Both `gh-workflows` and [`repo-actions-hub`](../repo-actions-hub/) can list workflows and dispatch `workflow_dispatch` runs with generated input forms. `gh-workflows` also provides operational follow-through for a run: cancellation, full or failed-job re-runs, failed-step logs, Markdown/HTML artifact reports, and failed-run diagnosis in Copilot chat. Choose `repo-actions-hub` for its broader repository actions workspace, or `gh-workflows` when detailed run operations and report inspection are the primary workflow.
+
 ## Files
 
 - [extension.mjs](extension.mjs) - Copilot SDK registration, local canvas server, durable preferences, and run actions.

@@ -5,11 +5,10 @@ import { promisify } from "node:util";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { readPrivateJson, updatePrivateJson } from "./private-state.mjs";
 
 const execFileAsync = promisify(execFile);
-const stateModule = pathToFileURL(new URL("./private-state.mjs", import.meta.url).pathname).href;
+const stateModule = new URL("./private-state.mjs", import.meta.url).href;
 
 test("serializes read-modify-write transactions across processes", { timeout: 20_000 }, async () => {
     const directory = await mkdtemp(join(tmpdir(), "ghwf-state-"));

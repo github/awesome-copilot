@@ -133,6 +133,27 @@ on:
     assert.equal(dispatch.inputs[1].default, "it's \\n literal");
 });
 
+test("recognizes YAML boolean spellings case-insensitively after quoted strings", () => {
+    const dispatch = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      required_true:
+        required: True
+        default: TRUE
+      false_default:
+        default: False
+      quoted:
+        required: 'True'
+        default: "FALSE"
+`);
+    assert.equal(dispatch.inputs[0].required, true);
+    assert.equal(dispatch.inputs[0].default, true);
+    assert.equal(dispatch.inputs[1].default, false);
+    assert.equal(dispatch.inputs[2].required, false);
+    assert.equal(dispatch.inputs[2].default, "FALSE");
+});
+
 test("parses mixed block and flow mappings at dispatch, inputs, and input levels", () => {
     const atDispatch = parseDispatch(`
 on:
@@ -164,6 +185,53 @@ test("does not catastrophically backtrack on colonless block lines", () => {
     const pathological = `a${" ".repeat(50_000)}b`;
     const dispatch = parseDispatch(`on:\n  workflow_dispatch:\n    inputs:\n      target:\n        ${pathological}\n`);
     assert.deepEqual(dispatch.inputs.length, 1);
+});
+
+test("multiline flow input properties are not overwritten by interior block lines", () => {
+    const dispatch = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      target: {
+        type: choice,
+        required: true,
+        default: east,
+        description: "Target, region",
+        options: ["east", "west"]
+      }
+      retry:
+        type: boolean
+        default: false
+`);
+    assert.deepEqual(dispatch.inputs[0], {
+        name: "target",
+        type: "choice",
+        required: true,
+        description: "Target, region",
+        default: "east",
+        options: ["east", "west"],
+    });
+    assert.equal(dispatch.inputs[1].name, "retry");
+});
+
+test("trigger sequences use only direct decoded items", () => {
+    assert.deepEqual(parseDispatch(`
+on:
+  - push
+  - 'workflow_dispatch'
+`), { inputs: [] });
+    assert.equal(parseDispatch(`
+on:
+  push:
+    branches:
+      - workflow_dispatch
+`), null);
+    assert.equal(parseDispatch(`
+on:
+  - push
+    branches:
+      - workflow_dispatch
+`), null);
 });
 
 test("decodes literal and folded workflow input defaults with chomping", () => {
@@ -199,4 +267,35 @@ on:
     assert.equal(dispatch.inputs[2].default, "first\nsecond");
     assert.equal(dispatch.inputs[3].default, "one line\n");
     assert.equal(dispatch.inputs[4].default, "first\n\nsecond");
+});
+
+test("keep-chomping preserves final and trailing blank lines before a key and at EOF", () => {
+    const beforeKey = parseDispatch(`
+on:
+  workflow_dispatch:
+    inputs:
+      literal:
+        default: |+
+          hello
+
+        type: string
+      folded:
+        default: >+
+          first
+          second
+
+        type: string
+`);
+    assert.equal(beforeKey.inputs[0].default, "hello\n\n");
+    assert.equal(beforeKey.inputs[1].default, "first second\n\n");
+
+    const atEof = parseDispatch(`on:
+  workflow_dispatch:
+    inputs:
+      literal:
+        default: |+
+          hello
+
+`);
+    assert.equal(atEof.inputs[0].default, "hello\n\n");
 });

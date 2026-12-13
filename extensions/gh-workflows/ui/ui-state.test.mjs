@@ -90,7 +90,7 @@ test("closed drawers are hidden from keyboard navigation and accessibility tools
     assert.match(html, /setAttribute\("aria-hidden", "false"\)/);
     assert.match(html, /role="dialog" aria-modal="true" aria-labelledby="drawerTitle"/);
     assert.match(html, /setBackgroundInert\(true\)/);
-    assert.match(html, /drawerOpener\?\.isConnected/);
+    assert.match(html, /restoreOpenerFocus\(drawerOpener\)/);
     assert.match(html, /e\.key === "Tab"/);
 });
 
@@ -115,6 +115,8 @@ test("workflow switches render loading immediately and ref input begins schema l
     assert.match(select, /wf && !wf\.dispatchable[\s\S]{0,100}state\.showDispatch = true/);
     assert.match(html, /wf && \(state\.showDispatch \|\| !wf\.dispatchable\) \? renderDispatch/);
     assert.match(html, /Choose a ref for/);
+    const loadAll = html.slice(html.indexOf("async function loadAll"), html.indexOf("\nasync function loadLatest", html.indexOf("async function loadAll")));
+    assert.match(loadAll, /if \(state\.selected\?\.dispatchable\) state\.form = formForInputs[\s\S]*if \(state\.showDispatch\) renderMain\(\)/);
 });
 
 test("ref schema reloads are invalidated immediately and debounced before flushing", () => {
@@ -130,13 +132,13 @@ test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
     const state = {
         ref: "feature/it's-safe",
         ctx: { nameWithOwner: "owner/repo", hostname: "ghe.example.com", defaultBranch: "main" },
-        form: { token: "sensitive-value", dryRun: true },
+        form: { token: "sensitive-value", dryRun: true, cleared: "" },
     };
     const cliCommand = vm.runInNewContext(`${source}\ncliCommand`, { state });
     const workflow = {
         id: 12345,
         path: ".github/workflows/-dangerous.yml",
-        inputs: [{ name: "token" }, { name: "dryRun" }],
+        inputs: [{ name: "token" }, { name: "dryRun" }, { name: "cleared" }],
     };
     const command = cliCommand(workflow);
     assert.match(command, /^printf '%s' /);
@@ -145,8 +147,21 @@ test("copied workflow commands use numeric IDs and JSON stdin safely", () => {
     assert.equal(command.includes("sensitive-value"), true);
     assert.equal(command.includes('"dryRun":"true"'), true);
     assert.equal(command.includes('"dryRun":true'), false);
+    assert.equal(command.includes('"cleared":""'), true);
     assert.equal(cliCommand({ ...workflow, id: "-dangerous" }), "");
     assert.equal(cliCommand({ ...workflow, id: null }), "");
+});
+
+test("workflow source links encode reserved path segments", () => {
+    assert.match(html, /encodePathSegments = \(path\) => String\(path\)\.split/);
+    assert.match(html, /encodePathSegments\(wf\.path\)/);
+    const start = html.indexOf("const encodePathSegments");
+    const end = html.indexOf("\n", start);
+    const encodePathSegments = vm.runInNewContext(`${html.slice(start, end)}\nencodePathSegments`);
+    assert.equal(
+        encodePathSegments(".github/workflows/release #1?.yml"),
+        ".github/workflows/release%20%231%3F.yml",
+    );
 });
 
 test("summary cache retries errors and evicts by entry and byte limits", async () => {
@@ -259,6 +274,38 @@ test("drawer re-renders restore the focused stable control", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(focus)), { kind: "id", value: "closeDrawer" });
     context.restoreForTest(focus);
     assert.deepEqual(restored, ["#closeDrawer"]);
+});
+
+test("opening another run clears stale drawer detail immediately", () => {
+    assert.match(html, /state\.drawerRun = id; state\.drawerData = null;/);
+});
+
+test("closing the drawer restores replacement run rows or a focusable fallback", () => {
+    const source = extractFunction("restoreOpenerFocus", "function captureDrawerFocus");
+    const replacement = { focus: (options) => replacement.options = options };
+    const fallback = { focus: () => {} };
+    const opened = {
+        dataset: { run: "42" },
+        isConnected: false,
+        focus: () => assert.fail("detached opener should not receive focus"),
+    };
+    const context = vm.createContext({
+        $: (selector) => selector === '[data-run="42"]' ? replacement : fallback,
+        CSS: { escape: (value) => value },
+    });
+    const restore = vm.runInContext(`${source}\nrestoreOpenerFocus`, context);
+    restore(opened);
+    assert.deepEqual(JSON.parse(JSON.stringify(replacement.options)), { preventScroll: true });
+
+    const disconnected = { dataset: { run: "43" }, isConnected: false };
+    const focused = [];
+    const fallbackContext = vm.createContext({
+        $: (selector) => selector === '[data-run="43"]' ? null : { focus: () => focused.push(selector) },
+        CSS: { escape: (value) => value },
+    });
+    vm.runInContext(source, fallbackContext);
+    fallbackContext.restoreOpenerFocus(disconnected);
+    assert.deepEqual(focused, [".run[tabindex]"]);
 });
 
 test("retained panels do not reload a stale token URL after provider restart", () => {

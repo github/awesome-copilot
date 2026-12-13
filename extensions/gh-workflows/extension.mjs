@@ -51,8 +51,9 @@ function send(res, status, body, type = "application/json") {
 }
 
 async function readBody(req) {
-    let data = "";
-    for await (const chunk of req) data += chunk;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const data = Buffer.concat(chunks).toString("utf8");
     return data ? JSON.parse(data) : {};
 }
 
@@ -102,7 +103,7 @@ function makeHandler(entry, session) {
                 return send(res, 200, { ok: true, run });
             }
             if (p[0] === "run" && p[1]) {
-                const id = p[1];
+                const id = gh.validateRunId(p[1]);
                 if (req.method === "GET" && !p[2]) return send(res, 200, await gh.getRun(ctx, id));
                 if (req.method === "GET" && p[2] === "summary") return send(res, 200, await gh.runReports(ctx, id));
                 if (req.method === "GET" && p[2] === "failed-log") return send(res, 200, { log: await gh.failedLog(ctx, id) });
@@ -246,7 +247,8 @@ session = await joinSession({
                     const key = `${ctx.sessionId}:${ctx.instanceId}`;
                     const saved = (await loadBindings())[key];
                     entry = { token: randomBytes(16).toString("hex"), previousToken: saved?.token || null, target, ctx: null };
-                    await startServer(entry, session, saved?.port || 0);
+                    const reusedPort = await startServer(entry, session, saved?.port || 0);
+                    if (!reusedPort) entry.previousToken = null;
                     instances.set(ctx.instanceId, entry);
                     await saveBinding(key, { port: Number(new URL(entry.url).port), token: entry.token });
                 }

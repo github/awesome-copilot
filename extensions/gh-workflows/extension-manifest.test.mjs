@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 
 const manifest = JSON.parse(await readFile(new URL("./extension.json", import.meta.url), "utf8"));
 const entrypoint = await readFile(new URL("./extension.mjs", import.meta.url), "utf8");
@@ -50,6 +51,13 @@ test("declared schemas preserve the runtime canvas contract", () => {
         canvas.actions.find((action) => action.name === "rerun").inputSchema.properties.failedOnly,
         { type: "boolean" },
     );
+    for (const name of ["get_run", "get_run_summary", "get_failed_log", "cancel_run", "rerun"]) {
+        assert.deepEqual(canvas.actions.find((action) => action.name === name).inputSchema.properties.runId, {
+            type: ["integer", "string"],
+            minimum: 1,
+            pattern: "(?:^)[1-9][0-9]*$",
+        });
+    }
 });
 
 test("repository input pattern requires exactly one slash between non-whitespace components", () => {
@@ -79,6 +87,34 @@ test("server bindings use a fresh token for each provider lifetime", () => {
     assert.doesNotMatch(entrypoint, /token:\s*saved\?\.token/);
     assert.match(entrypoint, /saveBinding\(key, \{ port: Number\(new URL\(entry\.url\)\.port\), token: entry\.token \}\)/);
     assert.match(entrypoint, /pathname === "\/reauth"/);
+});
+
+test("port fallback drops the previous token before reauth can be accepted", () => {
+    assert.match(entrypoint, /const reusedPort = await startServer\(entry, session, saved\?\.port \|\| 0\)/);
+    assert.match(entrypoint, /if \(!reusedPort\) entry\.previousToken = null/);
+    assert.match(entrypoint, /if \(!entry\.previousToken \|\| req\.headers\["x-canvas-token"\] !== entry\.previousToken\)/);
+});
+
+test("HTTP body parsing preserves UTF-8 characters split across chunks", async () => {
+    const start = entrypoint.indexOf("async function readBody");
+    const end = entrypoint.indexOf("\n}\n\nfunction makeHandler", start) + 2;
+    const source = entrypoint.slice(start, end);
+    const readBody = vm.runInNewContext(`${source}\nreadBody`, { Buffer });
+    const bytes = Buffer.from(JSON.stringify({ ref: "feature/résumé" }), "utf8");
+    const split = bytes.indexOf(Buffer.from("é"));
+    const request = {
+        async *[Symbol.asyncIterator]() {
+            yield bytes.subarray(0, split + 1);
+            yield bytes.subarray(split + 1);
+        },
+    };
+    assert.deepEqual(JSON.parse(JSON.stringify(await readBody(request))), { ref: "feature/résumé" });
+});
+
+test("HTTP run routes and diagnose prompts share run ID validation", () => {
+    assert.match(entrypoint, /const id = gh\.validateRunId\(p\[1\]\)/);
+    assert.match(entrypoint, /get_run: async \(ctx\) => gh\.getRun/);
+    assert.match(entrypoint, /cancel_run: async \(ctx\) => \{/);
 });
 
 test("dispatch attribution never falls back to an arbitrary concurrent run", () => {

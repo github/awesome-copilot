@@ -290,6 +290,7 @@ const TOKEN = "__TOKEN__";
 const BUILD = "__BUILD__";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const encodePathSegments = (path) => String(path).split("/").map((segment) => encodeURIComponent(segment)).join("/");
 
 const state = {
   ctx: null, workflows: [], branches: [], runs: [], latestByWf: {},
@@ -398,6 +399,7 @@ async function loadAll(refreshCtx = false) {
     if (state.selected) {
       state.selected = state.workflows.find((wf) => String(wf.id) === String(state.selected.id)) || null;
       if (state.selected?.dispatchable) state.form = formForInputs(state.selected.inputs, state.form);
+      if (state.showDispatch) renderMain();
     }
     await loadLatest();
     renderSidebar();
@@ -660,7 +662,7 @@ function renderMain() {
       <div style="flex:1;min-width:0">
         <h1>${esc(wf ? wf.name : "All workflows")}</h1>
         <div class="subtitle">${wf
-          ? `<a class="mono" href="${esc(state.ctx.url)}/blob/${esc(state.ctx.defaultBranch)}/${esc(wf.path)}" target="_blank" rel="noopener">${esc(wf.path)}</a>
+          ? `<a class="mono" href="${esc(state.ctx.url)}/blob/${esc(state.ctx.defaultBranch)}/${encodePathSegments(wf.path)}" target="_blank" rel="noopener">${esc(wf.path)}</a>
              ${wf.state !== "active" ? `<span class="pill gray">${esc(wf.state.replace(/_/g, " "))}</span>` : ""}
              ${wf.dispatchable ? `<span>${wf.inputs.length} input${wf.inputs.length === 1 ? "" : "s"}</span>` : `<span>Not manually runnable (no workflow_dispatch)</span>`}`
           : `<span>${state.workflows.filter((w) => w.dispatchable).length} runnable · ${state.workflows.length} total</span>`}</div>
@@ -763,7 +765,7 @@ function cliCommand(wf) {
   const inputs = {};
   for (const i of wf.inputs) {
     const v = state.form[i.name];
-    if (v === "" || v === undefined || v === null) continue;
+    if (v === undefined || v === null) continue;
     inputs[i.name] = String(v);
   }
   return `printf '%s' ${q(JSON.stringify(inputs))} | gh workflow run ${rawId} -R ${q(repository)} --ref ${q(state.ref || state.ctx.defaultBranch)} --json`;
@@ -1099,7 +1101,7 @@ function setBackgroundInert(inert) {
 
 async function openDrawer(id) {
   drawerOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  state.drawerRun = id; state.logs = null; state.pendingRerun = null; state.displayedSummary = null; state.expandedJobs.clear(); state.drawerTab = null;
+  state.drawerRun = id; state.drawerData = null; state.logs = null; state.pendingRerun = null; state.displayedSummary = null; state.expandedJobs.clear(); state.drawerTab = null;
   $("#drawer").inert = false;
   setBackgroundInert(true);
   $("#drawer").setAttribute("aria-hidden", "false");
@@ -1118,8 +1120,16 @@ function closeDrawer() {
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#scrim").setAttribute("aria-hidden", "true");
   document.querySelectorAll(".run.sel").forEach((el) => el.classList.remove("sel"));
-  if (drawerOpener?.isConnected) drawerOpener.focus();
+  restoreOpenerFocus(drawerOpener);
   drawerOpener = null;
+}
+
+function restoreOpenerFocus(opener) {
+  const runId = opener?.dataset?.run;
+  const replacement = runId ? $(`[data-run="${CSS.escape(String(runId))}"]`) : null;
+  const fallback = $(".run[tabindex]") || $("#search") || $("#refreshBtn");
+  const target = replacement || (opener?.isConnected ? opener : null) || fallback;
+  target?.focus({ preventScroll: true });
 }
 
 function captureDrawerFocus() {

@@ -45,8 +45,8 @@ function scalar(raw) {
         try { return parseFlowValue(v); }
         catch { return v.slice(1, -1); }
     }
-    if (v === "true") return true;
-    if (v === "false") return false;
+    if (/^true$/i.test(v)) return true;
+    if (/^false$/i.test(v)) return false;
     if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
     return v;
 }
@@ -126,6 +126,17 @@ function childKeys(block) {
         }
     });
     return res;
+}
+
+function directSequenceValues(block) {
+    const nonEmpty = block.filter((line) => line.trim());
+    if (!nonEmpty.length) return [];
+    const directIndent = Math.min(...nonEmpty.map(indentOf));
+    return block
+        .filter((line) => line.trim() && indentOf(line) === directIndent)
+        .map((line) => line.trim().match(/^-\s+(.+)$/)?.[1])
+        .filter((value) => value !== undefined)
+        .map((value) => scalar(value));
 }
 
 function findMappingColon(line) {
@@ -342,7 +353,10 @@ function blockScalar(block, index, marker) {
     }
     const chomping = match[2];
     if (chomping === "-") return value.replace(/\n+$/, "");
-    if (chomping === "+") return value;
+    if (chomping === "+") {
+        const scalarEnd = index + 1 + raw.length;
+        return value + (scalarEnd < block.length ? "\n" : "");
+    }
     return value.replace(/\n+$/, "") + "\n";
 }
 
@@ -369,8 +383,7 @@ export function parseDispatch(text) {
     const onBlock = childBlock(lines, onIdx, { indentlessSequence: true, preserveEmpty: true });
     const wd = childKeys(onBlock).find((k) => k.key === "workflow_dispatch");
     if (!wd) {
-        // block list form: `on:\n  - push\n  - workflow_dispatch`
-        return onBlock.some((l) => /^\s*-\s*workflow_dispatch\s*$/.test(l)) ? { inputs: [] } : null;
+        return directSequenceValues(onBlock).includes("workflow_dispatch") ? { inputs: [] } : null;
     }
     const inlineDispatch = parseFlowMapping(collectFlowValue(onBlock, wd.index, wd.value));
     if (inlineDispatch) return { inputs: normalizeInputs(inlineDispatch.inputs) };
@@ -387,7 +400,7 @@ export function parseDispatch(text) {
         const input = inlineInput
             ? inputFromProperties(key, inlineInput)
             : { name: key, type: "string", required: false, description: "", default: undefined, options: [] };
-        for (const p of childKeys(props)) {
+        for (const p of inlineInput ? [] : childKeys(props)) {
             if (p.key === "options") {
                 if (p.value.trim().startsWith("[")) input.options = inlineList(collectFlowValue(props, p.index, p.value));
                 else input.options = childBlock(props, p.index, { indentlessSequence: true })

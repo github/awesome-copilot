@@ -80,6 +80,18 @@ export function validateRepo(value) {
     return value;
 }
 
+export function validateRunId(value) {
+    const id = String(value);
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+        throw new Error("Run ID must be a positive decimal integer");
+    }
+    return id;
+}
+
+export function encodePathSegments(path) {
+    return String(path).split("/").map((segment) => encodeURIComponent(segment)).join("/");
+}
+
 export async function mapLimit(items, limit, mapper) {
     const results = new Array(items.length);
     let next = 0;
@@ -156,7 +168,7 @@ export async function readWorkflowDefinitions(workflows, ref, reader) {
 }
 
 async function readWorkflowFile(ctx, path, ref) {
-    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/contents/${path}?ref=${encodeURIComponent(ref)}`), process.cwd());
+    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/contents/${encodePathSegments(path)}?ref=${encodeURIComponent(ref)}`), process.cwd());
     return Buffer.from(out.content, "base64").toString("utf8");
 }
 
@@ -196,14 +208,15 @@ export function dispatchedRunFromOutput(output) {
 }
 
 export async function getRun(ctx, runId) {
-    return json("gh", ["run", "view", String(runId), "-R", repoTarget(ctx), "--json", `${RUN_FIELDS},jobs`], ctx.root || process.cwd());
+    const id = validateRunId(runId);
+    return json("gh", ["run", "view", id, "-R", repoTarget(ctx), "--json", `${RUN_FIELDS},jobs`], ctx.root || process.cwd());
 }
 
 export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute = run } = {}) {
     const args = ["workflow", "run", String(workflowId), "-R", repoTarget(ctx), "--ref", ref || ctx.defaultBranch, "--json"];
     const payload = {};
     for (const [k, v] of Object.entries(inputs)) {
-        if (v === undefined || v === null || v === "") continue;
+        if (v === undefined || v === null) continue;
         payload[k] = String(v);
     }
     const output = await execute("gh", args, ctx.root || process.cwd(), { stdin: `${JSON.stringify(payload)}\n` });
@@ -211,22 +224,25 @@ export async function dispatch(ctx, { workflowId, ref, inputs = {} }, { execute 
 }
 
 export async function cancelRun(ctx, runId) {
-    await run("gh", ["run", "cancel", String(runId), "-R", repoTarget(ctx)], ctx.root || process.cwd());
+    const id = validateRunId(runId);
+    await run("gh", ["run", "cancel", id, "-R", repoTarget(ctx)], ctx.root || process.cwd());
 }
 
 export async function rerun(ctx, runId, failedOnly) {
-    const args = ["run", "rerun", String(runId), "-R", repoTarget(ctx)];
+    const args = ["run", "rerun", validateRunId(runId), "-R", repoTarget(ctx)];
     if (failedOnly) args.push("--failed");
     await run("gh", args, ctx.root || process.cwd());
 }
 
 export async function failedLog(ctx, runId, maxChars = 60_000) {
-    const out = await run("gh", ["run", "view", String(runId), "-R", repoTarget(ctx), "--log-failed"], ctx.root || process.cwd(), { timeout: 120_000 });
+    const id = validateRunId(runId);
+    const out = await run("gh", ["run", "view", id, "-R", repoTarget(ctx), "--log-failed"], ctx.root || process.cwd(), { timeout: 120_000 });
     return out.length > maxChars ? `…(truncated)…\n${out.slice(-maxChars)}` : out;
 }
 
 export async function listArtifacts(ctx, runId) {
-    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/runs/${runId}/artifacts?per_page=100`), ctx.root || process.cwd());
+    const id = validateRunId(runId);
+    const out = await json("gh", apiArgs(ctx, `repos/${ctx.nameWithOwner}/actions/runs/${id}/artifacts?per_page=100`), ctx.root || process.cwd());
     return (out?.artifacts || []).map((a) => ({ id: a.id, name: a.name, size: a.size_in_bytes, expired: a.expired }));
 }
 
@@ -253,8 +269,9 @@ export async function runReports(ctx, runId, {
     listArtifacts: loadArtifacts = listArtifacts,
     download = runToFile,
 } = {}) {
-    const runMetadata = await loadRun(ctx, runId);
-    const key = `${repoTarget(ctx)}#${runId}#${runMetadata.attempt}`;
+    const id = validateRunId(runId);
+    const runMetadata = await loadRun(ctx, id);
+    const key = `${repoTarget(ctx)}#${id}#${runMetadata.attempt}`;
     if (reportCache.has(key)) {
         const cached = reportCache.get(key);
         reportCache.delete(key);
@@ -265,7 +282,7 @@ export async function runReports(ctx, runId, {
 
     const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
-    const artifacts = await loadArtifacts(ctx, runId);
+    const artifacts = await loadArtifacts(ctx, id);
     const reports = [];
     let downloadedBytes = 0;
     let reportBytes = 0;

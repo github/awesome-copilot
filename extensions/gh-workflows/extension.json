@@ -88,10 +88,9 @@
             "type": "object",
             "properties": {
               "runId": {
-                "type": [
-                  "integer",
-                  "string"
-                ]
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "pattern": "(?:^)[1-9][0-9]*$"
               }
             },
             "required": [
@@ -106,10 +105,9 @@
             "type": "object",
             "properties": {
               "runId": {
-                "type": [
-                  "integer",
-                  "string"
-                ]
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "pattern": "(?:^)[1-9][0-9]*$"
               }
             },
             "required": [
@@ -124,10 +122,9 @@
             "type": "object",
             "properties": {
               "runId": {
-                "type": [
-                  "integer",
-                  "string"
-                ]
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "pattern": "(?:^)[1-9][0-9]*$"
               }
             },
             "required": [
@@ -142,10 +139,9 @@
             "type": "object",
             "properties": {
               "runId": {
-                "type": [
-                  "integer",
-                  "string"
-                ]
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "pattern": "(?:^)[1-9][0-9]*$"
               }
             },
             "required": [
@@ -160,10 +156,9 @@
             "type": "object",
             "properties": {
               "runId": {
-                "type": [
-                  "integer",
-                  "string"
-                ]
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "pattern": "(?:^)[1-9][0-9]*$"
               },
               "failedOnly": {
                 "type": "boolean"
