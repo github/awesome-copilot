@@ -239,7 +239,8 @@ The optional `no_at_latest_args` check only looks for the literal string `@lates
 
 1. Use your project's packaging process to build the reviewed revision. Confirm that the assembled package contains all expected files.
 2. Run Pattern 1 on that assembled directory and retain `INTEGRITY.json` separately with the review record.
-3. Unpack the candidate into `my-plugin/`. Run `scan_package(Path("my-plugin"))` from Pattern 1 before copying anything into the candidate. If it succeeds, copy the retained manifest to `my-plugin/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
+3. In a fresh workspace, create an empty directory with `Path("candidate").mkdir()`. If it already exists, stop and choose a new workspace. Unpack the candidate only into `candidate/`. Reusing the reviewed `my-plugin/` directory or a previous extraction can leave files that the new package omitted.
+4. Run `scan_package(Path("candidate"))` from Pattern 1. If it succeeds, copy the retained manifest to `candidate/INTEGRITY.json` and run `promotion_check` below. Regenerating the manifest from the candidate would make the comparison miss changes since review.
 
 **Step 1 example for `github/awesome-copilot` only**
 
@@ -303,7 +304,7 @@ def promotion_check(plugin_dir: str) -> dict:
     all_passed = all(c["passed"] for c in checks.values())
     return {"ready": all_passed, "checks": checks}
 
-result = promotion_check("my-plugin/")
+result = promotion_check("candidate/")
 if result["ready"]:
     print("Example package checks passed")
 else:
@@ -320,7 +321,7 @@ else:
 Prepare two sibling directories under the runner's temporary directory before this step.
 
 - `review-tools/` holds `verify_plugin.py` from a trusted, reviewed revision. Use the imports and function definitions from Patterns 1 and 2, omit the example calls, and append the entry point below. Keep the workflow and verifier independent of the candidate.
-- `my-plugin/` holds only the unpacked candidate and the retained `INTEGRITY.json` copied from the review record following Pattern 4, step 3. Keep checkout metadata and build tools outside this directory.
+- Unpack each build into a new, empty `candidate/` directory. Follow Pattern 4, steps 3 and 4, to stage the candidate and the retained `INTEGRITY.json`. Keep checkout metadata and build tools outside this directory.
 
 ```python
 if __name__ == "__main__":
@@ -337,7 +338,7 @@ Run Python in isolated mode from the trusted tools directory. The explicit candi
 ```yaml
 - name: Verify plugin integrity
   working-directory: ${{ runner.temp }}/review-tools
-  run: python3 -I -B verify_plugin.py ../my-plugin
+  run: python3 -I -B verify_plugin.py ../candidate
 ```
 
 ---
