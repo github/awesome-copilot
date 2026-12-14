@@ -32,7 +32,8 @@ Many projects make explicit privacy promises: "zero cookies and zero third-party
    - `--max-mb`: largest file to scan (default 10 MB)
    - `--build-output`: PATH is a built site; also scan folders named `build/`, `out/`, `release/` and dot-folders, which are skipped in source scans
    - Exit codes: `0` nothing found, `1` findings, `2` incomplete scan or a missing path. Files that could not be read or were over the size limit are listed under **incomplete**; never report a clean result while that list is non-empty.
-   - URLs are reported by hostname only, so tokens in query strings or credentials in URLs never reach the output. Symbolic links and junctions are not followed.
+   - URLs are reported by hostname only, so tokens in query strings or credentials in URLs never reach the output. The scanner reads a URL's whole authority before taking the host after the last `@`; a URL whose host it cannot read safely is listed under **incomplete** without its text. Network code is reported by library name (`urllib.request`, `fetch`), never as the source line. Symbolic links and junctions are not followed.
+   - The fixture tests in `tests/test_scan_privacy.py` show what the scanner catches: `python -I -B -m unittest discover -s <skill-dir>/tests -v`.
 
    It reports findings by category:
 

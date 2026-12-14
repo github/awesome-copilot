@@ -7,7 +7,8 @@ Categories: fetches (resources a browser loads by itself), network code, depende
 trackers/SDKs, cookies, permissions, headers (HTML without a CSP meta tag). Findings are evidence for
 a human verdict, not a verdict: compare them with what the README and privacy policy promise.
 
-Only hostnames are reported for URLs, never paths, query strings or credentials.
+Only hostnames are reported for URLs, never paths, query strings or credentials; a URL whose host
+cannot be read safely is listed as incomplete. Network code is reported by library name, not source text.
 Symbolic links are not followed. Use --build-output when PATH is a built site, so folders
 named build/, out/, release/ etc. inside it are scanned too. Files that cannot be read or are larger than --max-mb are
 listed as "incomplete" rather than silently skipped.
@@ -34,14 +35,17 @@ TEXT_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx
 WEB_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte", ".svg"}
 MARKUP_EXT = {".html", ".htm", ".astro", ".vue", ".svelte", ".jsx", ".tsx", ".svg"}
 
-# Absolute or protocol-relative URL. Bounded quantifiers keep every pattern linear.
-URL = r"((?:https?:)?[/\\]{2}[^\s\"'`)<>]{1,2000})"
+# Where an absolute or protocol-relative URL starts. Group 1 is the opening quote, if any: the URL
+# runs to the matching quote, or for an unquoted CSS url() to ")". Bounded quantifiers keep patterns linear.
+URL_START = r"(?=(?i:https?:)?[/\\]{2})"
+URL_PREFIX = re.compile(r"(?i:https?:)?[/\\]{2,}")  # browsers accept any run of / and \ here
+MAX_AUTHORITY = 2000
 TEXT_FETCH_PATTERNS = [
-    ("css url()", re.compile(r"url\(\s*[\"']?" + URL)),
-    ("css @import", re.compile(r"@import\s+(?:url\(\s*)?[\"']?" + URL)),
-    ("js request", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?[\"'`]" + URL)),
-    ("js import", re.compile(r"\bfrom[ \t]*[\"']" + URL)),
-    ("js import", re.compile(r"\bimport(?:[ \t]*\([ \t]*|[ \t]*)[\"']" + URL)),
+    ("css url()", re.compile(r"url\(\s*([\"']?)" + URL_START)),
+    ("css @import", re.compile(r"@import\s+(?:url\(\s*)?([\"']?)" + URL_START)),
+    ("js request", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?([\"'`])" + URL_START)),
+    ("js import", re.compile(r"\bfrom[ \t]*([\"'])" + URL_START)),
+    ("js import", re.compile(r"\bimport(?:[ \t]*\([ \t]*|[ \t]*)([\"'])" + URL_START)),
 ]
 # Tag attributes that make a browser load a resource without a click.
 RESOURCE_ATTRS = {
@@ -51,16 +55,19 @@ RESOURCE_ATTRS = {
 }
 NON_FETCH_LINK_RELS = {"alternate", "canonical", "me", "sitemap", "author", "license", "help", "search", "next", "prev"}
 
+# Each match is reported by a fixed library label (its group 1, or the fixed label given), never as raw
+# source, so comments or strings on the same line cannot carry secrets into the report.
 NETWORK_CODE = [
     (".py .pyw", re.compile(r"^[ \t]*(?:import|from)[ \t]+(requests|urllib3|urllib\.request|httpx|aiohttp|socket|http\.client|websockets?|ftplib|smtplib)\b", re.M)),
-    (".py .pyw", re.compile(r"^[ \t]*from[ \t]+urllib[ \t]+import[ \t]+[^\n]{0,200}?\brequest\b", re.M)),
+    # "from urllib import parse, request": only names, commas and parentheses, so a comment cannot match.
+    (".py .pyw", re.compile(r"^[ \t]*from[ \t]+urllib[ \t]+import[ \t]+[\w, \t()]{0,200}?\brequest\b", re.M), "urllib.request"),
     (".cs", re.compile(r"\b(HttpClient|WebClient|HttpWebRequest|TcpClient|UdpClient|WebSocket)\b")),
     (".dart", re.compile(r"""import\s+['"]package:(http|dio|web_socket_channel|firebase_\w{1,40})/""")),
     (".rs", re.compile(r"\b(reqwest|ureq|hyper)::")),
     (".js .ts .mjs .cjs .jsx .tsx .vue .svelte .astro",
      re.compile(r"""(?:\brequire\(\s*|\bfrom\s+|\bimport\s+|\bimport\(\s*)['"]((?:node:)?(?:https?|http2|net|tls|dgram)|axios|node-fetch|got|ws|undici|ky|superagent)['"]""")),
     (".js .ts .mjs .cjs .jsx .tsx .vue .svelte .astro .html .htm",
-     re.compile(r"\bnew[ \t]+(XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection)\b|(?<![\w.])fetch\(|\.sendBeacon\(")),
+     re.compile(r"\bnew[ \t]+(XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection)\b|(?<![\w.])(fetch)\(|\.(sendBeacon)\(")),
 ]
 DEPENDENCY_FILES = {
     "requirements.txt": re.compile(r"(?im)^(requests|httpx|aiohttp|urllib3|sentry-sdk|posthog|mixpanel)\b"),
@@ -163,18 +170,42 @@ class Lines:
         return bisect.bisect_left(self.starts, pos) + 1
 
 
-def host(url: str) -> str | None:
-    # Browsers drop tabs/newlines and treat "\\" as "/" in http(s) URLs; do the same before parsing.
-    url = re.sub(r"[\t\n\r]", "", url.strip()).replace("\\", "/")
-    url = re.sub(r"^(https?:)?/{2,}", lambda m: (m.group(1) or "") + "//", url, flags=re.I)
-    if url.startswith("//"):
-        url = "https:" + url
-    if not re.match(r"https?://", url, re.I):
-        return None
+HOSTNAME = re.compile(r"[\w.-]{1,253}|[0-9a-f:.]{2,45}")  # DNS name (IDN letters too) or IP literal
+
+
+def url_host(text: str, pos: int, stops: str) -> tuple[str, str | None]:
+    """Hostname of the http(s) or protocol-relative URL that starts at text[pos].
+
+    The whole authority is read first (up to "/", "\\", "?", "#", whitespace or a character in stops) and
+    only then split at its last "@", so userinfo can never be mistaken for the host. Returns one of
+    ("host", name), ("dynamic", None) for a templated host, ("long", None) when the authority is longer
+    than MAX_AUTHORITY, ("bad", None) when no valid hostname can be read, or ("none", None) when text[pos]
+    starts no URL. Only "host" carries text from the source, and only a validated hostname.
+    """
+    m = URL_PREFIX.match(text, pos)
+    if not m:
+        return "none", None
+    start = end = m.end()
+    while end < len(text) and end - start <= MAX_AUTHORITY:
+        c = text[end]
+        if c in "/\\?#" or c.isspace() or c in stops:
+            break
+        end += 1
+    if end - start > MAX_AUTHORITY:
+        return "long", None
+    hostport = text[start:end].rpartition("@")[2]
+    if not hostport:
+        return "none", None
+    if "{" in hostport:  # ${host} or {{ host }}
+        return "dynamic", None
     try:
-        return urlparse(url).hostname
+        parsed = urlparse("https://" + hostport)
+        name, _port = parsed.hostname, parsed.port  # .port raises ValueError for a non-numeric port
     except ValueError:
-        return None
+        return "bad", None
+    if not name or not HOSTNAME.fullmatch(name):
+        return "bad", None
+    return "host", name.rstrip(".")
 
 
 def manifest_source_set(f: Path) -> str:
@@ -198,10 +229,17 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
             seen.add(key)
             out.append({"category": cat, "file": name, "line": line, "detail": detail})
 
-    def check_url(f, line, label, url):
-        h = host(url)
-        if h and h not in own and not any(h == a or h.endswith("." + a) for a in allow):
-            add("fetch", f, line, f"{label} -> {h}")  # hostname only: no path, query or credentials
+    def check_url(f, line, label, text, pos=0, stops=""):
+        kind, h = url_host(text, pos, stops)
+        if kind == "host":
+            if h not in own and not any(h == a or h.endswith("." + a) for a in allow):
+                add("fetch", f, line, f"{label} -> {h}")  # hostname only: no userinfo, path, query or fragment
+        elif kind == "dynamic":
+            add("fetch", f, line, f"{label} -> host built at run time; check where it points")
+        elif kind == "long":
+            incomplete.append({"path": f"{rel(f)}:{line}", "reason": f"{label}: URL authority over {MAX_AUTHORITY:,} characters, not checked"})
+        elif kind == "bad":
+            incomplete.append({"path": f"{rel(f)}:{line}", "reason": f"{label}: URL host could not be read, check it by hand"})
 
     for f in files(root, max_bytes, incomplete, build_output):
         try:
@@ -220,19 +258,24 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
                 except Exception as e:  # malformed markup must not abort the whole scan
                     incomplete.append({"path": rel(f), "reason": f"markup parse error: {e}"})
                 for line, label, url in p.urls:
-                    check_url(f, line, label, url)
+                    # Browsers strip leading/trailing spaces and drop tabs/newlines inside URL attributes.
+                    check_url(f, line, label, re.sub(r"[\t\n\r]", "", url.strip()))
                 if ext in {".html", ".htm"} and p.has_html and not p.has_csp:
                     add("header", f, 1, "HTML page without a Content-Security-Policy meta tag")
             for name, pat in TEXT_FETCH_PATTERNS:
                 for m in pat.finditer(text):
-                    check_url(f, line_of(m.start()), name, m.group(1))
+                    quote = m.group(1)
+                    # A quoted URL ends at its closing quote; an unquoted CSS url() also ends at ")".
+                    stops = quote + "<>" if quote else ")\"'`<>"
+                    check_url(f, line_of(m.start()), name, text, m.end(), stops)
             m = ELECTRON_RISK.search(text)
             if m:
                 add("permission", f, line_of(m.start()), f"Electron: {m.group(0)}")
-        for exts, pat in NETWORK_CODE:
+        for exts, pat, *fixed in NETWORK_CODE:
             if ext in exts.split():
                 for m in pat.finditer(text):
-                    add("network code", f, line_of(m.start()), m.group(0).strip()[:100])
+                    label = fixed[0] if fixed else next(g for g in m.groups() if g)
+                    add("network code", f, line_of(m.start()), label)
         if f.name in DEPENDENCY_FILES:
             for m in DEPENDENCY_FILES[f.name].finditer(text):
                 add("dependency", f, line_of(m.start()), m.group(1))
