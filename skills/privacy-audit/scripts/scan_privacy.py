@@ -35,17 +35,17 @@ TEXT_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx
 WEB_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte", ".svg"}
 MARKUP_EXT = {".html", ".htm", ".astro", ".vue", ".svelte", ".jsx", ".tsx", ".svg"}
 
-# Where an absolute or protocol-relative URL starts. Group 1 is the opening quote, if any: the URL
-# runs to the matching quote, or for an unquoted CSS url() to ")". Bounded quantifiers keep patterns linear.
-URL_START = r"(?=(?i:https?:)?[/\\]{2})"
+# Each pattern ends where a CSS or JS literal starts; group 1 is its opening quote, if any. The literal is
+# decoded (escapes included) before deciding whether it is a URL, so "https\3a //" or "\x2f\x2f" count too.
 URL_PREFIX = re.compile(r"(?i:https?:)?[/\\]{2,}")  # browsers accept any run of / and \ here
 MAX_AUTHORITY = 2000
+MAX_LITERAL = MAX_AUTHORITY + 100  # decoded characters read per literal: scheme, slashes and the authority
 TEXT_FETCH_PATTERNS = [
-    ("css url()", re.compile(r"url\(\s*([\"']?)" + URL_START)),
-    ("css @import", re.compile(r"@import\s+(?:url\(\s*)?([\"']?)" + URL_START)),
-    ("js request", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)[ \t]*\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?([\"'`])" + URL_START)),
-    ("js import", re.compile(r"\bfrom[ \t]*([\"'])" + URL_START)),
-    ("js import", re.compile(r"\bimport(?:[ \t]*\([ \t]*|[ \t]*)([\"'])" + URL_START)),
+    ("css url()", "css", re.compile(r"url\(\s*([\"']?)")),
+    ("css @import", "css", re.compile(r"@import\s+(?:url\(\s*)?([\"']?)")),
+    ("js request", "js", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)[ \t]*\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?([\"'`])")),
+    ("js import", "js", re.compile(r"\bfrom[ \t]*([\"'])")),
+    ("js import", "js", re.compile(r"\bimport(?:[ \t]*\([ \t]*|[ \t]*)([\"'])")),
 ]
 # Tag attributes that make a browser load a resource without a click.
 RESOURCE_ATTRS = {
@@ -116,7 +116,7 @@ class MarkupScanner(HTMLParser):
             value = a.get(attr, "")
             if not value:
                 continue
-            candidates = [c.strip().split()[0] for c in value.split(",") if c.strip()] if attr == "srcset" else [value.strip()]
+            candidates = srcset_urls(value) if attr == "srcset" else [value]
             for c in candidates:
                 self.urls.append((line, f"html {tag} {attr}", c))
 
@@ -183,27 +183,120 @@ class Lines:
 HOSTNAME = re.compile(r"[\w.-]{1,253}|[0-9a-f:.]{2,45}")  # DNS name (IDN letters too) or IP literal
 
 
-def url_host(text: str, pos: int, stops: str) -> tuple[str, str | None]:
-    """Hostname of the http(s) or protocol-relative URL that starts at text[pos].
+def srcset_urls(value: str) -> list[str]:
+    """URLs in a srcset, split as the HTML standard does: a URL is a run of non-space characters, so a
+    comma inside it (even in userinfo) does not end it; only trailing commas do."""
+    urls, i, n = [], 0, len(value)
+    while i < n:
+        while i < n and (value[i].isspace() or value[i] == ","):
+            i += 1
+        start = i
+        while i < n and not value[i].isspace():
+            i += 1
+        url = value[start:i]
+        if url.endswith(","):
+            url = url.rstrip(",")
+        else:  # skip the descriptors ("2x", "300w") up to the next comma outside parentheses
+            depth = 0
+            while i < n and not (value[i] == "," and depth == 0):
+                depth += {"(": 1, ")": -1}.get(value[i], 0)
+                i += 1
+        if url:
+            urls.append(url)
+    return urls
 
-    The whole authority is read first (up to "/", "\\", "?", "#", whitespace or a character in stops) and
-    only then split at its last "@", so userinfo can never be mistaken for the host. Returns one of
-    ("host", name), ("dynamic", None) for a templated host, ("long", None) when the authority is longer
-    than MAX_AUTHORITY, ("bad", None) when no valid hostname can be read, or ("none", None) when text[pos]
-    starts no URL. Only "host" carries text from the source, and only a validated hostname.
+
+HEX = set("0123456789abcdefABCDEF")
+
+
+def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, bool]:
+    """Decode the CSS or JS literal that starts at text[pos] (just after its opening quote, if any).
+
+    Returns (value, closed). Escapes are decoded the way the language does (JS \\xHH, \\uHHHH, \\u{H..};
+    CSS \\H{1,6}), so a URL is read as the browser sees it. Reading stops at the closing quote, or for an
+    unquoted CSS url() at whitespace or ")", or after MAX_LITERAL decoded characters (closed is False then).
     """
-    m = URL_PREFIX.match(text, pos)
+    out: list[str] = []
+    i, n = pos, len(text)
+    while i < n:
+        if len(out) >= MAX_LITERAL:
+            return "".join(out), False
+        c = text[i]
+        if quote and c == quote:
+            return "".join(out), True
+        if not quote and (c.isspace() or c in ")\"'("):
+            return "".join(out), True
+        if quote != "`" and c in "\r\n":
+            return "".join(out), True  # unterminated string ends at the line break
+        if c != "\\" or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt in "\r\n":  # line continuation
+            i += 3 if text[i + 1:i + 3] == "\r\n" else 2
+            continue
+        if lang == "css":
+            j = i + 1
+            while j < n and j - i <= 6 and text[j] in HEX:
+                j += 1
+            if j > i + 1:
+                code = int(text[i + 1:j], 16)
+                out.append(chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else "\ufffd")
+                if text[j:j + 2] == "\r\n":
+                    j += 2
+                elif j < n and text[j] in " \t\n\r\f":
+                    j += 1
+                i = j
+                continue
+            out.append(nxt)
+            i += 2
+            continue
+        # JavaScript
+        if nxt == "x" and all(ch in HEX for ch in text[i + 2:i + 4]) and len(text[i + 2:i + 4]) == 2:
+            out.append(chr(int(text[i + 2:i + 4], 16)))
+            i += 4
+        elif nxt == "u" and text[i + 2:i + 3] == "{":
+            close = text.find("}", i + 3, i + 12)
+            digits = text[i + 3:close] if close != -1 else ""
+            if digits and all(ch in HEX for ch in digits) and int(digits, 16) <= 0x10FFFF:
+                out.append(chr(int(digits, 16)))
+                i = close + 1
+            else:
+                out.append(nxt)
+                i += 2
+        elif nxt == "u" and len(text[i + 2:i + 6]) == 4 and all(ch in HEX for ch in text[i + 2:i + 6]):
+            out.append(chr(int(text[i + 2:i + 6], 16)))
+            i += 6
+        else:
+            out.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}.get(nxt, nxt))
+            i += 2
+    return "".join(out), True
+
+
+def url_host(url: str, complete: bool = True) -> tuple[str, str | None]:
+    """Hostname of url, if it is an http(s) or protocol-relative URL.
+
+    url must be the whole decoded value (an attribute value, a decoded literal or one srcset URL);
+    complete is False when it was cut at MAX_LITERAL. The whole authority (up to "/", "\\", "?" or "#",
+    as browsers read it) is taken before splitting at its last "@", so userinfo, even with spaces, commas
+    or escaped characters in it, is never mistaken for the host. Returns ("host", name), ("dynamic", None)
+    for a templated host, ("long", None) when the authority is over MAX_AUTHORITY characters or was cut,
+    ("bad", None) when no valid hostname can be read, or ("none", None) for anything that is not such a
+    URL. Only "host" carries text from the source, and only a validated hostname.
+    """
+    # Like browsers: drop tabs/newlines, trim leading and trailing spaces and control characters.
+    url = re.sub(r"[\t\n\r]", "", url).strip("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13"
+                                             "\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ")
+    m = URL_PREFIX.match(url)
     if not m:
         return "none", None
     start = end = m.end()
-    while end < len(text) and end - start <= MAX_AUTHORITY:
-        c = text[end]
-        if c in "/\\?#" or c.isspace() or c in stops:
-            break
+    while end < len(url) and url[end] not in "/\\?#":
         end += 1
-    if end - start > MAX_AUTHORITY:
+    if end - start > MAX_AUTHORITY or (end == len(url) and not complete):
         return "long", None
-    hostport = text[start:end].rpartition("@")[2]
+    hostport = url[start:end].rpartition("@")[2]
     if not hostport:
         return "none", None
     if "{" in hostport:  # ${host} or {{ host }}
@@ -239,8 +332,8 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
             seen.add(key)
             out.append({"category": cat, "file": name, "line": line, "detail": detail})
 
-    def check_url(f, line, label, text, pos=0, stops=""):
-        kind, h = url_host(text, pos, stops)
+    def check_url(f, line, label, url, complete=True):
+        kind, h = url_host(url, complete)
         if kind == "host":
             if h not in own and not any(h == a or h.endswith("." + a) for a in allow):
                 add("fetch", f, line, f"{label} -> {h}")  # hostname only: no userinfo, path, query or fragment
@@ -269,15 +362,13 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
                     incomplete.append({"path": rel(f), "reason": f"markup parse error: {e}"})
                 for line, label, url in p.urls:
                     # Browsers strip leading/trailing spaces and drop tabs/newlines inside URL attributes.
-                    check_url(f, line, label, re.sub(r"[\t\n\r]", "", url.strip()))
+                    check_url(f, line, label, url)
                 if ext in {".html", ".htm"} and p.has_html and not p.has_csp:
                     add("header", f, 1, "HTML page without a Content-Security-Policy meta tag")
-            for name, pat in TEXT_FETCH_PATTERNS:
+            for name, lang, pat in TEXT_FETCH_PATTERNS:
                 for m in pat.finditer(text):
-                    quote = m.group(1)
-                    # A quoted URL ends at its closing quote; an unquoted CSS url() also ends at ")".
-                    stops = quote + "<>" if quote else ")\"'`<>"
-                    check_url(f, line_of(m.start()), name, text, m.end(), stops)
+                    value, closed = decode_literal(text, m.end(), lang, m.group(1))
+                    check_url(f, line_of(m.start()), name, value, closed)
             m = ELECTRON_RISK.search(text)
             if m:
                 add("permission", f, line_of(m.start()), f"Electron: {m.group(0)}")

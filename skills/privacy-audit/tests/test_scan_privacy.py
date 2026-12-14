@@ -61,13 +61,36 @@ class NoSecretsInOutput(unittest.TestCase):
         self.assert_no_secrets(report, text)
         self.assertEqual(code, 2)
 
+    def test_css_escaped_paren_in_unquoted_url(self):
+        # In CSS "\\)" is an escaped ")", so the browser's host is cdn.example.com.
+        _, report, text = run({"a.css": r"a { background: url(https://alice:s3cr\)et@cdn.example.com/x.png); }"})
+        self.assertEqual(details(report, "fetch"), ["css url() -> cdn.example.com"])
+        self.assert_no_secrets(report, text)
+
     def test_unreadable_host_is_incomplete_not_echoed(self):
-        # In an unquoted CSS url() the URL ends at "\\"; "alice:s3cr" would otherwise be read as host:port.
-        code, report, text = run({"a.css": r"a { background: url(https://alice:s3cr\)et@cdn.example.com/x.png); }"})
+        code, report, text = run({"a.css": 'a { background: url("https://alice:s3cr:et/x.png"); }'})
         self.assertEqual(details(report, "fetch"), [])
         self.assertEqual(len(report["incomplete"]), 1)
         self.assert_no_secrets(report, text)
         self.assertEqual(code, 2)
+
+    def test_whitespace_in_userinfo(self):
+        _, report, text = run({"a.js": 'fetch("https://alice s3cr@cdn.example.com/x");',
+                               "p.html": '<img src="https://bob hunter2@img.example.com/a.png">'})
+        self.assertEqual(sorted(details(report, "fetch")), ["html img src -> img.example.com", "js request -> cdn.example.com"])
+        self.assert_no_secrets(report, text)
+
+    def test_comma_in_srcset_userinfo(self):
+        _, report, text = run({"p.html": '<img srcset="a.png 1x, https://alice,s3cr@img.example.com/b.png 2x">'})
+        self.assertEqual(details(report, "fetch"), ["html img srcset -> img.example.com"])
+        self.assert_no_secrets(report, text)
+
+    def test_escapes_in_js_and_css_literals(self):
+        _, report, text = run({"a.js": r'fetch("https://alice\x40cdn.example.com/x"); fetch("\u002f\u002fapi.example.org/y");',
+                               "a.css": r'a { background: url("https\3a //bob\40 img.example.net/x.png"); }'})
+        self.assertEqual(sorted(details(report, "fetch")),
+                         ["css url() -> img.example.net", "js request -> api.example.org", "js request -> cdn.example.com"])
+        self.assert_no_secrets(report, text)
 
     def test_query_token_and_path_are_dropped(self):
         _, report, text = run({"a.js": 'fetch("https://api.example.com/v1/x?token=abc&sig=def");'})
