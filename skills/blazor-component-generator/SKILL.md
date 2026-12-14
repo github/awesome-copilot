@@ -1,8 +1,7 @@
 ---
-name: 'blazor-component-generator'
-description: 'Generates a new Blazor component (Dialog, Form, Grid, or other UI component)'
+name: blazor-component-generator
+description: "Generates a new Blazor component (Dialog, Form, Grid, or other UI component) by first discovering and imitating the existing component patterns already used in the current Blazor project (e.g. component-library dialog/form/grid conventions, DTO-driven forms, service call patterns, localization keys). Use when the user asks to create, scaffold, or generate a new Blazor component, dialog, form, or data grid, or to add a new page/component that edits or lists a DTO/entity. Not for non-Blazor UI frameworks, for editing/refactoring an existing component's internals without adding new UI, or for generating backend API/controller code (see api-focused skills instead)."
 ---
-
 
 # Component Generator
 
@@ -28,19 +27,19 @@ Before asking the user anything component-specific, inspect the repository to le
 2. **Dialog pattern** — Search for an existing dialog service usage (e.g. `IDialogService`, `DialogService.ShowAsync`) and a representative dialog component to use as a structural reference (title, header color/options, action buttons, size, close behavior).
 3. **Form pattern** — Search for an existing form component bound to a DTO (field components used per data type, validation approach — e.g. `DataAnnotationsValidator`/`FluentValidationValidator`, error display, submit/cancel handling).
 4. **Grid pattern** — Search for an existing data grid component (grid component used, column definitions, paging/filtering/search conventions, row action patterns).
-5. **Localization** — Determine if the project uses a localization abstraction (e.g. `IStringLocalizer`, `L["Key"]`) and where resource files live (e.g. locale-specific `.json`/`.resx` files), so new user-facing text can follow the same convention and every locale found gets the new keys added.
+5. **Localization** — Determine if the project uses a localization abstraction (e.g. `IStringLocalizer`, `L["Key"]`) and where resource files live (e.g. locale-specific `.json`/`.resx` files). Only add new keys if this skill actually introduces new user-facing text; when it does, add the key (with an appropriate, non-placeholder translation) to every locale resource file the project already maintains — never add keys unconditionally or to locales the project doesn't use.
 6. **Naming & folder conventions** — Note where components of each type typically live (folder structure) and naming suffixes (e.g. `*Dialog.razor`, `*Form.razor`, `*Grid.razor`).
 
 Use these discovered references as the structural template for everything generated below — never invent a different pattern if a working one already exists in the repo.
 
 ## Tooling & Question Mechanics
 
-- **Always use the `ask_question` tool** to collect information from the user — never ask open-ended prose questions in a chat message. Every question must include 2-5 concrete options; the tool always also accepts freeform text as a fallback, but options must never be placeholder text like "I'll type it now" — see the rule below.
+- **Always use the host's structured question-asking tool** to collect information from the user — never ask open-ended prose questions in a chat message. This skill refers to that tool generically as "the question tool" below; invoke whichever one the current host actually exposes (for example `ask_question`, `ask_user`, or an equivalent). If the host exposes no such tool, fall back to asking one clearly-formatted question at a time in chat and explicitly wait for the user's reply before continuing — do not assume a specific tool name is available.
+- Every question must include 2-5 concrete options; the tool always also accepts freeform text as a fallback, but options must never be placeholder text like "I'll type it now" — see the rule below.
 - **Always discover real candidates before asking.** For any question whose answer identifies something that exists in the repo (target project/app, DTO name, service interface/method, existing component to reuse, folder location), search the codebase first (`code_search`, `grep_search`, `file_search`, `get_files_in_project`) and populate the options with the actual names/paths found (e.g. real DTO class names, real service interfaces and methods, real existing folders under the component root). Include an "Other / none of these" option so the user can still type a custom value when nothing matches.
-- **Batch independent questions together.** If several required pieces of information do not depend on each other's answers (e.g. target project, component name/folder, DTO name, service method, which columns/fields to include), ask them all in a single `ask_question` call with multiple question objects — do not make the user go through multiple round-trips for information that could be collected at once.
-- **Only ask sequentially when genuinely dependent.** Split into separate `ask_question` calls only when a later question's options depend on an earlier answer (e.g. "Is this a new component?" before "Is it a Form or free-form?", or the DTO name before listing its properties as field options).
-- **Never proceed with placeholders.** If a required field (target project/app, component name, folder path, DTO name, service method/interface) has not been answered yet, you must ask for it via `ask_question` — with real discovered candidates as options — before generating any code. Do not guess, invent, or leave `[ComponentName]`-style placeholders in generated output.
-- The question blocks below (Q1, Q2A-*, Q2B-*, Q2C-*, Q2D-*) describe *what* information is required and the options to offer; translate each into `ask_question` tool calls, batching where the "Batch independent questions together" rule applies.
+- **Batch independent questions together, ask dependent questions separately.** If several required pieces of information do not depend on each other's answers, ask them all in a single question-tool call with multiple question objects — do not make the user go through multiple round-trips for information that could be collected at once. Only ask questions one-at-a-time (sequentially) when a later question's options or wording genuinely depend on an earlier answer (e.g. the DTO name before listing its properties as field options, or a service method before asking whether it needs an ID parameter). When in doubt about whether two questions are independent, treat them as dependent and ask sequentially rather than guessing.
+- **Never proceed with placeholders.** If a required field (target project/app, component name, folder path, DTO name, service method/interface) has not been answered yet, you must ask for it via the question tool — with real discovered candidates as options — before generating any code. Do not guess, invent, or leave `[ComponentName]`-style placeholders in generated output.
+- The question blocks below (Q1, Q2A-*, Q2B-*, Q2C-*, Q2D-*) describe *what* information is required and the options to offer; translate each into question-tool calls, batching only where explicitly noted.
 
 ## Question Flow
 
@@ -51,7 +50,7 @@ Use these discovered references as the structural template for everything genera
 > 3. **Grid** — a data grid/list component with filters, actions, paging
 > 4. **Other** — describe what you need and I will look for the closest existing pattern in the repo to imitate
 
-**→ Ask via `ask_question`. Wait for answer before asking anything else.**
+**→ Ask via the question tool. Wait for answer before asking anything else.**
 
 ---
 
@@ -59,20 +58,15 @@ Use these discovered references as the structural template for everything genera
 
 After Q1 answer = "Dialog":
 
-- If the workspace contains multiple apps/projects, first ask (via `ask_question`) which app/project the dialog belongs to, offering each discovered app as an option.
-- Then batch Q2A-1, Q2A-2, Q2A-3, and Q2A-4 into a single `ask_question` call — they are independent of each other and all required before any code can be generated. Only ask Q2A-3b, Q2A-5/5a, Q2A-6, and Q2A-7/7a separately, since they depend on earlier answers or are open-ended lists.
+- If the workspace contains multiple apps/projects, first ask (via the question tool) which app/project the dialog belongs to, offering each discovered app as an option.
+- Batch Q2A-1 (host file) and Q2A-4 (dialog title) together with **Q2A-3 (component name)** into a single question-tool call — these are independent of each other and all required before any code can be generated.
+- Ask **Q2A-2 (dialog method name) only after Q2A-3 has been answered**, since the suggested/default method name depends on the component selected in Q2A-3 (e.g. `Open[ComponentName]Dialog`). Do not batch Q2A-2 with Q2A-1/3/4.
+- Ask Q2A-3b, Q2A-5/5a, Q2A-6, and Q2A-7/7a separately afterward, since they depend on earlier answers or are open-ended lists.
 
 ### Q2A-1: Dialog Host File
 > **Which file should contain the dialog method?**
 >
 > Present the discovered candidate code-behind / component files from the target project (e.g. page or grid component files) as options, plus an "Other" option to specify a new location.
-
-**→ Wait for answer.**
-
-### Q2A-2: Dialog Method Name
-> **What should the dialog method be named?**
->
-> Suggest a name following the project's discovered naming pattern (e.g. `Open[ComponentName]Dialog`), based on examples found in the repo.
 
 **→ Wait for answer.**
 
@@ -83,21 +77,28 @@ After Q1 answer = "Dialog":
 
 **→ Wait for answer. If the user says "new component", ask Q2A-3b.**
 
+### Q2A-4: Dialog Title
+> **What should the dialog title be?**
+>
+> Format: localization key (following the project's discovered convention) or plain text.
+>
+> *Note: If using a localization key that doesn't exist, I'll add it to every locale resource file the project already maintains, with a real translation for each.*
+
+**→ Wait for answer.**
+
+### Q2A-2: Dialog Method Name
+> **What should the dialog method be named?**
+>
+> Suggest a name following the project's discovered naming pattern (e.g. `Open[ComponentName]Dialog`), derived from the component name chosen in Q2A-3 and examples found in the repo.
+
+**→ Wait for answer. (Asked after Q2A-3 because the suggested name depends on the chosen component.)**
+
 ### Q2A-3b: Dialog Component Type (if new component)
 > **Is this new dialog component a Form (with DTO fields) or free-form content?**
 > 1. **Form** — edits/creates data via DTO (continue to Path 2B after dialog setup)
 > 2. **Free-form** — custom HTML/content, not a standard form
 
 **→ Wait for answer. If "Form", note to chain into Path 2B after Q2A-6.**
-
-### Q2A-4: Dialog Title
-> **What should the dialog title be?**
->
-> Format: localization key (following the project's discovered convention) or plain text.
->
-> *Note: If using a localization key that doesn't exist, I'll add it to every locale resource file found in the project automatically.*
-
-**→ Wait for answer.**
 
 ### Q2A-5: Dialog Method Parameters
 > **Does the dialog method need any parameters?**
@@ -124,19 +125,19 @@ After Q1 answer = "Dialog":
 ### Q2A-6: Dialog Configuration
 > **How should the dialog be styled and behave?**
 >
-> Select answers for each (use the options/enum values discovered in the project's component library during the Discovery Phase; fall back to these generic choices if none are found):
+> Select answers for each, using only the options/enum values actually discovered in the project's component library during the Discovery Phase. If discovery does not reveal the project's available values for one of these settings, do not guess at generic defaults (e.g. a literal `Primary` color, `Medium` size, or assuming backdrop-click is supported) — instead, ask the user directly what behavior/values the project supports for that setting, or inspect additional existing dialogs until a real example is found.
 >
-> **Header/Theme Color:** Default / Primary / Secondary / Info / Success / Warning / Error / Dark
+> **Header/Theme Color:** present the discovered color/theme options for the project's dialog component.
 >
 > **Show Action Buttons? (Yes/No)**
 > - Yes → shows Cancel/Confirm buttons
 > - No → custom button handling in component
 >
-> **Dialog Size:** Extra Small / Small / Medium (default) / Large / Extra Large
+> **Dialog Size:** present the discovered size options for the project's dialog component.
 >
-> **Close Button Visible? (Yes/No)**
+> **Close Button Visible? (Yes/No)** — only offer if the discovered dialog component actually supports this option.
 >
-> **Backdrop Click Closes Dialog? (Yes/No)**
+> **Backdrop Click Closes Dialog? (Yes/No)** — only offer if the discovered dialog component actually supports this option.
 
 **→ Wait for answer.**
 
@@ -171,14 +172,16 @@ After Q1 answer = "Form" OR after Q2A-3b answer = "Form":
 
 - If the workspace contains multiple apps/projects, first ask which app/project the form belongs to, offering each discovered app as an option.
 - Once the target project is known, search it for candidate DTOs (classes ending in `Dto` used for create/update operations) and candidate service interfaces (e.g. `I*AppService`/`I*Service`) with their methods, plus existing component/page folders.
-- Batch Q2B-0 (component name/folder, offering discovered folders as options), Q2B-1 (DTO name, offering discovered DTOs as options), Q2B-2 (service method, offering discovered service methods as options), and Q2B-3 (Create/Update/Custom) into a single `ask_question` call — they are all required and independent. Ask Q2B-4/4a (component parameters) and Q2B-5/5a/5b (fields) afterward, since the field list depends on first inspecting the DTO chosen in Q2B-1.
+- Batch Q2B-0 (component name/folder, offering discovered folders as options) and Q2B-1 (DTO name, offering discovered DTOs as options) into a single question-tool call — they are independent and both required.
+- Ask **Q2B-2 (service method) on its own**, then inspect the chosen service method's signature, and only then ask **Q2B-3 (whether an ID parameter is needed)** — Q2B-3's options depend on what the selected service method actually requires, so it must not be batched with Q2B-2 or answered before the method is known.
+- Ask Q2B-4/4a (component parameters) and Q2B-5/5a/5b (fields) afterward, since the field list depends on first inspecting the DTO chosen in Q2B-1.
 
 ### Q2B-0: Component Name & Location
 > **What should the form component be named, and where should it live (folder path)?**
 >
 > Options: present folders/components discovered in the target project as choices (e.g. existing sibling component folders), plus an "Other" option for a new folder path.
 
-**→ Ask via `ask_question` with discovered folder options.**
+**→ Ask via the question tool with discovered folder options.**
 
 ### Q2B-1: DTO Name
 > **What is the name of the DTO this form uses?**
@@ -187,20 +190,22 @@ After Q1 answer = "Form" OR after Q2A-3b answer = "Form":
 >
 > *I'll inspect the chosen DTO file to see its properties and validation rules.*
 
-**→ Ask via `ask_question` with discovered DTO options.**
+**→ Ask via the question tool with discovered DTO options.**
 
 ### Q2B-2: Service Information
 > **What service method should save this form?**
 >
 > Options: present candidate `[ServiceInterface].[MethodName]` pairs found via search in the target project, plus an "Other" option.
 
-**→ Wait for answer.**
+**→ Wait for answer, then inspect the selected method's signature before asking Q2B-3.**
 
 ### Q2B-3: Service Method Signature
 > **Does the service method need an ID parameter?**
 > 1. **Create** — `CreateAsync(dto)` — no ID needed
 > 2. **Update** — `UpdateAsync(id, dto)` — ID required
 > 3. **Custom** — `[MethodName](id, dto)` or other — specify
+>
+> Pre-select/confirm based on the actual signature of the service method chosen in Q2B-2 rather than asking this blind.
 
 **→ Wait for answer.**
 
@@ -297,7 +302,7 @@ After Q1 answer = "Form" OR after Q2A-3b answer = "Form":
 After Q1 answer = "Grid":
 
 - If the workspace contains multiple apps/projects, first ask which app/project the grid belongs to.
-- Batch Q2C-1 (location/component name), Q2C-2 (DTO), and Q2C-3 (data service) into a single `ask_question` call — they are all required and independent. Ask Q2C-4/4a (columns), Q2C-5/5a (row actions), and Q2C-6 (features) afterward, since columns depend on inspecting the DTO found from Q2C-2.
+- Batch Q2C-1 (location/component name), Q2C-2 (DTO), and Q2C-3 (data service) into a single question-tool call — they are all required and independent of each other. Ask Q2C-4/4a (columns), Q2C-5/5a (row actions), and Q2C-6 (features) afterward, since columns depend on inspecting the DTO found from Q2C-2.
 
 ### Q2C-1: Grid Location
 > **Where should the grid component be created?**
@@ -441,9 +446,9 @@ After Q1 answer = "Other":
 
 ## KEY PRINCIPLES (apply to all paths)
 
-1. **One Question at a Time** — Always wait for the user's answer before asking the next question
+1. **Batch only truly independent questions; otherwise ask one at a time** — Use a single question-tool call for questions whose options don't depend on each other's answers (as called out per-path above). For any question whose options or wording depend on a prior answer, ask it separately and always wait for the user's answer before asking the dependent question.
 2. **Type Safety** — Always use `nameof()` for parameter names
-3. **Localization** — Follow the project's discovered localization convention for all user-facing text; add missing keys to every locale resource file found in the project
+3. **Localization** — Follow the project's discovered localization convention for all user-facing text. Only add new keys when this skill introduces new user-facing text, and when it does, add the key — with a real, appropriate translation — to every locale resource file the project already maintains.
 4. **Callbacks** — Use `EventCallback.Factory.Create()` for proper async callbacks
 5. **Consistency** — Follow the established pattern discovered for the chosen component type; never invent a new pattern if a working one already exists
 6. **Validation** — Include validation in forms using whichever validator the project already uses (e.g. `DataAnnotationsValidator` or `FluentValidationValidator`), derived from DTO data annotations
@@ -458,8 +463,7 @@ After Q1 answer = "Other":
 
 1. Run the Discovery Phase to learn the project's component library, dialog/form/grid conventions, localization approach, and folder/naming conventions.
 2. Ask Q1 (component type).
-3. Based on the answer, ask only the relevant path questions (2A/2B/2C/2D), one at a time.
-4. **Wait for each answer before asking the next question.**
-5. Inspect reference files discovered in-repo as needed to match structure precisely.
-6. Chain paths if needed (e.g., Dialog → Form, Grid → Dialog → Form).
-7. Generate and deliver the code, following the discovered conventions exactly.
+3. Based on the answer, ask only the relevant path questions (2A/2B/2C/2D), batching only where explicitly called out and otherwise one at a time, always waiting for dependent answers before proceeding.
+4. Inspect reference files discovered in-repo as needed to match structure precisely.
+5. Chain paths if needed (e.g., Dialog → Form, Grid → Dialog → Form).
+6. Generate and deliver the code, following the discovered conventions exactly.
