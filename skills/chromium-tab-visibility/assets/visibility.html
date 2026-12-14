@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Chromium tab visibility probe</title>
+<h1>Chromium tab visibility probe</h1>
+<p>Open a second tab in this window, switch to it, and then return here.</p>
+<output aria-label="Visibility history" style="white-space: pre-wrap; font: 1rem monospace"></output>
+<script>
+  const output = document.querySelector('output');
+  const history = [];
+
+  function record(event) {
+    history.push({
+      event,
+      visibilityState: document.visibilityState,
+      hasFocus: document.hasFocus(),
+    });
+    output.textContent = history.map(entry => JSON.stringify(entry)).join('\n');
+  }
+
+  document.addEventListener('visibilitychange', () => record('visibilitychange'));
+  window.addEventListener('blur', () => record('blur'));
+  window.addEventListener('focus', () => record('focus'));
+  record('load');
+</script>
+</html>
