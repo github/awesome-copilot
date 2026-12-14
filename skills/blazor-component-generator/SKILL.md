@@ -447,9 +447,9 @@ After Q1 answer = "Other":
 ## KEY PRINCIPLES (apply to all paths)
 
 1. **Batch only truly independent questions; otherwise ask one at a time** — Use a single question-tool call for questions whose options don't depend on each other's answers (as called out per-path above). For any question whose options or wording depend on a prior answer, ask it separately and always wait for the user's answer before asking the dependent question.
-2. **Type Safety** — Always use `nameof()` for parameter names
+2. **Type Safety** — Use `nameof(ComponentParameter)` when referring to component-parameter names in keys or callbacks; declare method parameters normally
 3. **Localization** — Follow the project's discovered localization convention for all user-facing text. Only add new keys when this skill introduces new user-facing text, and when it does, add the key — with a real, appropriate translation — to every locale resource file the project already maintains.
-4. **Callbacks** — Use `EventCallback.Factory.Create()` for proper async callbacks
+4. **Callbacks** — When constructing callbacks programmatically, use `EventCallback.Factory.Create(this, callback)` (or the generic overload with a receiver and callback); in Razor markup, bind the handler directly.
 5. **Consistency** — Follow the established pattern discovered for the chosen component type; never invent a new pattern if a working one already exists
 6. **Validation** — Include validation in forms using whichever validator the project already uses (e.g. `DataAnnotationsValidator` or `FluentValidationValidator`), derived from DTO data annotations
 7. **Error Handling** — Wrap service calls in try/catch and surface errors using the project's existing error-display convention
