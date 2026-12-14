@@ -144,7 +144,7 @@ Skills are self-contained folders in the `skills/` directory that include a `SKI
 Canvas extensions live in `extensions/<extension-id>/` as reusable source components. They are shipped only through plugin manifests in `plugins/`.
 
 1. **Create/update the extension source**: Add or update `extensions/<extension-id>/extension.mjs`
-2. **Register the extension plugin**: Add `plugins/<extension-id>/plugin.json`:
+2. **Register the extension**: Add `./extensions/<extension-id>` to the sorted `extensions.com.github.awesome-copilot.extensions` array in the parent plugin's `plugin.json`, or create `plugins/<extension-id>/plugin.json` for a standalone plugin:
    - Required: `name` (matching folder name), `description`, `version`
    - Optional: `author`, `keywords`
    - `extensions.com.github.copilot.logo` **must** be exactly `"assets/preview.png"`
