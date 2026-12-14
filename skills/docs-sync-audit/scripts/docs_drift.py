@@ -221,11 +221,15 @@ def unreferenced_modules(repo: Path, files: list[str]) -> set[str]:
     entrypoint = re.compile(
         r"(^|/)(server|main|index|app|cli|__init__|__main__|conftest|setup|wsgi|asgi)\.[A-Za-z]+$",
         re.I)
+    python_main_guard = re.compile(r"""^if[ \t]+__name__[ \t]*==[ \t]*(['"])__main__\1[ \t]*:""", re.M)
+    standalone: set[str] = set()
     imported: set[str] = set()
     for rel in code:
         text = read(repo / rel)
         if not text:
             continue
+        if rel.endswith(".py") and python_main_guard.search(text):
+            standalone.add(rel)
         for groups in IMPORT_SPEC.findall(text):
             ref = next((g for g in groups if g), "").strip()
             if not ref:
@@ -237,7 +241,7 @@ def unreferenced_modules(repo: Path, files: list[str]) -> set[str]:
                     imported.add(part.lower())
     out = set()
     for rel in code:
-        if entrypoint.search(rel):
+        if rel in standalone or entrypoint.search(rel):
             continue
         stem = Path(rel).stem.lower()
         if stem not in imported and Path(rel).name.lower() not in imported:
