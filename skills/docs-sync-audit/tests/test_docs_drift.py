@@ -54,6 +54,27 @@ class SkillRelativeScriptTests(unittest.TestCase):
                          [(".claude/skills/example/SKILL.md", 3)])
 
 
+class RelativeLinkTests(unittest.TestCase):
+    def test_percent_encoded_paths_are_decoded_after_removing_the_fragment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "docs").mkdir()
+            (repo / "docs/Getting Started.md").write_text("# Install\n")
+            (repo / "docs/C++#1.png").touch()
+            (repo / "docs/Literal%20name.md").touch()
+            (repo / "README.md").write_text(
+                "[Install](docs/Getting%20Started.md#install)\n"
+                "![Example](docs/C++%231.png)\n"
+                "[Literal](docs/Literal%2520name.md)\n"
+                "[Missing](docs/No%20Such.md)\n"
+            )
+            files = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.is_file())
+            findings = dd.build(repo, files)["findings"]
+            links = [f for f in findings if f["kind"] == "broken-link"]
+            self.assertEqual([f["line"] for f in links], [4])
+            self.assertIn("docs/No%20Such.md", links[0]["detail"])
+
+
 class ShellCommentTests(unittest.TestCase):
     def test_ignore_comments_but_keep_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
