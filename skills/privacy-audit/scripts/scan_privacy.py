@@ -9,7 +9,7 @@ a human verdict, not a verdict: compare them with what the README and privacy po
 
 Only hostnames are reported for URLs, never paths, query strings or credentials; a URL whose host
 cannot be read safely is listed as incomplete. Network code is reported by library name, not source text.
-Symbolic links are not followed. Use --build-output when PATH is a built site, so folders
+Symbolic links are not followed but listed as incomplete. Use --build-output when PATH is a built site, so folders
 named build/, out/, release/ etc. inside it are scanned too. Files that cannot be read or are larger than --max-mb are
 listed as "incomplete" rather than silently skipped.
 
@@ -43,7 +43,7 @@ MAX_AUTHORITY = 2000
 TEXT_FETCH_PATTERNS = [
     ("css url()", re.compile(r"url\(\s*([\"']?)" + URL_START)),
     ("css @import", re.compile(r"@import\s+(?:url\(\s*)?([\"']?)" + URL_START)),
-    ("js request", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?([\"'`])" + URL_START)),
+    ("js request", re.compile(r"\b(?:fetch|sendBeacon|axios(?:\.\w{1,10})?|\.open)[ \t]*\(\s*(?:[\"'`]\w{1,10}[\"'`]\s*,\s*)?([\"'`])" + URL_START)),
     ("js import", re.compile(r"\bfrom[ \t]*([\"'])" + URL_START)),
     ("js import", re.compile(r"\bimport(?:[ \t]*\([ \t]*|[ \t]*)([\"'])" + URL_START)),
 ]
@@ -67,7 +67,9 @@ NETWORK_CODE = [
     (".js .ts .mjs .cjs .jsx .tsx .vue .svelte .astro",
      re.compile(r"""(?:\brequire\(\s*|\bfrom\s+|\bimport\s+|\bimport\(\s*)['"]((?:node:)?(?:https?|http2|net|tls|dgram)|axios|node-fetch|got|ws|undici|ky|superagent)['"]""")),
     (".js .ts .mjs .cjs .jsx .tsx .vue .svelte .astro .html .htm",
-     re.compile(r"\bnew[ \t]+(XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection)\b|(?<![\w.])(fetch)\(|\.(sendBeacon)\(")),
+     # fetch() is the global function, also as window./globalThis./self.fetch, but not someObject.fetch().
+     re.compile(r"\bnew[ \t]+(XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection)\b"
+                r"|(?<![\w.$])(?:(?:window|globalThis|self)[ \t]*\.[ \t]*)?(fetch)[ \t]*\(|\.[ \t]*(sendBeacon)[ \t]*\(")),
 ]
 DEPENDENCY_FILES = {
     "requirements.txt": re.compile(r"(?im)^(requests|httpx|aiohttp|urllib3|sentry-sdk|posthog|mixpanel)\b"),
@@ -98,14 +100,17 @@ class MarkupScanner(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         line = self.getpos()[0]
-        a = {k.lower(): (v or "") for k, v in attrs}
+        a: dict[str, str] = {}
+        for k, v in attrs:
+            a.setdefault(k.lower(), v or "")  # like browsers, the first of duplicate attributes wins
         if tag == "html":
             self.has_html = True
         elif tag == "meta" and a.get("http-equiv", "").strip().lower() == "content-security-policy" and a.get("content", "").strip():
             self.has_csp = True
         elif tag == "link":
             rels = set(a.get("rel", "").lower().split())
-            if a.get("href") and not rels & NON_FETCH_LINK_RELS:
+            # Skip a link only when every rel is a non-fetching one: rel="preload alternate" still loads.
+            if a.get("href") and not (rels and rels <= NON_FETCH_LINK_RELS):
                 self.urls.append((line, "html link", a["href"]))
         for attr in RESOURCE_ATTRS.get(tag, ()):
             value = a.get(attr, "")
@@ -144,7 +149,12 @@ def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool
         for e in entries:
             try:
                 if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
-                    continue  # never follow links out of (or back into) the scanned tree
+                    # Never follow links out of (or back into) the scanned tree, but say what was left out
+                    # when it would otherwise have been scanned.
+                    if (e.name not in skip and not (e.name.startswith(".") and not build_output)
+                            and (e.suffix.lower() in TEXT_EXT or e.name in DEPENDENCY_FILES or e.is_dir())):
+                        incomplete.append({"path": rel(e), "reason": "symbolic link or junction, not followed; scan its target separately"})
+                    continue
                 if e.is_dir():
                     if e.name not in skip and not (e.name.startswith(".") and not build_output):
                         stack.append(e)

@@ -125,6 +125,36 @@ class Detection(unittest.TestCase):
         _, report, _ = run({"a.js": "fetch(endpoint); new WebSocket(url);"})
         self.assertEqual(sorted(details(report, "network code")), ["WebSocket", "fetch"])
 
+    def test_qualified_and_spaced_fetch(self):
+        _, report, _ = run({"a.js": "window.fetch(a); globalThis.fetch (b); navigator.sendBeacon (c, d);"})
+        self.assertEqual(sorted(details(report, "network code")), ["fetch", "sendBeacon"])
+        _, report, _ = run({"b.js": "client.fetch(a); cache.prefetch(b);"})
+        self.assertEqual(details(report, "network code"), [])
+
+    def test_first_duplicate_attribute_wins(self):
+        _, report, _ = run({"p.html": '<script src="https://cdn.example.com/a.js" src="local.js"></script>'})
+        self.assertEqual(details(report, "fetch"), ["html script src -> cdn.example.com"])
+
+    def test_link_with_a_fetching_rel_among_others(self):
+        _, report, _ = run({"p.html": '<link rel="preload alternate" href="https://cdn.example.com/f.woff2">'
+                                      '<link rel="alternate" href="https://feeds.example.com/rss">'})
+        self.assertEqual(details(report, "fetch"), ["html link -> cdn.example.com"])
+
+    def test_symlink_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, outside = Path(tmp) / "site", Path(tmp) / "outside.js"
+            root.mkdir()
+            outside.write_text('fetch("https://api.example.com/x");', encoding="utf-8")
+            try:
+                (root / "linked.js").symlink_to(outside)
+            except OSError:
+                self.skipTest("creating symbolic links is not allowed here")
+            proc = subprocess.run([sys.executable, "-I", str(SCANNER), str(root), "--json"],
+                                  capture_output=True, text=True, encoding="utf-8")
+        report = json.loads(proc.stdout)
+        self.assertEqual((proc.returncode, report["findings"]), (2, []))
+        self.assertEqual([i["path"] for i in report["incomplete"]], ["linked.js"])
+
     def test_php_cookie(self):
         _, report, _ = run({"index.php": "<?php setcookie('a', 'b'); ?>"})
         self.assertTrue(details(report, "cookie"))
