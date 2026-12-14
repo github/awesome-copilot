@@ -35,6 +35,7 @@ are used, because the right-hand side is a credential by design.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import shutil
@@ -192,6 +193,105 @@ def fenced_blocks(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def python_env_constant_reads(text: str) -> dict[int, list[str]]:
+    """Resolve simple module constants without importing or executing the scanned file."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}  # The existing literal scan still works on incomplete Python.
+
+    os_imports = {
+        alias: (stmt.lineno, stmt.col_offset)
+        for stmt in tree.body if isinstance(stmt, ast.Import)
+        for alias in stmt.names if alias.name.split(".")[0] == "os" and not alias.asname
+    }
+    if not os_imports:
+        return {}
+    first_import = min(os_imports.values())
+    constants = {}
+    annotations = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+        elif isinstance(stmt, ast.AnnAssign):
+            target = stmt.target
+            if stmt.value is None:
+                # A module annotation alone does not bind the name.
+                annotations.add(target)
+                continue
+        else:
+            continue
+        value = stmt.value
+        if (isinstance(target, ast.Name) and isinstance(value, ast.Constant)
+                and isinstance(value.value, str) and ENV_NAME.fullmatch(value.value)):
+            if target.id == "os":
+                return {}
+            constants[target.id] = (target, value.value)
+    if not constants:
+        return {}
+
+    # Function and method bodies can read globals defined later. Defaults
+    # and decorators are evaluated in the enclosing scope. Traverse each
+    # subtree once, even for nested definitions.
+    deferred = set()
+    pending = [tree]
+    while pending:
+        parent = pending.pop()
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt in parent.body:
+                deferred.update(child for child in ast.walk(stmt)
+                                if isinstance(child, (ast.Call, ast.Subscript)))
+        else:
+            pending.extend(ast.iter_child_nodes(parent))
+
+    # Be conservative about shadowing. A second binding anywhere in the file
+    # makes the name ambiguous, even if only some uses are affected.
+    candidates = []
+    for node in ast.walk(tree):
+        if node in annotations:
+            continue
+        bound = None
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            if node.id not in constants or constants[node.id][0] is not node:
+                bound = node.id
+        elif isinstance(node, ast.arg):
+            bound = node.arg
+        elif isinstance(node, ast.alias):
+            if node not in os_imports:
+                bound = node.asname or node.name.split(".")[0]
+        else:
+            # Definitions, exception targets and structural pattern captures.
+            bound = getattr(node, "name", None) or getattr(node, "rest", None)
+        if bound in ("os", "*"):
+            return {}
+        constants.pop(bound, None)
+
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            obj = node.func.value
+            if node.func.attr == "get" and isinstance(obj, ast.Attribute) and obj.attr == "environ":
+                obj = obj.value
+            elif node.func.attr != "getenv":
+                continue
+            key = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "key"), None)
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load)
+              and isinstance(node.value, ast.Attribute) and node.value.attr == "environ"):
+            key, obj = node.slice, node.value.value
+        else:
+            continue
+        if isinstance(obj, ast.Name) and obj.id == "os" and isinstance(key, ast.Name):
+            candidates.append((node, key.id))
+    reads: dict[int, list[str]] = {}
+    for node, key in candidates:
+        if key not in constants:
+            continue
+        target, name = constants[key]
+        last_binding = max(first_import, (target.lineno, target.col_offset))
+        if node in deferred or last_binding < (node.lineno, node.col_offset):
+            reads.setdefault(node.lineno, []).append(name)
+    return reads
+
+
 def env_names_from_code(repo: Path, files: list[str]) -> dict[str, list[str]]:
     """Env var names the code reads, mapped to every location that reads them."""
     found: dict[str, list[str]] = {}
@@ -201,7 +301,12 @@ def env_names_from_code(repo: Path, files: list[str]) -> dict[str, list[str]]:
         text = read(repo / rel)
         if not text or "env" not in text.lower():
             continue
+        constants = {}
+        if rel.endswith(".py") and "os" in text:
+            constants = python_env_constant_reads(text)
         for i, line in enumerate(text.splitlines(), start=1):
+            for name in constants.get(i, ()):
+                found.setdefault(name, []).append(f"{rel}:{i}")
             for pattern in ENV_IN_CODE:
                 for name in pattern.findall(line):
                     found.setdefault(name, []).append(f"{rel}:{i}")
