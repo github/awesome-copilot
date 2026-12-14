@@ -81,14 +81,28 @@ catches the common bug of pointing `-ForEach` at a variable that wasn't defined 
   that brings back the silent skipping it's meant to catch — prefer fixing the data or using
   `-AllowNullOrEmptyForEach` where empty is genuinely expected.
 
-  `-AllowNullOrEmptyForEach` on a block does not cover a `-ForEach` nested inside it. With empty
-  data the block body is still discovered once, so an inner `It -ForEach $someEmptyThing` throws and
-  takes the file with it. Allow it on the inner one too:
+  `-AllowNullOrEmptyForEach` on a block does not cover a `-ForEach` nested inside it. When the outer
+  collection **has items** and an inner one is empty, the inner `-ForEach` throws and takes the file
+  with it, so allow it on the inner one too:
 
   ```powershell
   Context '<Name>' -ForEach $groups -AllowNullOrEmptyForEach {
       It '<_.Line>' -ForEach $Items -AllowNullOrEmptyForEach { }
   }
+  ```
+
+  An outer collection that is itself empty and allowed needs nothing inside it: `Describe` and
+  `Context` return before creating the block (`src/functions/Describe.ps1` and
+  `src/functions/Context.ps1`, the `# @() or $null is provided and allowed, do nothing` branch), so
+  the body is never discovered. Measured on 6.2.0 and 6.3.0: an allowed empty outer collection passes
+  with the inner flag absent.
+
+  Check what the outer collection really holds before concluding it is empty. A pipeline over `$null`
+  runs its body once, so this leaves **one** item, not zero, and that item carries empty inner data:
+
+  ```powershell
+  $groups = @($results.ScriptName | Get-Unique | ForEach-Object { @{ Name = $_; Items = @() } })
+  # $results is empty -> $results.ScriptName is $null -> ForEach-Object still runs once -> $groups.Count is 1
   ```
 
 ### Duplicate setup/teardown blocks throw

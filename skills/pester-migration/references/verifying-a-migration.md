@@ -71,7 +71,10 @@ else {
     }
 }
 
-$rows | Export-Csv -Path $OutFile -NoTypeInformation
+# -Encoding matters across editions: Windows PowerShell 5.1 writes ASCII by default and
+# PowerShell 7 writes UTF-8, so a baseline captured in 5.1 and compared against a pwsh run
+# reports every non-ASCII test name as removed and added.
+$rows | Export-Csv -Path $OutFile -NoTypeInformation -Encoding UTF8
 ```
 
 Then report three numbers, not one:
@@ -84,7 +87,7 @@ the occurrences and key by name plus occurrence number:
 ```powershell
 function Read-Rows ([string] $File) {
     $seen = @{}
-    Import-Csv $File | ForEach-Object {
+    Import-Csv $File -Encoding UTF8 | ForEach-Object {
         $n = 1 + [int] $seen[$_.Path]
         $seen[$_.Path] = $n
         [pscustomobject]@{ Key = "$($_.Path)#$n"; Result = $_.Result }
@@ -104,7 +107,7 @@ Check that the row counts survive the keying, so a mistake in the comparison can
 clean result:
 
 ```powershell
-"rows: $((Import-Csv .\before.csv).Count) before, $((Import-Csv .\after.csv).Count) after"
+"rows: $((Import-Csv .\before.csv -Encoding UTF8).Count) before, $((Import-Csv .\after.csv -Encoding UTF8).Count) after"
 "keys: $($before.Count) before, $($after.Count) after"
 ```
 
