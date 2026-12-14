@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cloud Architecture Designer</title>
+<link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <header>
+      <h1>Cloud Architecture Designer</h1>
+      <p class="stage" id="version"></p>
+    </header>
+    <div class="topbar-status">
+      <p id="status" class="status" role="status" aria-live="polite">Loading…</p>
+      <p id="reconnect-tools" class="tools" hidden><button id="reconnect" type="button">Reconnect</button></p>
+    </div>
+  </div>
+  <p id="error" class="error" hidden></p>
+
+  <section id="setup" class="panel panel-danger setup" aria-labelledby="setup-heading" hidden>
+    <h2 id="setup-heading">Setup needed</h2>
+    <p id="setup-run-command">The canvas's two libraries, the diagram renderer and the YAML parser, are not installed yet. Run this command once in a terminal, then reload the window (<strong>Developer: Reload Window</strong>):</p>
+    <p id="setup-run-folder" hidden>The canvas's two libraries, the diagram renderer and the YAML parser, are not installed yet. This folder's path has characters a terminal could misread, so open a terminal in it yourself and run <code>npm ci</code> there once, then reload the window (<strong>Developer: Reload Window</strong>):</p>
+    <textarea id="setup-command" rows="2" readonly spellcheck="false" aria-label="Install command"></textarea>
+    <p class="tools"><button id="copy-setup" type="button">Copy command</button><span id="setup-message" class="muted" role="status"></span></p>
+  </section>
+
+  <section id="error-diagnostics-section" class="panel panel-danger" aria-labelledby="error-diagnostics-heading" hidden>
+    <h2 id="error-diagnostics-heading">Problems in the last submission</h2>
+    <ul id="error-diagnostics" class="list"></ul>
+  </section>
+
+  <div class="workspace">
+    <div class="primary">
+      <section class="diagram-section" aria-labelledby="diagram-heading">
+        <div class="diagram-bar">
+          <div class="diagram-title">
+            <h2 id="diagram-heading">Diagram</h2>
+            <p id="diagram-note" class="muted">Nothing rendered yet. Ask Copilot to render a chart and submit it to this canvas.</p>
+          </div>
+          <div class="diagram-actions">
+            <p id="stale-badge" class="badge" hidden></p>
+            <div id="diagram-tools" class="tools" hidden>
+              <button id="zoom" type="button" aria-pressed="false">Show at native size</button>
+            </div>
+          </div>
+        </div>
+        <div id="diagram-frame" class="frame">
+          <img id="diagram" class="card" alt="" hidden />
+        </div>
+        <ul id="legend" class="legend" aria-label="Legend" hidden></ul>
+      </section>
+
+      <div class="view-group">
+        <section id="view-section" class="panel" aria-labelledby="view-heading" hidden>
+          <h2 id="view-heading">View</h2>
+          <fieldset id="view-controls" class="controls">
+            <legend class="visually-hidden">Diagram view</legend>
+            <label>Group by
+              <select id="view-group">
+                <option value="namespace">Namespace</option>
+                <option value="none">Nothing</option>
+              </select>
+            </label>
+            <label>Direction
+              <select id="view-direction">
+                <option value="TB">Top to bottom</option>
+                <option value="LR">Left to right</option>
+              </select>
+            </label>
+            <fieldset class="kinds">
+              <legend>Hide kinds</legend>
+              <div id="view-kinds"></div>
+            </fieldset>
+          </fieldset>
+          <p id="view-message" class="muted" aria-live="polite"></p>
+        </section>
+
+        <section id="view-file-section" class="panel" aria-labelledby="view-file-heading" hidden>
+          <h2 id="view-file-heading">Saved view</h2>
+          <dl class="facts">
+            <div><dt>File</dt><dd id="view-file-path" class="mono"></dd></div>
+            <div><dt>Status</dt><dd id="view-file-status"></dd></div>
+          </dl>
+          <p id="view-file-unsaved" class="note" hidden>The view has changed since then. It is not saved yet.</p>
+          <div class="tools">
+            <button id="view-file-save" type="button">Save view</button>
+          </div>
+          <p class="muted small">Publishing the diagram also saves the view.</p>
+          <p id="view-file-message" class="muted" aria-live="polite"></p>
+        </section>
+      </div>
+    </div>
+
+    <div class="aside">
+      <!-- Outline comes first, so selecting an item opens Selected below it instead of pushing the Outline down. -->
+      <section id="outline-section" class="panel" aria-labelledby="outline-heading" hidden>
+        <h2 id="outline-heading">Outline</h2>
+        <p class="muted">The same resources and relationships as the image. Select one to see the manifest fields behind it.</p>
+        <label class="search">Search
+          <input id="outline-search" type="search" autocomplete="off" spellcheck="false" placeholder="kind, name or namespace" />
+        </label>
+        <p id="outline-count" class="muted" aria-live="polite"></p>
+        <div id="outline" class="outline"></div>
+      </section>
+
+      <section id="selection-section" class="panel" aria-labelledby="selection-heading" hidden>
+        <h2 id="selection-heading" tabindex="-1">Selected</h2>
+        <div class="tools">
+          <button id="clear-selection" type="button">Clear selection</button>
+        </div>
+        <div id="intents" class="tools intents" role="group" aria-label="Ask Copilot about this item">
+          <button type="button" data-intent="ask">Ask Copilot</button>
+          <button type="button" data-intent="change">Suggest a change</button>
+          <button type="button" data-intent="refresh">Refresh</button>
+        </div>
+        <p class="muted small">Selecting an item sends nothing. Copilot only hears from this panel when you send or copy a request.</p>
+        <div id="selection" class="selection"></div>
+      </section>
+
+      <section id="composer-section" class="composer panel panel-accent" aria-labelledby="composer-heading" hidden>
+        <h2 id="composer-heading">Ask Copilot</h2>
+        <p id="composer-target" class="target"></p>
+        <p id="composer-retarget-note" class="note" hidden>
+          <span id="composer-retarget-text"></span>
+          <button id="composer-retarget" type="button" class="link">Use the current selection instead</button>
+        </p>
+        <p id="composer-elsewhere" class="note" hidden>
+          <span id="composer-elsewhere-text"></span>
+          <button id="composer-show" type="button" class="link">Show the request's render again</button>
+        </p>
+        <p id="composer-problem" class="note warn" hidden></p>
+        <label for="composer-text" id="composer-label">Your question</label>
+        <textarea id="composer-text" rows="4" spellcheck="true" aria-describedby="composer-count"></textarea>
+        <p id="composer-count" class="muted small"></p>
+        <div class="tools">
+          <button id="composer-send" type="button" hidden>Send to Copilot</button>
+          <button id="composer-copy" type="button">Copy request</button>
+          <button id="composer-cancel" type="button">Cancel</button>
+        </div>
+        <p id="composer-message" class="muted" aria-live="polite"></p>
+      </section>
+
+      <section id="continue-notice" class="notice" aria-labelledby="continue-heading" tabindex="-1" hidden>
+        <h2 id="continue-heading">Continue in Copilot chat</h2>
+        <p id="continue-text" aria-live="polite"></p>
+        <p class="muted small">If you copied the request, paste it into the Copilot chat box and send it. Copilot answers in chat, not in this panel.
+          To open chat: View, then Chat (Ctrl+Alt+I).</p>
+        <div class="tools">
+          <button id="continue-dismiss" type="button">Dismiss notice</button>
+        </div>
+      </section>
+
+      <section id="requests-section" class="panel" aria-labelledby="requests-heading" hidden>
+        <h2 id="requests-heading" tabindex="-1">Requests</h2>
+        <p class="muted small">Open requests in this canvas. "Checked by the canvas" is what this canvas received and checked itself.
+          "Reported by Copilot" is Copilot's own claim; the canvas has not checked it.</p>
+        <ul id="requests" class="requests"></ul>
+      </section>
+    </div>
+  </div>
+
+  <div class="secondary">
+    <section id="publish-section" class="panel" aria-labelledby="publish-heading" hidden>
+      <h2 id="publish-heading">Publish</h2>
+      <p class="muted">Saves the image shown above, byte for byte, as an SVG below docs/diagrams/ in the workspace.</p>
+      <label class="search">File
+        <input id="publish-target" type="text" autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="check"><input id="publish-docs" type="checkbox" /> Also update the marked section in docs/architecture.md</label>
+      <div class="tools">
+        <button id="publish-run" type="button">Publish</button>
+      </div>
+      <p id="publish-message" class="muted" aria-live="polite"></p>
+      <div id="publish-result" class="result" hidden>
+        <dl class="facts" id="publish-facts"></dl>
+        <label for="publish-markdown" class="small muted">Markdown embed (relative to docs/architecture.md):</label>
+        <textarea id="publish-markdown" rows="2" readonly></textarea>
+      </div>
+    </section>
+
+    <section id="compare-section" class="panel" aria-labelledby="compare-heading" hidden>
+      <h2 id="compare-heading">Compare</h2>
+      <p class="muted">Compares two received snapshots. The diagram and its view do not change.</p>
+      <div class="controls">
+        <label>Base <select id="compare-base"></select></label>
+        <label>Target <select id="compare-target"></select></label>
+      </div>
+      <div class="tools">
+        <button id="compare-run" type="button">Compare</button>
+      </div>
+      <p id="compare-message" class="muted" aria-live="polite"></p>
+      <div id="comparison" class="result"></div>
+    </section>
+  </div>
+
+  <section class="panel snapshot-section" aria-labelledby="snapshot-heading">
+    <h2 id="snapshot-heading">Snapshot</h2>
+    <p id="snapshot-note" class="muted">No manifests received yet.</p>
+    <div id="snapshot-body" hidden>
+      <p id="snapshot-mode" class="mode"></p>
+      <dl class="facts" id="snapshot-facts"></dl>
+      <div class="refresh">
+        <label for="refresh-prompt">To refresh this snapshot, paste this into Copilot chat:</label>
+        <textarea id="refresh-prompt" rows="4" readonly></textarea>
+        <div class="tools">
+          <button id="copy-prompt" type="button">Copy prompt</button>
+          <span id="copy-message" class="muted" aria-live="polite"></span>
+        </div>
+      </div>
+      <details id="resources-details">
+        <summary id="resources-summary">Resources</summary>
+        <ul id="resources" class="list mono"></ul>
+      </details>
+      <details id="diagnostics-details">
+        <summary id="diagnostics-summary">Diagnostics</summary>
+        <ul id="diagnostics" class="list"></ul>
+      </details>
+    </div>
+  </section>
+
+  <div class="meta">
+    <dl class="facts">
+      <div><dt>Revision</dt><dd id="revision">0</dd></div>
+      <div><dt>Renderer</dt><dd id="renderer">–</dd></div>
+    </dl>
+  </div>
+</main>
+<script src="panel.js"></script>
+</body>
+</html>

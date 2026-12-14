@@ -13,9 +13,16 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import zlib from "node:zlib";
-import { builtinModules } from "node:module";
+import { builtinModules, isBuiltin } from "node:module";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  MAX_EXTENSION_MANIFEST_BYTES,
+  validateExtensionManifest,
+  validateExtensionManifestFile,
+} from "../lib/extension-manifest.mjs";
+
+export { MAX_EXTENSION_MANIFEST_BYTES, validateExtensionManifest, validateExtensionManifestFile };
 
 const __filename = fileURLToPath(import.meta.url);
 const DEFAULT_ROOT = path.join(path.dirname(__filename), "..", "..", "..");
@@ -66,6 +73,8 @@ const SOURCE_CAPABILITIES = [
 ];
 
 const NODE_BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
+// Builtins that Node.js only exposes under the `node:` scheme (omitted from `builtinModules`).
+const SCHEME_ONLY_NODE_BUILTINS = new Set(["sea", "sqlite", "test", "test/reporters"]);
 
 function toPosix(value) {
   return value.split(path.sep).join("/");
@@ -180,6 +189,26 @@ export function findUnsafeManifestPaths(value, trail = "$") {
       findings.push(...findUnsafeManifestPaths(item, `${trail}.${key}`));
     }
   }
+  return findings;
+}
+
+/**
+ * Inspect only asset-reference fields in extension.json (canvases[].icon) for
+ * unsafe paths so JSON Schema values (such as parameter defaults) and arbitrary
+ * tool metadata are never falsely flagged.
+ */
+export function findUnsafeExtensionManifestPaths(manifest) {
+  const findings = [];
+  if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.canvases)) {
+    return findings;
+  }
+  manifest.canvases.forEach((canvas, index) => {
+    if (!canvas || typeof canvas !== "object" || typeof canvas.icon !== "string") return;
+    const reason = unsafePathReason(canvas.icon.trim());
+    if (reason) {
+      findings.push({ field: `$.canvases[${index}].icon`, value: canvas.icon, reason });
+    }
+  });
   return findings;
 }
 
@@ -580,11 +609,11 @@ function literalCallSpecifiers(source, pattern) {
 }
 
 export function findDynamicImportSpecifiers(source) {
-  return literalCallSpecifiers(source, /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
+  return literalCallSpecifiers(source, /(?<![.#\w$])import\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
 }
 
 export function findRequireSpecifiers(source) {
-  return literalCallSpecifiers(source, /(?<![.\w$])require\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
+  return literalCallSpecifiers(source, /(?<![.#\w$])require\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g);
 }
 
 export function findNonLiteralRuntimeLoads(source) {
@@ -593,12 +622,12 @@ export function findNonLiteralRuntimeLoads(source) {
   const patterns = [
     {
       label: "dynamic import",
-      call: /\bimport\s*\(/g,
+      call: /(?<![.#\w$])import\s*\(/g,
       literal: /^import\s*\(\s*(['"])\s*\1\s*\)/,
     },
     {
       label: "require",
-      call: /(?<![.\w$])require\s*\(/g,
+      call: /(?<![.#\w$])require\s*\(/g,
       literal: /^require\s*\(\s*(['"])\s*\1\s*\)/,
     },
   ];
@@ -630,14 +659,16 @@ export function classifySpecifier(specifier, packageJson = {}) {
   if (/^data:/i.test(specifier)) return { kind: "data" };
   if (specifier.startsWith("node:")) {
     const name = specifier.slice(5);
-    return NODE_BUILTINS.has(name) ? { kind: "builtin", name } : { kind: "undeclared", name: specifier };
+    return isBuiltin(specifier) || NODE_BUILTINS.has(name) || SCHEME_ONLY_NODE_BUILTINS.has(name)
+      ? { kind: "builtin", name }
+      : { kind: "undeclared", name: specifier };
   }
   if (specifier.startsWith("#")) {
     return packageJson.imports && Object.hasOwn(packageJson.imports, specifier)
       ? { kind: "internal" }
       : { kind: "undeclared", name: specifier };
   }
-  if (NODE_BUILTINS.has(specifier)) return { kind: "builtin", name: specifier };
+  if (isBuiltin(specifier) || NODE_BUILTINS.has(specifier)) return { kind: "builtin", name: specifier };
   const name = packageNameFromSpecifier(specifier);
   if (HOST_PROVIDED_PACKAGES.includes(name)) return { kind: "host", name };
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
@@ -1316,7 +1347,8 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
   if (pluginDirs.length === 0) return results;
 
   const tempRoot = workDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "canvas-smoke-"));
-  const repoCopy = path.join(tempRoot, "repo");
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const repoCopy = path.join(fs.realpathSync(tempRoot), "repo");
   fs.rmSync(repoCopy, { recursive: true, force: true });
   copyPath(path.join(DEFAULT_ROOT, ".github", "scripts", "catalog", "materialize-plugins.mjs"), path.join(repoCopy, ".github", "scripts", "catalog", "materialize-plugins.mjs"));
   copyPath(path.join(DEFAULT_ROOT, ".github", "scripts", "lib", "constants.mjs"), path.join(repoCopy, ".github", "scripts", "lib", "constants.mjs"));
@@ -1366,6 +1398,10 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
     for (const id of extensionIds) {
       const materialized = path.join(pluginRoot, COPILOT_NAMESPACE, "extensions", id, "extension.mjs");
       if (!fs.existsSync(materialized)) errors.push(`materialized ${COPILOT_NAMESPACE}/extensions/${id}/extension.mjs is missing`);
+      if (fs.existsSync(path.join(rootDir, "extensions", id, "extension.json")) &&
+          !fs.existsSync(path.join(pluginRoot, COPILOT_NAMESPACE, "extensions", id, "extension.json"))) {
+        errors.push(`materialized ${COPILOT_NAMESPACE}/extensions/${id}/extension.json is missing`);
+      }
     }
     results.materialize[pluginDir] = { status: errors.length ? "fail" : "pass", errors, extensions: extensionIds };
   }
@@ -1459,6 +1495,10 @@ export async function runSmokeTest(pluginDirs, { rootDir = DEFAULT_ROOT, workDir
           if (!fs.existsSync(path.join(installedRoot, COPILOT_NAMESPACE, "extensions", id, "extension.mjs"))) {
             errors.push(`installed plugin is missing ${COPILOT_NAMESPACE}/extensions/${id}/extension.mjs`);
           }
+          if (fs.existsSync(path.join(rootDir, "extensions", id, "extension.json")) &&
+              !fs.existsSync(path.join(installedRoot, COPILOT_NAMESPACE, "extensions", id, "extension.json"))) {
+            errors.push(`installed plugin is missing ${COPILOT_NAMESPACE}/extensions/${id}/extension.json`);
+          }
         }
       }
     }
@@ -1527,9 +1567,19 @@ export async function runCanvasSmokeTest({
     const errors = [...new Set([...modules.errors, ...files.errors, ...preview.errors])];
     const warnings = [...modules.warnings, ...files.warnings, ...preview.warnings];
 
-    for (const manifestName of ["package.json", "copilot-extension.json"]) {
+    for (const manifestName of ["package.json", "copilot-extension.json", "extension.json"]) {
       const manifestPath = path.join(extensionDir, manifestName);
       if (!fs.lstatSync(manifestPath, { throwIfNoEntry: false })) continue;
+      if (manifestName === "extension.json") {
+        const result = validateExtensionManifestFile(extensionDir);
+        errors.push(...result.errors);
+        if (result.value !== null) {
+          for (const finding of findUnsafeExtensionManifestPaths(result.value)) {
+            errors.push(`${manifestName} ${finding.field}: unsafe ${finding.reason} (${finding.value})`);
+          }
+        }
+        continue;
+      }
       const parsed = readJson(manifestPath, { root: extensionDir });
       if (parsed.error) {
         if (manifestName !== "package.json") errors.push(`${manifestName}: invalid JSON (${parsed.error})`);

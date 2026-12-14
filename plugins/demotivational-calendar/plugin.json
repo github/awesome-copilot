@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "demotivational-calendar",
   "description": "A date-aware demotivational calendar canvas with an original daily letdown for every month and day.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "keywords": [
     "calendar",
     "daily",

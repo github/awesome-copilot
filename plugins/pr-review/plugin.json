@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pr-review",
   "description": "Review GitHub pull requests in a read-only canvas with AI-grouped changes, expandable diffs, and questions scoped to groups, files, or hunks.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "keywords": [
     "canvas",
     "code-review",

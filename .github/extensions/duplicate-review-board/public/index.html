@@ -6,6 +6,9 @@
   <meta name="board-token" content="__BOARD_TOKEN__">
   <title>Duplicate review board</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/review-markdown.css">
+  <script src="/review-markdown.js" defer></script>
+  <script src="/review-focus.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -38,7 +41,7 @@
         <div id="viewer-panes"></div>
       </section>
       <h3>Why flagged</h3><p id="reason"></p>
-      <h3>Background comparison</h3><p id="review-result" class="prewrap"></p>
+      <h3>Background comparison</h3><div id="review-result" class="prewrap"></div>
       <label>Optional review focus <textarea id="guidance" maxlength="4000" rows="2"></textarea></label>
       <div class="buttons"><button type="button" id="review">Compare in background</button><button type="button" id="cancel-review">Cancel queued review</button></div>
       <label>Local decision <select id="column"></select></label>

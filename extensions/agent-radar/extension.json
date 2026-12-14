@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "agent-radar",
+      "displayName": "Agent Radar",
+      "description": "Live global map of all running Copilot agents (app, CLI, VS Code), their sub-agents, what they are doing, and where their data flows.",
+      "actions": [
+        {
+          "name": "snapshot",
+          "description": "Return a structured summary of all agent sessions, their status, current tool names, sub-agents, and data destinations. Command arguments are not included.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "activeOnly": {
+                "type": "boolean",
+                "description": "Only sessions that are working or waiting for input (default true)."
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

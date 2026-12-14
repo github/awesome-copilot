@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const servers = new Map();
 
@@ -356,17 +357,21 @@ async function startServer(instanceId) {
     return entry;
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    sync_usage: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); await syncUsage(entry); await syncQuota(entry); return snapshot(entry); },
+    set_limit: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); const { state } = entry; state.limit = Number(ctx.input.limit); state.dead = state.credits >= state.limit; state.runVersion += 1; broadcast(entry); return snapshot(entry); },
+    reset_run: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); const { state } = entry; state.achievements = []; state.fruit = null; state.runVersion += 1; state.dead = state.credits >= state.limit; await syncUsage(entry); return snapshot(entry); },
+};
+
 const session = await joinSession({
     canvases: [createCanvas({
-        id: "token-pacman",
-        displayName: "Token Pac-Man",
-        description: "Live Pac-Man-style token consumption tracker with character choice, fruit achievements, and API limit tracking.",
-        inputSchema: { type: "object", properties: {} },
-        actions: [
-            { name: "sync_usage", description: "Refresh the canvas from the active session's accumulated AI credit usage and the user's plan entitlement.", handler: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); await syncUsage(entry); await syncQuota(entry); return snapshot(entry); } },
-            { name: "set_limit", description: "Set the AI credit limit that triggers game over. Resyncs the pellet board to the new limit.", inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 0.01 } }, required: ["limit"] }, handler: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); const { state } = entry; state.limit = Number(ctx.input.limit); state.dead = state.credits >= state.limit; state.runVersion += 1; broadcast(entry); return snapshot(entry); } },
-            { name: "reset_run", description: "Start a fresh visible run by clearing fruit streaks and resetting the board, without changing your live session credit total.", handler: async (ctx) => { const entry = getOpenEntry(ctx.instanceId); const { state } = entry; state.achievements = []; state.fruit = null; state.runVersion += 1; state.dead = state.credits >= state.limit; await syncUsage(entry); return snapshot(entry); } },
-        ],
+        ...canvasDeclaration,
+        actions: canvasDeclaration.actions.map((action) => ({
+            ...action,
+            handler: actionHandlers[action.name],
+        })),
         open: async (ctx) => {
             let entry = servers.get(ctx.instanceId);
             if (!entry) { entry = await startServer(ctx.instanceId); servers.set(ctx.instanceId, entry); }

@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "diagram",
+      "displayName": "Diagram Explorer",
+      "description": "Interactive diagram for exploring architecture, data flow, and relationships. Render nodes and edges, then click any node to get a detailed explanation from the agent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Optional title for the initial diagram"
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "render_diagram",
+          "description": "Render an interactive diagram with nodes and edges. Use mode 'push' to drill into a node (adds to history so user can navigate back), or 'replace' (default) to update the current view in place.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Diagram title"
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Unique node identifier"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Display label"
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Brief description shown on hover and used when drilling in"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "Node type for color coding (e.g. 'service', 'database', 'ui', 'api', 'config', 'external')"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ]
+                }
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string",
+                      "description": "Source node id"
+                    },
+                    "to": {
+                      "type": "string",
+                      "description": "Target node id"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Optional edge label"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to"
+                  ]
+                }
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "push",
+                  "replace"
+                ],
+                "description": "Navigation mode. 'push' saves current view to history (for drill-down). 'replace' updates in place (default)."
+              },
+              "explanation": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Explanation panel title"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Explanation text (plain text)"
+                  }
+                },
+                "description": "Optional explanation to show alongside the diagram"
+              }
+            },
+            "required": [
+              "nodes",
+              "edges"
+            ]
+          }
+        },
+        {
+          "name": "show_explanation",
+          "description": "Display an explanation panel on the canvas alongside the current diagram. Use this to provide context about the current view or a clicked node without changing the diagram.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Explanation panel title"
+              },
+              "text": {
+                "type": "string",
+                "description": "Explanation content (plain text, can include line breaks)"
+              }
+            },
+            "required": [
+              "title",
+              "text"
+            ]
+          }
+        },
+        {
+          "name": "get_state",
+          "description": "Get the current diagram state including which node the user last clicked and the history depth.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "highlight_node",
+          "description": "Highlight a specific node in the diagram (e.g. while explaining it).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "nodeId": {
+                "type": "string",
+                "description": "The node id to highlight"
+              }
+            },
+            "required": [
+              "nodeId"
+            ]
+          }
+        },
+        {
+          "name": "clear",
+          "description": "Clear the diagram canvas and all history.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -10,15 +10,17 @@ const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJo
 import { createServer } from "./error-handoff.mjs";
 import { startBoardServer, expectedError } from "../open-pr-board/lib/server.mjs";
 import {
-    BoardStore, WORK_KINDS, RECOMMENDATIONS, DEFAULT_CANVAS_PAGE_SIZE, MAX_CANVAS_PAGE_SIZE,
+    BoardStore, DEFAULT_CANVAS_PAGE_SIZE,
     canvasBoardPage, canvasDiagnostic, canvasItemDetail, validateCanvasReadInput,
 } from "./lib/state.mjs";
 import { scanInventory, fingerprint, git, groupResources } from "./lib/inventory.mjs";
 import { buildBatchReviewPrompt, buildWorkPrompt } from "./lib/work.mjs";
 import { safeErrorSummary } from "./lib/diagnostics.mjs";
 import { expectedNotice } from "../open-pr-board/lib/errors.mjs";
+import manifest from "./extension.json" with { type: "json" };
 
-const ID = "resource-staleness-board";
+const [canvasDeclaration] = manifest.canvases;
+const ID = canvasDeclaration.id;
 const MAX_REVIEW_BATCH_SIZE = 10;
 const SCAN_PROGRESS_INTERVAL_MS = 100;
 const extensionDir = path.dirname(fileURLToPath(import.meta.url));
@@ -189,65 +191,21 @@ function safeHttpError(error) {
     return safeErrorSummary(error);
 }
 
-const text = { type: "string", minLength: 1 };
-const identity = { id: text, token: text };
-const review = {
-    type: "object", additionalProperties: false,
-    required: ["recommendation", "rationale", "improvements", "capabilityEvidence", "stalenessAssessment"],
-    properties: {
-        recommendation: { type: "string", enum: RECOMMENDATIONS },
-        rationale: text, improvements: text, capabilityEvidence: text, stalenessAssessment: text,
-    },
-};
-const schemas = {
-    get_board: { properties: {
-        offset: { type: "integer", minimum: 0 },
-        limit: { type: "integer", minimum: 1, maximum: MAX_CANVAS_PAGE_SIZE },
-    } },
-    get_item: { required: ["id"], properties: { id: text } },
-    scan: {},
-    request_reviews: { required: ["ids"], properties: {
-        ids: { type: "array", minItems: 1, maxItems: MAX_REVIEW_BATCH_SIZE, uniqueItems: true, items: text },
-    } },
-    request_work: { required: ["id", "kind"], properties: {
-        id: text, kind: { type: "string", enum: WORK_KINDS.filter((kind) => kind !== "publish") },
-    } },
-    record_session: { required: ["id", "token", "childSessionId"], properties: { ...identity, childSessionId: text } },
-    record_result: { required: ["id", "token"], properties: {
-        ...identity, review, summary: text, diffHash: { type: "string", pattern: "^[a-f0-9]{64}$" },
-        baseSha: { type: "string", pattern: "^[a-f0-9]{40,64}$" }, url: text, error: text,
-    } },
-    cancel_work: { required: ["id", "token"], properties: identity },
-};
-const descriptions = {
-    get_board: "Read a bounded page of resource summaries. Use offset and limit to paginate. Full review prose and prepared summaries are available only in the local UI.",
-    get_item: "Read one resource's tracked file list and allowlisted lifecycle metadata. Full review prose and prepared summaries are available only in the local UI.",
-    scan: "Scan local tracked resources and meaningful Git history. Never fetches or writes to GitHub.",
-    request_work: "Queue review or local preparation in a reusable child session. Publication is available only through the UI after explicit confirmation.",
-    request_reviews: "Queue read-only background reviews for selected resource IDs atomically; return routing instructions for reusable child sessions.",
-    record_session: "Persist the actual child-session ID for a queued resource; never replace an existing child's context.",
-    record_result: "Record one child result using its current work token; reject cancelled or changed-content results.",
-    cancel_work: "Invalidate a queued result locally. Does not stop the child or undo any remote action.",
-};
-
 session = await joinSession({
     canvases: [createCanvas({
-        id: ID,
-        displayName: "Resource Staleness Board",
-        icon: "icon.png",
-        description: "Review local resource age, propose evidence-based refreshes or removals, and prepare changes in reusable child sessions.",
-        inputSchema: { type: "object", additionalProperties: false, properties: {} },
-        actions: Object.entries(schemas).map(([name, schema]) => ({
-            name, description: descriptions[name],
-            inputSchema: { type: "object", additionalProperties: false, properties: {}, ...schema },
-            handler: async (ctx) => {
-                try {
-                    return await dispatch(name, ctx.input, ctx.instanceId);
-                } catch (error) {
-                    throw new CanvasError("staleness_board_error", error.message);
-                }
-            },
-        })),
+        ...canvasDeclaration,
+        actions: canvasDeclaration.actions
+            .filter((entry) => entry.name !== "record_error_handoff")
+            .map((entry) => ({
+                ...entry,
+                handler: async (ctx) => {
+                    try {
+                        return await dispatch(entry.name, ctx.input, ctx.instanceId);
+                    } catch (error) {
+                        throw new CanvasError("staleness_board_error", error.message);
+                    }
+                },
+            })),
         open: async (ctx) => {
             await initialize();
             let server = servers.get(ctx.instanceId);

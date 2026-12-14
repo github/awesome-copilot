@@ -1,0 +1,323 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "chronicle-stats",
+      "displayName": "My AI Usage",
+      "description": "Local Chronicle usage, token coverage, trends, and on-demand evidence-backed coaching.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": ["30", "90", "all"]
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "get_stats",
+          "description": "Read local Chronicle aggregates for 30, 90, or all calendar days.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "range": {
+                "type": "string",
+                "enum": ["30", "90", "all"]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_usage_series",
+          "description": "Read a graph-only date window from the same frozen snapshot without changing range totals.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["snapshotId", "start"],
+            "properties": {
+              "snapshotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "start": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        },
+        {
+          "name": "get_model_usage",
+          "description": "Inspect model totals and contributing sessions within an immutable usage snapshot.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["snapshotId", "model"],
+            "properties": {
+              "snapshotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200000
+              },
+              "sort": {
+                "type": "string",
+                "enum": ["aiu", "tokens", "requests"]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_session_usage",
+          "description": "Inspect session token counters within the same snapshot and optional model scope, without reading conversation content.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["snapshotId", "sessionId"],
+            "properties": {
+              "snapshotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        },
+        {
+          "name": "refresh",
+          "description": "Return the latest local usage and saved coaching summary."
+        },
+        {
+          "name": "get_coaching_context",
+          "description": "Return privacy-safe usage windows and week-over-week changes for grounded coaching."
+        },
+        {
+          "name": "get_chronicle_capabilities",
+          "description": "Check native Chronicle dispatch availability without preparing analysis or sending a model request."
+        },
+        {
+          "name": "save_daily_brief",
+          "description": "Save a brief for one local calendar day, preserving recommendation progress.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date",
+              "headline",
+              "summary",
+              "wins",
+              "watchouts",
+              "recommendations"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "analysisSource": {
+                "type": "string",
+                "enum": ["local-aggregates", "native-chronicle"]
+              },
+              "headline": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "wins": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "required": ["title", "evidence"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    }
+                  }
+                }
+              },
+              "watchouts": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "required": ["title", "evidence"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    }
+                  }
+                }
+              },
+              "recommendations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "why", "evidence", "action"],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "why": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "action": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "update_recommendation_status",
+          "description": "Mark a saved recommendation as new, trying, or done.",
+          "inputSchema": {
+            "type": "object",
+            "required": ["date", "recommendationId", "status"],
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "recommendationId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["new", "trying", "done"]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_insight_history",
+          "description": "Return up to 90 saved daily briefs and locally saved coach conversations."
+        },
+        {
+          "name": "get_experiment",
+          "description": "Read one durable experiment, including its original action, baseline, notes, self-reported outcome and latest review.",
+          "inputSchema": {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "update_experiment",
+          "description": "Save user-directed notes or a self-reported outcome without changing status or requesting analysis.",
+          "inputSchema": {
+            "type": "object",
+            "required": ["id", "update"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              },
+              "update": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "unassessed",
+                      "helped",
+                      "no-change",
+                      "worse",
+                      "inconclusive"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

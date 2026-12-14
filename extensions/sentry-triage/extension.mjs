@@ -1,4 +1,5 @@
 import { joinSession, createCanvas } from '@github/copilot-sdk/extension'
+import manifest from './extension.json' with { type: 'json' }
 import { execSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { startServer } from './server.mjs'
@@ -1912,218 +1913,123 @@ async function onWorkSelected(entry, issueKeys, modelByKey, assignCopilot) {
   }
 }
 
+const [canvasDeclaration] = manifest.canvases
+
+// Structured handoff for plain-English summaries: the model calls these instead
+// of printing JSON blobs into the timeline. enrichPlainEnglish reads the maps
+// back out of the inboxes keyed by the token it minted for the request.
+const toolHandlers = {
+  submit_issue_summaries: async (args) => {
+    const token = typeof args?.token === 'string' ? args.token : ''
+    const summaries =
+      args?.summaries && typeof args.summaries === 'object' ? args.summaries : {}
+    if (token) summariesInbox.set(token, summaries)
+    const count = Object.keys(summaries).length
+    return `Recorded ${count} issue ${count === 1 ? 'summary' : 'summaries'}.`
+  },
+  submit_tracking: async (args) => {
+    const token = typeof args?.token === 'string' ? args.token : ''
+    const tracking = args?.tracking && typeof args.tracking === 'object' ? args.tracking : {}
+    if (token) trackingInbox.set(token, tracking)
+    const count = Object.keys(tracking).length
+    return `Recorded ${count} tracked issue${count === 1 ? '' : 's'}.`
+  },
+  submit_related: async (args) => {
+    const token = typeof args?.token === 'string' ? args.token : ''
+    const related = args?.related && typeof args.related === 'object' ? args.related : {}
+    if (token) relatedInbox.set(token, related)
+    const count = Object.keys(related).length
+    return `Recorded related issues for ${count} key${count === 1 ? '' : 's'}.`
+  },
+  // Out-of-band update: after a "Work on selected" handoff, the dedicated
+  // session opens its draft PR asynchronously (the parent turn already
+  // returned "handed-off" without a PR). When that session reports its PR
+  // back to the creator, the agent calls this to patch the card's PR link.
+  // Routing is by the opaque single-use `workToken` minted when the work
+  // started, so the update lands on the exact canvas instance + issue even
+  // when two orgs share a short Sentry key. The token is REQUIRED: without
+  // authoritative routing a stray call could patch every canvas sharing the
+  // key, so a missing/unknown/already-used token is rejected, not broadcast.
+  submit_work_pr: async (args) => {
+    const key = typeof args?.key === 'string' ? args.key.trim() : ''
+    const workToken = typeof args?.workToken === 'string' ? args.workToken.trim() : ''
+    // Canonicalize to http(s) up front. A malformed/non-HTTP prUrl would
+    // otherwise consume the single-use workToken below and pin the card
+    // 'handed-off' with a dead ("#") link — unrecoverable. Rejecting here
+    // leaves the token intact so the session can retry with a real URL.
+    const prUrl = safeSentryUrl(args?.prUrl)
+    const reportedPrNumber = Number.isFinite(Number(args?.prNumber)) ? Number(args.prNumber) : undefined
+    const prState = typeof args?.prState === 'string' && args.prState.trim() ? args.prState.trim().toLowerCase() : 'draft'
+    if (!key || !prUrl) return 'Ignored: a Sentry issue key and a valid http(s) prUrl are both required.'
+    if (!workToken) return 'Ignored: a workToken is required — pass the token from the hand-off prompt unchanged.'
+    // A reported PR means the dedicated fix session exists and is active, so
+    // this callback is authoritative about phase: force 'handed-off'. Without
+    // it, a card left non-terminal by an earlier timeout (kept in 'working')
+    // would keep that phase through the shallow merge and the PR link — gated
+    // on 'done'/'handed-off' by the renderer — would never show.
+    const patch = { phase: 'handed-off', prUrl, prState }
+    // patch.prNumber is added after the repo check below, derived from prUrl.
+    // The token identifies the exact instance + issue that started this work
+    // and is single-use. Consume it so a replayed call can't double-apply,
+    // and reject an unknown/expired token instead of falling back to
+    // key-based broadcast (which could patch every canvas sharing the key).
+    const registered = workRegistry.get(workToken)
+    if (!registered) return `Ignored: unknown or already-used workToken for ${key}.`
+    // The token is minted for a SPECIFIC key. A caller presenting a valid token
+    // but a DIFFERENT `key` (a confused or malicious cross-wire) must be rejected
+    // — never silently applied to the token's real key, which would surface a PR
+    // under the wrong Sentry issue. Reject WITHOUT consuming the single-use token
+    // so the legitimate session can still retry with the correct key.
+    if (registered.key !== key) {
+      return `Ignored: workToken does not match key ${key} (it was issued for ${registered.key}).`
+    }
+    // Same outside-the-model enforcement as the success gate: when the work item
+    // was authorized against a concrete repo WHEN IT STARTED (captured in the
+    // token, not recomputed from current settings), this PR must live there, so
+    // retargeting the canvas mid-flight can't reject a legitimate PR in the
+    // original repo or admit an attacker one in a newly-set repo. Reject WITHOUT
+    // consuming the single-use token so a genuine session can retry the URL.
+    // The authorized repo is '' for non-GitHub trackers or a local checkout with
+    // no detectable GitHub remote; in those cases there is no trusted URL anchor,
+    // so the gate below is skipped and the reported number is shown as-is. When a
+    // concrete anchor IS present (cloud / current-project), '' from repoRefNumber
+    // fails closed.
+    const regRepo = registered.authorizedRepo || ''
+    const regHost = registered.authorizedHost || ''
+    // Derive the DISPLAYED PR number from the same validated URL, never from the
+    // model-reported prNumber: a session could pair /pull/1 with prNumber 999 and
+    // render "PR #999" linking to PR 1. repoRefNumber returns null on any
+    // host/repo/shape mismatch (the reject below, equivalent to the old urlInRepo
+    // guard) and otherwise the number parsed from the URL. When there is no
+    // concrete authorized repo there's nothing to validate against, so fall back
+    // to the reported number (display only — no authorization rides on it).
+    const verifiedPrNumber = regRepo
+      ? repoRefNumber(prUrl, regRepo, regHost, 'pull')
+      : (reportedPrNumber ?? null)
+    if (regRepo && verifiedPrNumber === null) {
+      return `Ignored: the reported PR for ${key} is not in the expected repository (${regRepo}).`
+    }
+    if (verifiedPrNumber != null) patch.prNumber = verifiedPrNumber
+    workRegistry.delete(workToken)
+    // Reject a callback whose originating org/scope is no longer current, so a
+    // late PR link can't land on a different org's board (short keys collide
+    // across orgs).
+    if (registered.entry.state.getScopeGen() !== registered.scopeGen) {
+      return `Ignored: ${registered.key} belongs to a previous org/scope that is no longer active.`
+    }
+    registered.entry.notifyWork(registered.key, patch)
+    return `Updated ${registered.key} with PR #${verifiedPrNumber ?? '?'} (${prState}).`
+  },
+}
+
 const session = await joinSession({
-  // Structured handoff for plain-English summaries: the model calls this instead
-  // of printing a JSON blob into the timeline. enrichPlainEnglish reads the map
-  // back out of summariesInbox keyed by the token it minted for the request.
-  tools: [
-    {
-      name: 'submit_issue_summaries',
-      description:
-        'Submit the plain-English Sentry issue summaries for the Sentry Triage canvas. Call this exactly once instead of printing JSON; pass back the token from the request unchanged.',
-      parameters: {
-        type: 'object',
-        properties: {
-          token: {
-            type: 'string',
-            description: 'The exact token given in the request. Pass it back unchanged.',
-          },
-          summaries: {
-            type: 'object',
-            description: 'Map of Sentry issue key to its one-sentence plain-English summary.',
-            additionalProperties: { type: 'string' },
-          },
-        },
-        required: ['token', 'summaries'],
-      },
-      handler: async (args) => {
-        const token = typeof args?.token === 'string' ? args.token : ''
-        const summaries =
-          args?.summaries && typeof args.summaries === 'object' ? args.summaries : {}
-        if (token) summariesInbox.set(token, summaries)
-        const count = Object.keys(summaries).length
-        return `Recorded ${count} issue ${count === 1 ? 'summary' : 'summaries'}.`
-      },
-    },
-    {
-      name: 'submit_tracking',
-      description:
-        'Submit the map of Sentry issue keys that already have a tracking GitHub issue/PR for the Sentry Triage canvas. Call this exactly once during a triage scan; pass back the token from the request unchanged.',
-      parameters: {
-        type: 'object',
-        properties: {
-          token: {
-            type: 'string',
-            description: 'The exact token given in the request. Pass it back unchanged.',
-          },
-          tracking: {
-            type: 'object',
-            description:
-              'Map of Sentry issue key to its tracking info. Include only keys that have a tracking issue.',
-            additionalProperties: {
-              type: 'object',
-              properties: {
-                issueNumber: { type: 'number', description: 'Tracking GitHub issue number.' },
-                issueUrl: { type: 'string', description: 'Tracking GitHub issue URL.' },
-                issueState: { type: 'string', description: 'Issue state: open or closed.' },
-                prNumber: { type: 'number', description: 'Linked pull request number, if any.' },
-                prUrl: { type: 'string', description: 'Linked pull request URL, if any.' },
-                prState: { type: 'string', description: 'PR state: open, draft, merged, or closed.' },
-              },
-            },
-          },
-        },
-        required: ['token', 'tracking'],
-      },
-      handler: async (args) => {
-        const token = typeof args?.token === 'string' ? args.token : ''
-        const tracking = args?.tracking && typeof args.tracking === 'object' ? args.tracking : {}
-        if (token) trackingInbox.set(token, tracking)
-        const count = Object.keys(tracking).length
-        return `Recorded ${count} tracked issue${count === 1 ? '' : 's'}.`
-      },
-    },
-    {
-      name: 'submit_related',
-      description:
-        'Submit possibly-related GitHub issues (a soft hint, not authoritative tracking) for the Sentry Triage canvas. Call this exactly once during a triage scan; pass back the token from the request unchanged.',
-      parameters: {
-        type: 'object',
-        properties: {
-          token: {
-            type: 'string',
-            description: 'The exact token given in the request. Pass it back unchanged.',
-          },
-          related: {
-            type: 'object',
-            description:
-              'Map of Sentry issue key to an array of possibly-related GitHub issues. Include only keys with at least one match.',
-            additionalProperties: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  number: { type: 'number', description: 'GitHub issue number.' },
-                  url: { type: 'string', description: 'GitHub issue URL.' },
-                  state: { type: 'string', description: 'Issue state: open or closed.' },
-                  title: { type: 'string', description: 'GitHub issue title.' },
-                },
-              },
-            },
-          },
-        },
-        required: ['token', 'related'],
-      },
-      handler: async (args) => {
-        const token = typeof args?.token === 'string' ? args.token : ''
-        const related = args?.related && typeof args.related === 'object' ? args.related : {}
-        if (token) relatedInbox.set(token, related)
-        const count = Object.keys(related).length
-        return `Recorded related issues for ${count} key${count === 1 ? '' : 's'}.`
-      },
-    },
-    {
-      // Out-of-band update: after a "Work on selected" handoff, the dedicated
-      // session opens its draft PR asynchronously (the parent turn already
-      // returned "handed-off" without a PR). When that session reports its PR
-      // back to the creator, the agent calls this to patch the card's PR link.
-      // Routing is by the opaque single-use `workToken` minted when the work
-      // started, so the update lands on the exact canvas instance + issue even
-      // when two orgs share a short Sentry key. The token is REQUIRED: without
-      // authoritative routing a stray call could patch every canvas sharing the
-      // key, so a missing/unknown/already-used token is rejected, not broadcast.
-      name: 'submit_work_pr',
-      description:
-        'Update a Sentry Triage card with the draft PR a handed-off session just opened. Call this when a spawned "Fix <key>" session reports its pull request back, so the card shows the live PR link.',
-      parameters: {
-        type: 'object',
-        properties: {
-          key: { type: 'string', description: 'The Sentry issue key the PR is for (e.g. "CANVAS-DEMO-5").' },
-          workToken: { type: 'string', description: 'The opaque work token from the hand-off prompt. Required — pass it through unchanged so the update routes to the correct canvas.' },
-          prNumber: { type: 'number', description: 'The pull request number.' },
-          prUrl: { type: 'string', description: 'The pull request URL.' },
-          prState: { type: 'string', description: 'PR state: draft, open, merged, or closed. Defaults to draft.' },
-        },
-        required: ['key', 'prUrl', 'workToken'],
-      },
-      handler: async (args) => {
-        const key = typeof args?.key === 'string' ? args.key.trim() : ''
-        const workToken = typeof args?.workToken === 'string' ? args.workToken.trim() : ''
-        // Canonicalize to http(s) up front. A malformed/non-HTTP prUrl would
-        // otherwise consume the single-use workToken below and pin the card
-        // 'handed-off' with a dead ("#") link — unrecoverable. Rejecting here
-        // leaves the token intact so the session can retry with a real URL.
-        const prUrl = safeSentryUrl(args?.prUrl)
-        const reportedPrNumber = Number.isFinite(Number(args?.prNumber)) ? Number(args.prNumber) : undefined
-        const prState = typeof args?.prState === 'string' && args.prState.trim() ? args.prState.trim().toLowerCase() : 'draft'
-        if (!key || !prUrl) return 'Ignored: a Sentry issue key and a valid http(s) prUrl are both required.'
-        if (!workToken) return 'Ignored: a workToken is required — pass the token from the hand-off prompt unchanged.'
-        // A reported PR means the dedicated fix session exists and is active, so
-        // this callback is authoritative about phase: force 'handed-off'. Without
-        // it, a card left non-terminal by an earlier timeout (kept in 'working')
-        // would keep that phase through the shallow merge and the PR link — gated
-        // on 'done'/'handed-off' by the renderer — would never show.
-        const patch = { phase: 'handed-off', prUrl, prState }
-        // patch.prNumber is added after the repo check below, derived from prUrl.
-        // The token identifies the exact instance + issue that started this work
-        // and is single-use. Consume it so a replayed call can't double-apply,
-        // and reject an unknown/expired token instead of falling back to
-        // key-based broadcast (which could patch every canvas sharing the key).
-        const registered = workRegistry.get(workToken)
-        if (!registered) return `Ignored: unknown or already-used workToken for ${key}.`
-        // The token is minted for a SPECIFIC key. A caller presenting a valid token
-        // but a DIFFERENT `key` (a confused or malicious cross-wire) must be rejected
-        // — never silently applied to the token's real key, which would surface a PR
-        // under the wrong Sentry issue. Reject WITHOUT consuming the single-use token
-        // so the legitimate session can still retry with the correct key.
-        if (registered.key !== key) {
-          return `Ignored: workToken does not match key ${key} (it was issued for ${registered.key}).`
-        }
-        // Same outside-the-model enforcement as the success gate: when the work item
-        // was authorized against a concrete repo WHEN IT STARTED (captured in the
-        // token, not recomputed from current settings), this PR must live there, so
-        // retargeting the canvas mid-flight can't reject a legitimate PR in the
-        // original repo or admit an attacker one in a newly-set repo. Reject WITHOUT
-        // consuming the single-use token so a genuine session can retry the URL.
-        // The authorized repo is '' for non-GitHub trackers or a local checkout with
-        // no detectable GitHub remote; in those cases there is no trusted URL anchor,
-        // so the gate below is skipped and the reported number is shown as-is. When a
-        // concrete anchor IS present (cloud / current-project), '' from repoRefNumber
-        // fails closed.
-        const regRepo = registered.authorizedRepo || ''
-        const regHost = registered.authorizedHost || ''
-        // Derive the DISPLAYED PR number from the same validated URL, never from the
-        // model-reported prNumber: a session could pair /pull/1 with prNumber 999 and
-        // render "PR #999" linking to PR 1. repoRefNumber returns null on any
-        // host/repo/shape mismatch (the reject below, equivalent to the old urlInRepo
-        // guard) and otherwise the number parsed from the URL. When there is no
-        // concrete authorized repo there's nothing to validate against, so fall back
-        // to the reported number (display only — no authorization rides on it).
-        const verifiedPrNumber = regRepo
-          ? repoRefNumber(prUrl, regRepo, regHost, 'pull')
-          : (reportedPrNumber ?? null)
-        if (regRepo && verifiedPrNumber === null) {
-          return `Ignored: the reported PR for ${key} is not in the expected repository (${regRepo}).`
-        }
-        if (verifiedPrNumber != null) patch.prNumber = verifiedPrNumber
-        workRegistry.delete(workToken)
-        // Reject a callback whose originating org/scope is no longer current, so a
-        // late PR link can't land on a different org's board (short keys collide
-        // across orgs).
-        if (registered.entry.state.getScopeGen() !== registered.scopeGen) {
-          return `Ignored: ${registered.key} belongs to a previous org/scope that is no longer active.`
-        }
-        registered.entry.notifyWork(registered.key, patch)
-        return `Updated ${registered.key} with PR #${verifiedPrNumber ?? '?'} (${prState}).`
-      },
-    },
-  ],
+  tools: manifest.tools.map((tool) => ({
+    ...tool,
+    handler: toolHandlers[tool.name],
+  })),
   canvases: [
     createCanvas({
-      id: 'sentry-triage',
-      displayName: 'Sentry Triage',
-      description: 'On-call error triage — surfaces the issues that matter right now.',
-      actions: [],
+      ...canvasDeclaration,
       open: async (ctx) => {
         // Re-resolve the driving repo on every open. The top-level seed can lose
         // a race (host not attached yet) or a panel can be auto-reopened before

@@ -1,21 +1,22 @@
 import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { startCalendarServer, today } from "./server.mjs";
 
 const panels = new Map();
-const emptyInput = { type: "object", properties: {}, additionalProperties: false };
+const [declaration] = manifest.canvases;
+const actionHandlers = {
+    get_today: () => today(),
+};
 
 await joinSession({
     canvases: [createCanvas({
-        id: "demotivational-calendar",
-        displayName: "The Daily Letdown",
-        description: "A yearless daily tear-off calendar with an original English demotivational quote for every date.",
-        inputSchema: emptyInput,
-        actions: [{
-            name: "get_today",
-            description: "Read today's calendar page and demotivational quote.",
-            inputSchema: emptyInput,
-            handler: () => today(),
-        }],
+        ...declaration,
+        actions: declaration.actions.map(action => {
+            if (!Object.hasOwn(actionHandlers, action.name)) {
+                throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+            }
+            return { ...action, handler: actionHandlers[action.name] };
+        }),
         open: async ctx => {
             let panel = panels.get(ctx.instanceId);
             if (!panel) {

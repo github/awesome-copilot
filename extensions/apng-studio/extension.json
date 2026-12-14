@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "apng-studio",
+      "displayName": "APNG Studio",
+      "description": "Build an Animated PNG (APNG) from frames: upload or draw frames, set per-frame delays and loop count, preview live, and export an animated .png file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Identifier for the animation project (defaults to 'default')."
+          },
+          "name": {
+            "type": "string",
+            "description": "Optional display name for the animation."
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "get_state",
+          "description": "Return the current project's dimensions, loop count, frame count and per-frame delays.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_settings",
+          "description": "Update project settings. width/height only apply when there are no frames yet. loops: 0 = infinite. hiddenFirst: make frame 1 a static fallback that is not part of the animation.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2048
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2048
+              },
+              "loops": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "hiddenFirst": {
+                "type": "boolean",
+                "description": "Frame 1 becomes a static, non-animated fallback image."
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "add_color_frame",
+          "description": "Append a solid-color frame at the project's dimensions. Useful for building simple animations programmatically. Color accepts a hex value (#ff8800) or a name like 'blue'.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string",
+                "description": "Hex (#rrggbb / #rrggbbaa) or a color name."
+              },
+              "delayMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535,
+                "description": "Frame delay in ms. Use one timing mode only."
+              },
+              "delayNum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535,
+                "description": "Delay numerator; pair with delayDen. Use one timing mode only."
+              },
+              "delayDen": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Delay denominator (default 1000). Use one timing mode only."
+              },
+              "disposeOp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2,
+                "description": "0=None, 1=Background, 2=Previous."
+              },
+              "blendOp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "0=Source, 1=Over."
+              }
+            },
+            "required": ["color"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "set_frame",
+          "description": "Change timing/compositing for one frame (by frameId) or every frame (all: true). Timing (choose exactly one mode): delayMs, or fps (exact frame rate), or delayNum/delayDen — combining modes is rejected. Compositing: disposeOp (0=None,1=Background,2=Previous), blendOp (0=Source,1=Over).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "frameId": {
+                "type": "string",
+                "description": "Target frame id. Omit and set all:true to apply to every frame."
+              },
+              "all": {
+                "type": "boolean",
+                "description": "Apply to all frames instead of a single frameId."
+              },
+              "delayMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "fps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "Exact frame rate; sets delay to 1/fps s."
+              },
+              "delayNum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "delayDen": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "disposeOp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "blendOp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "clear_frames",
+          "description": "Remove all frames from the project.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "export",
+          "description": "Assemble the frames into an animated .png (APNG) file on disk and return its absolute path.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string",
+                "description": "Optional output filename (without directory)."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

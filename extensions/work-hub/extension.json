@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "work-hub",
+      "displayName": "Work Hub",
+      "description": "Generic cross-repo command center with onboarding, configurable repos/projects, repo health, and focus recommendations.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mood": {
+            "type": "string",
+            "enum": [
+              "focused",
+              "low-energy",
+              "maintenance",
+              "creative",
+              "urgent"
+            ]
+          },
+          "minutes": {
+            "type": "number",
+            "enum": [
+              15,
+              30,
+              60,
+              120
+            ]
+          },
+          "busyness": {
+            "type": "string",
+            "enum": [
+              "busy",
+              "normal",
+              "open"
+            ]
+          },
+          "focusIntent": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "prs",
+              "new-code",
+              "issue-triage",
+              "maintenance"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Refresh GitHub, local git, session, and recommendation data for Work Hub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "force": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "name": "get_state",
+          "description": "Return the current Work Hub dashboard state, using the short cache when fresh.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "set_focus_context",
+          "description": "Set mood, available time, and busyness, then return updated focus recommendations.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mood",
+              "minutes",
+              "busyness"
+            ],
+            "properties": {
+              "mood": {
+                "type": "string",
+                "enum": [
+                  "focused",
+                  "low-energy",
+                  "maintenance",
+                  "creative",
+                  "urgent"
+                ]
+              },
+              "minutes": {
+                "type": "number",
+                "enum": [
+                  15,
+                  30,
+                  60,
+                  120
+                ]
+              },
+              "busyness": {
+                "type": "string",
+                "enum": [
+                  "busy",
+                  "normal",
+                  "open"
+                ]
+              },
+              "focusIntent": {
+                "type": "string",
+                "enum": [
+                  "balanced",
+                  "prs",
+                  "new-code",
+                  "issue-triage",
+                  "maintenance"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "assign_issue_to_cloud_session",
+          "description": "Ask the host agent to create a cloud coding session for a GitHub issue.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo",
+              "number"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "number": {
+                "type": "number"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "list_available_repos",
+          "description": "Discover repositories from your GitHub account that can be tracked in the hub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "force": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "name": "set_tracked_repos",
+          "description": "Replace the tracked repository list with the provided owner/repo slugs.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "slugs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "repos": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "slug"
+                  ],
+                  "properties": {
+                    "slug": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "weight": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "add_repo",
+          "description": "Track one or more repositories by owner/repo slug.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "slug": {
+                "type": "string"
+              },
+              "slugs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "repos": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "slug"
+                  ],
+                  "properties": {
+                    "slug": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "weight": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "remove_repo",
+          "description": "Stop tracking one or more repositories by owner/repo slug.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "slug": {
+                "type": "string"
+              },
+              "slugs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

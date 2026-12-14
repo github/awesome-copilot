@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "demotivational-calendar",
+      "displayName": "The Daily Letdown",
+      "description": "A yearless daily tear-off calendar with an original English demotivational quote for every date.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "get_today",
+          "description": "Read today's calendar page and demotivational quote.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

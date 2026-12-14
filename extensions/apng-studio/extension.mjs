@@ -19,6 +19,7 @@ import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { assembleApng, solidColorPng, encodeRgbaPng } from "./apng.mjs";
 import { encodeQr } from "./qr.mjs";
 
@@ -1008,171 +1009,79 @@ function renderQrPng(text, scale = 8, quiet = 4) {
 }
 
 // ---- canvas declaration -------------------------------------------------
-const openInputSchema = {
-    type: "object",
-    properties: {
-        projectId: { type: "string", description: "Identifier for the animation project (defaults to 'default')." },
-        name: { type: "string", description: "Optional display name for the animation." },
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    get_state: async (ctx) => {
+        const meta = await loadProject(resolveProjectId(ctx));
+        // hiddenFirst only takes effect with >=2 frames (matches the
+        // encoder in apng.mjs), so a lone frame still counts as animated.
+        const hidden = meta.hiddenFirst && meta.frames.length >= 2;
+        const animated = hidden ? meta.frames.slice(1) : meta.frames;
+        // Sum exact numerator/denominator fractions, then convert
+        // once, so the total matches the encoded timing rather than
+        // accumulating per-frame rounding.
+        const totalMs = Math.round(
+            animated.reduce((a, f) => a + f.delayNum / f.delayDen, 0) * 1000
+        );
+        return {
+            ...publicState(meta),
+            frameCount: meta.frames.length,
+            totalDurationMs: totalMs,
+            exportsDir: EXPORTS_DIR,
+        };
     },
-    additionalProperties: false,
+    set_settings: async (ctx) => {
+        const { projectId, ...settings } = ctx.input || {};
+        const meta = await applySettings(resolveProjectId(ctx), settings);
+        return publicState(meta);
+    },
+    add_color_frame: async (ctx) => {
+        const id = resolveProjectId(ctx);
+        const color = parseColor(ctx.input?.color);
+        const { color: _c, projectId: _p, ...opts } = ctx.input || {};
+        if (opts.delayMs == null && opts.delayNum == null && opts.delayDen == null && opts.fps == null) opts.delayMs = 120;
+        // Read dimensions, render, and append under one lock so a
+        // concurrent set_settings can't change the size between
+        // rendering the PNG and recording the frame.
+        return withProjectLock(id, async () => {
+            const meta = await loadProject(id);
+            const png = solidColorPng(meta.width, meta.height, color);
+            const fid = await addFrameToMeta(meta, png, opts);
+            await saveProject(meta);
+            broadcast(meta.id);
+            return { frameId: fid, frameCount: meta.frames.length };
+        });
+    },
+    set_frame: async (ctx) => {
+        const id = resolveProjectId(ctx);
+        const { projectId: _p, frameId, all, ...props } = ctx.input || {};
+        if (all) {
+            await setFramePropsAll(id, props);
+        } else if (frameId != null) {
+            await setFrameProps(id, frameId, props);
+        } else {
+            throw new CanvasError("no_target", "Provide a frameId, or set all:true to apply to every frame.");
+        }
+        return publicState(await loadProject(id));
+    },
+    clear_frames: async (ctx) => {
+        await clearFrames(resolveProjectId(ctx));
+        return { ok: true };
+    },
+    export: async (ctx) => {
+        return exportApng(resolveProjectId(ctx), ctx.input?.filename);
+    },
 };
 
 session = await joinSession({
     canvases: [
         createCanvas({
-            id: "apng-studio",
-            displayName: "APNG Studio",
-            description:
-                "Build an Animated PNG (APNG) from frames: upload or draw frames, set per-frame delays and loop count, preview live, and export an animated .png file.",
-            inputSchema: openInputSchema,
-            actions: [
-                {
-                    name: "get_state",
-                    description: "Return the current project's dimensions, loop count, frame count and per-frame delays.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { projectId: { type: "string" } },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const meta = await loadProject(resolveProjectId(ctx));
-                        // hiddenFirst only takes effect with >=2 frames (matches the
-                        // encoder in apng.mjs), so a lone frame still counts as animated.
-                        const hidden = meta.hiddenFirst && meta.frames.length >= 2;
-                        const animated = hidden ? meta.frames.slice(1) : meta.frames;
-                        // Sum exact numerator/denominator fractions, then convert
-                        // once, so the total matches the encoded timing rather than
-                        // accumulating per-frame rounding.
-                        const totalMs = Math.round(
-                            animated.reduce((a, f) => a + f.delayNum / f.delayDen, 0) * 1000
-                        );
-                        return {
-                            ...publicState(meta),
-                            frameCount: meta.frames.length,
-                            totalDurationMs: totalMs,
-                            exportsDir: EXPORTS_DIR,
-                        };
-                    },
-                },
-                {
-                    name: "set_settings",
-                    description:
-                        "Update project settings. width/height only apply when there are no frames yet. loops: 0 = infinite. hiddenFirst: make frame 1 a static fallback that is not part of the animation.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            projectId: { type: "string" },
-                            width: { type: "integer", minimum: 1, maximum: 2048 },
-                            height: { type: "integer", minimum: 1, maximum: 2048 },
-                            loops: { type: "integer", minimum: 0, maximum: 65535 },
-                            hiddenFirst: { type: "boolean", description: "Frame 1 becomes a static, non-animated fallback image." },
-                            name: { type: "string" },
-                        },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const { projectId, ...settings } = ctx.input || {};
-                        const meta = await applySettings(resolveProjectId(ctx), settings);
-                        return publicState(meta);
-                    },
-                },
-                {
-                    name: "add_color_frame",
-                    description:
-                        "Append a solid-color frame at the project's dimensions. Useful for building simple animations programmatically. Color accepts a hex value (#ff8800) or a name like 'blue'.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            projectId: { type: "string" },
-                            color: { type: "string", description: "Hex (#rrggbb / #rrggbbaa) or a color name." },
-                            delayMs: { type: "integer", minimum: 0, maximum: 65535, description: "Frame delay in ms. Use one timing mode only." },
-                            delayNum: { type: "integer", minimum: 0, maximum: 65535, description: "Delay numerator; pair with delayDen. Use one timing mode only." },
-                            delayDen: { type: "integer", minimum: 1, maximum: 65535, description: "Delay denominator (default 1000). Use one timing mode only." },
-                            disposeOp: { type: "integer", minimum: 0, maximum: 2, description: "0=None, 1=Background, 2=Previous." },
-                            blendOp: { type: "integer", minimum: 0, maximum: 1, description: "0=Source, 1=Over." },
-                        },
-                        required: ["color"],
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const id = resolveProjectId(ctx);
-                        const color = parseColor(ctx.input?.color);
-                        const { color: _c, projectId: _p, ...opts } = ctx.input || {};
-                        if (opts.delayMs == null && opts.delayNum == null && opts.delayDen == null && opts.fps == null) opts.delayMs = 120;
-                        // Read dimensions, render, and append under one lock so a
-                        // concurrent set_settings can't change the size between
-                        // rendering the PNG and recording the frame.
-                        return withProjectLock(id, async () => {
-                            const meta = await loadProject(id);
-                            const png = solidColorPng(meta.width, meta.height, color);
-                            const fid = await addFrameToMeta(meta, png, opts);
-                            await saveProject(meta);
-                            broadcast(meta.id);
-                            return { frameId: fid, frameCount: meta.frames.length };
-                        });
-                    },
-                },
-                {
-                    name: "set_frame",
-                    description:
-                        "Change timing/compositing for one frame (by frameId) or every frame (all: true). Timing (choose exactly one mode): delayMs, or fps (exact frame rate), or delayNum/delayDen — combining modes is rejected. Compositing: disposeOp (0=None,1=Background,2=Previous), blendOp (0=Source,1=Over).",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            projectId: { type: "string" },
-                            frameId: { type: "string", description: "Target frame id. Omit and set all:true to apply to every frame." },
-                            all: { type: "boolean", description: "Apply to all frames instead of a single frameId." },
-                            delayMs: { type: "integer", minimum: 0, maximum: 65535 },
-                            fps: { type: "integer", minimum: 1, maximum: 1000, description: "Exact frame rate; sets delay to 1/fps s." },
-                            delayNum: { type: "integer", minimum: 0, maximum: 65535 },
-                            delayDen: { type: "integer", minimum: 1, maximum: 65535 },
-                            disposeOp: { type: "integer", minimum: 0, maximum: 2 },
-                            blendOp: { type: "integer", minimum: 0, maximum: 1 },
-                        },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        const id = resolveProjectId(ctx);
-                        const { projectId: _p, frameId, all, ...props } = ctx.input || {};
-                        if (all) {
-                            await setFramePropsAll(id, props);
-                        } else if (frameId != null) {
-                            await setFrameProps(id, frameId, props);
-                        } else {
-                            throw new CanvasError("no_target", "Provide a frameId, or set all:true to apply to every frame.");
-                        }
-                        return publicState(await loadProject(id));
-                    },
-                },
-                {
-                    name: "clear_frames",
-                    description: "Remove all frames from the project.",
-                    inputSchema: {
-                        type: "object",
-                        properties: { projectId: { type: "string" } },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        await clearFrames(resolveProjectId(ctx));
-                        return { ok: true };
-                    },
-                },
-                {
-                    name: "export",
-                    description: "Assemble the frames into an animated .png (APNG) file on disk and return its absolute path.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            projectId: { type: "string" },
-                            filename: { type: "string", description: "Optional output filename (without directory)." },
-                        },
-                        additionalProperties: false,
-                    },
-                    handler: async (ctx) => {
-                        return exportApng(resolveProjectId(ctx), ctx.input?.filename);
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 const projectId = sanitizeId(ctx.input?.projectId ?? DEFAULT_PROJECT);
                 let meta = await loadProject(projectId);

@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "external-plugin-review-board",
+      "displayName": "External Plugin Review Board",
+      "icon": "icon.png",
+      "description": "Kanban board for triaging github/awesome-copilot external plugin submissions: AI review, drag between buckets, view issues, and approve/reject.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "actions": [
+        {
+          "name": "get_board",
+          "description": "Return every board item with its review eligibility, blocked reason, column, AI recommendation, suggested comment, and decision."
+        },
+        {
+          "name": "refresh",
+          "description": "Fetch open external plugin submissions in active intake states; adds new ones and removes inactive ones."
+        },
+        {
+          "name": "start_review",
+          "description": "Queue intake-ready items for AI review (defaults to eligible items without a review) and return review instructions to follow. Pending intake submissions cannot be forced into review.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "numbers": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "start_rereview",
+          "description": "Queue one item for a guided re-review and return instructions to run it in a sub-session.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "guidance": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            }
+          }
+        },
+        {
+          "name": "record_review",
+          "description": "Record AI review results for one or more issues; moves each card to its recommended bucket.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reviews"
+            ],
+            "properties": {
+              "reviews": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "description": "An accept review requires non-empty evidence in repoFacts, contents, signals, commercial; holds and declines require a non-empty rationale. Completeness is not proof of correctness or safety.",
+                  "additionalProperties": false,
+                  "required": [
+                    "number",
+                    "queueId",
+                    "recommendation"
+                  ],
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "description": "Issue number."
+                    },
+                    "queueId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Exact review token from the queued board card; results without the active token are skipped."
+                    },
+                    "recommendation": {
+                      "type": "string",
+                      "enum": [
+                        "straight-reject",
+                        "probably-reject",
+                        "needs-review",
+                        "accept"
+                      ]
+                    },
+                    "pluginName": {
+                      "type": "string"
+                    },
+                    "repository": {
+                      "type": "string",
+                      "description": "owner/repo of the submitted plugin."
+                    },
+                    "repoFacts": {
+                      "type": "string",
+                      "description": "Publisher/source provenance and related submission history; age, stars and reputation heuristics are not verdicts."
+                    },
+                    "signals": {
+                      "type": "string",
+                      "description": "Observed validation, publisher claims, automated signals, inspection limits and any non-standard license; a non-standard license alone is not a blocker, and passing intake is not proof of fit or safety."
+                    },
+                    "contents": {
+                      "type": "string",
+                      "description": "Shipped user outcome, model-only and one-line-prompt baselines, high/partial/none/undetermined uplift with evidence, and the source-to-execution boundary. Undetermined is a hold, not evidence of no value."
+                    },
+                    "commercial": {
+                      "type": "string",
+                      "description": "Service, account, payment and data dependencies; distinguish substantive workflow value from an acquisition path."
+                    },
+                    "rationale": {
+                      "type": "string",
+                      "description": "Deciding fit or trust evidence and the strongest counterevidence, not merely technical eligibility. Include for holds and declines; optional for accept. Markdown is allowed."
+                    },
+                    "checkNext": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 12000
+                        },
+                        {
+                          "type": "array",
+                          "maxItems": 20,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 12000
+                          }
+                        }
+                      ],
+                      "description": "An array of new Markdown checklist items. For decision-changing checks include the question, why it matters, source evidence, outcomes and maintainer or submitter owner. Label optional follow-ups non-blocking. Do not repeat existing checks or set their completion state."
+                    },
+                    "rereviewGuidance": {
+                      "type": "string",
+                      "description": "Maintainer guidance that prompted this re-review, if any."
+                    },
+                    "suggestedComment": {
+                      "type": "string",
+                      "description": "Concise maintainer-voice comment: bare /approve for accept, /reject <reason> for a decline, or plain clarification for needs-review. No approval reason is required. Do not promise approval or future work; omit if no new comment is needed."
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "recommendation": {
+                        "const": "accept"
+                      }
+                    },
+                    "required": [
+                      "recommendation"
+                    ]
+                  },
+                  "else": {
+                    "required": [
+                      "rationale"
+                    ],
+                    "properties": {
+                      "rationale": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "move_item",
+          "description": "Manually move an issue to a bucket. Moving to 'unreviewed' clears its AI review.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number",
+              "column"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "column": {
+                "type": "string",
+                "enum": [
+                  "unreviewed",
+                  "straight-reject",
+                  "probably-reject",
+                  "needs-review",
+                  "accept"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "get_issue",
+          "description": "Fetch an issue's body and comments (rendered HTML) plus its stored AI review.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "name": "record_error_handoff",
+          "description": "Confirm the actual child-session ID or creation failure for a pending Send to agent request. Never confirm message dispatch as child creation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requestId",
+              "status"
+            ],
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "created",
+                  "failed"
+                ]
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

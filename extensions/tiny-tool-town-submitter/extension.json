@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "tiny-tool-town-submitter",
+      "displayName": "Tiny Tool Town Submitter",
+      "description": "Inspect a repository, improve its Tiny Tool Town readiness, submit the listing issue, and launch remediation work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repoPath": {
+            "type": "string",
+            "description": "Repository path to inspect; defaults to the current Git repository."
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "inspect_repository",
+          "description": "Re-scan a repository and return Tiny Tool Town metadata and readiness recommendations.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repoPath": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "update_submission",
+          "description": "Update the saved Tiny Tool Town submission draft.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repoPath": {
+                "type": "string"
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "tagline": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "githubUrl": {
+                    "type": "string"
+                  },
+                  "websiteUrl": {
+                    "type": "string"
+                  },
+                  "thumbnailUrl": {
+                    "type": "string"
+                  },
+                  "author": {
+                    "type": "string"
+                  },
+                  "authorGitHub": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string"
+                  },
+                  "license": {
+                    "type": "string"
+                  },
+                  "theme": {
+                    "type": "string"
+                  },
+                  "confirmations": {
+                    "type": "object",
+                    "properties": {
+                      "freeOpenSource": {
+                        "type": "boolean"
+                      },
+                      "notEnterpriseSaas": {
+                        "type": "boolean"
+                      },
+                      "publicAndWorks": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "start_improvement_session",
+          "description": "Request a dedicated project session to implement selected readiness recommendations.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repoPath": {
+                "type": "string"
+              },
+              "recommendationIds": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "recommendationIds"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "where-was-i",
+      "displayName": "Where Was I?",
+      "description": "Reconstruct your dev context (branch, commits, uncommitted work, PR clues) and trigger a resume prompt to continue quickly.",
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Re-gather all git/project context and push updates to the canvas"
+        },
+        {
+          "name": "get_context",
+          "description": "Return the currently assembled developer context as JSON"
+        },
+        {
+          "name": "get_file_diff",
+          "description": "Return the staged, unstaged, or untracked patch for a changed file",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Repository-relative path from the current context"
+              },
+              "code": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2,
+                "description": "Optional two-character porcelain status code to disambiguate a path listed more than once"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "resume",
+          "description": "Send a contextual 'resume' message to the agent with the developer's assembled state",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "thread": {
+                "type": "string",
+                "description": "Optional specific thread/topic to focus on when resuming"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

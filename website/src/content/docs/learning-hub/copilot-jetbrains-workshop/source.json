@@ -1,0 +1,288 @@
+{
+  "repository": "github/copilot-jetbrains-workshop",
+  "sourceCommit": "7f05f36311c8fd937f5f698b0c41bb9092f9f605",
+  "sourceCommitDate": "2026-12-03",
+  "scope": "The README, and each lesson README and SOLUTION, with the screenshots they use. Code, slides and cost reports stay upstream.",
+  "files": [
+    {
+      "source": "README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/index.md",
+      "sha256": "bc5c786b9f603d9ed8cdc8afb9bd19538971cbcfe35d3345141af8d640ecdf2f"
+    },
+    {
+      "source": "01-fundamentals/README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/01-fundamentals/index.md",
+      "sha256": "b0e259c3d19a669c35eba98e5d81f3057ff6772811f0e3ecab16c09a9dcf586e"
+    },
+    {
+      "source": "01-fundamentals/SOLUTION.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/01-fundamentals/solution.md",
+      "sha256": "834e9496bd13b798d1d4f0db1ec2648486eaa74c91ee4122c3f7238704899562"
+    },
+    {
+      "source": "02-tooling/README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/02-tooling/index.md",
+      "sha256": "799edfef533069ed77a16475a6c18796d1ee3ac5a193182100535c71f78971e5"
+    },
+    {
+      "source": "02-tooling/SOLUTION.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/02-tooling/solution.md",
+      "sha256": "7bd2267cb6a977219df5b9f57257d088141b1359b86787281b8cd7cf721815ff"
+    },
+    {
+      "source": "03-secure-execution/README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/03-secure-execution/index.md",
+      "sha256": "8d672816650edee6a4cc01854f28df5043e5226ab14b73c95115630d4641cf17"
+    },
+    {
+      "source": "03-secure-execution/SOLUTION.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/03-secure-execution/solution.md",
+      "sha256": "ee15d47aa24571721b1b76a5f55ba76a32022f542f98e320f8d3d0db9adac562"
+    },
+    {
+      "source": "04-ai-finops/README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/04-ai-finops/index.md",
+      "sha256": "b49725ed88a67c60cec8366597d0320f42c1c84d89bc86464336bac0f30fee08"
+    },
+    {
+      "source": "04-ai-finops/SOLUTION.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/04-ai-finops/solution.md",
+      "sha256": "99d2ba343a29e7a2110f43e6af031202ba496da0d8bd929c1c8d48544c12b27b"
+    },
+    {
+      "source": "05-app-modernization/README.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/05-app-modernization/index.md",
+      "sha256": "253849cc6120239b0a71627c9aab9b028df3718dce3093d296b06d91700ed8bf"
+    },
+    {
+      "source": "05-app-modernization/SOLUTION.md",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/05-app-modernization/solution.md",
+      "sha256": "ab696cc181b8f1c062a89dd38a652b4eaa314f2562b80d5c5ab8280bf438fd83"
+    },
+    {
+      "source": "screenshots/01-fundamentals/apply.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/apply.png",
+      "sha256": "749ed8e1c752f0457a22dab70820a278898886afc82e11304064dfad8fbfa6ee"
+    },
+    {
+      "source": "screenshots/01-fundamentals/diff.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/diff.png",
+      "sha256": "dc880802b02607eba7d9daae7c5bc46898308187801c5b909eb786ad6afdc37c"
+    },
+    {
+      "source": "screenshots/01-fundamentals/nes-catalog.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/nes-catalog.png",
+      "sha256": "7b763155f0c78f5d642f109c044f610ee3e5498c0c50044e37d8f5eeff357105"
+    },
+    {
+      "source": "screenshots/01-fundamentals/nes-index.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/nes-index.png",
+      "sha256": "13e53af668bcbfdf835514da7ae5a6a0113fa8fe1d04e06d41bcc9e06243110e"
+    },
+    {
+      "source": "screenshots/01-fundamentals/nes-setting.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/nes-setting.png",
+      "sha256": "9a6f0edefc654e95aa35b3b3a801b839c4015a0da12a63aafa1078a5aec9753b"
+    },
+    {
+      "source": "screenshots/01-fundamentals/sessions-side-bar.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/sessions-side-bar.png",
+      "sha256": "a279d26a340b8f63ef0071b152cacd19c1c31112d4b157c9e00443e2e4360cc6"
+    },
+    {
+      "source": "screenshots/01-fundamentals/tests-passed.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/tests-passed.png",
+      "sha256": "1c683e556de7bc0e2efbef38dedd2325dd6af24b41b432ee30104e5345a3280d"
+    },
+    {
+      "source": "screenshots/01-fundamentals/worktree.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/01-fundamentals/worktree.png",
+      "sha256": "2b9052d2e77929228c4e84bf10b94d130004885415decf317848f5d156035e29"
+    },
+    {
+      "source": "screenshots/02-tooling/agent-selector.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/agent-selector.png",
+      "sha256": "e36273f947bad9b56bb7d865a8956b4f834ee1bb572e4142cac91544e2211323"
+    },
+    {
+      "source": "screenshots/02-tooling/agent.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/agent.png",
+      "sha256": "c452723d0f5a0ac9da097c884c9b45dd4f125fc1b94e484abae21e2f6049e395"
+    },
+    {
+      "source": "screenshots/02-tooling/browser-use-skill.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/browser-use-skill.png",
+      "sha256": "0e9a725f77fb1f3009766e632cd9371b3329b7192d4fe0a0ced0a70201f9bc1d"
+    },
+    {
+      "source": "screenshots/02-tooling/browser-use.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/browser-use.png",
+      "sha256": "7d91cda04878c28a280da68321a462acf7795f9dd876d9904504e124e37e5ec7"
+    },
+    {
+      "source": "screenshots/02-tooling/debugger-chat.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/debugger-chat.png",
+      "sha256": "da1d476b26b781b7a9ff4f0f5cef426749146e8be12c31fe187ef2dce55630dd"
+    },
+    {
+      "source": "screenshots/02-tooling/debugger.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/debugger.png",
+      "sha256": "baa00dc090bd175e424f20343b93238502c60093ee34b4511a5af98699285cc6"
+    },
+    {
+      "source": "screenshots/02-tooling/mcp-server-setting.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/mcp-server-setting.png",
+      "sha256": "23d368644ae5eb4b7e00af56efbee0eef815efa492c81d020fb6201e6ee33a7f"
+    },
+    {
+      "source": "screenshots/02-tooling/mcp-servers.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/mcp-servers.png",
+      "sha256": "680e1decd98282589926db7ef2dc7ae0d429c47ee917eff02e4189a934dbba6b"
+    },
+    {
+      "source": "screenshots/02-tooling/new-agent.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/new-agent.png",
+      "sha256": "040a6ed1a5d474d4cfef0fed937fa6fe7064836cdcec922ee4c7ac88204de913"
+    },
+    {
+      "source": "screenshots/02-tooling/plugin.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/plugin.png",
+      "sha256": "005a1133c1f97515f5233533c18d43c8570c256d73bc08bf284b8021f61ae89e"
+    },
+    {
+      "source": "screenshots/02-tooling/rename.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/rename.png",
+      "sha256": "50579ded27b76f0bb1ad9f5338c8c769db01a74d85aa3c81e21933d460e331c8"
+    },
+    {
+      "source": "screenshots/02-tooling/skill.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/02-tooling/skill.png",
+      "sha256": "6630c081e55fc678aa778ef6c5b57c150b2fba6cf53b59a33f701d4fe5b0b9e5"
+    },
+    {
+      "source": "screenshots/03-secure-execution/environment-picker.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/environment-picker.png",
+      "sha256": "168d6d122bd8b1478b25514a251dd95c6139c3ebba6724d599126a0a187de506"
+    },
+    {
+      "source": "screenshots/03-secure-execution/options-menu.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/options-menu.png",
+      "sha256": "ba41e1c94f9aaaf99b9ea02206e82bd348d417955509dfba90f53ef0753851c3"
+    },
+    {
+      "source": "screenshots/03-secure-execution/policy-diagnostics.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/policy-diagnostics.png",
+      "sha256": "c832f661f8b0d1358f60b24c7ab2e977f3f4465f4f46d814e01ef476ec2be9aa"
+    },
+    {
+      "source": "screenshots/03-secure-execution/run-in-sandbox.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/run-in-sandbox.png",
+      "sha256": "7bc48a2d1c9792e060de19527e1cc30875f8a208ba0bd532253c438a5b589695"
+    },
+    {
+      "source": "screenshots/03-secure-execution/run-without-sandbox.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/run-without-sandbox.png",
+      "sha256": "5a2d64e6c003651edd9157f2a2fe3d64f7a694b28fd9ae1a8e5b24900175b6e4"
+    },
+    {
+      "source": "screenshots/03-secure-execution/sandbox-setting.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/03-secure-execution/sandbox-setting.png",
+      "sha256": "241de4d1884c10e65648cbb41c5f43369bf9b1848ce5bbd36991a596282c9bf9"
+    },
+    {
+      "source": "screenshots/04-ai-finops/apply.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/apply.png",
+      "sha256": "029efb422410ae709271d3fbcad9bffb4d3f78aaa0ee903310e6a49e1453e9ff"
+    },
+    {
+      "source": "screenshots/04-ai-finops/compose.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/compose.png",
+      "sha256": "382c10759a8013cd65ecc415a94ae3d0ca9ff4a190f5cd3d2e79e21ff0b59fb3"
+    },
+    {
+      "source": "screenshots/04-ai-finops/debug-logs.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/debug-logs.png",
+      "sha256": "2f8c412d1fb33261e7c7c676550aa38da02b2141e13ede2e401fb25e93727dc3"
+    },
+    {
+      "source": "screenshots/04-ai-finops/fusion-picker.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/fusion-picker.png",
+      "sha256": "62dd924adea296785f28d8622de4a205732534b157b156b5c039fcdf299f2577"
+    },
+    {
+      "source": "screenshots/04-ai-finops/options-menu.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/options-menu.png",
+      "sha256": "6b0a8245402548c7410e61d4ec3cd371ebdfc021a7c55dd5d56e20d37bb8aacb"
+    },
+    {
+      "source": "screenshots/04-ai-finops/otel-setting.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/otel-setting.png",
+      "sha256": "3e5379dd7258da4566557d2a28e96e982e09151b0988f2781b179e5e5e42172a"
+    },
+    {
+      "source": "screenshots/04-ai-finops/tests-passed.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/tests-passed.png",
+      "sha256": "61e1ff0aa8403a41db8170ce18a233f294cca2cb9d6bcdb609ceef9be9b67dc7"
+    },
+    {
+      "source": "screenshots/04-ai-finops/traces.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/04-ai-finops/traces.png",
+      "sha256": "c0614d8e632c6620f76c1ac97f8cb6a6394279c208aa9c7e185a6b85bc09cc94"
+    },
+    {
+      "source": "screenshots/05-app-modernization/fix-prompt.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/fix-prompt.png",
+      "sha256": "e06769387920586548249242f6035885612e3aa06e80eed798e6860319168e9e"
+    },
+    {
+      "source": "screenshots/05-app-modernization/plan.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/plan.png",
+      "sha256": "e6a4d222d9268c23abeb26107425b8603330abe48bde445fdbe8bd35a60af6d4"
+    },
+    {
+      "source": "screenshots/05-app-modernization/prompt.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/prompt.png",
+      "sha256": "379d7418e9f01e28856c8af41e7111f0f16b870e145f819e88a84c95dcd68a58"
+    },
+    {
+      "source": "screenshots/05-app-modernization/store.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/store.png",
+      "sha256": "016f4385ed15f31d429753e8a63906c68c42b870df69aa631467b0133b181d0a"
+    },
+    {
+      "source": "screenshots/05-app-modernization/summary.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/summary.png",
+      "sha256": "2ddeefdda612e4847262418f6c3cc262d16f721265903ed5ab52627d902d1c71"
+    },
+    {
+      "source": "screenshots/05-app-modernization/tools.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/tools.png",
+      "sha256": "68f18f2b61175812022a767f549014f813bb11f1c1812aa865a24a5affd0264f"
+    },
+    {
+      "source": "screenshots/05-app-modernization/vulnerable-after.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/vulnerable-after.png",
+      "sha256": "0a7721cb7ed5c80d4647f8d7ff83e37febf48a86dac62761bc145b3f831d300f"
+    },
+    {
+      "source": "screenshots/05-app-modernization/vulnerable-before.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/vulnerable-before.png",
+      "sha256": "f593f210a46a560523706d544d6ec4286e93b7fb12c097a39090eea25958505c"
+    },
+    {
+      "source": "screenshots/05-app-modernization/vulnerable-fixed.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/05-app-modernization/vulnerable-fixed.png",
+      "sha256": "9b855ad9f527e4465e516802f6d23aa04f0d9a735e93d26f3158b4e6609402c1"
+    },
+    {
+      "source": "screenshots/landing.png",
+      "local": "website/public/images/learning-hub/copilot-jetbrains-workshop/landing.png",
+      "sha256": "9e11a8ab1cf7173df65c47a85b23007cc10026ee5b3065ad751600d2d9c3771c"
+    },
+    {
+      "source": "LICENSE",
+      "local": "website/src/content/docs/learning-hub/copilot-jetbrains-workshop/source-license.txt",
+      "sha256": "2510b446bc1f0cf9702453075d20cd88631e20e5642658edb7325d9c1eb534f7"
+    }
+  ]
+}

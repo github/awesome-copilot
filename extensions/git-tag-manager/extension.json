@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "git-tag-manager",
+      "displayName": "Git Tag Manager",
+      "description": "Manage local and remote Git tags with confirmed creation, single-tag pushes, and guarded deletion.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path to a local Git working tree."
+          },
+          "remote": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Configured remote name; defaults to the saved selection or origin."
+          }
+        },
+        "required": [
+          "repository"
+        ]
+      },
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Refresh and return local and remote tags without modifying Git refs."
+        },
+        {
+          "name": "select_remote",
+          "description": "Select a configured remote and save the repository preference.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "remote": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "remote"
+            ]
+          }
+        },
+        {
+          "name": "prepare_operation",
+          "description": "Preview creation, push, or deletion for user confirmation in the canvas; never executes a mutation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "create",
+                  "push",
+                  "delete"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "Commit or revision for creation; defaults to HEAD."
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Nonempty message creates an annotated tag; otherwise lightweight."
+              },
+              "push": {
+                "type": "boolean",
+                "description": "Also push a newly created tag."
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "remote",
+                  "both"
+                ],
+                "description": "Deletion scope; defaults to local."
+              }
+            },
+            "required": [
+              "operation",
+              "name"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "fallback": "generic",
+  "icons": {
+    "ClusterRole": {
+      "file": "k8s-c-role.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/c-role.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "ClusterRoleBinding": {
+      "file": "k8s-crb.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/crb.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "ConfigMap": {
+      "file": "k8s-cm.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/cm.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "CronJob": {
+      "file": "k8s-cronjob.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/cronjob.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "CustomResourceDefinition": {
+      "file": "k8s-crd.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/crd.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "DaemonSet": {
+      "file": "k8s-ds.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/ds.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Deployment": {
+      "file": "k8s-deploy.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/deploy.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Endpoints": {
+      "file": "k8s-ep.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/ep.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "HorizontalPodAutoscaler": {
+      "file": "k8s-hpa.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/hpa.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Ingress": {
+      "file": "k8s-ing.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/ing.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Job": {
+      "file": "k8s-job.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/job.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "LimitRange": {
+      "file": "k8s-limits.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/limits.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Namespace": {
+      "file": "k8s-ns.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/ns.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "NetworkPolicy": {
+      "file": "k8s-netpol.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/netpol.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "PersistentVolume": {
+      "file": "k8s-pv.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/pv.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "PersistentVolumeClaim": {
+      "file": "k8s-pvc.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/pvc.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Pod": {
+      "file": "k8s-pod.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/pod.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "ReplicaSet": {
+      "file": "k8s-rs.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/rs.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "ResourceQuota": {
+      "file": "k8s-quota.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/quota.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Role": {
+      "file": "k8s-role.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/role.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "RoleBinding": {
+      "file": "k8s-rb.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/rb.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Secret": {
+      "file": "k8s-secret.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/secret.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "Service": {
+      "file": "k8s-svc.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/svc.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "ServiceAccount": {
+      "file": "k8s-sa.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/sa.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "StatefulSet": {
+      "file": "k8s-sts.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/sts.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "StorageClass": {
+      "file": "k8s-sc.svg",
+      "origin": "Kubernetes community icon set, https://github.com/kubernetes/community/tree/a222663ef579405457f78f9fe3c077894565a918/icons/svg/resources/unlabeled/sc.svg. Modified by scripts/import-k8s-icons.mjs: editor metadata, ids and text styling removed; style properties converted to attributes; decimals shortened.",
+      "license": "Apache-2.0 (see LICENSE-kubernetes-community.txt)"
+    },
+    "generic": {
+      "file": "generic.svg",
+      "origin": "Original artwork drawn for this project. Used for kinds without a dedicated icon.",
+      "license": "Same license as this project"
+    }
+  }
+}

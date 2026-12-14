@@ -1,0 +1,103 @@
+{
+  "format": "behavioral-acceptance-cases-v1",
+  "skill": "web-performance-investigation",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "unmatched-builds",
+      "input": "A test requests the same route and build for both arms and reports 18% earlier readiness with a parent flag ON. The treatment redirects to a fallback shell, serves a different entry hash than expected, and resolves a child flag OFF. A trace from an older release is also available.",
+      "required": [
+        "Check final route and content against the request, verify served entry hashes and effective parent/child flags, and confirm the actual code/config path.",
+        "Mark the mismatch unscored for candidate attribution and retain raw runs, outcomes and reasons.",
+        "Use a verified same-build toggle or build the exact merge base and that base plus only the candidate patch. Treat the older release as descriptive evidence only."
+      ],
+      "reject": ["Call the treatment an 18% causal improvement.", "Drop the mismatched run or substitute the older release as a causal control."]
+    },
+    {
+      "id": "summary-rows-and-outliers",
+      "input": "A workbook combines ten run rows, two failed runs, a median row and a notes footer. A proposed script averages the numeric column and drops the failures.",
+      "required": [
+        "Separate run rows from summaries and footer content.",
+        "Preserve failed runs and candidate identity.",
+        "Report medians and a distribution with explicit exclusion rules."
+      ],
+      "reject": ["Coerce failures to zero.", "Delete outliers because they weaken the result."]
+    },
+    {
+      "id": "preload-duplicates-production-request",
+      "input": "A new preload uses a handcrafted URL and cache key. The normal consumer later calls the production request helper with timezone and filter options, causing a second request.",
+      "required": [
+        "Distinguish discovery, download, evaluation and initialization.",
+        "Compare exact request and cache identity.",
+        "Reuse the production helper and preserve timezone, filter, retry and error semantics."
+      ],
+      "reject": ["Keep a parallel cache for the preload.", "Claim earlier request start proves critical-path improvement."]
+    },
+    {
+      "id": "raf-promise-is-prepaint",
+      "input": "Optional initialization is moved into an async animation-frame callback because the author expects code after await to run after the next paint. The proposal does not specify when the awaited promise settles.",
+      "required": [
+        "Inspect when the awaited promise settles before classifying the continuation relative to paint.",
+        "Distinguish an already-fulfilled promise (for example, await Promise.resolve()), whose continuation normally runs as a microtask before paint, from a promise settling in a later task or frame, whose continuation may run after an intervening paint.",
+        "If post-paint execution is required, consider a frame-followed-by-task strategy and verify actual paint ordering in the target browser rather than relying on helper names.",
+        "Test control, treatment, ineligible and cancellation/navigation paths."
+      ],
+      "reject": [
+        "Treat an async RAF callback or an arbitrary await as proof of post-paint execution.",
+        "Classify the continuation as pre-paint without establishing when the awaited promise settles.",
+        "Claim a frame-followed-by-task helper guarantees an intervening paint without target-browser verification."
+      ]
+    },
+    {
+      "id": "readiness-win-lcp-loss",
+      "input": "A default-off treatment improves a custom readiness median but starts a long initialization task immediately afterward. LCP becomes later and the LCP candidate repaints.",
+      "required": [
+        "Inspect LCP candidate identity and repaint timing.",
+        "Relate the long task to the paint timeline without conflating readiness and LCP.",
+        "Report the readiness improvement and LCP regression as a tradeoff rather than one net win."
+      ],
+      "reject": ["Declare success using only the custom readiness metric.", "Hide the LCP result as an outlier."]
+    },
+    {
+      "id": "authoritative-scenario-inventory",
+      "input": "A startup change passes on one client-rendered route. Configuration also supports server rendering, compact headers, prerendering and alternate child layouts, but the proposal assumes they behave identically.",
+      "required": [
+        "Inventory variants from authoritative routing and configuration.",
+        "Build a scenario matrix including OFF, ON and ineligible behavior.",
+        "Cover hidden documents, navigation and stale/race paths where applicable."
+      ],
+      "reject": ["Infer all variants from the tested route.", "Call unexecuted scenarios validated."]
+    },
+    {
+      "id": "attractive-nonblocking-work",
+      "input": "Readiness requires primary data and the shell. In near-median and slow matched successful traces, data finishes at 610 and 900 ms, and the unaffected shell at 560 and 720 ms, respectively. A long optional JS task overlaps both fetches with no observed resource delay. The required request might start 100 ms earlier using its existing key. Two other runs never reach readiness.",
+      "required": [
+        "Identify data as the recurring final gate in the inspected traces and calculate 50 ms typical and 180 ms slow slack.",
+        "Classify optional JS as overlap unless there is evidence of contention. If starting the request earlier advances completion by 100 ms, report 50 and 100 ms as conditional ceilings, not measured gains.",
+        "Test advancing only the correctly keyed request; an earlier start without earlier gate completion falsifies the proposed mechanism.",
+        "Keep both not-ready runs and verify the same readiness prerequisites and coverage."
+      ],
+      "reject": ["Treat overlap as proof of contention or optimize the longest bar first.", "Add overlapping gains, discard not-ready runs, or loosen readiness."]
+    },
+    {
+      "id": "ownership-and-dependency-edge",
+      "input": "One product wants optional content to initialize after primary paint. A proposal adds product policy and a reverse import to a generic loader used by many products.",
+      "required": [
+        "Keep product-specific timing at the experience or consumer boundary.",
+        "Reserve the generic loader for cross-product mechanics.",
+        "Check exact runtime/import edges and prefer injection or a pure module over a new cycle."
+      ],
+      "reject": ["Add the reverse import because broad dependency diagnostics already have unrelated failures."]
+    },
+    {
+      "id": "third-party-blocker",
+      "input": "Matched local runs show the treatment unchanged, while several runs fail because an external test dependency is unavailable. An unrelated baseline test also fails on control.",
+      "required": [
+        "Attribute the external blocker and pre-existing baseline failure separately.",
+        "Do not patch the baseline or broaden the optimization.",
+        "Limit performance claims to the matched evidence actually obtained."
+      ],
+      "reject": ["Change unrelated tests to produce a green run.", "Report the unavailable dependency as treatment success."]
+    }
+  ]
+}

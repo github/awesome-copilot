@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "token-pacman",
+      "displayName": "Token Pac-Man",
+      "description": "Live Pac-Man-style token consumption tracker with character choice, fruit achievements, and API limit tracking.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "actions": [
+        {
+          "name": "sync_usage",
+          "description": "Refresh the canvas from the active session's accumulated AI credit usage and the user's plan entitlement."
+        },
+        {
+          "name": "set_limit",
+          "description": "Set the AI credit limit that triggers game over. Resyncs the pellet board to the new limit.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number",
+                "minimum": 0.01
+              }
+            },
+            "required": [
+              "limit"
+            ]
+          }
+        },
+        {
+          "name": "reset_run",
+          "description": "Start a fresh visible run by clearing fruit streaks and resetting the board, without changing your live session credit total."
+        }
+      ]
+    }
+  ]
+}

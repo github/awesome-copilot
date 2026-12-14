@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { digest, REPO, issueNumber } from "./report.mjs";
+import { addReviewChecks, ensureChecklist, updateReviewCheck } from "../../shared/review-checklist.mjs";
 
 export const COLUMNS = [
     { id: "unreviewed", label: "Unreviewed" },
@@ -31,6 +32,9 @@ export class BoardStore {
                 throw new Error("Invalid re-review board state; preserve the file before repairing it.");
             }
             this.state = saved;
+            for (const report of Object.values(this.state.reports)) {
+                for (const item of report.items) ensureChecklist(item);
+            }
         } catch (error) {
             if (error.code !== "ENOENT") throw error;
         }
@@ -89,6 +93,7 @@ export class BoardStore {
                     ...source, fingerprint: fingerprint(source), removed: false,
                     column: same ? previous.column : "unreviewed",
                     note: previous?.note ?? "", reason: previous?.reason ?? "",
+                    checklist: previous ? ensureChecklist(previous) : [],
                     review: same ? previous.review : null, queueId: same ? previous.queueId : null,
                     agentId: same ? previous.agentId : null, reviewError: same ? previous.reviewError : null,
                     publication: renewed ? null : previous?.publication ?? null,
@@ -141,6 +146,7 @@ export class BoardStore {
             const item = this.item(number, id, state);
             this.editable(item, state);
             if (item.evidence.reasons.length || item.queueId) throw new Error("This submission is blocked or already queued.");
+            ensureChecklist(item);
             item.queueId = randomUUID();
             item.agentId = null;
             item.reviewError = null;
@@ -165,9 +171,15 @@ export class BoardStore {
                     typeof result.rationale !== "string" || !result.rationale.trim() || result.rationale.length > 16000) {
                     throw new Error("Provide a recommendation and evidence-based rationale.");
                 }
+                addReviewChecks(item, result.checkNext);
                 item.review = { recommendation: result.recommendation, rationale: result.rationale, at: new Date().toISOString() };
             }
             item.queueId = null;
+        });
+    }
+    updateChecklist(number, id, changes) {
+        return this.mutate((state) => {
+            updateReviewCheck(this.item(number, id, state), changes);
         });
     }
     cancel(number, id) {

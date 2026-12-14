@@ -1,5 +1,6 @@
 import http from "node:http";
 import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 // In-memory state (ephemeral per provider process)
 let currentColor = "#6c63ff";
@@ -66,55 +67,33 @@ const port = await new Promise((resolve) => {
 
 let session;
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+	set_color({ input }) {
+		currentColor = input.color;
+		broadcast("color", { color: currentColor });
+		return { color: currentColor };
+	},
+	log_message({ input }) {
+		const entry = { time: new Date().toLocaleTimeString(), message: input.message };
+		logEntries.push(entry);
+		broadcast("log", { entries: logEntries });
+		return { ok: true };
+	},
+	clear_log() {
+		logEntries = [];
+		broadcast("log", { entries: logEntries });
+		return { ok: true };
+	},
+};
+
 const canvas = createCanvas({
-	id: "color-orb",
-	displayName: "Color Orb",
-	description: "An interactive orb whose color can be changed by the agent. The user clicks a button to request a color change, then the agent sets the new color.",
-	actions: [
-		{
-			name: "set_color",
-			description: "Set the orb color. Accepts any valid CSS color (hex, named, rgb, hsl).",
-			inputSchema: {
-				type: "object",
-				properties: {
-					color: { type: "string", description: "CSS color value, e.g. '#ff6347' or 'tomato'" },
-				},
-				required: ["color"],
-			},
-			handler({ input }) {
-				currentColor = input.color;
-				broadcast("color", { color: currentColor });
-				return { color: currentColor };
-			},
-		},
-		{
-			name: "log_message",
-			description: "Append a message to the canvas log area visible to the user.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					message: { type: "string", description: "The message to display in the log" },
-				},
-				required: ["message"],
-			},
-			handler({ input }) {
-				const entry = { time: new Date().toLocaleTimeString(), message: input.message };
-				logEntries.push(entry);
-				broadcast("log", { entries: logEntries });
-				return { ok: true };
-			},
-		},
-		{
-			name: "clear_log",
-			description: "Clear all messages from the canvas log.",
-			inputSchema: { type: "object", properties: {} },
-			handler() {
-				logEntries = [];
-				broadcast("log", { entries: logEntries });
-				return { ok: true };
-			},
-		},
-	],
+	...canvasDeclaration,
+	actions: canvasDeclaration.actions.map((action) => ({
+		...action,
+		handler: actionHandlers[action.name],
+	})),
 	open({ instanceId }) {
 		return {
 			url: `http://127.0.0.1:${port}`,

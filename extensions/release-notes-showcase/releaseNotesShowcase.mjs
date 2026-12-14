@@ -6,110 +6,9 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CanvasError, createCanvas } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const servers = new Map();
-
-const CANVAS_ID = "release-notes-showcase";
-const CANVAS_TITLE = "Release Notes Showcase";
-
-const releaseNotesInputSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-        releaseName: { type: "string" },
-        version: { type: "string" },
-        releaseDate: { type: "string" },
-        tagline: { type: "string" },
-        summary: { type: "string" },
-        emailSubject: { type: "string" },
-        emailPreheader: { type: "string" },
-        heroStats: {
-            type: "array",
-            items: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    label: { type: "string" },
-                    value: { type: "string" },
-                },
-                required: ["label", "value"],
-            },
-        },
-        sections: {
-            type: "array",
-            items: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    title: { type: "string" },
-                    kind: {
-                        type: "string",
-                        enum: ["feature", "improvement", "quality"],
-                    },
-                    summary: { type: "string" },
-                    metric: { type: "string" },
-                    bullets: {
-                        type: "array",
-                        items: { type: "string" },
-                    },
-                },
-                required: ["title", "summary"],
-            },
-        },
-        contributors: {
-            type: "array",
-            items: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    name: { type: "string" },
-                    githubHandle: { type: "string" },
-                    avatarUrl: { type: "string" },
-                    profileUrl: { type: "string" },
-                    area: { type: "string" },
-                    summary: { type: "string" },
-                },
-                required: ["name"],
-            },
-        },
-        communityThanks: {
-            type: "array",
-            items: { type: "string" },
-        },
-        otherChanges: {
-            type: "array",
-            items: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    label: { type: "string" },
-                    text: { type: "string" },
-                },
-                required: ["text"],
-            },
-        },
-        callToAction: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-                label: { type: "string" },
-                url: { type: "string" },
-            },
-            required: ["label", "url"],
-        },
-    },
-};
-
-const exportInputSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-        format: {
-            type: "string",
-            enum: ["html", "text", "both"],
-        },
-    },
-};
 
 let repositoryContext = resolveRepositoryContext("", "");
 let sampleRelease = Object.freeze(buildDefaultRelease(repositoryContext));
@@ -617,56 +516,48 @@ async function buildReleaseFromRepository(context, mode, selectedTag) {
     });
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    export_email: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) {
+            throw new CanvasError(
+                "canvas_state_missing",
+                "Open the release notes canvas before exporting email content.",
+            );
+        }
+
+        return buildExportPayload(entry.getState(), ctx.input);
+    },
+    get_release_snapshot: async (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        if (!entry) {
+            throw new CanvasError(
+                "canvas_state_missing",
+                "Open the release notes canvas before requesting a snapshot.",
+            );
+        }
+
+        const state = entry.getState();
+        return {
+            title: `${state.releaseName} ${state.version}`,
+            summary: state.summary,
+            sections: state.sections.map((section) => ({
+                title: section.title,
+                kind: section.kind,
+            })),
+            contributors: state.contributors.map((contributor) => contributor.name),
+        };
+    },
+};
+
 export const releaseNotesShowcaseCanvas = createCanvas({
-    id: CANVAS_ID,
-    displayName: CANVAS_TITLE,
-    description:
-        "Compose and refine launch-ready release notes with contributor callouts and export-friendly output.",
-    inputSchema: releaseNotesInputSchema,
-    actions: [
-        {
-            name: "export_email",
-            description:
-                "Returns email-ready subject, HTML, and text for the release notes currently shown in the canvas.",
-            inputSchema: exportInputSchema,
-            handler: async (ctx) => {
-                const entry = servers.get(ctx.instanceId);
-                if (!entry) {
-                    throw new CanvasError(
-                        "canvas_state_missing",
-                        "Open the release notes canvas before exporting email content.",
-                    );
-                }
-
-                return buildExportPayload(entry.getState(), ctx.input);
-            },
-        },
-        {
-            name: "get_release_snapshot",
-            description:
-                "Returns a concise snapshot of the release story shown in the canvas.",
-            handler: async (ctx) => {
-                const entry = servers.get(ctx.instanceId);
-                if (!entry) {
-                    throw new CanvasError(
-                        "canvas_state_missing",
-                        "Open the release notes canvas before requesting a snapshot.",
-                    );
-                }
-
-                const state = entry.getState();
-                return {
-                    title: `${state.releaseName} ${state.version}`,
-                    summary: state.summary,
-                    sections: state.sections.map((section) => ({
-                        title: section.title,
-                        kind: section.kind,
-                    })),
-                    contributors: state.contributors.map((contributor) => contributor.name),
-                };
-            },
-        },
-    ],
+    ...canvasDeclaration,
+    actions: canvasDeclaration.actions.map((action) => ({
+        ...action,
+        handler: actionHandlers[action.name],
+    })),
     open: async (ctx) => {
         repositoryContext = resolveRepositoryContext(ctx.session?.workingDirectory, ctx.sessionId);
         sampleRelease = Object.freeze(buildDefaultRelease(repositoryContext));

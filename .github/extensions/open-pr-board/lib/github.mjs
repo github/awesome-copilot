@@ -29,27 +29,33 @@ export function runGh(args, { input } = {}) {
     });
 }
 
-function appendReviewBody(args, body) {
-    const text = String(body ?? "").trim();
-    if (text) args.push("--body-file", "-");
-    return text;
+async function currentOpenPullRequest(repo, number, headRefOid, runner) {
+    const current = JSON.parse(await runner(["api", `repos/${repo}/pulls/${number}`]));
+    if (current.state !== "open" || current.merged || current.merged_at ||
+        !headRefOid || current.head?.sha !== headRefOid) {
+        throw expectedNotice("The pull request changed or is no longer open. Refresh and review it again before acting.");
+    }
+    return current;
 }
 
-export async function submitPullRequestReview(repo, number, { kind, body } = {}, runner = runGh) {
-    const reviewFlag = {
-        approve: "--approve",
-        comment: "--comment",
-        "request-changes": "--request-changes",
+export async function submitPullRequestReview(repo, number, { kind, body, headRefOid } = {}, runner = runGh) {
+    const event = {
+        approve: "APPROVE",
+        comment: "COMMENT",
+        "request-changes": "REQUEST_CHANGES",
     }[kind];
-    if (!reviewFlag) throw new Error(`Unsupported review kind "${kind}".`);
+    if (!event) throw new Error(`Unsupported review kind "${kind}".`);
 
-    const args = ["pr", "review", String(number), "-R", repo, reviewFlag];
-    const input = appendReviewBody(args, body);
-    await runner(args, { input });
+    await currentOpenPullRequest(repo, number, headRefOid, runner);
+    await runner(["api", `repos/${repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
+        input: JSON.stringify({ event,
+            commit_id: headRefOid, body: String(body ?? "").trim() }),
+    });
     return { status: kind === "request-changes" ? "changes-requested" : `${kind}-submitted` };
 }
 
-export async function closePullRequest(repo, number, { body } = {}, runner = runGh) {
+export async function closePullRequest(repo, number, { body, headRefOid } = {}, runner = runGh) {
+    await currentOpenPullRequest(repo, number, headRefOid, runner);
     await runner(["pr", "close", String(number), "-R", repo]);
 
     const comment = String(body ?? "").trim();
@@ -69,10 +75,8 @@ export async function closePullRequest(repo, number, { body } = {}, runner = run
 
 export async function approveAndEnableAutoMerge(repo, number, { body, headRefOid } = {}, runner = runGh) {
     if (!headRefOid) throw expectedNotice("The board has no commit SHA for this pull request. Refresh before approving.");
-    const current = JSON.parse(await runner(["api", `repos/${repo}/pulls/${number}`]));
-    if (current.state !== "open" || current.head?.sha !== headRefOid) {
-        throw expectedNotice("The pull request changed or is no longer open. Refresh and review it again before approving.");
-    }
+    const current = await currentOpenPullRequest(repo, number, headRefOid, runner);
+    if (!current.node_id) throw expectedNotice("The pull request has no node ID. Refresh before approving.");
     const workflows = await listWorkflowApprovals(repo, current, runner, { requirePullRequestAssociation: true });
     await runner(["api", `repos/${repo}/pulls/${number}/reviews`, "--method", "POST", "--input", "-"], {
         input: JSON.stringify({ event: "APPROVE", commit_id: headRefOid, body: String(body ?? "").trim() }),
@@ -91,38 +95,35 @@ export async function approveAndEnableAutoMerge(repo, number, { body, headRefOid
             return {
                 status: "approval-submitted",
                 workflowApprovals,
-                warning: `The approving review was submitted, but workflow "${workflow.name}" could not be approved. Auto-merge was not requested: ${error.message}`,
+                warning: `The approving review was submitted, but workflow "${workflow.name}" could not be approved. Merge was not requested: ${error.message}`,
             };
         }
     }
 
     try {
+        await currentOpenPullRequest(repo, number, headRefOid, runner);
+        // gh chooses a normal merge, auto-merge, or the required merge queue without --admin.
         await runner(["pr", "merge", String(number), "-R", repo, "--auto", "--merge", "--match-head-commit", headRefOid]);
+        const response = JSON.parse(await runner(["api", "graphql", "--input", "-"], {
+            input: JSON.stringify({
+                query: "query($id: ID!) { node(id: $id) { ... on PullRequest { state headRefOid mergedAt autoMergeRequest { enabledAt } isInMergeQueue } } }",
+                variables: { id: current.node_id },
+            }),
+        }));
+        if (response.errors?.length) throw new Error(response.errors.map((error) => error.message).join("; "));
+        const state = response.data?.node;
+        if (state?.headRefOid !== headRefOid) throw new Error("Merge outcome at the reviewed commit was not confirmed. Check GitHub before retrying.");
+        if (state?.mergedAt || state?.state === "MERGED") return { status: "merged", workflowApprovals };
+        if (state?.state === "OPEN" && state.isInMergeQueue) return { status: "merge-queued", workflowApprovals };
+        if (state?.state === "OPEN" && state.autoMergeRequest) return { status: "auto-merge-enabled", workflowApprovals };
+        throw new Error("Merge or auto-merge was not confirmed. Check GitHub before retrying.");
     } catch (error) {
         return {
             status: "approval-submitted",
             workflowApprovals,
-            warning: `The approving review was submitted, but auto-merge could not be enabled: ${error.message}`,
+            warning: `The approving review was submitted, but merge or auto-merge could not be confirmed: ${error.message}`,
         };
     }
-
-    try {
-        const raw = await runner([
-            "pr",
-            "view",
-            String(number),
-            "-R",
-            repo,
-            "--json",
-            "state,mergedAt,autoMergeRequest",
-        ]);
-        const state = JSON.parse(raw);
-        if (state.mergedAt || state.state === "MERGED") return { status: "merged", workflowApprovals };
-        if (state.autoMergeRequest) return { status: "auto-merge-enabled", workflowApprovals };
-    } catch {
-        // The merge request succeeded; inability to refine its display status is non-fatal.
-    }
-    return { status: "merge-requested", workflowApprovals };
 }
 
 const FAILING_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "STALE", "STARTUP_FAILURE"]);

@@ -13,21 +13,21 @@ const COLUMN_HINTS = {
 };
 
 const DECISION_LABELS = {
-    approve: "Approve + auto-merge",
+    approve: "Approve + merge when ready",
     "request-changes": "Request changes",
     comment: "Submit feedback",
     close: "Close PR",
 };
 
 const DECISION_BUTTONS = {
-    approve: "Approve + auto-merge",
+    approve: "Approve + merge when ready",
     "request-changes": "Request changes",
     comment: "Submit feedback",
     close: "Close PR",
 };
 
 const CONFIRM_LABELS = {
-    approve: "Confirm: approve + run workflows + merge",
+    approve: "Confirm: approve + run workflows + merge when ready",
     "request-changes": "Confirm: request changes",
     comment: "Confirm: submit feedback",
     close: "Confirm: close PR",
@@ -377,7 +377,6 @@ function columnItems(columnId, kind) {
         if (item.column !== columnId || item.decision || item.reviewStatus === "queued" || decisionsInFlight.has(item.number)) {
             return false;
         }
-        if (kind === "rereview") return isEligibleForAutomaticReview(item);
         if (kind === "request-changes") {
             return item.review?.recommendation === "request-changes" && !item.manualColumn;
         }
@@ -402,12 +401,14 @@ function stageDraftComment() {
 }
 
 function renderColumnActions(column) {
-    const actions = {
-        close: [["close", DECISION_LABELS.close]],
-        "needs-attention": [["request-changes", DECISION_LABELS["request-changes"]]],
-        approve: [["approve", DECISION_LABELS.approve]],
-    }[column.id] ?? [];
-    if (!actions.length) return null;
+    const actions = [
+        ["rereview", "Re-review"],
+        ...({
+            close: [["close", DECISION_LABELS.close]],
+            "needs-attention": [["request-changes", DECISION_LABELS["request-changes"]]],
+            approve: [["approve", DECISION_LABELS.approve]],
+        }[column.id] ?? []),
+    ];
     return h("div", { class: "column-actions", role: "group", "aria-label": `${column.label} bulk actions` },
         actions.map(([kind, label]) => {
             const count = columnItems(column.id, kind).length;
@@ -423,8 +424,20 @@ async function bulkAction(columnId, kind) {
     if (bulkBusy) return;
     const items = columnItems(columnId, kind).map((item) => ({
         number: item.number, headRefOid: item.headRefOid, comment: stagedComment(item),
+        needsGuidance: isReviewParked(item) || Boolean(item.review && !item.reviewStale),
     }));
     if (!items.length) return;
+    let guidance = "";
+    if (kind === "rereview") {
+        const required = items.some((item) => item.needsGuidance);
+        const input = prompt(`Guidance for all selected PRs${required ? " (required for parked or unchanged reviews)" : " (optional)"}:`, "");
+        if (input === null) return;
+        guidance = input.trim();
+        if (required && !guidance) {
+            toast("Add new evidence or maintainer direction for parked or unchanged PRs.", { error: true, handoff: false });
+            return;
+        }
+    }
     if (kind === "close" || kind === "request-changes") {
         const missing = items.filter((item) => !item.comment.trim());
         if (missing.length) {
@@ -436,7 +449,7 @@ async function bulkAction(columnId, kind) {
     const preview = items.map((item) => `#${item.number}${kind === "rereview" ? "" : `: ${item.comment || "(no comment)"}`}`).join("\n\n");
     if (!confirm(`${label} all ${items.length} PRs in this column (including hidden search results)?\n${
         kind === "rereview" ? "Queues AI reviews; GitHub is not changed." : kind === "approve" ?
-            "Submits approvals, authorizes workflows explicitly associated with each PR and reviewed commit, and enables auto-merge with a merge commit. Unassociated runs need individual confirmation. Review contributor code before running it; required checks are not bypassed." : "Uses each PR's staged comment on GitHub."}\n\n${preview}`)) return;
+            "Submits approvals, authorizes workflows explicitly associated with each PR and reviewed commit, and merges immediately when eligible or enables auto-merge otherwise. Required merge queues are respected. Unassociated runs need individual confirmation. Review contributor code before running it; required checks are not bypassed and admin overrides are never used." : "Uses each PR's staged comment on GitHub."}\n\n${preview}`)) return;
     bulkBusy = true;
     renderBoard();
     if (currentItem()) renderDrawerHeader();
@@ -444,11 +457,6 @@ async function bulkAction(columnId, kind) {
     const failures = [];
     let handoff = false;
     try {
-        if (kind === "rereview") {
-            const result = await api("/api/review", { method: "POST", body: { numbers: items.map((item) => item.number) } });
-            toast(result.message);
-            return;
-        }
         for (const item of items) {
             try {
                 const current = columnItems(columnId, kind).find((current) => current.number === item.number);
@@ -457,6 +465,14 @@ async function bulkAction(columnId, kind) {
                 }
                 if (kind === "approve" && (current.manualColumn === "approve" ? current.approvalStale : current.reviewStale)) {
                     throw Object.assign(new Error("PR changed since its AI review or manual approval choice; review the current commit before approving."), { handoff: false });
+                }
+                if (kind === "rereview") {
+                    await api("/api/rereview", {
+                        method: "POST",
+                        body: { number: item.number, guidance, headRefOid: item.headRefOid ?? null, column: columnId },
+                    });
+                    completed++;
+                    continue;
                 }
                 decisionsInFlight.add(item.number);
                 const result = await api("/api/decision", {
@@ -478,7 +494,7 @@ async function bulkAction(columnId, kind) {
                 decisionsInFlight.delete(item.number);
             }
         }
-        toast(`${label}: ${completed}/${items.length} actions submitted.${failures.length ? ` Attention needed: ${failures.join(" ")}` : ""}`,
+        toast(`${label}: ${completed}/${items.length} ${kind === "rereview" ? "reviews queued" : "actions submitted"}.${failures.length ? ` Attention needed: ${failures.join(" ")}` : ""}`,
             { error: failures.length > 0, handoff });
     } catch (error) {
         toast(error.message, { error: true, handoff: error.handoff !== false });
@@ -548,7 +564,7 @@ function reviewTab(item) {
                 ? "The PR head changed, but this recommendation is parked. Use a guided re-review with new evidence or maintainer direction to revisit it."
                 : "The PR head commit changed after this review. A new review is eligible.")
             : null,
-        h("dl", { class: "review-grid" }, rows.map(([term, value]) => [h("dt", {}, term), h("dd", {}, value)])),
+        h("dl", { class: "review-grid" }, rows.map(([term, value]) => [h("dt", {}, term), h("dd", {}, renderReviewMarkdown(value))])),
         review.reviewedAt ? h("p", { class: "meta", style: "margin-top:12px" }, `Reviewed ${relativeTime(review.reviewedAt)}`) : null,
     );
 }
@@ -626,7 +642,7 @@ function checksTab(item) {
         {},
         item.workflowApprovalError ? h("p", { class: "notice", "data-agent-error": "" }, item.workflowApprovalError) : null,
         item.workflowApprovals?.length ? h("div", {},
-            h("p", { class: "notice" }, "Workflows await execution approval, including workflows on bot-created PRs. Review the contributor's code before running it. Approve and run checks authorizes the selected run; Approve + auto-merge automatically authorizes only runs GitHub explicitly associates with this PR. Unassociated runs need individual confirmation. Required checks are not bypassed."),
+            h("p", { class: "notice" }, "Workflows await execution approval, including workflows on bot-created PRs. Review the contributor's code before running it. Approve and run checks authorizes the selected run; Approve + merge when ready automatically authorizes only runs GitHub explicitly associates with this PR. It may merge immediately when eligible. Unassociated runs need individual confirmation. Required checks and merge queues are not bypassed; admin overrides are never used."),
             h("ul", { class: "row-list" }, item.workflowApprovals.map((workflow) => h("li", { class: "row" },
                 h("span", { class: "state-dot", dataset: { state: "actionRequired" }, title: "Awaiting execution approval" }),
                 h("a", { class: "row-name", href: workflow.url, target: "_blank", rel: "noreferrer noopener" }, `${workflow.name} (run ${workflow.id}, attempt ${workflow.attempt})`),
@@ -666,6 +682,10 @@ function checksTab(item) {
 }
 
 function renderDrawerBody() {
+    return withReviewFocus(el.drawerBody, currentItem()?.number, renderDrawerBodyContent);
+}
+
+function renderDrawerBodyContent() {
     const item = currentItem();
     if (!item) return;
 

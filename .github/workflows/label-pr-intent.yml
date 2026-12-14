@@ -81,7 +81,7 @@ jobs:
                 /^website\//
               ],
               workshops: [
-                /^website\/(?:.*\/)?(?:cli-for-beginners|app-for-beginners|copilot-workshops)\//
+                /^website\/(?:.*\/)?(?:cli-for-beginners|app-for-beginners|copilot-jetbrains-workshop|copilot-workshops)\//
               ],
               externalPlugin: [
                 /^plugins\/external\.json$/

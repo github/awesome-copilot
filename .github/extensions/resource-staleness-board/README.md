@@ -20,6 +20,8 @@ This is a project customization, not a marketplace plugin.
    an isolated project child, or reuses the retained child for that resource.
    The board shows the child's ID and waits for its structured result.
 3. Inspect the rationale, concrete improvements, and native-capability comparison.
+   AI review evidence renders Markdown, including links, lists, tables and code.
+   Raw HTML is displayed as text, and images are not loaded.
    **Keep**, **Refresh**, and **Consider removal** are recommendations only.
 4. **Prepare refresh locally** or **Prepare removal locally** asks the same child
    to make and stage a focused diff, update coupled references, and validate.

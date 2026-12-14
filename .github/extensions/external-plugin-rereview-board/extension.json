@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "external-plugin-rereview-board",
+      "displayName": "External Plugin Re-review Board",
+      "icon": "assets/icon.png",
+      "description": "Triage six-month external-plugin review reports, inspect submissions and current listings, run read-only background reviews, and preview confirmed maintainer commands.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "actions": [
+        {
+          "name": "get_board",
+          "description": "Read report evidence and background results; private notes and staged public reasons are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "list_reports",
+          "description": "Discover open six-month review report issues, read-only.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "import_report",
+          "description": "Import a report and current main-branch catalog/submission evidence; private drafts are omitted.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "number"
+            ]
+          }
+        },
+        {
+          "name": "select_report",
+          "description": "Select an imported report without accessing GitHub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "number"
+            ]
+          }
+        },
+        {
+          "name": "start_review",
+          "description": "Dispatch one read-only native background review; never review in the foreground.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "guidance": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "number",
+              "id"
+            ]
+          }
+        },
+        {
+          "name": "record_review",
+          "description": "Record the queued background recommendation, without changing the maintainer's decision.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "queueId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "recommendation": {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "needs-changes",
+                  "remove"
+                ]
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16000
+              },
+              "checkNext": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 12000
+                  },
+                  {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 12000
+                    }
+                  }
+                ],
+                "description": "Optional new checklist items; do not repeat or mark existing items."
+              }
+            },
+            "required": [
+              "number",
+              "id",
+              "queueId",
+              "recommendation",
+              "rationale"
+            ]
+          }
+        },
+        {
+          "name": "fail_review",
+          "description": "Record an explicit background failure for the exact queued token.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "queueId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "number",
+              "id",
+              "queueId",
+              "error"
+            ]
+          }
+        },
+        {
+          "name": "record_error_handoff",
+          "description": "Confirm the actual child-session ID or creation failure for a pending Send to agent request. Never confirm message dispatch as child creation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requestId",
+              "status"
+            ],
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "created",
+                  "failed"
+                ]
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

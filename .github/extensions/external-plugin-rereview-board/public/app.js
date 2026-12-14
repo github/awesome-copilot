@@ -239,9 +239,14 @@ async function move(item, column) {
     }));
 }
 function renderLive() {
+    return withReviewFocus($("review"), JSON.stringify([board.selected, current()?.id]), renderLiveContent);
+}
+
+function renderLiveContent() {
     const item = current();
     if (!item) return;
     const review = $("review");
+    const focusedCheck = document.activeElement?.dataset?.checkId;
     review.replaceChildren();
     review.className = item.review ? "review-content" : "notice";
     if (item.queueId) {
@@ -254,8 +259,17 @@ function renderLive() {
     if (item.review) {
         const heading = element("div", undefined, "review-heading pills");
         heading.append(pill(labels[item.review.recommendation], "ai"));
-        review.append(heading, element("div", item.review.rationale, "prose"));
+        review.append(heading, renderReviewMarkdown(item.review.rationale));
     }
+    if (item.checklist?.length) {
+        review.append(element("h3", "Check next"), renderReviewChecklist(
+            item.checklist,
+            async (change) => adopt(await api("checklist", { number: opened.number, id: item.id, ...change })),
+            (error) => message(error.message, "detail-message", true),
+        ));
+    }
+    if (focusedCheck) [...review.querySelectorAll("[data-check-id]")]
+        .find((input) => input.dataset.checkId === focusedCheck)?.focus({ preventScroll: true });
     $("drawer-labels").replaceChildren(...statusPills(item));
     $("receipt").textContent = item.publication
         ? `Command ${item.publication.status}. ${item.publication.at}\nPosting is not proof that the workflow completed. Inspect the original issue for its result.`

@@ -6,7 +6,7 @@ import {
   validateExternalPlugin,
   validateExternalPlugins,
 } from "./external-plugin-validation.mjs";
-import { validateLicenseField } from "../lib/license.mjs";
+import { isRecognizedOsiSpdxExpression, validateLicenseField } from "../lib/license.mjs";
 
 function basePlugin(overrides = {}) {
   return {
@@ -69,6 +69,19 @@ test("license accepts SPDX ids and expressions", () => {
 
   const recognized = validateExternalPlugin(basePlugin({ license: "MIT" }), 0);
   assert.equal(recognized.warnings.filter((m) => m.includes("license")).length, 0);
+});
+
+test("reviewer OSI recognition does not change SPDX field validation", () => {
+  for (const license of ["MIT", "(MIT OR Apache-2.0)", "GPL-2.0+ WITH Classpath-exception-2.0"]) {
+    assert.equal(isRecognizedOsiSpdxExpression(license), true, license);
+  }
+  for (const license of [
+    undefined, "MIT OR", "FSL-1.1-MIT", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "WTFPL",
+    "LicenseRef-Custom", "DocumentRef-External:LicenseRef-Custom", "MIT AND CC-BY-4.0",
+  ]) {
+    assert.equal(isRecognizedOsiSpdxExpression(license), false, String(license));
+    assert.deepEqual(validateLicenseField(license).errors, []);
+  }
 });
 
 test("non-SPDX license is a warning, never an error", () => {

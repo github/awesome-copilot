@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "arcade-canvas",
+      "displayName": "Agent Arcade",
+      "description": "A retro arcade canvas with six mini-games for waiting while agents work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defaultGame": {
+            "type": "string",
+            "enum": [
+              "cosmic-rocks",
+              "alien-onslaught",
+              "galaxy-blaster",
+              "ninja-runner",
+              "defender",
+              "surface-defense"
+            ],
+            "description": "Game to show first."
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "list_games",
+          "description": "List the mini-games available in the arcade canvas."
+        },
+        {
+          "name": "select_game",
+          "description": "Switch the open arcade canvas to a specific mini-game.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "gameKey": {
+                "type": "string",
+                "enum": [
+                  "cosmic-rocks",
+                  "alien-onslaught",
+                  "galaxy-blaster",
+                  "ninja-runner",
+                  "defender",
+                  "surface-defense"
+                ]
+              }
+            },
+            "required": ["gameKey"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "restart_game",
+          "description": "Reload the open arcade canvas to restart the selected game."
+        }
+      ]
+    }
+  ]
+}

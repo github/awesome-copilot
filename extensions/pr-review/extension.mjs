@@ -1,6 +1,7 @@
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { createGitHubClient } from "./github.mjs";
-import { ReviewStore, schemas } from "./review.mjs";
+import { ReviewStore } from "./review.mjs";
 import { startServer } from "./server.mjs";
 
 const panels = new Map();
@@ -15,41 +16,35 @@ function documentFor(ctx, allowEmpty = false) {
     return store.get(panel.reviewUrl);
 }
 
-function action(name, description, inputSchema, handler) {
-    return {
-        name, description, inputSchema,
-        handler: async (ctx) => {
-            try {
-                return await handler(documentFor(ctx, name === "get_state"), ctx.input, ctx);
-            } catch (error) {
-                throw new CanvasError("pr_review_error", error.message);
-            }
-        },
-    };
-}
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    get_state: (doc) => doc ? store.summary(doc) : { url: null, snapshot: null, pending: null },
+    get_request: (doc, input) => store.requestContext(doc, input.requestId),
+    finish_review: (doc, input, ctx) => panels.get(ctx.instanceId).finish(doc, input),
+    answer_question: (doc, input) => store.answer(doc, input),
+    fail_request: (doc, input) => store.fail(doc, input),
+};
 
 session = await joinSession({
     canvases: [createCanvas({
-        id: "pr-review",
-        displayName: "PR Review",
-        description: "Open a GitHub PR link, review AI-grouped changes, and ask Copilot about a group, file, or diff hunk.",
-        inputSchema: {
-            type: "object", additionalProperties: false,
-            properties: { url: { type: "string", description: "Direct HTTPS GitHub pull request link." } },
-        },
-        actions: [
-            action("get_state", "Read review metadata, groups, and pending request; patches are omitted.", schemas.empty,
-                (doc) => doc ? store.summary(doc) : { url: null, snapshot: null, pending: null }),
-            action("get_request", "Read the exact pending task and its pinned, untrusted source context.", schemas.request,
-                (doc, input) => store.requestContext(doc, input.requestId)),
-            action("finish_review", "Publish groups after the extension verifies the PR revision against GitHub.", schemas.finish,
-                (doc, input, ctx) => panels.get(ctx.instanceId).finish(doc, input)),
-            action("answer_question", "Save an evidence-based answer to the exact pending question and source revision.", schemas.answer,
-                (doc, input) => store.answer(doc, input)),
-            action("fail_request", "Show an explicit load or question failure in the canvas.", schemas.failure,
-                (doc, input) => store.fail(doc, input)),
-        ],
+        ...canvasDeclaration,
+        actions: canvasDeclaration.actions.map((action) => ({
+            ...action,
+            handler: async (ctx) => {
+                try {
+                    return await actionHandlers[action.name](
+                        documentFor(ctx, action.name === "get_state"),
+                        ctx.input,
+                        ctx,
+                    );
+                } catch (error) {
+                    throw new CanvasError("pr_review_error", error.message);
+                }
+            },
+        })),
         open: async (ctx) => {
+            if (!store && session?.workspacePath) store = new ReviewStore(session.workspacePath);
             if (!store) throw new CanvasError("not_ready", "The extension is still starting. Retry opening it.");
             let panel = panels.get(ctx.instanceId);
             if (!panel) {

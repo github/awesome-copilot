@@ -33,6 +33,7 @@ For a new extension plugin, create this structure:
 ```text
 extensions/<extension-id>/
 ├── extension.mjs
+├── extension.json      # Optional: recommended for on-demand activation (canvases/tools/commands)
 └── assets/
     └── preview.png
 
@@ -42,6 +43,73 @@ plugins/<extension-id>/
 ```
 
 The extension source may contain additional files such as `package.json`, canvas assets, or supporting modules. Keep all reusable implementation files under `extensions/<extension-id>/`.
+
+### Optional `extension.json` (request-driven activation)
+
+Place an `extension.json` beside `extension.mjs` so Copilot can advertise the extension's `canvases`, `tools`, and/or `commands` without starting the process eagerly. Use the canonical `"schemaVersion": 1` and `"initialization": "module"` shape:
+
+```json
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "<extension-id>",
+      "displayName": "<Display Name>",
+      "description": "<What the canvas does and when to open it>",
+      "actions": [
+        {
+          "name": "example_action",
+          "description": "<What the action does>",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Manifest rules:
+
+- Must be a regular UTF-8 JSON file at most 256 KiB.
+- Must declare `"schemaVersion": 1` (deprecated `"version": 1` remains accepted for compatibility with older Copilot CLI versions when `"$schema"` is omitted; if both are present they must match) and `"initialization": "module"`.
+- Must include at least one non-empty array among `canvases`, `tools`, or `commands`.
+- Optional `"$schema"` string is allowed for editor integration (for example `"@microsoft/copilot-sdk/extension-manifest.schema.json"`).
+- Do not add unknown fields or `null` values for optional fields — omit absent optional fields instead.
+- Canvas `actions[].name` must not start with the reserved `canvas.` prefix.
+
+Import `./extension.json` directly in `extension.mjs` and attach handlers to the declared metadata so the manifest and live `joinSession()` registration cannot drift apart:
+
+```js
+import { createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
+
+const actionHandlers = {
+  example_action: async (ctx) => ({ ok: true, instanceId: ctx.instanceId }),
+};
+
+const [declaration] = manifest.canvases;
+
+await joinSession({
+  canvases: {
+    definitions: [
+      createCanvas({
+        ...declaration,
+        actions: declaration.actions?.map((action) => ({
+          ...action,
+          handler: actionHandlers[action.name],
+        })),
+        open: async (ctx) => ({ title: declaration.displayName, url: "..." }),
+      }),
+    ],
+  },
+});
+```
+
+**When to omit `extension.json`:** Omit `extension.json` for extensions that must start eagerly at session startup — specifically extensions relying on `hooks`, `systemMessage` changes, background event observers, MCP-only entrypoints, workflows, skills, or agents. Missing `extension.json` preserves eager startup and passes validation.
 
 Create `plugins/<extension-id>/plugin.json` with this shape:
 

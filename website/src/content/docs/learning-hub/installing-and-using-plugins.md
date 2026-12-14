@@ -215,6 +215,8 @@ Or from an interactive session:
 
 > **Deprecation notice**: Installing plugins directly from a GitHub repository URL, raw URL, or local file path (e.g., `copilot plugin install github/awesome-copilot`) is deprecated and will be removed in a future release. Use marketplace-based installation instead.
 
+Marketplace plugins can also be installed from an HTTPS ZIP archive, optionally verified with a SHA-256 checksum.
+
 ### From VS Code
 
 Browse to the plugin via `@agentPlugins` in the Extensions search view or via **Chat: Plugins** in the Command Palette, then click **Install**.
@@ -264,6 +266,10 @@ copilot plugin install "ghapp://air/install?..."
 ```
 
 Plugins from trusted repositories install and update automatically before chat runs, and Team-assigned plugins can come from Team-defined GitHub marketplaces. The built-in browser plugin is now named `browser-use`; existing preferences keep working.
+
+### Installing from an HTTPS ZIP Archive
+
+Marketplace plugins can also be installed from an HTTPS ZIP archive, with optional SHA-256 verification of the downloaded file. Plugin update commands report which plugins changed and which were already up to date, and unchanged plugins are not reinstalled.
 
 ### Loading Plugins from a Local Directory
 

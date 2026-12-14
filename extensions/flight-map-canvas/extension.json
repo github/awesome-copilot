@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "flight-map-canvas",
+      "displayName": "Flight Map",
+      "description": "Fly a first-person satellite terrain map of the world while agents work. The agent can send the flight anywhere and report what it is doing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "capital": {
+            "type": "string",
+            "description": "A world capital to fly to, by city or country name (e.g. 'Wellington', 'New Zealand'). Matched against the capitals the canvas ships with."
+          },
+          "city": {
+            "type": "string",
+            "description": "City name for anywhere that is not a shipped capital. Geocoded on the way in."
+          },
+          "state": {
+            "type": "string",
+            "description": "State, region, province, or district that narrows the city."
+          },
+          "country": {
+            "type": "string",
+            "description": "Country that narrows the city."
+          },
+          "lat": {
+            "type": "number",
+            "description": "Latitude in degrees, -85.0511 to 85.0511 (the limit of the Web Mercator tile imagery). Give lng as well to skip the geocoder entirely.",
+            "minimum": -85.0511,
+            "maximum": 85.0511
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude in degrees, -180 to 180. Give lat as well.",
+            "minimum": -180,
+            "maximum": 180
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "fly_to",
+          "description": "Send the flight to a destination. Give a capital by name, a city with an optional state and country, or a raw lat/lng. Called with no input it picks a random world capital, which is the way to say 'take me somewhere else'.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "capital": {
+                "type": "string",
+                "description": "A world capital to fly to, by city or country name (e.g. 'Wellington', 'New Zealand'). Matched against the capitals the canvas ships with."
+              },
+              "city": {
+                "type": "string",
+                "description": "City name for anywhere that is not a shipped capital. Geocoded on the way in."
+              },
+              "state": {
+                "type": "string",
+                "description": "State, region, province, or district that narrows the city."
+              },
+              "country": {
+                "type": "string",
+                "description": "Country that narrows the city."
+              },
+              "lat": {
+                "type": "number",
+                "description": "Latitude in degrees, -85.0511 to 85.0511 (the limit of the Web Mercator tile imagery). Give lng as well to skip the geocoder entirely.",
+                "minimum": -85.0511,
+                "maximum": 85.0511
+              },
+              "lng": {
+                "type": "number",
+                "description": "Longitude in degrees, -180 to 180. Give lat as well.",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "report_job",
+          "description": "Report your current job status to the flight map. Call it when you start a chat request, again on each new step, and once more with done=true when finished. The status shows on a strip under the HUD and the token count runs beside it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "description": "Short status text to show under the HUD (e.g. 'reading the codebase', 'rewriting the parser')."
+              },
+              "tokens": {
+                "type": "number",
+                "description": "Approximate tokens consumed by the current job so far."
+              },
+              "done": {
+                "type": "boolean",
+                "description": "Set true when the job is finished; the activity indicator stills and the last status stays readable."
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

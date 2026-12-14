@@ -151,16 +151,44 @@ def available_commands(repo: Path, files: list[str]) -> tuple[dict[str, set[str]
     return npm, make
 
 
+def strip_shell_comment(line: str) -> str:
+    """A hash starts a comment only at the start of an unquoted shell word."""
+    quote = None
+    escaped = False
+    word_start = True
+    for i, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "#" and word_start:
+            return line[:i]
+        else:
+            word_start = char.isspace() or char in ";&|()<>"
+            continue
+        word_start = False
+    return line
+
+
 def fenced_blocks(text: str) -> list[tuple[int, str]]:
-    """Yield (line_number, line) for lines inside fenced code blocks."""
+    """Collect numbered lines for command checks, excluding shell comments."""
     out: list[tuple[int, str]] = []
     inside = False
+    shell = False
     for i, line in enumerate(text.splitlines(), start=1):
         if FENCE.match(line.strip()):
             inside = not inside
+            if inside:
+                language = line.strip()[3:].strip().lower()
+                shell = language in {"sh", "bash", "shell", "zsh"}
             continue
         if inside:
-            out.append((i, line))
+            out.append((i, strip_shell_comment(line) if shell else line))
     return out
 
 
@@ -298,13 +326,19 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                         f"documents `make {target}`, which is not a target in the Makefile.",
                         source="Makefile")
             for whole, inner in CMD_SCRIPT.findall(line):
-                candidate = (inner or whole).lstrip("./")
+                raw = inner or whole
+                candidate = raw.lstrip("./")
                 if not candidate or PLACEHOLDER.search(candidate):
                     continue
                 if candidate.endswith("/") or any(part in SKIP_DIRS
                                                   for part in Path(candidate).parts):
                     continue
-                if candidate not in file_set and not (repo / candidate).exists():
+                # A doc's commands may run from its own folder, e.g. a SKILL.md
+                # whose bundled `scripts/` are relative to the skill directory.
+                # Use the raw path so `../` segments are kept.
+                if (candidate not in file_set and not (repo / candidate).exists()
+                        and (raw.startswith("/")
+                             or not (repo / Path(doc).parent / raw).exists())):
                     add("missing-script-file", "high", doc, lineno,
                         f"documents running `{candidate}`, which does not exist.")
 

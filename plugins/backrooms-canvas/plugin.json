@@ -1,7 +1,7 @@
 {
   "name": "backrooms-canvas",
   "description": "Wander an endless first-person backrooms in a Copilot canvas while agents work; their status ghost-writes on the walls.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "John Haugabook",
     "url": "https://github.com/jhauga"

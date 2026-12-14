@@ -2,6 +2,7 @@
 // A detailed, private view of your own GitHub Copilot AI credit usage, built on this computer
 // from the telemetry the Copilot CLI and Copilot app already keep in ~/.copilot.
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { buildLedger, summarizeLedger } from "./collector.mjs";
 import { startServer, stopServer } from "./server.mjs";
 
@@ -22,33 +23,27 @@ function getLedger() {
 }
 
 const servers = new Map(); // instanceId -> { server, url }
-const day = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    get_summary: async (ctx) => {
+        try {
+            const { from, to } = ctx.input || {};
+            return summarizeLedger(await getLedger(), { from, to });
+        } catch (error) {
+            throw new CanvasError("usage_unavailable", error.message);
+        }
+    },
+};
 
 const session = await joinSession({
     canvases: [
         createCanvas({
-            id: "ai-credits-breakdown",
-            displayName: "AI Credits Breakdown",
-            description: "A detailed view of your own GitHub Copilot AI credit usage: dollars by day, repository, model, surface, call type and prompt-cache state, built locally from your Copilot telemetry.",
-            inputSchema: {
-                type: "object",
-                properties: { period: { type: "string", enum: PERIODS, description: "Initial period: this month to date (default), last 7/30/90 days, or all time." } },
-            },
-            actions: [
-                {
-                    name: "get_summary",
-                    description: "Summarize the user's own AI credit usage for a UTC day range: totals in credits and USD, top models, repositories, surfaces, call types, prompt-cache states and busiest days. Defaults to all recorded usage. Session ids, prompts and titles are not included.",
-                    inputSchema: { type: "object", properties: { from: day, to: day } },
-                    handler: async (ctx) => {
-                        try {
-                            const { from, to } = ctx.input || {};
-                            return summarizeLedger(await getLedger(), { from, to });
-                        } catch (error) {
-                            throw new CanvasError("usage_unavailable", error.message);
-                        }
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 let entry = servers.get(ctx.instanceId);
                 if (!entry) {

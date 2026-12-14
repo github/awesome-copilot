@@ -1,10 +1,7 @@
 import { createServer } from "node:http";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import {
-    MOODS,
-    BUSYNESS,
-    MINUTE_OPTIONS,
-    FOCUS_INTENTS,
     collectDashboardState,
     setFocusContext,
     listAvailableRepos,
@@ -214,148 +211,46 @@ async function startServer(instanceId) {
     return entry;
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    refresh: async (ctx) => collectDashboardState(ctx.input?.force !== false),
+    get_state: async () => collectDashboardState(false),
+    set_focus_context: async (ctx) => {
+        if (!ctx.input || typeof ctx.input !== "object") throw new CanvasError("invalid_focus_context", "Focus context input is required.");
+        await setFocusContext(ctx.input);
+        return collectDashboardState(true);
+    },
+    assign_issue_to_cloud_session: async (ctx) => requestItemSession({ ...ctx.input, type: "issue", mode: "cloud" }),
+    list_available_repos: async (ctx) => listAvailableRepos(Boolean(ctx.input?.force)),
+    set_tracked_repos: async (ctx) => {
+        const repos = ctx.input?.repos || ctx.input?.slugs || [];
+        if (!repos.length) throw new CanvasError("invalid_repo", "Provide slugs or repos to track.");
+        await setTrackedRepos(repos);
+        return collectDashboardState(true);
+    },
+    add_repo: async (ctx) => {
+        const slugs = ctx.input?.repos || ctx.input?.slugs || (ctx.input?.slug ? [ctx.input.slug] : []);
+        if (!slugs.length) throw new CanvasError("invalid_repo", "Provide a slug or slugs to add.");
+        await addRepos(slugs);
+        return collectDashboardState(true);
+    },
+    remove_repo: async (ctx) => {
+        const slugs = ctx.input?.slugs || (ctx.input?.slug ? [ctx.input.slug] : []);
+        if (!slugs.length) throw new CanvasError("invalid_repo", "Provide a slug or slugs to remove.");
+        await removeRepos(slugs);
+        return collectDashboardState(true);
+    },
+};
+
 sessionRef = await joinSession({
     canvases: [
         createCanvas({
-            id: "work-hub",
-            displayName: "Work Hub",
-            description: "Generic cross-repo command center with onboarding, configurable repos/projects, repo health, and focus recommendations.",
-            inputSchema: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    mood: { type: "string", enum: MOODS },
-                    minutes: { type: "number", enum: MINUTE_OPTIONS },
-                    busyness: { type: "string", enum: BUSYNESS },
-                    focusIntent: { type: "string", enum: FOCUS_INTENTS },
-                },
-            },
-            actions: [
-                {
-                    name: "refresh",
-                    description: "Refresh GitHub, local git, session, and recommendation data for Work Hub.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: { force: { type: "boolean" } } },
-                    handler: async (ctx) => collectDashboardState(ctx.input?.force !== false),
-                },
-                {
-                    name: "get_state",
-                    description: "Return the current Work Hub dashboard state, using the short cache when fresh.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: {} },
-                    handler: async () => collectDashboardState(false),
-                },
-                {
-                    name: "set_focus_context",
-                    description: "Set mood, available time, and busyness, then return updated focus recommendations.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["mood", "minutes", "busyness"],
-                        properties: {
-                            mood: { type: "string", enum: MOODS },
-                            minutes: { type: "number", enum: MINUTE_OPTIONS },
-                            busyness: { type: "string", enum: BUSYNESS },
-                            focusIntent: { type: "string", enum: FOCUS_INTENTS },
-                        },
-                    },
-                    handler: async (ctx) => {
-                        if (!ctx.input || typeof ctx.input !== "object") throw new CanvasError("invalid_focus_context", "Focus context input is required.");
-                        await setFocusContext(ctx.input);
-                        return collectDashboardState(true);
-                    },
-                },
-                {
-                    name: "assign_issue_to_cloud_session",
-                    description: "Ask the host agent to create a cloud coding session for a GitHub issue.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["repo", "number"],
-                        properties: {
-                            repo: { type: "string" },
-                            number: { type: "number" },
-                            title: { type: "string" },
-                        },
-                    },
-                    handler: async (ctx) => requestItemSession({ ...ctx.input, type: "issue", mode: "cloud" }),
-                },
-                {
-                    name: "list_available_repos",
-                    description: "Discover repositories from your GitHub account that can be tracked in the hub.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: { force: { type: "boolean" } } },
-                    handler: async (ctx) => listAvailableRepos(Boolean(ctx.input?.force)),
-                },
-                {
-                    name: "set_tracked_repos",
-                    description: "Replace the tracked repository list with the provided owner/repo slugs.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: {
-                            slugs: { type: "array", items: { type: "string" } },
-                            repos: {
-                                type: "array",
-                                items: {
-                                    type: "object",
-                                    additionalProperties: false,
-                                    required: ["slug"],
-                                    properties: { slug: { type: "string" }, path: { type: "string" }, weight: { type: "number" } },
-                                },
-                            },
-                        },
-                    },
-                    handler: async (ctx) => {
-                        const repos = ctx.input?.repos || ctx.input?.slugs || [];
-                        if (!repos.length) throw new CanvasError("invalid_repo", "Provide slugs or repos to track.");
-                        await setTrackedRepos(repos);
-                        return collectDashboardState(true);
-                    },
-                },
-                {
-                    name: "add_repo",
-                    description: "Track one or more repositories by owner/repo slug.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: {
-                            slug: { type: "string" },
-                            slugs: { type: "array", items: { type: "string" } },
-                            repos: {
-                                type: "array",
-                                items: {
-                                    type: "object",
-                                    additionalProperties: false,
-                                    required: ["slug"],
-                                    properties: { slug: { type: "string" }, path: { type: "string" }, weight: { type: "number" } },
-                                },
-                            },
-                        },
-                    },
-                    handler: async (ctx) => {
-                        const slugs = ctx.input?.repos || ctx.input?.slugs || (ctx.input?.slug ? [ctx.input.slug] : []);
-                        if (!slugs.length) throw new CanvasError("invalid_repo", "Provide a slug or slugs to add.");
-                        await addRepos(slugs);
-                        return collectDashboardState(true);
-                    },
-                },
-                {
-                    name: "remove_repo",
-                    description: "Stop tracking one or more repositories by owner/repo slug.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: {
-                            slug: { type: "string" },
-                            slugs: { type: "array", items: { type: "string" } },
-                        },
-                    },
-                    handler: async (ctx) => {
-                        const slugs = ctx.input?.slugs || (ctx.input?.slug ? [ctx.input.slug] : []);
-                        if (!slugs.length) throw new CanvasError("invalid_repo", "Provide a slug or slugs to remove.");
-                        await removeRepos(slugs);
-                        return collectDashboardState(true);
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 if (ctx.input && Object.keys(ctx.input).length > 0) await setFocusContext(ctx.input);
                 let entry = servers.get(ctx.instanceId);

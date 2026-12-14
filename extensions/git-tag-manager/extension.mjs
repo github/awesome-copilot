@@ -1,9 +1,11 @@
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { TagManager } from "./manager.mjs";
-import { canvasId, openSchema, operationSchema, remoteSchema, TagError, validate } from "./schemas.mjs";
+import { openSchema, remoteSchema, TagError, validate } from "./schemas.mjs";
 import { startServer, stopServer } from "./server.mjs";
 
 const instances = new Map();
+const [declaration] = manifest.canvases;
 
 async function guarded(task) {
     try {
@@ -19,32 +21,24 @@ function manager(instanceId) {
     return entry.manager;
 }
 
+const actionHandlers = {
+    refresh: ctx => guarded(() => manager(ctx.instanceId).refresh()),
+    select_remote: ctx => guarded(() => {
+        validate(ctx.input, remoteSchema);
+        return manager(ctx.instanceId).selectRemote(ctx.input.remote);
+    }),
+    prepare_operation: ctx => guarded(() => manager(ctx.instanceId).prepare(ctx.input)),
+};
+
 const session = await joinSession({
     canvases: [createCanvas({
-        id: canvasId,
-        displayName: "Git Tag Manager",
-        description: "Manage local and remote Git tags with confirmed creation, single-tag pushes, and guarded deletion.",
-        inputSchema: openSchema,
-        actions: [
-            {
-                name: "refresh", description: "Refresh and return local and remote tags without modifying Git refs.",
-                handler: ctx => guarded(() => manager(ctx.instanceId).refresh()),
-            },
-            {
-                name: "select_remote", description: "Select a configured remote and save the repository preference.",
-                inputSchema: remoteSchema,
-                handler: ctx => guarded(() => {
-                    validate(ctx.input, remoteSchema);
-                    return manager(ctx.instanceId).selectRemote(ctx.input.remote);
-                }),
-            },
-            {
-                name: "prepare_operation",
-                description: "Preview creation, push, or deletion for user confirmation in the canvas; never executes a mutation.",
-                inputSchema: operationSchema,
-                handler: ctx => guarded(() => manager(ctx.instanceId).prepare(ctx.input)),
-            },
-        ],
+        ...declaration,
+        actions: declaration.actions.map(action => {
+            if (!Object.hasOwn(actionHandlers, action.name)) {
+                throw new Error(`No handler for action "${action.name}" declared in extension.json`);
+            }
+            return { ...action, handler: actionHandlers[action.name] };
+        }),
         open: ctx => guarded(async () => {
             validate(ctx.input, openSchema);
             const next = await TagManager.open(ctx.input);

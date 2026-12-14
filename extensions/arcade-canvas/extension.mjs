@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const gameRoot = path.join(__dirname, "game");
@@ -409,70 +410,41 @@ function getOpenEntry(instanceId) {
     return entry;
 }
 
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    list_games: (ctx) => {
+        const entry = servers.get(ctx.instanceId);
+        return {
+            games,
+            selectedGame: entry?.selectedGame ?? defaultGame,
+        };
+    },
+    select_game: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        entry.selectedGame = normalizeGameKey(ctx.input?.gameKey);
+        broadcast(entry, "selectGame", { gameKey: entry.selectedGame });
+        return {
+            selectedGame: entry.selectedGame,
+        };
+    },
+    restart_game: (ctx) => {
+        const entry = getOpenEntry(ctx.instanceId);
+        broadcast(entry, "reload", {});
+        return {
+            selectedGame: entry.selectedGame,
+        };
+    },
+};
+
 await joinSession({
     canvases: [
         createCanvas({
-            id: "arcade-canvas",
-            displayName: "Agent Arcade",
-            description: "A retro arcade canvas with six mini-games for waiting while agents work.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    defaultGame: {
-                        type: "string",
-                        enum: games.map((game) => game.key),
-                        description: "Game to show first.",
-                    },
-                },
-                additionalProperties: false,
-            },
-            actions: [
-                {
-                    name: "list_games",
-                    description: "List the mini-games available in the arcade canvas.",
-                    handler: (ctx) => {
-                        const entry = servers.get(ctx.instanceId);
-                        return {
-                            games,
-                            selectedGame: entry?.selectedGame ?? defaultGame,
-                        };
-                    },
-                },
-                {
-                    name: "select_game",
-                    description: "Switch the open arcade canvas to a specific mini-game.",
-                    inputSchema: {
-                        type: "object",
-                        properties: {
-                            gameKey: {
-                                type: "string",
-                                enum: games.map((game) => game.key),
-                            },
-                        },
-                        required: ["gameKey"],
-                        additionalProperties: false,
-                    },
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        entry.selectedGame = normalizeGameKey(ctx.input?.gameKey);
-                        broadcast(entry, "selectGame", { gameKey: entry.selectedGame });
-                        return {
-                            selectedGame: entry.selectedGame,
-                        };
-                    },
-                },
-                {
-                    name: "restart_game",
-                    description: "Reload the open arcade canvas to restart the selected game.",
-                    handler: (ctx) => {
-                        const entry = getOpenEntry(ctx.instanceId);
-                        broadcast(entry, "reload", {});
-                        return {
-                            selectedGame: entry.selectedGame,
-                        };
-                    },
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions.map((action) => ({
+                ...action,
+                handler: actionHandlers[action.name],
+            })),
             open: async (ctx) => {
                 let entry = servers.get(ctx.instanceId);
                 if (!entry) {

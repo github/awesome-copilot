@@ -11,14 +11,16 @@ import { CanvasError } from "@github/copilot-sdk/extension";
 import { joinSession as sdkJoinSession, createCanvas as sdkCreateCanvas } from "@github/copilot-sdk/extension";
 import { configureErrorHandoff } from "./error-handoff.mjs";
 const { joinSession, createCanvas } = configureErrorHandoff({ joinSession: sdkJoinSession, createCanvas: sdkCreateCanvas });
-import { BoardStore, MOVE_COLUMNS, RECOMMENDATIONS, isEligibleForAutomaticReview } from "./lib/state.mjs";
+import { BoardStore, isEligibleForAutomaticReview } from "./lib/state.mjs";
 import * as gh from "./lib/github.mjs";
-import { applyDecisionOnGitHub, approveWorkflowOnGitHub } from "./lib/decisions.mjs";
-import { buildReviewPrompt, buildRereviewPrompt, REVIEW_FIELDS_SCHEMA } from "./lib/review-prompt.mjs";
+import { applyConfirmedDecisions, applyDecisionOnGitHub, approveWorkflowOnGitHub } from "./lib/decisions.mjs";
+import { buildReviewPrompt, buildRereviewPrompt } from "./lib/review-prompt.mjs";
 import { startBoardServer, expectedError } from "./lib/server.mjs";
 import { expectedNotice } from "./lib/errors.mjs";
+import manifest from "./extension.json" with { type: "json" };
 
-const CANVAS_ID = "open-pr-board";
+const [canvasDeclaration] = manifest.canvases;
+const CANVAS_ID = canvasDeclaration.id;
 const DEFAULT_REPO = "github/awesome-copilot";
 const REPO_PATTERN = "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$";
 const REPO_RE = new RegExp(REPO_PATTERN);
@@ -166,11 +168,14 @@ async function startReview({ store, numbers, instanceId, send }) {
     };
 }
 
-async function startRereview({ store, number, guidance, instanceId, send }) {
+async function startRereview({ store, number, guidance, instanceId, send, headRefOid, column }) {
     const item = requireItem(store, Number(number));
     const snapshotItem = store.snapshot().items.find((entry) => entry.number === item.number);
     if (item.decision) throw expectedNotice(`#${item.number} was already actioned (${item.decision.kind}).`);
     if (item.reviewStatus === "queued") throw expectedNotice(`#${item.number} is already queued for review.`);
+    if (column !== undefined && (snapshotItem?.column !== column || (item.headRefOid ?? null) !== headRefOid)) {
+        throw expectedNotice(`#${item.number} moved or changed; review it again.`);
+    }
     const text = String(guidance ?? "")
         .trim()
         .slice(0, MAX_GUIDANCE_LENGTH);
@@ -238,7 +243,8 @@ function routesFor(instanceId, store) {
         "POST /api/reset": () => resetBoard(store),
         "POST /api/review": ({ body }) => startReview({ store, numbers: body.numbers, instanceId, send: true }),
         "POST /api/rereview": ({ body }) =>
-            startRereview({ store, number: body.number, guidance: body.guidance, instanceId, send: true }),
+            startRereview({ store, number: body.number, guidance: body.guidance, headRefOid: body.headRefOid,
+                column: body.column, instanceId, send: true }),
         "POST /api/move": ({ body }) => store.moveItem(Number(body.number), String(body.column), body.headRefOid),
         "GET /api/pr/:number": ({ number }) => getPullRequest(store, number),
         "POST /api/pr/:number": ({ number }) => getPullRequest(store, number, { force: true }),
@@ -285,135 +291,77 @@ function wrap(fn) {
     };
 }
 
-const repoProperty = {
-    type: "string",
-    pattern: REPO_PATTERN,
-    description: `Repository in owner/repo form. Defaults to ${DEFAULT_REPO}.`,
+function decisionAction(kind) {
+    return wrap(async (ctx) => {
+        if (typeof ctx.input.repo !== "string" || !ctx.input.repo.trim()) {
+            throw expectedNotice("Specify the repository explicitly for a GitHub action.");
+        }
+        const repo = normalizeRepo(ctx.input.repo);
+        const instance = servers.get(ctx.instanceId);
+        if (instance && instance.repo.toLowerCase() !== repo.toLowerCase()) {
+            throw expectedNotice("Repository does not match the open board.");
+        }
+        const result = await applyConfirmedDecisions({
+            store: await getStore(instance?.repo ?? repo), repo, kind,
+            items: ctx.input.items, confirmed: ctx.input.confirmed, refresh,
+        });
+        for (const entry of result.results) {
+            if (entry.error || entry.warning) session.log(`Open PR board ${kind} #${entry.number}: ${entry.error || entry.warning}`,
+                { level: "warning", ephemeral: true });
+        }
+        return result;
+    });
+}
+
+const actionHandlers = {
+    close_pr: decisionAction("close"),
+    submit_feedback: decisionAction("comment"),
+    request_changes: decisionAction("request-changes"),
+    approve_and_auto_merge: decisionAction("approve"),
+    get_board: wrap(async (ctx) => boardSummary(await storeForContext(ctx))),
+    refresh: wrap(async (ctx) => refresh(await storeForContext(ctx))),
+    start_review: wrap(async (ctx) =>
+        startReview({
+            store: await storeForContext(ctx),
+            numbers: ctx.input?.numbers,
+            instanceId: ctx.instanceId,
+            send: false,
+        }),
+    ),
+    start_rereview: wrap(async (ctx) =>
+        startRereview({
+            store: await storeForContext(ctx),
+            number: ctx.input.number,
+            guidance: ctx.input.guidance,
+            instanceId: ctx.instanceId,
+            send: false,
+        }),
+    ),
+    record_review: wrap(async (ctx) => (await storeForContext(ctx)).recordReviews(ctx.input.reviews)),
+    move_item: wrap(async (ctx) =>
+        (await storeForContext(ctx)).moveItem(ctx.input.number, ctx.input.column, ctx.input.headRefOid),
+    ),
+    reset_board: wrap(async (ctx) => resetBoard(await storeForContext(ctx))),
+    get_pr: wrap(async (ctx) => {
+        const store = await storeForContext(ctx);
+        return {
+            review: store.getItem(ctx.input.number)?.review ?? null,
+            pullRequest: await getPullRequest(store, ctx.input.number),
+        };
+    }),
 };
 
 session = await joinSession({
     canvases: [
         createCanvas({
-            id: CANVAS_ID,
-            displayName: "Open PR Board",
-            icon: "icon.png",
-            description:
-                "Review board for open pull requests: AI reviews with persistent state tracking, visible labels and checks, and confirmed GitHub review, close, and auto-merge actions.",
-            inputSchema: { type: "object", additionalProperties: false, properties: { repo: repoProperty } },
-            actions: [
-                {
-                    name: "get_board",
-                    description:
-                        "Return every pull request on the board with its column, AI recommendation, labels, checks, and decision.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: { repo: repoProperty } },
-                    handler: wrap(async (ctx) => boardSummary(await storeForContext(ctx))),
-                },
-                {
-                    name: "refresh",
-                    description: "Fetch open pull requests; adds new ones and removes any that were merged or closed.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: { repo: repoProperty } },
-                    handler: wrap(async (ctx) => refresh(await storeForContext(ctx))),
-                },
-                {
-                    name: "start_review",
-                    description:
-                        "Queue eligible pull requests for AI review. Parked recommendations and manual holds are excluded; use guided re-review to revisit them.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: { repo: repoProperty, numbers: { type: "array", items: { type: "integer" } } },
-                    },
-                    handler: wrap(async (ctx) =>
-                        startReview({
-                            store: await storeForContext(ctx),
-                            numbers: ctx.input?.numbers,
-                            instanceId: ctx.instanceId,
-                            send: false,
-                        }),
-                    ),
-                },
-                {
-                    name: "start_rereview",
-                    description: "Queue one pull request for a guided re-review; new evidence or maintainer direction is required for parked or unchanged pull requests.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number"],
-                        properties: {
-                            repo: repoProperty,
-                            number: { type: "integer" },
-                            guidance: { type: "string", maxLength: MAX_GUIDANCE_LENGTH },
-                        },
-                    },
-                    handler: wrap(async (ctx) =>
-                        startRereview({
-                            store: await storeForContext(ctx),
-                            number: ctx.input.number,
-                            guidance: ctx.input.guidance,
-                            instanceId: ctx.instanceId,
-                            send: false,
-                        }),
-                    ),
-                },
-                {
-                    name: "record_review",
-                    description:
-                        "Record AI review results for one or more pull requests; moves each card into its recommended bucket.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["reviews"],
-                        properties: {
-                            repo: repoProperty,
-                            reviews: { type: "array", minItems: 1, items: REVIEW_FIELDS_SCHEMA },
-                        },
-                    },
-                    handler: wrap(async (ctx) => (await storeForContext(ctx)).recordReviews(ctx.input.reviews)),
-                },
-                {
-                    name: "move_item",
-                    description: "Manually move a pull request to a bucket. Moving to 'unreviewed' clears its AI review.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number", "column"],
-                        properties: {
-                            repo: repoProperty,
-                            number: { type: "integer" },
-                            column: { type: "string", enum: MOVE_COLUMNS },
-                            headRefOid: { type: "string", description: "Commit SHA displayed when choosing the bucket; required for a current manual approval choice." },
-                        },
-                    },
-                    handler: wrap(async (ctx) =>
-                        (await storeForContext(ctx)).moveItem(ctx.input.number, ctx.input.column, ctx.input.headRefOid),
-                    ),
-                },
-                {
-                    name: "reset_board",
-                    description:
-                        "Clear all local AI reviews, queued reviews, manual moves, recorded actions, and history, then reload open pull requests. Does not change anything on GitHub.",
-                    inputSchema: { type: "object", additionalProperties: false, properties: { repo: repoProperty } },
-                    handler: wrap(async (ctx) => resetBoard(await storeForContext(ctx))),
-                },
-                {
-                    name: "get_pr",
-                    description:
-                        "Fetch a pull request's rendered description, comments, submitted reviews, and changed files, plus its stored AI review.",
-                    inputSchema: {
-                        type: "object",
-                        additionalProperties: false,
-                        required: ["number"],
-                        properties: { repo: repoProperty, number: { type: "integer" } },
-                    },
-                    handler: wrap(async (ctx) => {
-                        const store = await storeForContext(ctx);
-                        return {
-                            review: store.getItem(ctx.input.number)?.review ?? null,
-                            pullRequest: await getPullRequest(store, ctx.input.number),
-                        };
-                    }),
-                },
-            ],
+            ...canvasDeclaration,
+            actions: canvasDeclaration.actions
+                .filter((entry) => entry.name !== "record_error_handoff")
+                .map((entry) => {
+                    const handler = actionHandlers[entry.name];
+                    if (!handler) throw new Error(`Missing handler for declared canvas action "${entry.name}".`);
+                    return { ...entry, handler };
+                }),
             open: async (ctx) => {
                 const repo = normalizeRepo(ctx.input?.repo);
                 const store = await getStore(repo);

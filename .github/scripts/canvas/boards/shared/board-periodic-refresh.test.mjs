@@ -96,7 +96,10 @@ async function loadBoard(t, id, { getIssueDetail, getPullRequestDetail, approveW
                 }),
             };
         } else {
-            exports = await import(specifier.startsWith(".") ? new URL(specifier, url).href : specifier);
+            const target = specifier.startsWith(".") ? new URL(specifier, url).href : specifier;
+            exports = specifier.endsWith(".json")
+                ? await import(target, { with: { type: "json" } })
+                : await import(target);
         }
         return new vm.SyntheticModule(Object.keys(exports), function () {
             for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
@@ -243,7 +246,12 @@ for (const id of ["open-pr-board", "external-plugin-review-board"]) {
                 number: 3, queueId: "current-token",
                 recommendation: id === "open-pr-board" ? "approve" : "accept",
                 rationale: "Finished while fetching.",
-                ...(id === "open-pr-board" ? { suggestedComment: "Thanks for the contribution." } : {}),
+                ...(id === "open-pr-board" ? { suggestedComment: "Thanks for the contribution." } : {
+                    repoFacts: "Public repo pinned at the submitted SHA.",
+                    contents: "Inspected the submitted plugin manifest and skills.",
+                    signals: "Active maintainer with recent releases.",
+                    commercial: "No paid service or affiliation.",
+                }),
             }] });
             finish([1, 2, 3, 4, 5, 6].map(item));
             await manual;
@@ -255,6 +263,8 @@ for (const id of ["open-pr-board", "external-plugin-review-board"]) {
             assert.equal(after.items["3"].review.rationale, "Finished while fetching.",
                 "An in-flight review can finish during refresh without losing its result");
             assert.equal(after.items["3"].reviewStatus, "reviewed");
+            assert.equal(after.items["3"].review.recommendation, id === "open-pr-board" ? "approve" : "accept",
+                "A complete accept recorded during refresh is saved, not skipped");
 
             board.setFetch(async () => { throw new Error("GitHub unavailable"); });
             t.mock.timers.tick(INTERVAL);

@@ -78,6 +78,12 @@ Also exclude `website/src/content/docs/learning-hub/app-for-beginners/` and
 Do not rewrite its lessons or assets from feature research, or change its
 course card and cross-links independently of that sync.
 
+Also exclude `website/src/content/docs/learning-hub/copilot-jetbrains-workshop/`
+and `website/public/images/learning-hub/copilot-jetbrains-workshop/`. The
+`copilot-jetbrains-workshop-sync` workflow owns this source-faithful copy of
+the GitHub Copilot in IntelliJ IDEA workshop. Do not rewrite its lessons or
+screenshots from feature research.
+
 Identify:
 
 - **Missing features** — new capabilities not yet documented

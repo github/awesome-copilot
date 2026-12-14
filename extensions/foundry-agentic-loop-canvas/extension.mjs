@@ -2,20 +2,20 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 import { Azure } from "./lib/azure.mjs";
-import { Model, TABS, TAXONOMY, VIEWS, templateLocked } from "./lib/model.mjs";
+import { Model, TAXONOMY, templateLocked } from "./lib/model.mjs";
 import { startServer } from "./lib/server.mjs";
 import { openFrontend } from "./lib/frontends.mjs";
 import { assertSession, sessionUsage } from "./lib/usage.mjs";
-import { Live, OPENABLE, lockMessage } from "./lib/live.mjs";
+import { Live, lockMessage } from "./lib/live.mjs";
 import { openArtifact, workingDirectory } from "./lib/artifacts.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const scenarios = JSON.parse(await readFile(path.join(root, "assets", "scenarios.json"), "utf8"));
 const images = path.join(root, "assets", "images");
 const servers = new Map();
-const tabs = [...TABS];
-const promptKinds = ["plugin", "devpack", "auth", "workiq", "quickstart", "landingZone", "insights", "guided", "scenario", "custom", "sdd", "changes", "improve", "deploy", "run", "test", "convert", "foundry", "optimizer", "evaluations", "insightsScan"];
+const [declaration] = manifest.canvases;
 let model;
 let live;
 let liveStarted;
@@ -24,38 +24,7 @@ let rejectReady;
 const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
 let mutation = Promise.resolve();
 
-const objectSchema = properties => ({ type: "object", properties, additionalProperties: false });
-const runId = { type: "string", maxLength: 128 };
-const schemas = {
-    setup: objectSchema({}),
-    discover: objectSchema({ subscriptionId: { type: "string" } }),
-    select: { ...objectSchema({ projectId: { type: "string" } }), required: ["projectId"] },
-    monitoring: objectSchema({}),
-    explore: objectSchema({}),
-    inspect_agent: { ...objectSchema({ projectId: { type: "string" }, agentName: { type: "string", maxLength: 256 } }), required: ["projectId", "agentName"] },
-    frontends: objectSchema({ retry: { type: "boolean" } }),
-    open_frontend: { ...objectSchema({ frontend: { enum: ["local", "deployed"] } }), required: ["frontend"] },
-    usage: objectSchema({}),
-    cost: objectSchema({}),
-    preferences: objectSchema({
-        tab: { enum: tabs }, draft: { type: "string", maxLength: 16000 }, workiq: { type: "boolean" },
-        template: { type: "string", maxLength: 128 }, view: { enum: [...VIEWS] }, started: { enum: [false] },
-    }),
-    mode: { ...objectSchema({ mode: { enum: ["rapid", "sdd", "auto"] } }), required: ["mode"] },
-    targets: objectSchema({}),
-    target: objectSchema({ subscriptionId: { type: "string", maxLength: 36 }, location: { type: "string", maxLength: 32 }, environmentName: { type: "string", maxLength: 40 } }),
-    live: objectSchema({}),
-    workflow_select: { ...objectSchema({ runId }), required: ["runId"] },
-    workflow_resume: { ...objectSchema({ runId, raiseLimit: { type: "boolean" } }), required: ["runId"] },
-    workflow_pause: { ...objectSchema({ runId }), required: ["runId"] },
-    workflow_cancel: { ...objectSchema({ runId }), required: ["runId"] },
-    open_artifact: { ...objectSchema({ path: { enum: OPENABLE } }), required: ["path"] },
-    refresh_foundry: objectSchema({}),
-    prompt: { ...objectSchema({
-        kind: { enum: promptKinds },
-        scenarioId: { type: "string", maxLength: 128 }, text: { type: "string", maxLength: 16000 }, runId,
-    }), required: ["kind"] },
-};
+const schemas = Object.fromEntries(declaration.actions.map(action => [action.name, action.inputSchema]));
 
 export function validate(action, input) {
     const schema = schemas[action];
@@ -185,44 +154,16 @@ function dispatch(action, input = {}) {
     return perform(action, input);
 }
 
-const descriptions = {
-    setup: "Check the foundry-agentic-loop and microsoft-foundry plugins, the canvas and workflow extensions, CLI tools and Azure authentication, and whether the optional Work IQ MCP server is configured.",
-    discover: "Discover accessible Foundry projects and default to the first available.",
-    select: "Select a discovered project and persist it for this session.",
-    monitoring: "Check the selected project's Application Insights connections.",
-    explore: "List agents, model deployments, toolboxes and resource-group resources.",
-    inspect_agent: "Ask Copilot in Chat to launch local Agent Inspector for a verified agent in the selected project; starts a Copilot turn.",
-    frontends: "Read frontend URLs and synchronize changed FOUNDRY_PROJECT from workspace .env; retry failed project discovery on request.",
-    open_frontend: "Open a configured frontend in the integrated browser, rereading its URL from .env.",
-    usage: "Get usage for the bound Copilot session, with its ID, session accounting and runtime model counters.",
-    cost: "Query resource-group month-to-date actual Azure spend.",
-    preferences: "Save the active tab, the prompt template gallery view, the selected prompt template and its draft text, and whether briefs ask Copilot to use Work IQ context. Sending from a template locks it; started: false unlocks it, keeping its text, only before an AGENTS.md mode lock, a workflow run or a Copilot turn exists.",
-    mode: "Show rapid prototyping or SDD workflow views; auto selects SDD when this session has foundry-agentic-loop-workflow runs. An Agentic Loop section in the workspace AGENTS.md locks the mode and rejects a switch away from it.",
-    targets: "List enabled Azure subscriptions and the saved SDD deployment target.",
-    target: "Save the SDD deployment target: subscription, region (or auto) and azd environment name.",
-    live: "Read busy state, the effective mode, the AGENTS.md mode lock and foundry-agentic-loop-workflow runs with phases, gates, agents and artifacts.",
-    workflow_select: "Show a specific foundry-agentic-loop-workflow run.",
-    workflow_resume: "Resume a paused foundry-agentic-loop-workflow run, for example to approve a spec or deployment checkpoint.",
-    workflow_pause: "Pause a running foundry-agentic-loop-workflow run.",
-    workflow_cancel: "Cancel a foundry-agentic-loop-workflow run.",
-    open_artifact: "Open an existing workflow artifact such as docs/spec.md, or the workspace AGENTS.md or README.md, in the Editor canvas.",
-    refresh_foundry: "Reuse the existing Foundry canvas public refreshWorkspaceState action.",
-    prompt: "Send a canvas prompt to Chat; this starts a Copilot turn. On Start the user picks a prompt template and reviews or edits its text before sending: kind guided is Shape it with Copilot, with an optional idea as text; kind scenario sends scenarioId with the edited prompt as text. Sending from a template locks it for this session. changes adds the user's feedback to a fixed change request; the other kinds send a fixed prompt for their step directly. With Work IQ context on, brief prompts ask Copilot to use the Work IQ MCP server first.",
-};
-
 const session = await joinSession({
     canvases: [createCanvas({
-        id: "foundry-agentic-loop-canvas",
-        displayName: "Foundry Agentic Loop",
-        description: "Build agentic solutions on Microsoft Foundry: rapid prototyping in an existing project, or spec-driven development with live foundry-agentic-loop-workflow phases, gates and artifacts.",
-        inputSchema: objectSchema({ tab: { enum: tabs }, mode: { enum: ["rapid", "sdd", "auto"] } }),
-        actions: Object.entries(schemas).map(([name, inputSchema]) => ({
-            name, inputSchema, description: descriptions[name],
+        ...declaration,
+        actions: declaration.actions.map(action => ({
+            ...action,
             handler: async ctx => {
                 try {
                     await ready;
                     assertSession(session, ctx.sessionId);
-                    return await dispatch(name, ctx.input ?? {});
+                    return await dispatch(action.name, ctx.input ?? {});
                 }
                 catch (error) {
                     const code = typeof error.code === "string" && /^[a-z][a-z0-9_]*$/.test(error.code) ? error.code : "foundry_agentic_loop_error";

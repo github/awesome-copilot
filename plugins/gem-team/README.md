@@ -4,6 +4,8 @@
 
 > Agent definitions that enforce good software engineering: optimizing cost, time, and quality.
 
+These are just agent definitions and system instructions - nothing complex, nothing hidden, no magic.
+
 <p align="center">
   <a href="https://mubaidr.github.io/gem-team/"><b>Visit Homepage</b></a>
 </p>
@@ -19,7 +21,7 @@
 
 ## Real-world performance
 
-> Sub-$0.001 per API call on 100K+ token contexts. 82.8M+ tokens processed across 666 agent runs, with typical responses completing in 2-5 seconds. Prompt caching turns large contexts into sub-penny operations - a 10x cost reduction vs. uncached input.
+> Sub-$0.001 per API call on 100K+ token contexts. 82.8M+ tokens processed across 666 agent runs, with typical responses completing in 2-5 seconds. Prompt caching turns large contexts into sub-penny operations and lowers token cost in the author's self-reported benchmark; not independently audited. The $0.15/M uncached vs $0.003/M cached gap is an input-token price ratio, not an end-to-end saving.
 
 _Observed during Gem-Team development using DeepSeek V4.1 Flash via CommandCode._
 
@@ -57,6 +59,20 @@ model_routing:
     premium: "your-strong-model (provider)"
     explore: "your-fast-model (provider)"
 ```
+
+### Research-aligned feature overview
+
+Every Gem Team feature is grounded in verifiable research, provider documentation, or published benchmarks. Sources are linked inline; full citations live on the [Research & Benchmarks](/resources/research) page.
+
+| Research finding                                                             | Gem Team feature                                                                                     | Source                                                    |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Cache read ≈ 0.1× input (90% discount) across providers                      | Scoped handoffs with cache-lifetime field order; shared context prefixes reused across turns         | OpenAI, Anthropic, Google caching docs                    |
+| MAS overhead up to 60× latency; benefits diminish as LLM capability improves | Risk-gated role allocation - specialists activated only when uncertainty justifies coordination cost | ProcPilot (IEEE IEMCON 2026), MAFBench (arXiv:2602.03128) |
+| +45.97% pass@1 with test-driven interactive generation                       | TDD by default - tests first, then implementation                                                    | TiCoder (IEEE TSE 2024)                                   |
+| >2× cost reduction without quality loss (model routing)                      | Premium/explore model routing - small models for execution, large for planning/review                | RouteLLM (ICLR 2025), UCCI (arXiv:2605.18796)             |
+| JSON hand-offs beat narrative (0.96 vs 0.48 feasibility)                     | Evidence-by-reference via typed task-scoped artifact paths                                           | State Compression (arXiv:2607.18265)                      |
+| 41–80% API cost reduction from prefix caching                                | Cache-aware payload ordering and cluster-contiguous scheduling                                       | Don't Break the Cache (arXiv:2601.06007)                  |
+| Harness presets help weaker models but constrain frontier models; minimal harness decides least | Prescriptive gates kept as default; bounded relaxations applied (bounded evidence peeks, minimal handoffs, compound shell); guided mode default | FreeHand (Microsoft Research, arXiv:2612.02442)           |
 
 **TL;DR:** Gem Team turns AI coding into a structured, repeatable engineering process with built-in quality, efficiency, and learning.
 
@@ -166,7 +182,7 @@ Gem Team installs a set of specialized agents that work together under the guida
 | **Debugger**        | Root-cause analysis, stack traces, regression bisection. Adds a reproduction test; never implements fixes.                                                                                                                    |
 | **Researcher**      | Codebase exploration in five budgeted modes: scan, question, audit, trace, deep.                                                                                                                                              |
 | **Browser Tester**  | E2E browser tests with visual, accessibility, performance, network, and regression checks.                                                                                                                                    |
-| **Mobile Tester**   | Mobile E2E on iOS/Android with Detox, Maestro, or Appium.                                                                                                                                                                     |
+| **Mobile Tester**   | Mobile E2E on iOS/Android with Detox, Maestro, Appium, or e2e.                                                                                                                                                                |
 | **DevOps**          | Infrastructure, CI/CD, containers, health checks, rollback, and production approvals.                                                                                                                                         |
 | **Documentation**   | Technical docs, READMEs, API references, diagrams, and walkthroughs. No buzzwords. Every section exists because the product needs it. No fabricated statistics.                                                               |
 | **Code Simplifier** | Removes dead code, reduces complexity, consolidates duplicates, and improves naming. Every refactoring has a one-line reason. No buzzwords. Removes AI-slop comments.                                                         |
@@ -195,14 +211,22 @@ Gem Team is designed to work out of the box with smart defaults. You can customi
 `gem-reviewer` uses three independent axes:
 
 - `review_mode`: `standard`, `high`, or `critic` controls review intensity.
-- `review_target`: `plan`, `task`, `code`, `decision`, `docs`, `config`, or `integration` selects what is reviewed.
+- `review_target`: `plan`, `task`, `code`, `integration`, `code+integration`, `decision`, `docs`, or `config` selects what is reviewed.
 - `review_scope`: `changed`, `affected`, or `full` limits the evidence breadth.
 
 TRIVIAL/LOW work does not invoke the planner or reviewer during planning.
-MEDIUM/HIGH work receives one pre-execution plan review: standard for MEDIUM,
-high for HIGH or high-risk work, and critic for architecture, breaking-change,
-or cross-domain signals. Later integration review is risk-triggered, not a
-routine wave gate.
+Pre-execution plan review is conditional: the Orchestrator requests it for HIGH
+complexity, critic signals, or an explicit review request (non-critic
+`high_risk_signals` elevate code/integration gates without forcing plan
+reviews). The review mode is high for HIGH/high-risk work, critic for architecture,
+breaking-change, or cross-domain signals, and otherwise standard when the
+request is explicitly review-only. Post-execution plan review is not
+routine: it runs only for HIGH or critic-risk work and checks
+acceptance-criteria coverage. Mutating waves clear deterministic static `checks`
+first; post-wave `gem-reviewer` runs selectively for `HIGH` complexity,
+high-risk signals, or cross-wave boundaries using one `code` or
+`code+integration` pass. The final review runs one `code` or `code+integration`
+reviewer (skipped if the last wave already passed it with no later edits).
 
 Discussion is answered directly. A requested evaluation or decision becomes a
 read-only challenge with `review_mode: critic`, `review_target: decision`, and
@@ -233,10 +257,25 @@ handoff:
       - str
 ```
 
+## Research & Evidence
+
+Gem Team's design decisions are grounded in verifiable research, provider documentation, and published benchmarks. All claims cite sources with URLs.
+
+| Research Area                   | Key Finding                                                                                           | Relevance                                                                                                     |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Prompt caching**              | Cache read ≈ 0.1× input rate (90% discount) across OpenAI, Anthropic, Google; write premium 1.25–2.5× | Supports long-lived shared context prefixes for multi-agent orchestration                                     |
+| **Multi-agent vs single-agent** | MAS benefits diminish as LLM capability improves; orchestration overhead up to 60× latency            | Justifies risk-gated role allocation - activate specialists only when uncertainty justifies coordination cost |
+| **TDD effectiveness**           | TiCoder: +45.97% absolute pass@1 across 4 LLMs, 2 Python datasets                                     | Motivates test-first interactive code generation in the Implementer agent                                     |
+| **Model routing**               | RouteLLM: >2× cost reduction without quality loss; UCCI: 31% cost reduction (95% CI [27%, 35%])       | Informs premium/explore model routing between small and large models                                          |
+| **Context reduction**           | ReCAP: ~95% reduction in compaction/restoration latency; +19.8 to +41.2 accuracy points               | Supports context compaction and scoped handoff strategies                                                     |
+| **Prefix caching systems**      | Don't Break the Cache: 41–80% API cost reduction; Marconi: 34.4× higher token hit rates               | Validates caching layer investment                                                                            |
+| **Agent harness design**        | Bitter Lesson applied to agent harnesses; presets crutch for weaker models, cage for frontier models  | FreeHand (Microsoft Research, arXiv:2612.02442)                                                             |
+
 ## Learn More
 
 - [Documentation](https://mubaidr.github.io/gem-team/)
-- [Contributing](https://mubaidr.github.io/gem-team/5.resources/2.contributing.html)
+- [Research & Benchmarks](https://mubaidr.github.io/gem-team/resources/research) - Evidence base for design decisions
+- [Contributing](CONTRIBUTING.md)
 - [License](LICENSE)
 
 ## Support

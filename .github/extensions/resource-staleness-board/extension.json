@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "resource-staleness-board",
+      "displayName": "Resource Staleness Board",
+      "icon": "icon.png",
+      "description": "Review local resource age, propose evidence-based refreshes or removals, and prepare changes in reusable child sessions.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "actions": [
+        {
+          "name": "get_board",
+          "description": "Read a bounded page of resource summaries. Use offset and limit to paginate. Full review prose and prepared summaries are available only in the local UI.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50
+              }
+            }
+          }
+        },
+        {
+          "name": "get_item",
+          "description": "Read one resource's tracked file list and allowlisted lifecycle metadata. Full review prose and prepared summaries are available only in the local UI.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "scan",
+          "description": "Scan local tracked resources and meaningful Git history. Never fetches or writes to GitHub.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        {
+          "name": "request_reviews",
+          "description": "Queue read-only background reviews for selected resource IDs atomically; return routing instructions for reusable child sessions.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ids"
+            ],
+            "properties": {
+              "ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "request_work",
+          "description": "Queue review or local preparation in a reusable child session. Publication is available only through the UI after explicit confirmation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "prepare-refresh",
+                  "prepare-removal"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "record_session",
+          "description": "Persist the actual child-session ID for a queued resource; never replace an existing child's context.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "token",
+              "childSessionId"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "childSessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "record_result",
+          "description": "Record one child result using its current work token; reject cancelled or changed-content results.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "token"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "review": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "recommendation",
+                  "rationale",
+                  "improvements",
+                  "capabilityEvidence",
+                  "stalenessAssessment"
+                ],
+                "properties": {
+                  "recommendation": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "refresh",
+                      "remove"
+                    ]
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "improvements": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "capabilityEvidence": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "stalenessAssessment": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1
+              },
+              "diffHash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "baseSha": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40,64}$"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "cancel_work",
+          "description": "Invalidate a queued result locally. Does not stop the child or undo any remote action.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "token"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "record_error_handoff",
+          "description": "Confirm the actual child-session ID or creation failure for a pending Send to agent request. Never confirm message dispatch as child creation.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requestId",
+              "status"
+            ],
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "created",
+                  "failed"
+                ]
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

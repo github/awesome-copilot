@@ -24,7 +24,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { joinSession, createCanvas } from "@github/copilot-sdk/extension";
-import { buildCard, CARD_BUILDERS } from "./cards-core.mjs";
+import manifest from "./extension.json" with { type: "json" };
+import { buildCard } from "./cards-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANVAS_PAGE = readFileSync(path.join(__dirname, "assets", "canvas.html"), "utf8");
@@ -417,463 +418,87 @@ function actionError(error) {
 }
 
 // ---------------------------------------------------------------------------
-// Shared schema fragments
-// ---------------------------------------------------------------------------
-
-const TUTOR_TERMS_SCHEMA = {
-  type: "array",
-  description:
-    "Educational terms to mark in the card. Hovering a marked term for a moment shows its tip as a tooltip.",
-  items: {
-    type: "object",
-    properties: {
-      term: { type: "string", description: "Exact term as it appears in the card text" },
-      tip: { type: "string", description: "Short plain-text definition shown on hover" },
-    },
-    required: ["term"],
-  },
-};
-
-const CONTEXT_ACTIONS_SCHEMA = {
-  type: "array",
-  description:
-    "Right-click actions for the card. Choosing one sends its prompt to the conversation; {{selection}} in a prompt is replaced with the user's selected text.",
-  items: {
-    type: "object",
-    properties: {
-      label: { type: "string", description: "Menu item label" },
-      prompt: { type: "string", description: "Prompt sent to the conversation when chosen" },
-    },
-    required: ["label", "prompt"],
-  },
-};
-
-const COMMON_CARD_PROPERTIES = {
-  title: { type: "string", description: "Card title (plain text; the extension escapes it)" },
-  subtitle: { type: "string", description: "Optional subtitle under the title" },
-  tutorTerms: TUTOR_TERMS_SCHEMA,
-  contextActions: CONTEXT_ACTIONS_SCHEMA,
-};
-
-const TAB_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  tabs: {
-    type: "array",
-    minItems: 1,
-    description:
-      "One entry per tab. Give each tab exactly one of markdown, code, html, or text (non-empty).",
-    items: {
-      type: "object",
-      properties: {
-        label: { type: "string", description: "Tab label" },
-        markdown: { type: "string", description: "Markdown content for the tab" },
-        content: { type: "string", description: "Alias of markdown" },
-        text: { type: "string", description: "Plain text content for the tab" },
-        code: { type: "string", description: "Code sample shown with a copy button" },
-        language: { type: "string", description: "Language for the code sample" },
-        html: { type: "string", description: "HTML content (sanitized to an allowlisted subset)" },
-      },
-      required: ["label"],
-    },
-  },
-  tutorTermsInCode: {
-    type: "boolean",
-    description: "Also mark tutor terms inside code samples (off by default)",
-  },
-};
-
-const TABLE_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  caption: { type: "string" },
-  headers: {
-    type: "array",
-    items: { type: "string" },
-    description: "Column titles; padded if fewer than columns",
-  },
-  rows: {
-    type: "array",
-    items: { type: "array", items: { type: "string" } },
-    description: "Explicit cell data, row-major",
-  },
-  text: { type: "string", description: "Raw text to convert when rows are not given (delimiter auto-detected)" },
-  columns: { type: "integer", minimum: 1, maximum: 12 },
-  cellDelimiter: { type: "string" },
-  linkColumns: {
-    type: "array",
-    items: { type: "integer", minimum: 0 },
-    description: "Zero-based column indexes whose cell values render as links",
-  },
-  autoLinkUrls: { type: "boolean", description: "Render URL-shaped cells as links (default true)" },
-};
-
-const CHART_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  type: { type: "string", enum: ["bar", "line", "pie", "donut"] },
-  labels: { type: "array", items: { type: "string" }, description: "X-axis labels (bar/line)" },
-  series: {
-    type: "array",
-    description: "Data series (bar/line); values must be 0 or greater",
-    items: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        values: { type: "array", items: { type: "number", minimum: 0 } },
-      },
-      required: ["name", "values"],
-    },
-  },
-  values: {
-    type: "array",
-    description: "Slices (pie/donut)",
-    items: {
-      type: "object",
-      properties: {
-        label: { type: "string" },
-        value: { type: "number", minimum: 0 },
-      },
-      required: ["label", "value"],
-    },
-  },
-  yLabel: { type: "string" },
-  description: { type: "string" },
-};
-
-const FORM_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  description: { type: "string", description: "Help text shown above the fields" },
-  submitLabel: { type: "string" },
-  promptTemplate: {
-    type: "string",
-    description: "Prompt sent on submit; {{fieldName}} tokens are replaced with values",
-  },
-  fields: {
-    type: "array",
-    minItems: 1,
-    items: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        label: { type: "string" },
-        type: {
-          type: "string",
-          enum: ["text", "textarea", "select", "checkbox", "radio", "number", "email", "url", "date", "hidden"],
-        },
-        options: {
-          type: "array",
-          description: "Choices for select/checkbox/radio; strings or { label, value } objects",
-          items: {},
-        },
-        required: { type: "boolean" },
-        placeholder: { type: "string" },
-        value: { type: "string" },
-        help: { type: "string" },
-      },
-      required: ["name"],
-    },
-  },
-};
-
-const REVEAL_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  sections: {
-    type: "array",
-    minItems: 1,
-    description:
-      "Collapsible sections. Give each section markdown, html, or text content (non-empty).",
-    items: {
-      type: "object",
-      properties: {
-        heading: { type: "string" },
-        markdown: { type: "string" },
-        content: { type: "string", description: "Alias of markdown" },
-        text: { type: "string" },
-        html: { type: "string", description: "HTML content (sanitized to an allowlisted subset)" },
-        open: { type: "boolean", description: "Start the section expanded" },
-      },
-      required: ["heading"],
-    },
-  },
-};
-
-const LIST_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  intro: { type: "string", description: "Optional plain-text intro shown above the outline" },
-  items: {
-    type: "array",
-    minItems: 1,
-    description: "Outline items; nest with children arrays of the same { text, children } shape",
-    items: {
-      type: "object",
-      properties: {
-        text: { type: "string" },
-        children: { type: "array", items: { type: "object" }, description: "Nested items of the same shape" },
-      },
-      required: ["text"],
-    },
-  },
-};
-
-const MARKDOWN_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  title: { type: "string", description: "Card title; defaults to the document's first H1" },
-  markdown: { type: "string", description: "The markdown document to render" },
-  splitSections: {
-    type: "boolean",
-    description: "Fold H2 sections into collapsible reveals (default true)",
-  },
-  openFirst: { type: "boolean", description: "With folding, open the first section initially (default true)" },
-};
-
-const VIDEO_CARD_PROPERTIES = {
-  ...COMMON_CARD_PROPERTIES,
-  src: {
-    type: "string",
-    description:
-      "Direct video file URL (mp4/webm), data:video/* URI, or blob: URL. Not a streaming platform page URL.",
-  },
-  poster: { type: "string", description: "Optional poster image URL" },
-  description: { type: "string", description: "Help text shown above the player" },
-};
-
-const KIND_SCHEMAS = {
-  tabs: TAB_CARD_PROPERTIES,
-  table: TABLE_CARD_PROPERTIES,
-  chart: CHART_CARD_PROPERTIES,
-  form: FORM_CARD_PROPERTIES,
-  "show-hide": REVEAL_CARD_PROPERTIES,
-  list: LIST_CARD_PROPERTIES,
-  document: MARKDOWN_CARD_PROPERTIES,
-  video: VIDEO_CARD_PROPERTIES,
-};
-
-// Required fields per kind, mirroring the matching create action. update_card
-// derives its discriminated per-kind schema from these plus KIND_SCHEMAS.
-const KIND_REQUIRED_FIELDS = {
-  tabs: ["title", "tabs"],
-  table: ["title"],
-  chart: ["title", "type"],
-  form: ["title", "fields"],
-  "show-hide": ["title", "sections"],
-  list: ["title", "items"],
-  document: ["markdown"],
-  video: ["title", "src"],
-};
-
-function cardActionSchema(properties, required) {
-  return { type: "object", properties, required };
-}
-
-function makeCreateAction(name, kind, description, properties, required) {
-  return {
-    name,
-    description,
-    inputSchema: cardActionSchema(properties, required),
-    handler: (ctx) => {
-      try {
-        return createCardAction(ctx, kind);
-      } catch (error) {
-        return actionError(error);
-      }
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Canvas
 // ---------------------------------------------------------------------------
 
-const canvas = createCanvas({
-  id: "chat-cards",
-  displayName: "Chat Cards",
-  description:
-    "Interactive card deck for explaining things visually: tab cards, tables, SVG charts, forms whose " +
-    "submissions come back to the conversation as prompts, show/hide sections, numbered outlines, " +
-    "rendered markdown documents, and short video clips. " +
-    "Use it for research, education, professional and hobbyist skills, history, and news topics " +
-    "whenever a card communicates better than text. Cards render only in the canvas, so also state " +
-    "each card's key conclusion in the conversation.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Optional canvas title" },
-    },
+function makeCreateHandler(kind) {
+  return (ctx) => {
+    try {
+      return createCardAction(ctx, kind);
+    } catch (error) {
+      return actionError(error);
+    }
+  };
+}
+
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+  create_tab_card: makeCreateHandler("tabs"),
+  create_table_card: makeCreateHandler("table"),
+  create_chart_card: makeCreateHandler("chart"),
+  create_form_card: makeCreateHandler("form"),
+  create_reveal_card: makeCreateHandler("show-hide"),
+  create_list_card: makeCreateHandler("list"),
+  create_markdown_card: makeCreateHandler("document"),
+  create_video_card: makeCreateHandler("video"),
+  update_card: (ctx) => {
+    try {
+      const instance = getInstance(ctx.instanceId, ctx.sessionId);
+      const { cardId, kind, ...spec } = ctx.input ?? {};
+      const index = findCardIndex(instance, cardId);
+      if (index === -1) return { error: `No card with id "${cardId}". Use list_cards to see the deck.` };
+      const card = buildCard(kind, spec);
+      // Keep the original id so the canvas replaces the card in place.
+      card.articleHtml = card.articleHtml.replace(`data-card-id="${card.id}"`, `data-card-id="${cardId}"`);
+      card.config.id = cardId;
+      card.id = cardId;
+      instance.cards[index] = card;
+      markDirty(instance);
+      broadcast(ctx.instanceId, "upsert", { card });
+      return { ok: true, cardId, kind: card.kind, title: card.title, summary: `Updated card in place. ${card.summary}` };
+    } catch (error) {
+      return actionError(error);
+    }
   },
-  actions: [
-    makeCreateAction(
-      "create_tab_card",
-      "tabs",
-      "Render an interactive card with tabs, each showing a different context of the same subject " +
-        "(for example one tab per programming language, OS, or skill level). Tab content can be " +
-        "markdown, plain text, HTML, or code with a copy button.",
-      TAB_CARD_PROPERTIES,
-      ["title", "tabs"],
-    ),
-    makeCreateAction(
-      "create_table_card",
-      "table",
-      "Render an HTML table card from explicit rows, or convert loosely delimited text into a " +
-        "balanced table (delimiter auto-detected; newlines can mark cells). URL cells become links.",
-      TABLE_CARD_PROPERTIES,
-      ["title"],
-    ),
-    makeCreateAction(
-      "create_chart_card",
-      "chart",
-      "Render a dynamically generated SVG chart card (bar, line, pie, or donut) with a legend and " +
-        "a collapsible data table. Use for useful graphics summarizing referenced data.",
-      CHART_CARD_PROPERTIES,
-      ["title", "type"],
-    ),
-    makeCreateAction(
-      "create_form_card",
-      "form",
-      "Render a form card the user fills in to give the conversation context and direction. " +
-        "Submitting sends the values back to the conversation as the next prompt (optionally shaped " +
-        "by promptTemplate with {{fieldName}} tokens). Check get_form_responses if no prompt arrives.",
-      FORM_CARD_PROPERTIES,
-      ["title", "fields"],
-    ),
-    makeCreateAction(
-      "create_reveal_card",
-      "show-hide",
-      "Render a card of collapsible show/hide sections with show-all/hide-all controls. Good for " +
-        "FAQs, step-by-step detail, and progressive disclosure.",
-      REVEAL_CARD_PROPERTIES,
-      ["title", "sections"],
-    ),
-    makeCreateAction(
-      "create_list_card",
-      "list",
-      "Render a nested sequential outline card numbered 1., 1.1., 1.1.1. for plans, procedures, " +
-        "and structured overviews.",
-      LIST_CARD_PROPERTIES,
-      ["title", "items"],
-    ),
-    makeCreateAction(
-      "create_markdown_card",
-      "document",
-      "Render a markdown document (a guide or walkthrough you wrote) as one interactive card: the " +
-        "first H1 becomes the title, H2 sections fold into show/hide reveals, tables get card " +
-        "styling, and fenced code gets copy buttons. Pass the markdown content inline.",
-      MARKDOWN_CARD_PROPERTIES,
-      ["markdown"],
-    ),
-    makeCreateAction(
-      "create_video_card",
-      "video",
-      "Render a card with an HTML video player for a short clip. src must point straight at a " +
-        "video file (mp4/webm), not a streaming platform page: a direct http(s) URL, a small " +
-        "data:video/* URI, or a blob: URL.",
-      VIDEO_CARD_PROPERTIES,
-      ["title", "src"],
-    ),
-    {
-      name: "update_card",
-      description:
-        "Re-render an existing card in place, keeping its position in the deck. Pass the cardId, " +
-        "the card's kind, and the full replacement spec in the same shape the matching create " +
-        "action takes.",
-      inputSchema: {
-        type: "object",
-        description:
-          "Discriminated by kind: each branch takes cardId, kind, and the full replacement " +
-          "fields (with the same required fields) of the matching create action.",
-        oneOf: Object.entries(KIND_SCHEMAS).map(([kind, properties]) => ({
-          type: "object",
-          properties: {
-            cardId: { type: "string", description: "The id returned when the card was created" },
-            kind: { type: "string", enum: [kind] },
-            ...properties,
-          },
-          required: ["cardId", "kind", ...KIND_REQUIRED_FIELDS[kind]],
-          additionalProperties: true,
-        })),
-      },
-      handler: (ctx) => {
-        try {
-          const instance = getInstance(ctx.instanceId, ctx.sessionId);
-          const { cardId, kind, ...spec } = ctx.input ?? {};
-          const index = findCardIndex(instance, cardId);
-          if (index === -1) return { error: `No card with id "${cardId}". Use list_cards to see the deck.` };
-          const card = buildCard(kind, spec);
-          // Keep the original id so the canvas replaces the card in place.
-          card.articleHtml = card.articleHtml.replace(`data-card-id="${card.id}"`, `data-card-id="${cardId}"`);
-          card.config.id = cardId;
-          card.id = cardId;
-          instance.cards[index] = card;
-          markDirty(instance);
-          broadcast(ctx.instanceId, "upsert", { card });
-          return { ok: true, cardId, kind: card.kind, title: card.title, summary: `Updated card in place. ${card.summary}` };
-        } catch (error) {
-          return actionError(error);
-        }
-      },
-    },
-    {
-      name: "remove_card",
-      description: "Remove one card from the deck by id.",
-      inputSchema: {
-        type: "object",
-        properties: { cardId: { type: "string" } },
-        required: ["cardId"],
-      },
-      handler: (ctx) => {
-        const instance = getInstance(ctx.instanceId, ctx.sessionId);
-        const index = findCardIndex(instance, ctx.input?.cardId);
-        if (index === -1) return { error: `No card with id "${ctx.input?.cardId}".` };
-        const [removed] = instance.cards.splice(index, 1);
-        markDirty(instance);
-        broadcast(ctx.instanceId, "remove", { cardId: removed.id });
-        return { ok: true, removed: { cardId: removed.id, kind: removed.kind, title: removed.title } };
-      },
-    },
-    {
-      name: "clear_cards",
-      description: "Remove every card from the deck.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler: (ctx) => {
-        const instance = getInstance(ctx.instanceId, ctx.sessionId);
-        const count = instance.cards.length;
-        instance.cards = [];
-        markDirty(instance);
-        broadcast(ctx.instanceId, "clear", {});
-        return { ok: true, removedCount: count };
-      },
-    },
-    {
-      name: "list_cards",
-      description:
-        "List the cards currently in the deck (id, kind, title) in display order. The user may " +
-        "have reordered or removed cards since they were created.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      handler: (ctx) => {
-        const instance = getInstance(ctx.instanceId, ctx.sessionId);
-        return { ok: true, count: instance.cards.length, cards: cardListing(instance) };
-      },
-    },
-    {
-      name: "get_form_responses",
-      description:
-        "Read form submissions received from the canvas, newest first. Submissions normally arrive " +
-        "as conversation prompts too; use this when one did not come through or to review earlier " +
-        "answers.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          cardId: { type: "string", description: "Only submissions from this form card" },
-        },
-      },
-      handler: (ctx) => {
-        const instance = getInstance(ctx.instanceId, ctx.sessionId);
-        const wanted = ctx.input?.cardId;
-        const responses = instance.submissions
-          .filter((submission) => !wanted || submission.cardId === wanted)
-          .slice()
-          .reverse();
-        return { ok: true, count: responses.length, responses };
-      },
-    },
-  ],
+  remove_card: (ctx) => {
+    const instance = getInstance(ctx.instanceId, ctx.sessionId);
+    const index = findCardIndex(instance, ctx.input?.cardId);
+    if (index === -1) return { error: `No card with id "${ctx.input?.cardId}".` };
+    const [removed] = instance.cards.splice(index, 1);
+    markDirty(instance);
+    broadcast(ctx.instanceId, "remove", { cardId: removed.id });
+    return { ok: true, removed: { cardId: removed.id, kind: removed.kind, title: removed.title } };
+  },
+  clear_cards: (ctx) => {
+    const instance = getInstance(ctx.instanceId, ctx.sessionId);
+    const count = instance.cards.length;
+    instance.cards = [];
+    markDirty(instance);
+    broadcast(ctx.instanceId, "clear", {});
+    return { ok: true, removedCount: count };
+  },
+  list_cards: (ctx) => {
+    const instance = getInstance(ctx.instanceId, ctx.sessionId);
+    return { ok: true, count: instance.cards.length, cards: cardListing(instance) };
+  },
+  get_form_responses: (ctx) => {
+    const instance = getInstance(ctx.instanceId, ctx.sessionId);
+    const wanted = ctx.input?.cardId;
+    const responses = instance.submissions
+      .filter((submission) => !wanted || submission.cardId === wanted)
+      .slice()
+      .reverse();
+    return { ok: true, count: responses.length, responses };
+  },
+};
+
+const canvas = createCanvas({
+  ...canvasDeclaration,
+  actions: canvasDeclaration.actions.map((action) => ({
+    ...action,
+    handler: actionHandlers[action.name],
+  })),
   open: async (ctx) => {
     const instance = getInstance(ctx.instanceId, ctx.sessionId);
     const { port } = await startCanvasServer(ctx.instanceId);

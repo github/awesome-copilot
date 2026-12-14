@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 const extensionRoot = path.dirname(fileURLToPath(import.meta.url));
 const servers = new Map();
@@ -19,40 +20,17 @@ const historyByNotebook = new Map();
 let workspaceRoot;
 let notebooksDir;
 let checkpointsDir;
-let storageReady = Promise.resolve();
+let resolveStorageReady;
+let rejectStorageReady;
+const storageReady = new Promise((resolve, reject) => {
+    resolveStorageReady = resolve;
+    rejectStorageReady = reject;
+});
 
 const notebookIdPattern = "^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$";
 const cellIdPattern = "^[A-Za-z0-9_-]{1,64}$";
 const notebookIdRegex = new RegExp(notebookIdPattern);
 const cellIdRegex = new RegExp(cellIdPattern);
-const openInputSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-        notebookId: { type: "string", pattern: notebookIdPattern },
-        title: { type: "string", minLength: 1, maxLength: 120 },
-    },
-};
-
-const notebookActionSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-        notebookId: { type: "string", pattern: notebookIdPattern },
-    },
-};
-
-function cellIdSchema(required = true) {
-    return {
-        type: "object",
-        additionalProperties: false,
-        required: required ? ["cellId"] : [],
-        properties: {
-            notebookId: { type: "string", pattern: notebookIdPattern },
-            cellId: { type: "string", pattern: cellIdPattern },
-        },
-    };
-}
 
 function textToSource(value) {
     return typeof value === "string" ? value : "";
@@ -3674,201 +3652,14 @@ async function closeServerEntry(entry) {
     });
 }
 
-function declaredNotebookAction(name, description, properties = {}, required = []) {
-    return {
-        name,
-        description,
-        inputSchema: {
-            type: "object",
-            additionalProperties: false,
-            required,
-            properties: {
-                notebookId: { type: "string", pattern: notebookIdPattern },
-                ...properties,
-            },
-        },
-        handler: (ctx) => handleCanvasAction(ctx, name, ctx.input),
-    };
-}
-
-const productActions = [
-    declaredNotebookAction(
-        "list_workspace_notebooks",
-        "List .ipynb files available in the current workspace.",
-    ),
-    declaredNotebookAction(
-        "save_workspace",
-        "Save the notebook to its current workspace path.",
-    ),
-    declaredNotebookAction(
-        "save_as",
-        "Save a workspace copy of the notebook under a new .ipynb path.",
-        {
-            path: { type: "string", minLength: 1, maxLength: 240 },
-            overwrite: { type: "boolean" },
-        },
-        ["path"],
-    ),
-    declaredNotebookAction(
-        "open_workspace",
-        "Open a workspace .ipynb file in this canvas.",
-        { path: { type: "string", minLength: 1, maxLength: 240 } },
-        ["path"],
-    ),
-    declaredNotebookAction(
-        "new_notebook",
-        "Replace the canvas with a new empty notebook.",
-        {
-            title: { type: "string", minLength: 1, maxLength: 120 },
-        },
-    ),
-    declaredNotebookAction(
-        "rename_workspace",
-        "Move the current workspace notebook to a new .ipynb path.",
-        {
-            path: { type: "string", minLength: 1, maxLength: 240 },
-            overwrite: { type: "boolean" },
-        },
-        ["path"],
-    ),
-    declaredNotebookAction(
-        "duplicate_workspace",
-        "Create a workspace copy of the notebook at a new .ipynb path.",
-        {
-            path: { type: "string", minLength: 1, maxLength: 240 },
-            overwrite: { type: "boolean" },
-        },
-        ["path"],
-    ),
-    declaredNotebookAction(
-        "move_cell",
-        "Move a cell one position up or down.",
-        {
-            cellId: { type: "string", pattern: cellIdPattern },
-            direction: { type: "string", enum: ["up", "down"] },
-        },
-        ["cellId", "direction"],
-    ),
-    declaredNotebookAction(
-        "duplicate_cell",
-        "Duplicate a notebook cell directly below the original.",
-        { cellId: { type: "string", pattern: cellIdPattern } },
-        ["cellId"],
-    ),
-    declaredNotebookAction("undo", "Undo the most recent notebook mutation."),
-    declaredNotebookAction("redo", "Redo the most recently undone notebook mutation."),
-    declaredNotebookAction("get_runtimes", "List available local Python runtimes."),
-    declaredNotebookAction(
-        "set_runtime",
-        "Select the Python executable used for future notebook runs.",
-        { runtime: { type: "string", enum: ["python3", "python"] } },
-        ["runtime"],
-    ),
-    declaredNotebookAction("restart_runtime", "Interrupt active work and clear outputs for a fresh stateless run."),
-    declaredNotebookAction(
-        "create_checkpoint",
-        "Create a persistent checkpoint of the current notebook.",
-        { label: { type: "string", maxLength: 80 } },
-    ),
-    declaredNotebookAction("list_checkpoints", "List persistent checkpoints for the current notebook."),
-    declaredNotebookAction(
-        "restore_checkpoint",
-        "Restore a persistent checkpoint into the current notebook.",
-        { checkpointId: { type: "string", minLength: 1, maxLength: 80 } },
-        ["checkpointId"],
-    ),
-];
+const [canvasDeclaration] = manifest.canvases;
 
 const canvas = createCanvas({
-    id: "jupyter-notebooks",
-    displayName: "Notebook",
-    description: "Create notebook cells and run Python code through a fresh constrained process.",
-    inputSchema: openInputSchema,
-    actions: [
-        ...productActions,
-        {
-            name: "get_notebook",
-            description: "Return the current notebook cells, outputs, and backing .ipynb path.",
-            inputSchema: notebookActionSchema,
-            handler: (ctx) => handleCanvasAction(ctx, "get_notebook", ctx.input),
-        },
-        {
-            name: "set_title",
-            description: "Set the notebook title.",
-            inputSchema: {
-                type: "object",
-                additionalProperties: false,
-                required: ["title"],
-                properties: {
-                    notebookId: { type: "string", pattern: notebookIdPattern },
-                    title: { type: "string", minLength: 1, maxLength: 120 },
-                },
-            },
-            handler: (ctx) => handleCanvasAction(ctx, "set_title", ctx.input),
-        },
-        {
-            name: "add_cell",
-            description: "Add a code, Markdown, or raw cell, optionally after an existing cell.",
-            inputSchema: {
-                type: "object",
-                additionalProperties: false,
-                required: ["cellType"],
-                properties: {
-                    notebookId: { type: "string", pattern: notebookIdPattern },
-                    afterCellId: { type: "string", pattern: cellIdPattern },
-                    cellType: { type: "string", enum: ["code", "markdown", "raw"] },
-                    source: { type: "string" },
-                },
-            },
-            handler: (ctx) => handleCanvasAction(ctx, "add_cell", ctx.input),
-        },
-        {
-            name: "update_cell",
-            description: "Update a cell source and optionally convert between code, Markdown, and raw.",
-            inputSchema: {
-                type: "object",
-                additionalProperties: false,
-                required: ["cellId"],
-                properties: {
-                    notebookId: { type: "string", pattern: notebookIdPattern },
-                    cellId: { type: "string", pattern: cellIdPattern },
-                    cellType: { type: "string", enum: ["code", "markdown", "raw"] },
-                    source: { type: "string" },
-                },
-            },
-            handler: (ctx) => handleCanvasAction(ctx, "update_cell", ctx.input),
-        },
-        {
-            name: "delete_cell",
-            description: "Delete a notebook cell.",
-            inputSchema: cellIdSchema(),
-            handler: (ctx) => handleCanvasAction(ctx, "delete_cell", ctx.input),
-        },
-        {
-            name: "run_cell",
-            description: "Run code cells from the beginning through the selected cell in a fresh constrained Python process.",
-            inputSchema: cellIdSchema(),
-            handler: (ctx) => handleCanvasAction(ctx, "run_cell", ctx.input),
-        },
-        {
-            name: "run_all",
-            description: "Run all code cells in order in a fresh constrained Python process.",
-            inputSchema: notebookActionSchema,
-            handler: (ctx) => handleCanvasAction(ctx, "run_all", ctx.input),
-        },
-        {
-            name: "clear_outputs",
-            description: "Clear all code cell outputs and execution counts.",
-            inputSchema: notebookActionSchema,
-            handler: (ctx) => handleCanvasAction(ctx, "clear_outputs", ctx.input),
-        },
-        {
-            name: "interrupt",
-            description: "Interrupt the active Python execution for this notebook.",
-            inputSchema: notebookActionSchema,
-            handler: (ctx) => handleCanvasAction(ctx, "interrupt", ctx.input),
-        },
-    ],
+    ...canvasDeclaration,
+    actions: canvasDeclaration.actions.map((action) => ({
+        ...action,
+        handler: (ctx) => handleCanvasAction(ctx, action.name, ctx.input),
+    })),
     open: async (ctx) => {
         await storageReady;
         const notebookId = ctx.input?.notebookId ?? "default";
@@ -3897,5 +3688,5 @@ const canvas = createCanvas({
 });
 
 const session = await joinSession({ canvases: [canvas] });
-storageReady = initializeStorage(session.workspacePath);
+initializeStorage(session.workspacePath).then(resolveStorageReady, rejectStorageReady);
 await storageReady;

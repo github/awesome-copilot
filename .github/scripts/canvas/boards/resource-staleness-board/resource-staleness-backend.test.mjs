@@ -58,8 +58,10 @@ async function loadCanvas(t, root, { scanInventoryOverride, send = async () => {
         if (specifier === "@github/copilot-sdk/extension") {
             exports = sdk;
         } else {
-            exports = await import(specifier.startsWith(".")
-                ? pathToFileURL(path.resolve(extensionDir, specifier)).href : specifier);
+            const target = specifier.startsWith(".")
+                ? pathToFileURL(path.resolve(extensionDir, specifier)).href : specifier;
+            exports = specifier.endsWith(".json")
+                ? await import(target, { with: { type: "json" } }) : await import(target);
             if (specifier === "./lib/inventory.mjs") {
                 exports = {
                     ...exports,

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": ".github/hooks/activity-log/activity-log.py",
+        "powershell": "python3 .github/hooks/activity-log/activity-log.py",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

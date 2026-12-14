@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "signals-dashboard",
+      "displayName": "Workshop Signals",
+      "description": "Live dashboard showing agent signals from workshop desks. Pass workshopDir to point at your workshop root.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workshopDir": {
+            "type": "string",
+            "description": "Absolute path to the workshop root (the folder containing desks/ and any *-desks/ group folders)"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model ID passed explicitly to each new desk session."
+          },
+          "reasoningEffort": {
+            "type": "string",
+            "enum": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "description": "Optional reasoning effort for new desk sessions."
+          },
+          "context": {
+            "type": "string",
+            "enum": [
+              "default",
+              "long_context"
+            ],
+            "description": "Optional context tier for new desk sessions; requires model support."
+          }
+        },
+        "required": [
+          "workshopDir"
+        ]
+      },
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Force-refresh the signals dashboard and return current signal data as JSON. Each desk has deskName (its folder), group (desks, classroom, or a *-desks folder), and a unique deskId (<group>/<deskName>)."
+        },
+        {
+          "name": "stash",
+          "description": "Stash a desk (hides it for 48hrs, then it drops off). Use to pause a workstream.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "deskName": {
+                "type": "string",
+                "description": "Desk to stash. Use a deskId from refresh (for example team-desks/forge) or a plain desk folder name, which resolves to the first match in desks/, classroom/, then *-desks/ group folders."
+              }
+            },
+            "required": [
+              "deskName"
+            ]
+          }
+        },
+        {
+          "name": "restore",
+          "description": "Restore a stashed desk back to active.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "deskName": {
+                "type": "string",
+                "description": "Desk to restore. Use a deskId from refresh (for example team-desks/forge) or a plain desk folder name, which resolves to the first match in desks/, classroom/, then *-desks/ group folders."
+              }
+            },
+            "required": [
+              "deskName"
+            ]
+          }
+        },
+        {
+          "name": "get_desk_path",
+          "description": "Resolve a desk name or deskId to its filesystem path. Does not open a session — returns the path so the caller can create_session or navigate to it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "deskName": {
+                "type": "string",
+                "description": "Desk to look up. Use a deskId from refresh (for example team-desks/forge) or a plain desk folder name, which resolves to the first match in desks/, classroom/, then *-desks/ group folders."
+              }
+            },
+            "required": [
+              "deskName"
+            ]
+          }
+        },
+        {
+          "name": "open_desk",
+          "description": "Open a desk as an in-place Copilot CLI session. Repo profile suppresses ambient plugin MCPs; connected keeps every configured tool. Local Delegation is orthogonal and fail-closed: when available and preferred on, the frontier desk may use sealed local-agent-delegation for bounded read/evidence work. Returns the desk path, profile, localDelegation state, and whether a terminal was launched.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "deskName": {
+                "type": "string",
+                "description": "Desk to open. Use a deskId from refresh (for example team-desks/forge) or a plain desk folder name, which resolves to the first match in desks/, classroom/, then *-desks/ group folders."
+              },
+              "profile": {
+                "type": "string",
+                "enum": [
+                  "repo",
+                  "connected"
+                ],
+                "description": "Tool profile. Defaults to repo (or the WORKSHOP_DESK_PROFILE environment variable when set)."
+              },
+              "localDelegation": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "description": "Optional Local Delegation preference for this launch. Defaults to the user-local workshop Cairn toggle."
+              },
+              "model": {
+                "type": "string",
+                "description": "Optional model ID passed explicitly to each new desk session."
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "description": "Optional reasoning effort for new desk sessions."
+              },
+              "context": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "long_context"
+                ],
+                "description": "Optional context tier for new desk sessions; requires model support."
+              }
+            },
+            "required": [
+              "deskName"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

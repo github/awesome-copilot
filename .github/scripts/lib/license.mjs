@@ -226,6 +226,15 @@ export function isRecognizedSpdxExpression(license) {
   return parseOrExpression() && position === tokens.length;
 }
 
+// This uses the curated identifiers above, not an exhaustive SPDX/OSI database.
+// Custom LicenseRef values are valid SPDX syntax but do not establish OSI approval.
+export function isRecognizedOsiSpdxExpression(license) {
+  const nonOsiIds = new Set(["CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "WTFPL"]);
+  return isRecognizedSpdxExpression(license) &&
+    tokenizeSpdxExpression(license).every((token) =>
+      !nonOsiIds.has(token.replace(/\+$/, "")) && !isRecognizedLicenseRef(token));
+}
+
 // Canonical license validation. A non-SPDX license is a warning (never an error)
 // so authors may use proprietary or non-OSS licenses. Returns collected
 // errors/warnings so each caller can integrate them into its own reporting.

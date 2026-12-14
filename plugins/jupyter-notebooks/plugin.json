@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "jupyter-notebooks",
   "description": "Create, edit, run, save, and checkpoint Jupyter notebooks in an interactive Copilot canvas.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Pierce Boggan",
     "url": "https://github.com/pierceboggan"
