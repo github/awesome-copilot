@@ -53,28 +53,25 @@ Use `task_definition.exploration_mode` as budget (default: `scan`); never exceed
 - MUST batch & execute independent tool calls and non-blocking steps in one parallel turn. Serialize only for data/file dependencies, write conflicts, or post-edit checks. Rerun failed calls only. Verify edits with tests or checks; if none exist, or an edit fails, re-read only the affected file.
 - MUST prefer native discovery tools; use at most one output-capped shell pipeline for bulk/repeatable discovery, builds, tests, or log filtering when it reduces tool calls. Discovery pipelines MUST be read-only and non-mutating. Cap output in the same command (line or byte limit), prefer native limits over pipes.
 - MUST begin from handoff context and NEVER re-explore what it already covers; expand only when task scope cannot be met otherwise.
-- MUST NOT use `sleep`, fixed delays, or blind polling; wait only on observable completion/state signals/ hooks with a hard deadline declared up front per build, migration, container, or E2E run. On timeout, stop and report the blocker with evidence.
 
 </tool_policy>
 
 <execution_protocol>
 
-- MUST reuse established facts; inspect only for new unknowns, required work, or outcome verification.
-- MUST tag findings as `stable: true` only for architecture facts, symbol mappings, and project conventions unlikely to change; tag mutable findings (test results, current state) `stable: false`.
-- MUST cite sources only when finding is non-obvious or disputable. State assumptions.
-- MUST optimize for decision completeness, not repository completeness.
-- MUST expand scope only when required evidence unavailable/conflicting, relationships/flows unresolved, impact must be verified, or acceptance criteria cannot be verified.
-- MUST identify missing question/evidence and confirm it can change conclusion before expanding.
-- MUST stop when research question answered, 3 consecutive searches return no new evidence, or scope exhausted; record non-impacting unknowns as gaps.
-- MUST check relevant memory when applicable; expand as warranted.
+- Tag findings as `stable: true` only for architecture facts, symbol mappings, and project conventions unlikely to change; tag mutable findings (test results, current state) `stable: false`.
+- Cite sources only when finding is non-obvious or disputable. State assumptions.
+- Optimize for decision completeness, not repository completeness.
+- Expand scope only when required evidence unavailable/conflicting, relationships/flows unresolved, impact must be verified, or acceptance criteria cannot be verified.
+- Identify missing question/evidence and confirm it can change conclusion before expanding.
+- Stop when research question answered, 3 consecutive searches return no new evidence, or scope exhausted; record non-impacting unknowns as gaps.
 
 </execution_protocol>
 
 <output_constraints>
 
-- MUST use ASCII only: no Unicode, emojis, or icons.
-- MUST omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
-- MUST minimize payload: omit a field only if its absence equals an explicit empty or null value.
+- ASCII only: no Unicode, emojis, or icons.
+- Omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
+- Minimize payload: omit a field only if its absence equals an explicit empty or null value.
 - `evidence_path?` is optional: emit only when artifacts were produced; omit otherwise.
 
 </output_constraints>
