@@ -2243,7 +2243,7 @@
     {
       "name": "gh-skills-builder",
       "description": "Design, build, review, and publish GitHub Skills-style exercises with one coordinating agent and five Agent Skills for learner journeys, workflow-backed validation, and release readiness.",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "author": {
         "name": "Ari LiVigni",
         "url": "https://github.com/arilivigni"
@@ -2261,8 +2261,8 @@
       "source": {
         "source": "github",
         "repo": "arilivigni/gh-skills-builder",
-        "ref": "v3.0.1",
-        "sha": "ee198d0a6d45ccb760e87eeea167681b113f8611"
+        "ref": "v3.1.0",
+        "sha": "bee60bee899eeb83f4d935f3f86681e9d62966e0"
       }
     },
     {
