@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseMetadata } from "../lib/parse-og.mjs";
 import {
     DEFAULT_MODULE_IDS,
+    MAX_INSTRUCTIONS_CHARS,
     PROMPT_MODULES,
     SCHEMA_VERSION,
     buildPayload,
@@ -453,4 +454,13 @@ test("estimates tokens at roughly four characters each", () => {
     assert.equal(estimateTokens("abcd"), 1);
     assert.equal(estimateTokens("abcde"), 2);
     assert.equal(estimateTokens(undefined), 0);
+});
+
+test("extension.json get_prompt schema matches the prompt modules", async () => {
+    const { default: manifest } = await import("../extension.json", { with: { type: "json" } });
+    const action = manifest.canvases[0].actions.find((entry) => entry.name === "get_prompt");
+    const { modules, instructions } = action.inputSchema.properties;
+    assert.deepEqual(modules.items.enum, PROMPT_MODULES.map((module) => module.id));
+    assert.match(modules.description, new RegExp(`Defaults to: ${DEFAULT_MODULE_IDS.join(", ")}\\.`));
+    assert.equal(instructions.maxLength, MAX_INSTRUCTIONS_CHARS);
 });

@@ -190,7 +190,8 @@ always works, but **Open in Copilot** and **Create issue** requests are limited 
 
 ```
 og-preview/
-  extension.mjs        wiring: server, routes, canvas declaration + actions
+  extension.json       canvas, action, and tool declarations (request-driven activation)
+  extension.mjs        wiring: server, routes, and handlers for the declared actions and tool
   lib/http-fetch.mjs   dependency-free http/https fetch (redirects, deadline, charset decoding)
   lib/parse-og.mjs     linear HTML tokenizer + meta-tag parser -> resolved fields, diagnostics
   lib/html-entities.mjs  HTML named character references (generated from the WHATWG list)

@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
+import manifest from "./extension.json" with { type: "json" };
 
 import { decodeBody, fetchUrl, normalizeUrl, authorizePreview } from "./lib/http-fetch.mjs";
 import { capabilityFor, createAccess, createCapabilities, requestAccess } from "./lib/request-access.mjs";
@@ -1085,148 +1086,90 @@ function instanceUrl(entry) {
     return `${url}#key=${entry.uiToken}`;
 }
 
-const ogCanvas = createCanvas({
-    id: "og-preview",
-    displayName: "OG Viewer",
-    description:
-        "Preview how a URL unfurls on Facebook, X, Bluesky, LinkedIn, Slack, Teams, and Discord, with a raw OpenGraph metadata and diagnostics view. Supports localhost.",
-    inputSchema: {
-        type: "object",
-        properties: {
-            url: {
-                type: "string",
-                description: "Optional URL to load immediately (supports http://localhost).",
-            },
-        },
-        additionalProperties: false,
+const [canvasDeclaration] = manifest.canvases;
+
+const actionHandlers = {
+    preview_url: async (ctx) => {
+        const entry = instances.get(ctx.instanceId);
+        if (!entry) {
+            throw new CanvasError("canvas_not_open", "Open the OpenGraph Preview canvas first.");
+        }
+        const url = ctx.input?.url;
+        if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
+        let selection;
+        try {
+            selection = await selectPreview(entry, url);
+        } catch (err) {
+            if (err instanceof SupersededError) {
+                throw new CanvasError("superseded", "A newer selection replaced this preview.");
+            }
+            throw err;
+        }
+        const data = await loadMetadata(url, selection.policy);
+        if (selection.gen !== entry.selectGen) {
+            throw new CanvasError("superseded", "A newer selection replaced this preview.");
+        }
+        entry.currentUrl = data.requestedUrl;
+        broadcast(entry, { type: "load", url: data.requestedUrl });
+        syncTitle(entry, data.requestedUrl).catch(() => {});
+        return { requestedUrl: data.requestedUrl, resolved: data.resolved, truncated: data.truncated };
     },
-    actions: [
-        {
-            name: "preview_url",
-            description:
-                "Load a URL into the open OpenGraph Preview canvas and return its parsed metadata.",
-            inputSchema: {
-                type: "object",
-                properties: { url: { type: "string", description: "URL to preview." } },
-                required: ["url"],
-                additionalProperties: false,
-            },
-            handler: async (ctx) => {
-                const entry = instances.get(ctx.instanceId);
-                if (!entry) {
-                    throw new CanvasError("canvas_not_open", "Open the OpenGraph Preview canvas first.");
-                }
-                const url = ctx.input?.url;
-                if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
-                let selection;
-                try {
-                    selection = await selectPreview(entry, url);
-                } catch (err) {
-                    if (err instanceof SupersededError) {
-                        throw new CanvasError("superseded", "A newer selection replaced this preview.");
-                    }
-                    throw err;
-                }
-                const data = await loadMetadata(url, selection.policy);
-                if (selection.gen !== entry.selectGen) {
-                    throw new CanvasError("superseded", "A newer selection replaced this preview.");
-                }
-                entry.currentUrl = data.requestedUrl;
-                broadcast(entry, { type: "load", url: data.requestedUrl });
-                syncTitle(entry, data.requestedUrl).catch(() => {});
-                return { requestedUrl: data.requestedUrl, resolved: data.resolved, truncated: data.truncated };
-            },
-        },
-        {
-            name: "get_metadata",
-            description:
-                "Fetch a URL and return all parsed OpenGraph / Twitter / meta tags as raw JSON, without requiring the canvas to be open. Supports localhost.",
-            inputSchema: {
-                type: "object",
-                properties: { url: { type: "string", description: "URL to inspect." } },
-                required: ["url"],
-                additionalProperties: false,
-            },
-            handler: async (ctx) => {
-                const url = ctx.input?.url;
-                if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
-                const data = await loadMetadata(url, await authorizePreview(url));
-                return {
-                    requestedUrl: data.requestedUrl,
-                    truncated: data.truncated,
-                    resolved: data.resolved,
-                    raw: data.raw,
-                    diagnostics: data.diagnostics,
-                };
-            },
-        },
-        {
-            name: "get_prompt",
-            description:
-                "Build a ready-to-use AI prompt for a URL: a full JSON payload of its SEO and social metadata (URL and redirects, HTTP headers, title, description, canonical, robots, hreflang, structured data, Open Graph, Twitter, diagnostics, agent readiness) wrapped in composable task prompts. Works without the canvas being open. Supports localhost.",
-            inputSchema: {
-                type: "object",
-                properties: {
-                    url: { type: "string", description: "URL to inspect." },
-                    modules: {
-                        type: "array",
-                        items: { type: "string", enum: PROMPT_MODULES.map((module) => module.id) },
-                        description: `Task modules to include. Defaults to: ${DEFAULT_MODULE_IDS.join(", ")}. An empty list returns only the context and the JSON payload.`,
-                    },
-                    instructions: {
-                        type: "string",
-                        maxLength: MAX_INSTRUCTIONS_CHARS,
-                        description: "Extra instructions to include in the prompt.",
-                    },
-                    includeAgentReadiness: {
-                        type: "boolean",
-                        description: "Also run the agent-readiness checks (about 17 extra requests). Defaults to true.",
-                    },
-                },
-                required: ["url"],
-                additionalProperties: false,
-            },
-            handler: async (ctx) => {
-                const { url, modules, instructions, includeAgentReadiness } = ctx.input ?? {};
-                if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
-                if (modules !== undefined && !Array.isArray(modules)) {
-                    throw new CanvasError("invalid_input", "'modules' must be an array of module ids.");
-                }
-                const selection = normalizeModuleIds(modules ?? DEFAULT_MODULE_IDS);
-                if (selection.unknown.length) {
-                    const unknown = selection.unknown.map((id) => String(id).slice(0, 40)).join(", ");
-                    const valid = PROMPT_MODULES.map((module) => module.id).join(", ");
-                    throw new CanvasError("invalid_input", `Unknown prompt module(s): ${unknown}. Valid modules: ${valid}.`);
-                }
-                if (
-                    instructions !== undefined &&
-                    (typeof instructions !== "string" || instructions.length > MAX_INSTRUCTIONS_CHARS)
-                ) {
-                    throw new CanvasError(
-                        "invalid_input",
-                        `'instructions' must be a string of at most ${MAX_INSTRUCTIONS_CHARS} characters.`,
-                    );
-                }
-                const policy = await authorizePreview(url);
-                const data = await loadMetadata(url, policy);
-                let agentReadiness = null;
-                if (includeAgentReadiness !== false) {
-                    try {
-                        agentReadiness = await checkAgentReadiness(data.requestedUrl, policy);
-                    } catch {
-                        /* optional: the payload reports agentReadiness as null when the probes didn't run */
-                    }
-                }
-                const payload = buildPayload({ data, agentReadiness });
-                return {
-                    url: payload.url.final,
-                    modules: selection.ids,
-                    prompt: composePrompt({ payload, moduleIds: selection.ids, instructions }),
-                    payload,
-                };
-            },
-        },
-    ],
+    get_metadata: async (ctx) => {
+        const url = ctx.input?.url;
+        if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
+        const data = await loadMetadata(url, await authorizePreview(url));
+        return {
+            requestedUrl: data.requestedUrl,
+            truncated: data.truncated,
+            resolved: data.resolved,
+            raw: data.raw,
+            diagnostics: data.diagnostics,
+        };
+    },
+    get_prompt: async (ctx) => {
+        const { url, modules, instructions, includeAgentReadiness } = ctx.input ?? {};
+        if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
+        if (modules !== undefined && !Array.isArray(modules)) {
+            throw new CanvasError("invalid_input", "'modules' must be an array of module ids.");
+        }
+        const selection = normalizeModuleIds(modules ?? DEFAULT_MODULE_IDS);
+        if (selection.unknown.length) {
+            const unknown = selection.unknown.map((id) => String(id).slice(0, 40)).join(", ");
+            const valid = PROMPT_MODULES.map((module) => module.id).join(", ");
+            throw new CanvasError("invalid_input", `Unknown prompt module(s): ${unknown}. Valid modules: ${valid}.`);
+        }
+        if (
+            instructions !== undefined &&
+            (typeof instructions !== "string" || instructions.length > MAX_INSTRUCTIONS_CHARS)
+        ) {
+            throw new CanvasError(
+                "invalid_input",
+                `'instructions' must be a string of at most ${MAX_INSTRUCTIONS_CHARS} characters.`,
+            );
+        }
+        const policy = await authorizePreview(url);
+        const data = await loadMetadata(url, policy);
+        let agentReadiness = null;
+        if (includeAgentReadiness !== false) {
+            try {
+                agentReadiness = await checkAgentReadiness(data.requestedUrl, policy);
+            } catch {
+                /* optional: the payload reports agentReadiness as null when the probes didn't run */
+            }
+        }
+        const payload = buildPayload({ data, agentReadiness });
+        return {
+            url: payload.url.final,
+            modules: selection.ids,
+            prompt: composePrompt({ payload, moduleIds: selection.ids, instructions }),
+            payload,
+        };
+    },
+};
+
+const ogCanvas = createCanvas({
+    ...canvasDeclaration,
+    actions: canvasDeclaration.actions.map((action) => ({ ...action, handler: actionHandlers[action.name] })),
     open: async (ctx) => {
         let entry = instances.get(ctx.instanceId);
         const inputUrl = ctx.input?.url;
@@ -1265,51 +1208,32 @@ const ogCanvas = createCanvas({
 // Agent-facing tool so the canvas can be opened "on command" (e.g. the user
 // says "open the OG preview" or "show how github.com unfurls"). Tool names must
 // be globally unique across loaded extensions.
-const agentTools = [
-    {
-        name: "open_og_preview",
-        description:
-            "Open (or focus) the OpenGraph Preview canvas in the side panel, optionally loading a URL immediately. Supports localhost. Use whenever the user asks to open/show/add the OpenGraph (OG) preview, or to preview how a URL unfurls on social platforms.",
-        parameters: {
-            type: "object",
-            properties: {
-                url: {
-                    type: "string",
-                    description:
-                        "Optional URL to load immediately. Scheme is optional — https:// is assumed (http:// for localhost).",
-                },
-                instanceId: {
-                    type: "string",
-                    description:
-                        "Optional panel handle (defaults to 'og-main'). Reuse the same value to refocus the same panel; pass a new value to open an additional panel.",
-                },
-            },
-            additionalProperties: false,
-        },
-        handler: async (args) => {
-            const instanceId =
-                (args && typeof args.instanceId === "string" && args.instanceId.trim()) ||
-                DEFAULT_INSTANCE;
-            const url = args && typeof args.url === "string" ? args.url.trim() : "";
-            try {
-                await sessionRef?.rpc?.canvas?.open({
-                    canvasId: "og-preview",
-                    instanceId,
-                    input: url ? { url } : {},
-                });
-            } catch (err) {
-                return {
-                    textResultForLlm: `Failed to open the OpenGraph Preview canvas: ${
-                        err && err.message ? err.message : err
-                    }`,
-                    resultType: "failure",
-                };
-            }
-            return url
-                ? `Opened the OpenGraph Preview canvas (panel "${instanceId}") and started loading ${url}.`
-                : `Opened the OpenGraph Preview canvas (panel "${instanceId}"). Enter a URL in the panel to preview it.`;
-        },
+const toolHandlers = {
+    open_og_preview: async (args) => {
+        const instanceId =
+            (args && typeof args.instanceId === "string" && args.instanceId.trim()) ||
+            DEFAULT_INSTANCE;
+        const url = args && typeof args.url === "string" ? args.url.trim() : "";
+        try {
+            await sessionRef?.rpc?.canvas?.open({
+                canvasId: "og-preview",
+                instanceId,
+                input: url ? { url } : {},
+            });
+        } catch (err) {
+            return {
+                textResultForLlm: `Failed to open the OpenGraph Preview canvas: ${
+                    err && err.message ? err.message : err
+                }`,
+                resultType: "failure",
+            };
+        }
+        return url
+            ? `Opened the OpenGraph Preview canvas (panel "${instanceId}") and started loading ${url}.`
+            : `Opened the OpenGraph Preview canvas (panel "${instanceId}"). Enter a URL in the panel to preview it.`;
     },
-];
+};
+
+const agentTools = manifest.tools.map((tool) => ({ ...tool, handler: toolHandlers[tool.name] }));
 
 sessionRef = await joinSession({ canvases: [ogCanvas], tools: agentTools });
