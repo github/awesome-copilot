@@ -233,5 +233,26 @@ class ShellCommentTests(unittest.TestCase):
             self.assertEqual([f["line"] for f in missing_script_files(repo)], [2, 3, 4, 5, 6, 9])
 
 
+class EnvironmentEntrypointTests(unittest.TestCase):
+    def test_python_main_guard_keeps_directly_run_env_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            script_key = "IMAGE_API_KEY"
+            unused_key = "UNUSED_SETTING"
+            (repo / "README.md").write_text(f"Set `{script_key}` or `{unused_key}`.\n")
+            (repo / "generate_image.py").write_text(
+                "import os\n"
+                "def main():\n"
+                f'    return os.environ.get("{script_key}")\n'
+                'if __name__ == "__main__":\n'
+                "    main()\n"
+            )
+            (repo / "unused.py").write_text(f'import os\nos.environ.get("{unused_key}")\n')
+            files = ["README.md", "generate_image.py", "unused.py"]
+            findings = dd.build(repo, files)["findings"]
+            self.assertEqual([(f["kind"], f["source"]) for f in findings],
+                             [("documented-env-in-unreferenced-module", "unused.py:2")])
+
+
 if __name__ == "__main__":
     unittest.main()
