@@ -1876,7 +1876,7 @@
   {
     "name": "frontier-tuning",
     "description": "Create and improve AI agents tailored to your business. Frontier Tuning helps you turn domain expertise into evaluation criteria, measure quality, optimize agent performance, and deploy with confidence.",
-    "version": "1.2.24",
+    "version": "1.3.0",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1895,7 +1895,7 @@
     "source": {
       "source": "github",
       "repo": "microsoft/frontier-tuning-ghcp-plugin",
-      "sha": "efbe27478978763b490014166dc95aec033fb1b6"
+      "sha": "39ec575adcabc508807f45e595067e7c8d9ff250"
     }
   },
   {
@@ -2355,7 +2355,7 @@
   {
     "name": "microsoft-foundry",
     "description": "Skills and interactive Copilot canvas for designing, configuring, testing and deploying agents to Microsoft Foundry.",
-    "version": "1.0.22",
+    "version": "1.0.23",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -2376,7 +2376,7 @@
       "source": "github",
       "repo": "microsoft/foundry-dev-tools",
       "path": "microsoft-foundry",
-      "sha": "c7d794f96a75fc55b8a23e9854e191a2877a9dbf"
+      "sha": "eb5b888ddcb7f3bf592a35602df0dc2e47ac3a68"
     }
   },
   {
@@ -2754,7 +2754,7 @@
   {
     "name": "pixelbolt",
     "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-    "version": "0.23.0",
+    "version": "0.24.0",
     "author": {
       "name": "skulitom",
       "url": "https://github.com/skulitom"
@@ -2775,8 +2775,8 @@
     "source": {
       "source": "github",
       "repo": "skulitom/Pixelbolt",
-      "ref": "v0.23.0",
-      "sha": "14805e63264908630597cdb8091ef6eb7d4e868f"
+      "ref": "v0.24.0",
+      "sha": "0bdf94590db9383b8e8640443c213f88c4a5f2f0"
     }
   },
   {
@@ -3148,7 +3148,7 @@
   {
     "name": "searchplus",
     "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
-    "version": "1.2.1",
+    "version": "1.2.4",
     "author": {
       "name": "Explor3Universe",
       "url": "https://github.com/Explor3Universe"
@@ -3166,8 +3166,8 @@
     "source": {
       "source": "github",
       "repo": "Explor3Universe/SearchPlus",
-      "ref": "v1.2.1",
-      "sha": "845747e34b10825c5ed42bdc3f1c6837d414dd15"
+      "ref": "v1.2.4",
+      "sha": "d0cab15a440160c99bdf0efb16ad8feff14b3772"
     }
   },
   {
@@ -3356,7 +3356,7 @@
   {
     "name": "sstim-sensory-reference",
     "description": "Resolve and cite versioned sensory-stimulation terms, compare frozen releases, and validate draft SSTIM records for reproducible stimulus descriptions.",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "author": {
       "name": "SSTIM W3C Community Group",
       "url": "https://www.w3.org/community/sstim/"
@@ -3377,7 +3377,7 @@
       "source": "github",
       "repo": "w3c-cg/sstim",
       "path": "plugins/sstim",
-      "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
+      "sha": "8d6bb892f94edeae52ad9bc9c5635b9e472c5464"
     }
   },
   {
@@ -3908,7 +3908,7 @@
   {
     "name": "ux-grandmaster",
     "description": "A design methodology for AI agents: frame the problem, research, design with your system and platform guidelines, get an independent critique, measure accessibility, then hand off. Also finds UX and accessibility problems in code with file and line.",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "author": {
       "name": "Kemal Salih Carfi",
       "url": "https://kscarfi.com"
@@ -3929,8 +3929,8 @@
     "source": {
       "source": "github",
       "repo": "kscarfi/ux-grandmaster",
-      "ref": "refs/tags/v1.1.1",
-      "sha": "68952d3803fd15dd9aa252388175ed5481a4ce28"
+      "ref": "refs/tags/v1.2.0",
+      "sha": "1d3ce59b42c784ba1eb0e7afe4c13fd919a9ac57"
     }
   },
   {
