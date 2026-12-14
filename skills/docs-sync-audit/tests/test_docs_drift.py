@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import docs_drift as dd  # noqa: E402
@@ -55,6 +56,19 @@ class SkillRelativeScriptTests(unittest.TestCase):
 
 
 class RelativeLinkTests(unittest.TestCase):
+    def test_non_relative_links_are_skipped_before_filesystem_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "README.md").write_text(
+                "[Network](%5C%5Cdocs.invalid%5Cshare%5Cguide.md)\n"
+                "![Image](//docs.invalid/share/image.png)\n"
+                "[Drive](C%3A%5Cdocs%5Cguide.md)\n"
+                "[Root](%2Fdocs%2Fguide.md)\n"
+            )
+            with patch.object(Path, "exists", autospec=True) as exists:
+                dd.build(repo, ["README.md"])
+                exists.assert_not_called()
+
     def test_percent_encoded_paths_are_decoded_after_removing_the_fragment(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
