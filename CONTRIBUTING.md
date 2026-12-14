@@ -152,7 +152,7 @@ Canvas extensions live in `extensions/<extension-id>/` as reusable source compon
    - Image Size (px): 1280 x 720
    - Center Focus (px): 600 x 600 (focal point at center of image)
    - Ratio: 16:9
-4. **Do not add `canvas.json`**: Extension website metadata is sourced from the matching plugin manifest
+4. **Do not add `canvas.json`**: When present, the matching plugin manifest supplies extension website metadata
 5. **Validate before submitting**: Run `npm run plugin:validate` to check compliance with conventions
 
 ### Adding Plugins
