@@ -41,7 +41,8 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -455,7 +456,11 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                     continue
                 if PLACEHOLDER.search(t):
                     continue
-                if not (repo / Path(doc).parent / t).exists():
+                decoded = unquote(t)
+                # Check for drives, roots and UNC shares on every platform before any I/O.
+                if PureWindowsPath(decoded).anchor:
+                    continue
+                if not (repo / Path(doc).parent / decoded).exists():
                     add("broken-link", "high", doc, i,
                         f"relative link `{t}` does not resolve.")
             for chunk in (BACKTICK.findall(line) if check_paths else []):
