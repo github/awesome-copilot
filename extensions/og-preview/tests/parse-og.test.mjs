@@ -197,3 +197,51 @@ test("repositories owned by the github organization are detected", () => {
     const repo = detectRepository(`<a href="https://github.com/github/awesome-copilot/edit/main/README.md">Edit</a>`);
     assert.equal(repo?.slug, "github/awesome-copilot");
 });
+test("structured og:image properties stay with their own root tag", () => {
+    const data = parseMetadata(
+        `<meta property="og:image" content="http://a.example/1.png">
+<meta property="og:image:alt" content="First">
+<meta property="og:image:width" content="1200">
+<meta property="og:image" content="http://a.example/2.png">
+<meta property="og:image:secure_url" content="https://a.example/2.png">
+<meta property="og:image:alt" content="Second">`,
+        BASE,
+    );
+    assert.equal(data.resolved.image, "http://a.example/1.png");
+    assert.equal(data.resolved.imageAlt, "First");
+    assert.equal(data.diagnostics.find((d) => d.id === "og:image dimensions").ok, false);
+});
+
+test("template contents and item microdata are not page metadata", () => {
+    const data = parseMetadata(
+        `<head><template><meta name="description" content="Inert"></template></head>
+<body><div itemscope><meta itemprop="description" content="Product"></div></body>`,
+        BASE,
+    );
+    assert.equal(data.resolved.description, "");
+    assert.deepEqual(data.microdata, [{ key: "description", value: "Product" }]);
+});
+
+test("declared relative URLs resolve against <base href>", () => {
+    const data = parseMetadata(`<base href="/app/"><link rel="canonical" href="article">`, "https://example.com/page");
+    assert.equal(data.canonical, "https://example.com/app/article");
+    assert.equal(data.requestedUrl, "https://example.com/page");
+});
+
+test("caps meta tags while collecting and reports it", () => {
+    const data = parseMetadata(`<meta name="x" content="y">`.repeat(2001), BASE);
+    assert.equal(data.raw.length, 2000);
+    assert.deepEqual(data.capped, ["metaTags"]);
+});
+
+test("og:type and og:url are required", () => {
+    const data = parseMetadata("<title>T</title>", BASE);
+    for (const id of ["og:type", "og:url"]) assert.equal(data.diagnostics.find((d) => d.id === id).level, "required");
+});
+
+test("repository detection trims long punctuation runs quickly", () => {
+    const started = performance.now();
+    const repo = detectRepository(`https://github.com/octo/x${".".repeat(200000)}a`);
+    assert.ok(performance.now() - started < 1000);
+    assert.equal(repo.repo, `x${".".repeat(200000)}a`);
+});

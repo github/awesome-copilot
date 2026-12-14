@@ -89,3 +89,33 @@ test("SPA HTML fallbacks are not robots.txt, Link-advertised catalogs count, and
         await new Promise((resolve) => server.close(resolve));
     }
 });
+test("commented robots directives don't count, bot names must match exactly, and fresh re-probes the origin", async (t) => {
+    t.mock.method(dns, "resolveTxt", async () => {
+        throw new Error("ENOTFOUND");
+    });
+    let robots = "# User-agent: GPTBot\n# Content-Signal: ai-train=no\nUser-agent: GPTBotX\nDisallow: /private\n";
+    const server = createServer((req, res) => {
+        res.writeHead(req.url === "/robots.txt" ? 200 : 404, { "Content-Type": "text/plain" });
+        res.end(req.url === "/robots.txt" ? robots : "missing");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const checksOf = (report) => Object.fromEntries(report.categories.flatMap((c) => c.checks).map((c) => [c.id, c]));
+    try {
+        const policy = await authorizePreview(url, false);
+        let checks = checksOf(await checkAgentReadiness(url, policy));
+        assert.equal(checks["ai-bots"].status, "warn");
+        assert.notEqual(checks["content-signals"].status, "pass");
+
+        robots = "User-agent: GPTBot\nContent-Signal: ai-train=no\nDisallow: /\n";
+        checks = checksOf(await checkAgentReadiness(url, policy));
+        assert.equal(checks["ai-bots"].status, "warn", "cached origin probes are reused by default");
+        checks = checksOf(await checkAgentReadiness(url, policy, { fresh: true }));
+        assert.equal(checks["ai-bots"].status, "pass");
+        assert.equal(checks["content-signals"].status, "pass");
+    } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});

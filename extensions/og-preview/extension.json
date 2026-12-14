@@ -73,6 +73,10 @@
               "includeAgentReadiness": {
                 "type": "boolean",
                 "description": "Also run the agent-readiness checks (about 17 extra requests). Defaults to true."
+              },
+              "refreshAgentReadiness": {
+                "type": "boolean",
+                "description": "Re-probe the origin instead of reusing agent-readiness results cached for up to five minutes. Use after editing robots.txt, llms.txt, or well-known files. Defaults to false."
               }
             },
             "required": ["url"],

@@ -160,6 +160,9 @@ const MAX_JSON_LD_CHARS = 6000;
 const MAX_JSON_LD_TOTAL_CHARS = 20000;
 const MAX_JSON_LD_DEPTH = 8;
 const MAX_JSON_LD_TYPES = 20;
+const MAX_META_TAGS = 2000;
+const MAX_LINK_TAGS = 1000;
+const MAX_MICRODATA = 50;
 
 const hasToken = (value, token) => new RegExp(`(?:^|\\s)${token}(?:\\s|$)`).test(value);
 
@@ -169,10 +172,20 @@ function fragmentText(fragment) {
 }
 
 // One pass over the document collects everything the parser needs.
-function collect(html) {
-    const out = { metas: [], links: [], htmlAttrs: null, title: null, h1: [], h1Seen: 0, jsonLd: [] };
+// Template contents are inert, so nothing inside a <template> is page metadata.
+// Meta and link entries are capped while collecting so a tag-heavy page can't
+// build an unbounded list before the downstream limits apply.
+function collect(html, capped) {
+    const out = { metas: [], links: [], htmlAttrs: null, baseHref: null, title: null, h1: [], h1Seen: 0, jsonLd: [] };
     let h1Start = -1;
+    let templateDepth = 0;
     for (const token of tokenize(html)) {
+        if (token.name === "template") {
+            if (token.type === "start") templateDepth += 1;
+            else if (templateDepth > 0) templateDepth -= 1;
+            continue;
+        }
+        if (templateDepth > 0) continue;
         if (token.type === "end") {
             if (token.name === "h1" && h1Start !== -1) {
                 out.h1.push(html.slice(h1Start, Math.min(token.start, h1Start + 4000)));
@@ -182,10 +195,15 @@ function collect(html) {
         }
         switch (token.name) {
             case "meta":
-                out.metas.push(token.attrs);
+                if (out.metas.length < MAX_META_TAGS) out.metas.push(token.attrs);
+                else capped.add("metaTags");
                 break;
             case "link":
-                out.links.push(token.attrs);
+                if (out.links.length < MAX_LINK_TAGS) out.links.push(token.attrs);
+                else capped.add("linkTags");
+                break;
+            case "base":
+                if (out.baseHref === null && token.attrs.href) out.baseHref = token.attrs.href;
                 break;
             case "html":
                 out.htmlAttrs ??= token.attrs;
@@ -299,10 +317,18 @@ function scoreRepoPath(rest) {
     return 4; // bare repo link
 }
 
+// A backward scan instead of an end-anchored regex, which rescans long
+// punctuation runs from every starting position.
+function trimTrailingPunctuation(value) {
+    let end = value.length;
+    while (end > 0 && (value[end - 1] === "." || value[end - 1] === "-" || value[end - 1] === "_")) end -= 1;
+    return value.slice(0, end);
+}
+
 function addRepoCandidate(scores, owner, repo, score) {
     if (!owner || !repo) return;
     owner = owner.trim();
-    repo = repo.replace(/\.git$/i, "").replace(/[.\-_]+$/, "").trim();
+    repo = trimTrailingPunctuation(repo.replace(/\.git$/i, "")).trim();
     if (!owner || !repo) return;
     if (GH_RESERVED_OWNERS.has(owner.toLowerCase())) return;
     if (/^(?:sponsors|apps|orgs|followers|following)$/i.test(repo)) return;
@@ -353,16 +379,26 @@ export function detectRepository(html) {
  */
 export function parseMetadata(html, baseUrl) {
     const all = []; // ordered { key, value }
-    const doc = collect(html);
+    const microdata = []; // item-level itemprop values, kept apart from page metadata
+    const capped = new Set();
+    const doc = collect(html, capped);
+    // Relative declared URLs resolve against the document's first <base href>;
+    // requestedUrl and hostname still describe the fetched URL.
+    const docBase = httpUrl(doc.baseHref, baseUrl) || baseUrl;
 
     for (const a of doc.metas) {
         if (a.charset) {
             all.push({ key: "charset", value: a.charset });
             continue;
         }
-        const key = a.property || a.name || a.itemprop;
-        if (!key || typeof a.content !== "string") continue;
-        all.push({ key: key.toLowerCase().trim(), value: a.content });
+        if (typeof a.content !== "string") continue;
+        const key = a.property || a.name;
+        if (key) {
+            all.push({ key: key.toLowerCase().trim(), value: a.content });
+        } else if (a.itemprop) {
+            if (microdata.length < MAX_MICRODATA) microdata.push({ key: a.itemprop.toLowerCase().trim(), value: a.content });
+            else capped.add("microdata");
+        }
     }
 
     // <title>
@@ -372,20 +408,19 @@ export function parseMetadata(html, baseUrl) {
     let canonical = "";
     const icons = [];
     const alternates = [];
-    const capped = new Set();
     for (const a of doc.links) {
         const rel = (a.rel || "").toLowerCase();
         if (!rel || !a.href) continue;
-        if (hasToken(rel, "canonical") && !canonical) canonical = httpUrl(a.href, baseUrl);
+        if (hasToken(rel, "canonical") && !canonical) canonical = httpUrl(a.href, docBase);
         if (rel.includes("icon")) {
-            icons.push({ rel, href: resolveUrl(a.href, baseUrl), sizes: a.sizes || "" });
+            icons.push({ rel, href: resolveUrl(a.href, docBase), sizes: a.sizes || "" });
         }
         if (hasToken(rel, "alternate") && !hasToken(rel, "stylesheet")) {
             if (alternates.length < MAX_ALTERNATES) {
                 alternates.push({
                     hreflang: a.hreflang || "",
                     type: a.type || "",
-                    href: resolveUrl(a.href, baseUrl),
+                    href: resolveUrl(a.href, docBase),
                 });
             } else {
                 capped.add("alternates");
@@ -403,8 +438,8 @@ export function parseMetadata(html, baseUrl) {
         return f ? f.value : "";
     };
 
-    const ogImageRaw =
-        first("og:image:secure_url") || first("og:image:url") || first("og:image");
+    const ogImage = selectOgImage(all);
+    const ogImageRaw = ogImage.secure_url || ogImage.url || ogImage.image;
     const twImageRaw = first("twitter:image") || first("twitter:image:src");
 
     let hostname = "";
@@ -414,7 +449,7 @@ export function parseMetadata(html, baseUrl) {
         hostname = baseUrl;
     }
 
-    const image = resolveUrl(ogImageRaw || twImageRaw, baseUrl);
+    const image = resolveUrl(ogImageRaw || twImageRaw, docBase);
     const favicon =
         icons.find((i) => i.rel.includes("apple-touch"))?.href ||
         icons.find((i) => i.rel === "icon" || i.rel.includes("shortcut"))?.href ||
@@ -428,10 +463,10 @@ export function parseMetadata(html, baseUrl) {
             first("twitter:description") ||
             first("description"),
         image,
-        imageAlt: first("og:image:alt") || first("twitter:image:alt"),
+        imageAlt: ogImage.alt || first("twitter:image:alt"),
         siteName: first("og:site_name"),
         hostname,
-        url: httpUrl(first("og:url"), baseUrl) || canonical || baseUrl,
+        url: httpUrl(first("og:url"), docBase) || canonical || baseUrl,
         type: first("og:type"),
         locale: first("og:locale"),
         themeColor: first("theme-color"),
@@ -447,8 +482,8 @@ export function parseMetadata(html, baseUrl) {
             first("twitter:description") ||
             first("og:description") ||
             first("description"),
-        image: resolveUrl(twImageRaw || ogImageRaw, baseUrl),
-        imageAlt: first("twitter:image:alt") || first("og:image:alt"),
+        image: resolveUrl(twImageRaw || ogImageRaw, docBase),
+        imageAlt: first("twitter:image:alt") || ogImage.alt,
     };
 
     // Grouped raw view
@@ -460,18 +495,18 @@ export function parseMetadata(html, baseUrl) {
     }
 
     const hasImage = !!ogImageRaw;
-    const imgAlt = first("og:image:alt");
-    const imgWidth = first("og:image:width");
-    const imgHeight = first("og:image:height");
-    const imgType = first("og:image:type");
-    const imgSecure = first("og:image:secure_url");
+    const imgAlt = ogImage.alt;
+    const imgWidth = ogImage.width;
+    const imgHeight = ogImage.height;
+    const imgType = ogImage.type;
+    const imgSecure = ogImage.secure_url;
     const isHttpsImage = /^https:\/\//i.test(image);
 
     const diagnostics = [
         check("og:title", !!first("og:title"), "required", "Primary title shown in shares."),
-        check("og:type", !!first("og:type"), "recommended", "e.g. website, article, video."),
+        check("og:type", !!first("og:type"), "required", "e.g. website, article, video."),
         check("og:image", !!ogImageRaw, "required", "The preview image. ~1200×630 recommended."),
-        check("og:url", !!first("og:url"), "recommended", "Canonical URL of the object."),
+        check("og:url", !!first("og:url"), "required", "Canonical URL of the object."),
         check("og:description", !!first("og:description"), "recommended", "Short summary (<200 chars)."),
         check("og:site_name", !!resolved.siteName, "optional", "Human-readable site name."),
         check("og:locale", !!resolved.locale, "optional", "Content locale, e.g. en_US (defaults to en_US)."),
@@ -543,7 +578,44 @@ export function parseMetadata(html, baseUrl) {
         h1,
         alternates,
         structuredData,
+        microdata,
         capped: [...capped],
+    };
+}
+
+const OG_IMAGE_PROPS = new Set(["secure_url", "alt", "width", "height", "type"]);
+
+// Open Graph structured properties belong to the preceding root tag
+// (https://ogp.me/#array), so image tags are grouped in document order and the
+// first group is used as a whole. og:image:url is the root's own URL, so it only
+// opens a new group when the current one already declared it.
+function selectOgImage(tags) {
+    let group = null;
+    for (const { key, value } of tags) {
+        if (key === "og:image") {
+            if (group && (group.image !== undefined || group.url !== undefined)) break;
+            group ??= {};
+            group.image = value;
+        } else if (key === "og:image:url") {
+            if (group && group.url !== undefined) break;
+            group ??= {};
+            group.url = value;
+        } else if (key.startsWith("og:image:")) {
+            const prop = key.slice("og:image:".length);
+            if (!OG_IMAGE_PROPS.has(prop)) continue;
+            group ??= {};
+            group[prop] ??= value;
+        }
+    }
+    const g = group ?? {};
+    return {
+        image: g.image ?? "",
+        url: g.url ?? "",
+        secure_url: g.secure_url ?? "",
+        alt: g.alt ?? "",
+        width: g.width ?? "",
+        height: g.height ?? "",
+        type: g.type ?? "",
     };
 }
 

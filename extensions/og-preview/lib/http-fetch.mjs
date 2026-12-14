@@ -74,10 +74,32 @@ async function resolveAddresses(hostname) {
     return addresses;
 }
 
-/** Only trusted user/agent selection may call this, never discovered content. */
-export async function authorizePreview(rawUrl, allowPrivateNetwork = ALLOW_PRIVATE_NETWORK) {
+const AUTHORIZE_TIMEOUT_MS = 10000;
+
+function withDeadline(promise, timeoutMs, message) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Only trusted user/agent selection may call this, never discovered content.
+ * A local selection records its network scope so a later DNS answer for the
+ * same origin that leaves that scope is rejected (DNS rebinding).
+ */
+export async function authorizePreview(
+    rawUrl,
+    allowPrivateNetwork = ALLOW_PRIVATE_NETWORK,
+    { timeoutMs = AUTHORIZE_TIMEOUT_MS } = {},
+) {
     const parsed = parseTarget(normalizeUrl(rawUrl));
-    const addresses = await resolveAddresses(parsed.hostname);
+    const addresses = await withDeadline(
+        resolveAddresses(parsed.hostname),
+        timeoutMs,
+        `DNS lookup timed out after ${timeoutMs}ms.`,
+    );
     const kinds = new Set(addresses.map((a) => addressKind(a.address)));
     if (kinds.size !== 1) throw new Error("Host resolves to mixed network scopes.");
     const kind = kinds.values().next().value;
@@ -86,6 +108,7 @@ export async function authorizePreview(rawUrl, allowPrivateNetwork = ALLOW_PRIVA
     }
     return {
         authorizedOrigin: kind === "public" ? null : parsed.origin,
+        authorizedScope: kind === "public" ? null : kind,
         allowPrivateNetwork,
     };
 }
@@ -125,6 +148,7 @@ export function fetchUrl(rawUrl, options = {}) {
         onLimit = "error",
         allowPrivateNetwork = ALLOW_PRIVATE_NETWORK,
         authorizedOrigin = null,
+        authorizedScope = null,
     } = options;
 
     return new Promise((resolvePromise, rejectPromise) => {
@@ -166,6 +190,9 @@ export function fetchUrl(rawUrl, options = {}) {
                 addresses = await resolveAddresses(parsed.hostname);
                 for (const { address } of addresses) {
                     const kind = addressKind(address);
+                    if (parsed.origin === localOrigin && (authorizedScope ? kind !== authorizedScope : kind === "public")) {
+                        throw new Error("Destination left the authorized network scope.");
+                    }
                     if (kind !== "public" &&
                         (parsed.origin !== localOrigin ||
                          (kind === "private" && !allowPrivateNetwork))) {

@@ -23,10 +23,6 @@ const AI_BOTS = [
     "MistralAI-User", "DeepSeek", "Scrapy", "Kangaroo",
 ];
 
-function escapeRe(s) {
-    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 async function probe(url, opts = {}) {
     try {
         const r = await fetchUrl(url, {
@@ -82,7 +78,19 @@ function missDetail(r) {
     return "Not found";
 }
 
-async function dnsAid(host) {
+// The TXT lookups have no resolver-level deadline, so the whole discovery is
+// bounded and reports "unavailable" rather than holding up the report.
+const DNS_AID_DEADLINE_MS = 5000;
+
+function dnsAid(host, deadlineMs = DNS_AID_DEADLINE_MS) {
+    let timer;
+    const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, timedOut: true }), deadlineMs);
+    });
+    return Promise.race([lookupDnsAid(host), deadline]).finally(() => clearTimeout(timer));
+}
+
+async function lookupDnsAid(host) {
     const names = [`_agent.${host}`, `_aid.${host}`, `_aid-discovery.${host}`, host];
     for (const name of names) {
         try {
@@ -104,10 +112,10 @@ const ORIGIN_TTL_MS = 5 * 60 * 1000;
 const MAX_ORIGIN_CACHE = 32;
 const originCache = new Map();
 
-function originProbes(origin, host, check) {
+function originProbes(origin, host, check, fresh) {
     const key = `${origin}|${check.policyKey}`;
     const cached = originCache.get(key);
-    if (cached && Date.now() - cached.at < ORIGIN_TTL_MS) return cached.promise;
+    if (!fresh && cached && Date.now() - cached.at < ORIGIN_TTL_MS) return cached.promise;
     const W = (p) => origin + p;
     const promise = Promise.all([
         check(W("/robots.txt"), { accept: "text/plain,*/*;q=0.8" }),
@@ -137,7 +145,11 @@ export function clearAgentReadinessCache() {
     originCache.clear();
 }
 
-export async function checkAgentReadiness(rawUrl, policy = {}) {
+/**
+ * `fresh: true` re-probes the origin instead of reusing a cached result, so edits
+ * to robots.txt, llms.txt, or well-known files show up immediately.
+ */
+export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false } = {}) {
     const u = new URL(rawUrl);
     const origin = u.origin;
     const host = u.hostname;
@@ -153,7 +165,7 @@ export async function checkAgentReadiness(rawUrl, policy = {}) {
         mdNeg,
         page,
     ] = await Promise.all([
-        originProbes(origin, host, check),
+        originProbes(origin, host, check, fresh),
         check(rawUrl, { accept: "text/markdown; q=1.0, text/x-markdown; q=0.9, text/plain; q=0.5" }),
         check(rawUrl, { accept: "text/html,application/xhtml+xml" }),
     ]);
@@ -163,15 +175,18 @@ export async function checkAgentReadiness(rawUrl, policy = {}) {
     const robotsText =
         robots.ok && robots.status === 200 && !looksLikeHtml(robots) ? robots.body.toString("utf8") : "";
     const hasRobots = robotsText.trim().length > 0;
-    const sitemapInRobots = /^\s*sitemap:\s*\S+/im.test(robotsText);
+    // Only uncommented directives count.
+    const robotsLines = robotsText.split(/\r?\n/).map((line) => line.replace(/#.*/, "").trim()).filter(Boolean);
+    const directive = (name) =>
+        robotsLines.filter((line) => line.toLowerCase().startsWith(`${name}:`)).map((line) => line.slice(name.length + 1).trim());
+    const sitemapInRobots = directive("sitemap").some(Boolean);
     const sitemapFileOk =
         sitemapXml.status === 200 && !looksLikeHtml(sitemapXml) &&
         /<(urlset|sitemapindex)\b/i.test(bodyText(sitemapXml, 2048));
     const hasSitemap = sitemapInRobots || sitemapFileOk;
-    const aiBotsFound = AI_BOTS.filter((b) =>
-        new RegExp(`user-agent:\\s*${escapeRe(b)}\\b`, "i").test(robotsText),
-    );
-    const contentSignals = /content-signal\s*:/i.test(robotsText) || /content-usage\s*:/i.test(robotsText);
+    const userAgents = new Set(directive("user-agent").map((value) => value.toLowerCase()));
+    const aiBotsFound = AI_BOTS.filter((b) => userAgents.has(b.toLowerCase()));
+    const contentSignals = directive("content-signal").length > 0 || directive("content-usage").length > 0;
 
     // --- content-for-agents ---
     const hasLlms = llms.status === 200 && llms.bytes > 0 && !looksLikeHtml(llms);

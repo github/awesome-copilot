@@ -79,6 +79,20 @@ test("public selection does not pre-authorize later DNS rebinding to loopback", 
     assert.equal(requests.length, 0);
 });
 
+test("local selection rejects a later DNS answer that leaves its network scope", async (t) => {
+    const requests = transport(t);
+    t.mock.method(dns, "lookup", async () => [{ address: "127.0.0.1", family: 4 }]);
+    const policy = await authorizePreview("http://dev.example:3000/", false);
+    t.mock.method(dns, "lookup", async () => [{ address: "8.8.8.8", family: 4 }]);
+    await assert.rejects(fetchUrl("http://dev.example:3000/", policy), /network scope/);
+    assert.equal(requests.length, 0);
+});
+
+test("authorization bounds its DNS lookup", async (t) => {
+    t.mock.method(dns, "lookup", () => new Promise(() => {}));
+    await assert.rejects(authorizePreview("http://slow.example/", false, { timeoutMs: 20 }), /timed out/);
+});
+
 test("pins validated DNS addresses while preserving the hostname for Host and TLS", async (t) => {
     const lookups = t.mock.method(dns, "lookup", async () => [{ address: "8.8.8.8", family: 4 }]);
     const requests = transport(t, https);

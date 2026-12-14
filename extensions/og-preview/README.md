@@ -61,7 +61,10 @@ inline data, so the page it loads gets a 16 MiB cap; past that it is cut off.
 Select a localhost URL in the address form or through a canvas action to authorize
 that exact origin (scheme, hostname, and port). Links and resources discovered in
 the page cannot authorize another local origin. Public-to-local redirects are
-blocked, even if the local origin was previously selected.
+blocked, even if the local origin was previously selected. Once the canvas shows
+a document from another origin (through a link, redirect, or in-page navigation),
+it drops local access for that page's images, metadata, and navigation until you
+select a local URL again.
 
 Private-network destinations beyond loopback require `OG_ALLOW_PRIVATE_NETWORK=1`
 in addition to explicit selection. This setting does not grant arbitrary private
@@ -69,7 +72,9 @@ access to fetched pages. Selecting a different origin invalidates the previous
 browse capability; resources on additional local ports must be previewed separately.
 
 Every connection validates all DNS answers and pins the validated addresses to
-the request, including redirect hops. IPv4-mapped IPv6 addresses are checked
+the request, including redirect hops. A selected local hostname keeps the network
+scope it resolved to when selected, so a later answer that leaves it (DNS
+rebinding) is rejected. IPv4-mapped IPv6 addresses are checked
 against the same policy as IPv4. The original hostname remains in use for HTTP
 Host and TLS certificate verification.
 
@@ -107,7 +112,7 @@ node --test extensions/og-preview/tests/*.test.mjs
   cut at the 6 MiB cap, so missing tags may lie past the cutoff.
 - **`get_metadata`** `{ url }` *(canvas action)* — fetch + parse a URL and return
   all raw metadata as JSON (with `truncated`), without opening the canvas.
-- **`get_prompt`** `{ url, modules?, instructions?, includeAgentReadiness? }`
+- **`get_prompt`** `{ url, modules?, instructions?, includeAgentReadiness?, refreshAgentReadiness? }`
   *(canvas action)* — build the composed prompt and its JSON payload for a URL,
   without loading the page into the canvas. It returns the `prompt`, the JSON
   `payload`, the final `url`, and the `modules` used. See
@@ -153,7 +158,10 @@ they finish; until then `agentReadiness` is `null`.
 `get_prompt` takes `url` plus optional `modules` (the ids above; defaults to
 `audit` and `fix-tags`, and an empty list returns only the context and the JSON),
 `instructions` (up to 8,000 characters), and `includeAgentReadiness` (defaults to
-`true`; set it to `false` to skip about 17 extra requests).
+`true`; set it to `false` to skip about 17 extra requests). Origin-level
+readiness results are cached for five minutes; pass `refreshAgentReadiness: true`
+(or use the canvas's Refresh button) to re-probe after editing `robots.txt`,
+`llms.txt`, or well-known files.
 
 The JSON payload is versioned with `schemaVersion` and bounded. Whatever was cut
 is named in `truncated`, so a clipped value is never mistaken for a complete one:

@@ -252,7 +252,7 @@ function withScheme(raw) {
     // them, rather than disguising file: or data: input as an HTTPS hostname.
     if (/^[a-z][a-z\d+.-]*:/i.test(v) && !/^[^:/]+:\d+(?:[/?#]|$)/.test(v)) return v;
     v = v.replace(/^\/+/, "");
-    const isLocal = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[^/]+\.local)(:|\/|$)/i.test(v);
+    const isLocal = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[^/]+\.local|[^/]+\.localhost)(:|\/|$)/i.test(v);
     return (isLocal ? "http://" : "https://") + v;
 }
 
@@ -1022,7 +1022,7 @@ function linkedinCard(d, domain) {
 
 function slackCard(d, domain) {
     const accent = d.themeColor || "#e8e8e8";
-    const card = el("div", { class: "slack", style: `border-left-color:${accent}` }, [
+    const card = el("div", { class: "slack" }, [
         el("div", { class: "site" }, [
             d.favicon ? makeImage(d.favicon, "") : null,
             d.siteName || domain,
@@ -1031,17 +1031,21 @@ function slackCard(d, domain) {
         d.description ? el("div", { class: "desc", text: d.description }) : null,
         d.image ? makeImage(d.image, "card-img") : null,
     ]);
+    // Assign one property: page-supplied colors must never become a style declaration list.
+    card.style.borderLeftColor = accent;
     return card;
 }
 
 function discordCard(d, domain) {
     const accent = d.themeColor || "#5865f2";
-    return el("div", { class: "discord", style: `border-left-color:${accent}` }, [
+    const card = el("div", { class: "discord" }, [
         el("div", { class: "site", text: d.siteName || domain }),
         el("div", { class: "title", text: d.title || "(no title)" }),
         d.description ? el("div", { class: "desc", text: d.description }) : null,
         d.image ? makeImage(d.image, "card-img") : null,
     ]);
+    card.style.borderLeftColor = accent;
+    return card;
 }
 
 function blueskyCard(d, domain) {
@@ -1189,9 +1193,11 @@ function formatValue(key, value) {
         FN_COLOR_RE.test(v) ||
         (/color/.test(lk) && typeof CSS !== "undefined" && CSS.supports && CSS.supports("color", v));
     if (colorish) {
+        const swatch = el("span", { class: "color-swatch" });
+        swatch.style.backgroundColor = v;
         return vtext(
             [
-                el("span", { class: "color-swatch", style: `background:${v}` }),
+                swatch,
                 el("code", { class: "vt-mono", text: v }),
             ],
             "vt-color",
@@ -1807,6 +1813,9 @@ let readinessData = null;
 let readinessStartedFor = null;
 const readinessCache = new Map();
 const READINESS_CACHE_SIZE = 20;
+// Set by an explicit refresh so the next probe skips both the renderer cache
+// and the server's origin cache.
+let readinessFresh = false;
 
 function ensureAgentReadiness() {
     const data = readinessData;
@@ -2039,9 +2048,14 @@ async function refreshAgentReadiness(data) {
     }
     let report = null;
     try {
+        const fresh = readinessFresh;
+        readinessFresh = false;
+        if (fresh) readinessCache.delete(targetUrl);
         let ar = readinessCache.get(targetUrl);
         if (!ar) {
-            const res = await fetch(apiUrl("/api/agent-readiness?u=" + encodeURIComponent(targetUrl)));
+            const res = await fetch(
+                apiUrl("/api/agent-readiness?u=" + encodeURIComponent(targetUrl) + (fresh ? "&fresh=1" : "")),
+            );
             ar = await res.json();
             if (seq !== arSeq) return; // a newer load superseded this probe
             if (!res.ok || ar.error) throw new Error(ar.error || `Request failed (${res.status})`);
@@ -2491,6 +2505,7 @@ async function load(rawUrl, opts) {
     const gen = ++loadGen;
     const silent = !!(opts && opts.silent);
     if (opts && opts.select) tearDownBrowseFrame();
+    if (opts && opts.fresh) readinessFresh = true;
     hideImgTip();
     hideCodeCard();
     input.value = url;
@@ -2556,9 +2571,9 @@ $("#refresh").addEventListener("click", () => {
         // unchanged URL), then refresh the previews without re-driving the frame.
         const u = withScheme(input.value || pendingBrowseUrl);
         if (u) navBrowseFrame(u);
-        load(input.value, { skipBrowse: true });
+        load(input.value, { skipBrowse: true, fresh: true });
     } else {
-        load(input.value);
+        load(input.value, { fresh: true });
     }
 });
 
@@ -2775,6 +2790,9 @@ function canonUrl(u) {
 // Before a new origin is selected, remove the old scripted document and stop
 // accepting its messages until the replacement document is active.
 function tearDownBrowseFrame() {
+    // A debounced navigation from the old document must not reload its URL
+    // over the new selection.
+    clearTimeout(browseLoadTimer);
     browseNavToken += 1;
     browseNonce = null;
     browseFrameUrl = "";

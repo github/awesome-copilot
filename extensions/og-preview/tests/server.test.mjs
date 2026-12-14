@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test, before, after } from "node:test";
 import { registerHooks } from "node:module";
-import { createServer } from "node:http";
+import http, { createServer } from "node:http";
+import dns from "node:dns/promises";
+import { EventEmitter } from "node:events";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { registration, messages } from "./fixtures/sdk.mjs";
@@ -170,6 +172,48 @@ for (const route of ["document", "resource"]) {
         }
     });
 }
+
+test("showing a public page drops local access until the user selects again", async (t) => {
+    const lookup = dns.lookup;
+    t.mock.method(dns, "lookup", (host, ...rest) =>
+        host === "public.test" ? Promise.resolve([{ address: "8.8.8.8", family: 4 }]) : lookup(host, ...rest),
+    );
+    const request = http.request;
+    t.mock.method(http, "request", (url, options, receive) => {
+        if (url.hostname !== "public.test") return request(url, options, receive);
+        const req = new EventEmitter();
+        req.destroy = () => {};
+        req.end = () => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = { "content-type": "text/html" };
+            res.destroy = () => {};
+            receive(res);
+            queueMicrotask(() => {
+                res.emit("data", Buffer.from("<!doctype html><title>Public</title>"));
+                res.emit("end");
+            });
+        };
+        return req;
+    });
+    const select = await fetch(api("/api/fetch?select=1&silent=1&u=" + encodeURIComponent(targetUrl)));
+    assert.equal((await select.json()).resolved.title, "Local preview");
+    const localResource = resourceUrl(await browse());
+
+    const publicDoc = await fetch(api("/api/proxy?u=" + encodeURIComponent("http://public.test/")));
+    assert.match(await publicDoc.text(), /<title>Public<\/title>/);
+
+    const beforeHits = hits;
+    const metadata = await fetch(api("/api/fetch?silent=1&u=" + encodeURIComponent(targetUrl)));
+    assert.ok((await metadata.json()).error, "metadata for the local origin is refused");
+    assert.equal((await fetch(api("/api/img?u=" + encodeURIComponent(targetUrl)))).status, 502);
+    assert.match(await browse(), /selected-origin access/);
+    assert.equal((await fetch(localResource)).status, 403, "the local browse capability is revoked");
+    assert.equal(hits, beforeHits);
+
+    const reselect = await fetch(api("/api/fetch?select=1&silent=1&u=" + encodeURIComponent(targetUrl)));
+    assert.equal((await reselect.json()).resolved.title, "Local preview");
+});
 
 test("returns fixed errors without paths, exception messages, or stack details", async () => {
     const secret = "stack-path-sentinel";

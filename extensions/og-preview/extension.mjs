@@ -140,6 +140,24 @@ async function selectPreview(entry, url) {
     return { policy, gen };
 }
 
+// Once the canvas shows a document from outside the selected local origin, it
+// holds public-only access: that page's images, metadata loads, and in-frame
+// navigation can't reach local services until the user selects one again.
+// Requests from an older selection never change a newer one.
+function bindToDocument(entry, policy, url) {
+    const origin = entry.policy?.authorizedOrigin;
+    if (!origin || entry.policy !== policy) return;
+    let docOrigin = null;
+    try {
+        docOrigin = new URL(url).origin;
+    } catch {
+        /* not a URL: treat as leaving the selected origin */
+    }
+    if (docOrigin === origin) return;
+    entry.policy = { ...entry.policy, authorizedOrigin: null, authorizedScope: null };
+    entry.capabilities.local = null;
+}
+
 // Canvas UI policy. The browse frame is an about:srcdoc document, so it
 // inherits this policy too: page-controlled requests can only reach this server.
 function uiCsp(origin) {
@@ -403,7 +421,7 @@ function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
  *  which are CORS-fetched and otherwise blocked from the opaque-origin frame). */
 function rewriteCss(css, baseUrl, prefix) {
     return css
-        .replace(/url\(\s{0,20}(["']?)([^"')\n]{1,2048})\1\s{0,20}\)/gi, (m, q, s) => {
+        .replace(/url\(\s{0,20}(["']?)([^"'()\n]{1,2048})\1\s{0,20}\)/gi, (m, q, s) => {
             if (/^data:/i.test(s)) return m;
             const px = proxyResolve(s, baseUrl, prefix);
             return px ? `url(${q}${px}${q})` : m;
@@ -533,8 +551,18 @@ function browseHead({ baseUrl, prefix, nonce }) {
 // once), rewrite inline module imports, then inject a network policy, the
 // effective <base>, and the nav bridge.
 function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
-    const tokens = [...tokenize(html)];
-    const baseTag = tokens.find((t) => t.type === "start" && t.name === "base" && t.attrs.href);
+    // Stream tokens twice instead of materializing them: tag-heavy documents
+    // near the size cap would otherwise retain millions of token objects.
+    let baseTag = null;
+    let templateDepth = 0;
+    for (const t of tokenize(html)) {
+        if (t.name === "template") {
+            templateDepth = Math.max(0, templateDepth + (t.type === "start" ? 1 : -1));
+        } else if (templateDepth === 0 && t.type === "start" && t.name === "base" && t.attrs.href) {
+            baseTag = t;
+            break;
+        }
+    }
     const baseUrl = (baseTag && resolveHttp(baseTag.attrs.href, finalUrl)) || finalUrl;
 
     const out = [];
@@ -558,7 +586,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
         return proxyResolve(spec, baseUrl, prefix);
     };
 
-    for (const token of tokens) {
+    for (const token of tokenize(html)) {
         if (token.start < cursor) continue;
         out.push(html.slice(cursor, token.start));
         cursor = token.end;
@@ -773,6 +801,7 @@ async function handleRequest(entry, req, res) {
             if (gen !== (entry.selectGen || 0) || seq !== entry.loadSeq) {
                 return sendJson(res, 200, { error: "superseded", superseded: true });
             }
+            bindToDocument(entry, policy, data.requestedUrl);
             entry.currentUrl = data.requestedUrl;
             sendJson(res, 200, data);
             // Refresh the host panel title to the resolved URL (fire-and-forget;
@@ -791,7 +820,8 @@ async function handleRequest(entry, req, res) {
         if (!u) return sendJson(res, 400, { error: "Missing 'u' query parameter." });
         try {
             const target = normalizeUrl(u);
-            const report = await checkAgentReadiness(target, policy);
+            const fresh = reqUrl.searchParams.get("fresh") === "1";
+            const report = await checkAgentReadiness(target, policy, { fresh });
             return sendJson(res, 200, report);
         } catch {
             log("OG Viewer: agent-readiness request failed.", "warning");
@@ -977,7 +1007,9 @@ async function handleRequest(entry, req, res) {
                 /text\/html|application\/xhtml\+xml/i.test(ct) ||
                 (!ct && /<!doctype|<html|<head/i.test(r.body.subarray(0, 1024).toString("latin1")));
             // Local authority stays with documents from the selected origin; a
-            // link or redirect elsewhere gets the public-only capability.
+            // link or redirect elsewhere gets the public-only capability, and the
+            // canvas drops local access until the next explicit selection.
+            bindToDocument(entry, policy, r.url);
             const capability = capabilityFor(capabilities, r.url);
             const nonce = randomBytes(16).toString("hex");
             const options = { prefix: prefixFor(capability), nonce, integrity: capabilities.integrity };
@@ -1109,6 +1141,7 @@ const actionHandlers = {
         if (selection.gen !== entry.selectGen) {
             throw new CanvasError("superseded", "A newer selection replaced this preview.");
         }
+        bindToDocument(entry, selection.policy, data.requestedUrl);
         entry.currentUrl = data.requestedUrl;
         broadcast(entry, { type: "load", url: data.requestedUrl });
         syncTitle(entry, data.requestedUrl).catch(() => {});
@@ -1127,7 +1160,7 @@ const actionHandlers = {
         };
     },
     get_prompt: async (ctx) => {
-        const { url, modules, instructions, includeAgentReadiness } = ctx.input ?? {};
+        const { url, modules, instructions, includeAgentReadiness, refreshAgentReadiness } = ctx.input ?? {};
         if (!url) throw new CanvasError("invalid_input", "An 'url' value is required.");
         if (modules !== undefined && !Array.isArray(modules)) {
             throw new CanvasError("invalid_input", "'modules' must be an array of module ids.");
@@ -1152,7 +1185,9 @@ const actionHandlers = {
         let agentReadiness = null;
         if (includeAgentReadiness !== false) {
             try {
-                agentReadiness = await checkAgentReadiness(data.requestedUrl, policy);
+                agentReadiness = await checkAgentReadiness(data.requestedUrl, policy, {
+                    fresh: refreshAgentReadiness === true,
+                });
             } catch {
                 /* optional: the payload reports agentReadiness as null when the probes didn't run */
             }
