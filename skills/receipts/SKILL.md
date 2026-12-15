@@ -358,5 +358,10 @@ needs twelve clarifying rounds before it says anything has failed.
 
 Scale the audit to the stakes: a trivial change earns a three-line
 receipt; run the full pass only when the verdict materially depends on
-it, and don't re-run the internet pass for a scope that hasn't changed
-since the last snapshot.
+it. Reuse prior internet/CI/release evidence only when it still matches
+the audited commit/version and is fresh enough for the claim being made.
+Unchanged scope does not mean unchanged evidence - a new commit, a
+failed CI rerun, or a deployment change requires a targeted refresh even
+when the definition of done is identical. Evidence that cannot be
+rechecked keeps its original date and is labelled accordingly; never
+present dated evidence as if it were current.
