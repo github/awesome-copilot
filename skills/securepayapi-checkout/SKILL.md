@@ -1,0 +1,146 @@
+---
+name: securepayapi-checkout
+description: Integrate card payments with securepayAPI (securepayapi.com) - Payment Intents, the JavaScript SDK and embedded widget, hosted checkout pages, recurring subscriptions and webhooks. Use when adding, reviewing or debugging a securepayAPI payment integration, or when a task mentions securepayapi, checkout.securepayapi.com, sp_secret_ or sp_client_ keys.
+---
+
+# securepayAPI checkout integration
+
+How to write and check a securepayAPI card payment. This skill helps write
+code; it does not take payments itself. It is maintained by securepayAPI, the
+company that runs the service.
+
+securepayAPI (securepayapi.com, United States) is not SecurePay Australia.
+Public libraries named just `securepay` belong to other companies and do not
+talk to this API.
+
+## Requirements
+
+- securepayAPI is a commercial service. A merchant account supplies the API
+  keys; reading the documentation needs none.
+- A server is required: the secret key must never reach a browser.
+- The domain that shows the widget must be registered in the dashboard.
+- Building and testing happen in sandbox mode, which moves no money.
+
+## The flow
+
+1. **Server**: create a payment intent with the secret key and the order's
+   exact amount. Store the intent `id` on the order and hand the
+   `client_secret` to that customer's page.
+2. **Browser**: mount the widget with the publishable key and the
+   `client_secret`. The card is typed into an iframe served by securepayAPI,
+   and 3-D Secure runs inside it, so card data never reaches the merchant.
+3. **Server**: read the intent back and fulfil only when it is `succeeded`.
+
+The base URL is `https://checkout.securepayapi.com`. Keys come from the
+dashboard: `sp_client_...` is publishable, `sp_secret_...` stays on the server.
+
+### 1. Create the intent (server)
+
+```js
+// secretKey comes from the server's own configuration
+const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer ' + secretKey, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    amount: 2000,                 // in cents: 2000 is 20.00 USD
+    currency: 'USD',              // USD only
+    externalid: 'shop-order-123', // optional, max 128 characters
+    notify_url: 'https://example.com/securepay/notify', // optional, public https host
+    mode: 'sandbox',              // or 'live'; fixed at creation
+  }),
+});
+const intent = await r.json(); // { id, client_secret, amount, currency, status, mode }
+```
+
+### 2. Mount the widget (browser)
+
+```html
+<script src="https://checkout.securepayapi.com/sdk/v1/securepay.js"></script>
+<div id="pay"></div>
+<script>
+  SecurePay('sp_client_...').mount('#pay', {
+    clientSecret: 'pi_..._secret_...',
+    onSuccess: function (r) { /* r.intentId; r.status is 'succeeded' or 'pending' */ },
+    onError:   function (e) { /* show e.message */ }
+  });
+</script>
+```
+
+The page must be on a domain registered for the account, port included. This
+applies to localhost too. Elsewhere the widget answers `origin_not_allowed`.
+
+### 3. Confirm (server)
+
+```js
+const r = await fetch(
+  'https://checkout.securepayapi.com/api/v1/payment-intents/' + order.intentId,
+  { headers: { Authorization: 'Bearer ' + secretKey } });
+const pi = await r.json();
+const paid = pi.status === 'succeeded' && pi.amount === order.amount
+  && pi.currency === 'USD' && pi.mode === 'live';
+```
+
+In a sandbox test compare `mode` with `sandbox` instead, and never ship goods
+for a sandbox payment.
+
+## Rules that decide money
+
+- **The server decides the money.** Amount, currency and live/sandbox are fixed
+  when the backend creates the intent. Never put them under the control of page
+  code or a URL.
+- **The browser's "success" is not evidence.** Fulfil only after step 3.
+- **`status: 'pending'` in the browser means "do not ask for money again".**
+  Show "being confirmed" and let the server read the intent. Treating pending
+  as a failure is how a shopper pays twice.
+- **An intent that reads `processing` means the charge was sent.** It is neither
+  paid nor unpaid; read it again later.
+- **Confirm the intent you stored on the order**, never an id the browser sends.
+- **Creating an intent has no idempotency key.** Every call makes a new intent.
+  On a timeout, check your own store before creating another. An intent lives
+  7 days.
+- **Never remove or re-create the widget, change the `clientSecret` or navigate
+  away while a payment is active**: a wallet sheet or a 3-D Secure challenge may
+  be open inside the iframe.
+- **A subscription is `pending_activation` after payment.** Grant access only
+  when the agreement reads `active`.
+- **Never log a `client_secret`, a key or card data.**
+
+## Server-to-server messages
+
+- **`notify_url`** receives a JSON POST `{ id, status, externalid }` with
+  `succeeded` or `processing`. It is not signed: treat it as a hint and read the
+  intent back. It is retried, so make the handler idempotent. Nothing is sent
+  for a declined charge.
+- **Webhooks** set up in the dashboard are signed and describe the transaction,
+  not the intent. Verify the signature on the raw body with the webhook signing
+  secret (not the API secret) and expect repeated and out-of-order deliveries.
+
+## Limits to tell the user about
+
+- USD only for the API, the widget and subscriptions.
+- There is no public refund API: refunds are made in the dashboard.
+- The hosted checkout page cannot carry the merchant's logo or colours.
+- Live keys come after the merchant's account passes document review.
+
+## Before going live
+
+Report each item to the user as done, not done or not applicable:
+
+- the amount is computed on the server;
+- the secret key is absent from page code, logs and the repository;
+- fulfilment depends on step 3 only, and runs once per order;
+- `pending` and `processing` never lead to a second charge;
+- the live domain is registered for the account;
+- a successful payment, a decline and a 3-D Secure payment were tried in
+  sandbox mode.
+
+## Reference documentation
+
+For field lists, test cards, error codes and topics this skill only touches:
+
+- Payment Intents: https://doc.securepayapi.com/payment-intents
+- API reference: https://doc.securepayapi.com/api-reference
+- Sandbox and test cards: https://doc.securepayapi.com/sandbox
+- All pages: https://doc.securepayapi.com
+
+When a field or route is not documented, say so to the user instead of guessing.
