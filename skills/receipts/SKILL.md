@@ -2,7 +2,7 @@
 name: receipts
 license: MIT
 compatibility: "Cross-platform. Works with GitHub Copilot, Claude Code, Codex, Cursor, OpenCode, and other Agent Skills loaders. No dependencies, no bundled scripts."
-description: Honest completion receipts for coding-agent work. Use whenever the user asks how done something is, how much agent-time is left, what the next steps are, whether a project is finished, or before claiming work is done. Maintain a living completion ledger in the repo - agreed bar, evidence, estimate-vs-actual snapshots, hell zone, next steps - and update it before any done claim. Investigate the actual repo (and, when available, CI, releases, issues, deployments and the wider internet), establish what "done" means for this project and audience, verify claims against evidence, separate the easy demo-ready happy path from the real finish line, estimate remaining agent-time as a calibrated range, name the project-specific hell zone, and propose sequenced next steps. Gives direction and evidence standards, never a fixed rubric - judge each project in its own terms.
+description: Honest completion receipts for coding-agent work. Use whenever the user asks to review, rate, score, or honestly assess a project/repo/app - including "how done is this", "how ready/ship-ready is this", "how far along", "what percentage done", "is it finished/good enough", "how much agent-time is left", "what remains/next", or before claiming work is done. Maintain a living completion ledger in the repo - agreed bar, evidence, estimate-vs-actual snapshots, hell zone, next steps - and update it before any done claim. Investigate the actual repo (and, when available, CI, releases, issues, deployments and the wider internet), establish what "done" means for this project and audience, verify claims against evidence, separate the easy demo-ready happy path from the real finish line, estimate remaining agent-time as a calibrated range, name the project-specific hell zone, and propose sequenced next steps. Gives direction and evidence standards, never a fixed rubric - judge each project in its own terms.
 ---
 
 # Receipts - a completion ledger, not a vibe
@@ -21,6 +21,19 @@ scripts: a capable agent investigates the actual project (and, when
 authorized and available, CI, releases, deployments and the wider internet)
 and judges it in its own terms. The sections below are starting points to
 adapt to the project in front of you.
+
+### Trigger on these asks
+
+Ordinary words are enough - do not wait for the word "receipt". Trigger
+this skill when the user asks, about a project/repo/app/product: to
+**review** it honestly, **rate / score** it, give a reality/status check,
+say how **done, ready, ship-ready, far along**, or **good enough** it is,
+ask for a **percentage** complete, what's **left / next**, or how much
+**agent-time** remains - and always before claiming work is done (§8).
+
+Scope guard: a *code/diff review*, a critique of one screen, or a writing
+review is a different job - do not hijack it unless the user ties it to
+the project's overall completion or readiness.
 
 ### Safety and authorization (read first)
 
