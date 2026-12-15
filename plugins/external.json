@@ -1075,7 +1075,7 @@
   {
     "name": "clickhouse-loom",
     "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom, loom-memory, loom-code and loom-status skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
-    "version": "1.3.0",
+    "version": "1.4.2",
     "author": {
       "name": "ClickHouse",
       "url": "https://github.com/ClickHouse"
@@ -1095,7 +1095,7 @@
     "source": {
       "source": "github",
       "repo": "ClickHouse/loom",
-      "sha": "7278690ba791097f8dee56cfddd205ac94258bd9"
+      "sha": "40732fbd7c4d0f9cbaadc48eff7cb2f68df96da1"
     }
   },
   {
