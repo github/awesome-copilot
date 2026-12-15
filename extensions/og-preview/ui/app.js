@@ -2587,10 +2587,11 @@ async function load(rawUrl, opts) {
     if (!url) return;
     const gen = ++loadGen;
     const silent = !!(opts && opts.silent);
-    if (opts && opts.select) {
-        tearDownBrowseFrame();
-        browseSelectionPending = true;
-    }
+    if (opts && opts.select) tearDownBrowseFrame();
+    // Browse navigations need the selection generation this load reports, so a
+    // load that will drive the frame holds it until then (startup and
+    // server-pushed loads included).
+    if (!(opts && opts.skipBrowse)) browseSelectionPending = true;
     if (opts && opts.fresh) {
         readinessFresh = true;
         // An explicit refresh re-reads hovered source files too.
@@ -2613,7 +2614,10 @@ async function load(rawUrl, opts) {
         if (gen !== loadGen || data.superseded) return;
         // Browse navigations carry the selection they were loaded under, so a
         // document from an older selection can't navigate under a newer one.
-        selectGen = res.headers.get("X-OG-Select-Gen") || selectGen;
+        const nextGen = res.headers.get("X-OG-Select-Gen") || selectGen;
+        // A frame loaded under another generation was refused; let it reload.
+        if (nextGen !== selectGen) browseFrameUrl = "";
+        selectGen = nextGen;
         browseSelectionPending = false;
         if (!res.ok || data.error) {
             throw new Error(data.error || `Request failed (${res.status})`);
@@ -2947,7 +2951,7 @@ async function navBrowseFrame(rawUrl) {
 // tab visible or already initialised), skipping a redundant reload.
 function syncBrowseFrame(rawUrl) {
     const u = withScheme(rawUrl);
-    if (browseSelectionPending) return;
+    if (browseSelectionPending || !selectGen) return;
     if (u) pendingBrowseUrl = u;
     if (!pendingBrowseUrl) return;
     if (!browseActive() && !browsePanel.classList.contains("has-browse")) return;

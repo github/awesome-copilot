@@ -667,6 +667,8 @@ function doctypeEnd(html) {
     return end === -1 ? -1 : end + 1;
 }
 
+const MAX_BROWSE_REWRITES = 50000;
+
 // Rewrite a fetched HTML document so it renders AND runs inside the browse frame,
 // in one linear pass over its tokens: drop the page's own <base>/CSP/refresh,
 // route scripts, stylesheets, media, and inline-style urls through the proxy
@@ -709,14 +711,15 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
         return proxyResolve(spec, baseUrl, prefix);
     };
 
+    // Untouched source stays in one pending span and only rewritten tags add
+    // output entries, which are capped; tags past the cap are left as written,
+    // so their resources stay blocked by the policy.
+    let skipUntil = cursor;
+    let rewrites = 0;
     for (const token of tokenize(html)) {
-        if (token.start < cursor) continue;
-        out.push(html.slice(cursor, token.start));
-        cursor = token.end;
-        if (token.type === "end") {
-            out.push(html.slice(token.start, token.end));
-            continue;
-        }
+        if (token.start < skipUntil || token.type === "end") continue;
+        if (rewrites >= MAX_BROWSE_REWRITES) break;
+        skipUntil = token.end;
         const { name } = token;
         const attrs = { ...token.attrs };
         let changed = false;
@@ -758,10 +761,10 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
             delete attrs.srcdoc;
             changed = true;
         }
-        if (!drop) {
-            const selfClosing = html.charAt(token.end - 2) === "/";
-            out.push(changed ? serializeTag(name, attrs, selfClosing) : html.slice(token.start, token.end));
-        }
+        let tagOut = null;
+        if (drop) tagOut = "";
+        else if (changed) tagOut = serializeTag(name, attrs, html.charAt(token.end - 2) === "/");
+        let textOut = null;
         if (token.text !== undefined) {
             let text = token.text;
             if (name === "style") text = rewriteCss(text, baseUrl, prefix);
@@ -770,8 +773,16 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
             } else if (name === "script" && !attrs.src && /^\s*importmap\s*$/i.test(attrs.type || "")) {
                 text = rewriteImportMap(text, baseUrl, prefix, integrity);
             }
-            out.push(text);
-            cursor = token.end + token.text.length;
+            skipUntil = token.end + token.text.length;
+            if (text !== token.text) textOut = text;
+        }
+        if (tagOut === null && textOut === null) continue;
+        rewrites += 1;
+        out.push(html.slice(cursor, token.start), tagOut ?? html.slice(token.start, token.end));
+        cursor = token.end;
+        if (textOut !== null) {
+            out.push(textOut);
+            cursor = skipUntil;
         }
     }
     out.push(html.slice(cursor));
