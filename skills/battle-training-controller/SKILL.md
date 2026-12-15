@@ -61,10 +61,23 @@ without the platform:
 
 - Keep platform-specific shapes in one small adapter (`normalizeState` /
   `toAction`); keep the strategy itself platform-independent.
+- Treat the incoming state as untrusted input. Validate it strictly before
+  use: the state and every cell must be plain objects, coordinates and grid
+  dimensions must be safe integers inside the grid bounds, optional numbers
+  (`value`, `radius`) must be finite and within a sane range, and
+  `walls` / `targets` / `threats` must be arrays of bounded length. Reject
+  anything else instead of coercing strings or trusting `NaN` / `Infinity`.
+- Cap the grid the flowfield will process (the template uses at most
+  256 x 256 = 65,536 cells and 4,096 targets/threats). Raise a cap only if
+  the official documentation shows larger maps and the per-move time budget
+  allows it; never leave the flowfield unbounded, or a malformed huge
+  `width` / `height` can hang or exhaust memory.
 - Make tie-breaking deterministic (fixed direction order) so replays and
   tests are reproducible. Avoid `Math.random()` unless seeded.
 - Always return a legal fallback action (for example, stay in place) for
-  empty, malformed, or unreachable states instead of throwing.
+  empty, malformed, or unreachable states instead of throwing. `decide()`
+  must not throw for any input, including `null`, non-objects, wrong types,
+  non-finite numbers, or out-of-bounds coordinates.
 - Respect the per-move time budget: a breadth-first flowfield over the grid
   is `O(width * height)`; cache static wall data if the map does not change.
 - Never embed passwords, tokens, or session cookies in `bot.js`.
@@ -76,21 +89,99 @@ current battle.training documentation. The strategy builds a flowfield
 (distance field) from every target with breadth-first search, then moves to
 the neighbouring cell with the lowest combined cost: distance to a target,
 plus a penalty for cells near threats, minus the value of a target cell.
+`normalizeState` strictly validates types, finite numbers, and bounds and
+returns `null` for malformed states; `buildFlowfield` re-checks the grid
+caps so it stays bounded even when called directly; and `decide` catches
+any unexpected error and returns the `stay` fallback.
 
 ```js
 'use strict';
 
-// --- Adapter: adapt these two functions to the current battle.training docs.
+// Hard caps so a malformed state cannot make the flowfield unbounded.
+// Raise them only if the official docs show larger maps and the time
+// budget allows it; never remove them.
+const MAX_GRID_WIDTH = 256;
+const MAX_GRID_HEIGHT = 256;
+const MAX_GRID_CELLS = 65536;
+const MAX_ENTITIES = 4096;
+const MAX_TARGET_VALUE = 1e6;
+const STAY = { dx: 0, dy: 0, name: 'stay' };
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidGridSize(width, height) {
+  return (
+    Number.isSafeInteger(width) &&
+    Number.isSafeInteger(height) &&
+    width >= 1 &&
+    height >= 1 &&
+    width <= MAX_GRID_WIDTH &&
+    height <= MAX_GRID_HEIGHT &&
+    width * height <= MAX_GRID_CELLS
+  );
+}
+
+function normalizeCell(raw, width, height) {
+  if (!isRecord(raw)) return null;
+  if (!Number.isSafeInteger(raw.x) || !Number.isSafeInteger(raw.y)) return null;
+  if (raw.x < 0 || raw.y < 0 || raw.x >= width || raw.y >= height) return null;
+  return { x: raw.x, y: raw.y };
+}
+
+// --- Adapter: adapt the field names to the current battle.training docs.
 // Do not guess API field names; copy them from the official documentation.
+// Returns null for any malformed state; never throws for bad input shapes
+// (decide() also guards against throwing getters with try/catch).
 function normalizeState(raw) {
-  return {
-    width: raw.width,
-    height: raw.height,
-    walls: new Set((raw.walls || []).map((w) => w.x + ',' + w.y)),
-    self: raw.self, // { x, y }
-    targets: raw.targets || [], // [{ x, y, value? }]
-    threats: raw.threats || [], // [{ x, y, radius? }]
-  };
+  if (!isRecord(raw)) return null;
+  const { width, height } = raw;
+  if (!isValidGridSize(width, height)) return null;
+
+  const self = normalizeCell(raw.self, width, height);
+  if (!self) return null;
+
+  const rawWalls = raw.walls === undefined ? [] : raw.walls;
+  const rawTargets = raw.targets === undefined ? [] : raw.targets;
+  const rawThreats = raw.threats === undefined ? [] : raw.threats;
+  if (!Array.isArray(rawWalls) || rawWalls.length > width * height) return null;
+  if (!Array.isArray(rawTargets) || rawTargets.length > MAX_ENTITIES) return null;
+  if (!Array.isArray(rawThreats) || rawThreats.length > MAX_ENTITIES) return null;
+
+  const walls = new Set();
+  for (const rawWall of rawWalls) {
+    const wall = normalizeCell(rawWall, width, height);
+    if (!wall) return null;
+    walls.add(wall.x + ',' + wall.y);
+  }
+  if (walls.has(self.x + ',' + self.y)) return null;
+
+  const targets = [];
+  for (const rawTarget of rawTargets) {
+    const target = normalizeCell(rawTarget, width, height);
+    if (!target || walls.has(target.x + ',' + target.y)) return null;
+    const value = rawTarget.value === undefined ? 0 : rawTarget.value;
+    if (!isFiniteNumber(value) || Math.abs(value) > MAX_TARGET_VALUE) return null;
+    targets.push({ x: target.x, y: target.y, value });
+  }
+
+  const threats = [];
+  for (const rawThreat of rawThreats) {
+    const threat = normalizeCell(rawThreat, width, height);
+    if (!threat) return null;
+    const radius = rawThreat.radius === undefined ? 2 : rawThreat.radius;
+    if (!isFiniteNumber(radius) || radius < 0 || radius > Math.max(width, height)) {
+      return null;
+    }
+    threats.push({ x: threat.x, y: threat.y, radius });
+  }
+
+  return { width, height, walls, self, targets, threats };
 }
 
 function toAction(move) {
@@ -108,23 +199,32 @@ const DIRECTIONS = [
 
 function buildFlowfield(state) {
   const dist = new Map();
+  // Re-validate even though normalizeState already checked: this function
+  // must stay bounded and safe when called directly with anything.
+  if (!isRecord(state) || !isValidGridSize(state.width, state.height)) return dist;
+  if (!(state.walls instanceof Set)) return dist;
+  if (!Array.isArray(state.targets) || state.targets.length > MAX_ENTITIES) return dist;
+
+  const { width, height, walls } = state;
   const queue = [];
-  for (const target of state.targets) {
+  for (const rawTarget of state.targets) {
+    const target = normalizeCell(rawTarget, width, height);
+    if (!target || walls.has(target.x + ',' + target.y)) return new Map();
     const key = target.x + ',' + target.y;
     if (!dist.has(key)) {
       dist.set(key, 0);
       queue.push(target);
     }
   }
-  for (let head = 0; head < queue.length; head++) {
+  for (let head = 0; head < queue.length && dist.size < width * height; head++) {
     const cell = queue[head];
     const d = dist.get(cell.x + ',' + cell.y);
     for (const dir of DIRECTIONS) {
       const x = cell.x + dir.dx;
       const y = cell.y + dir.dy;
       const key = x + ',' + y;
-      if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
-      if (state.walls.has(key) || dist.has(key)) continue;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      if (walls.has(key) || dist.has(key)) continue;
       dist.set(key, d + 1);
       queue.push({ x, y });
     }
@@ -133,38 +233,44 @@ function buildFlowfield(state) {
 }
 
 function threatPenalty(state, x, y) {
+  if (!Array.isArray(state.threats)) return 0;
   let penalty = 0;
   for (const threat of state.threats) {
-    const radius = threat.radius ?? 2;
+    if (!isRecord(threat) || !isFiniteNumber(threat.radius)) continue;
+    if (!Number.isSafeInteger(threat.x) || !Number.isSafeInteger(threat.y)) continue;
     const gap = Math.abs(threat.x - x) + Math.abs(threat.y - y);
-    if (gap <= radius) penalty += (radius - gap + 1) * 4;
+    if (gap <= threat.radius) penalty += (threat.radius - gap + 1) * 4;
   }
-  return penalty;
+  return Number.isFinite(penalty) ? penalty : 0;
 }
 
 function decide(rawState) {
-  const state = normalizeState(rawState);
-  if (!state.self || state.targets.length === 0) {
-    return toAction({ dx: 0, dy: 0, name: 'stay' });
+  try {
+    const state = normalizeState(rawState);
+    if (!state || state.targets.length === 0) return { ...STAY };
+    const dist = buildFlowfield(state);
+    if (dist.size === 0) return { ...STAY };
+    const valueAt = new Map(
+      state.targets.map((t) => [t.x + ',' + t.y, t.value])
+    );
+    let best = null;
+    for (const dir of DIRECTIONS) {
+      const x = state.self.x + dir.dx;
+      const y = state.self.y + dir.dy;
+      const key = x + ',' + y;
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+      if (state.walls.has(key)) continue;
+      const distance = dist.get(key);
+      if (distance === undefined) continue; // unreachable cell
+      const score =
+        distance * 10 + threatPenalty(state, x, y) - (valueAt.get(key) ?? 0);
+      if (!Number.isFinite(score)) continue;
+      if (best === null || score < best.score) best = { dir, score };
+    }
+    return toAction(best ? best.dir : { ...STAY });
+  } catch {
+    return { ...STAY }; // malformed state: never throw, stay in place
   }
-  const dist = buildFlowfield(state);
-  const valueAt = new Map(
-    state.targets.map((t) => [t.x + ',' + t.y, t.value ?? 0])
-  );
-  let best = null;
-  for (const dir of DIRECTIONS) {
-    const x = state.self.x + dir.dx;
-    const y = state.self.y + dir.dy;
-    const key = x + ',' + y;
-    if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
-    if (state.walls.has(key)) continue;
-    const distance = dist.get(key);
-    if (distance === undefined) continue; // unreachable cell
-    const score =
-      distance * 10 + threatPenalty(state, x, y) - (valueAt.get(key) ?? 0);
-    if (best === null || score < best.score) best = { dir, score };
-  }
-  return toAction(best ? best.dir : { dx: 0, dy: 0, name: 'stay' });
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -189,10 +295,17 @@ then attribute the result to one of them.
    ```
 
    Expected: a move to the right (`dx: 1, dy: 0`).
-3. Simulate many ticks on representative maps and assert the bot never
+3. Exercise malformed states and assert `decide()` returns the `stay`
+   fallback and never throws, for example: `decide(null)`, `decide('x')`,
+   a state with `width: 1e9` or `height: NaN`, string or fractional
+   coordinates, out-of-bounds `self` / targets, `walls` that is not an
+   array, a target with `value: Infinity`, and a threat with
+   `radius: -1`. Also assert `buildFlowfield` returns an empty map for an
+   oversized or malformed grid instead of allocating an unbounded field.
+4. Simulate many ticks on representative maps and assert the bot never
    returns an out-of-bounds move, a move into a wall, `NaN`, or an
    exception, and that each decision stays within the time budget.
-4. Compare versions on the same maps/seeds and report the metric the user
+5. Compare versions on the same maps/seeds and report the metric the user
    chose in step 1, not a single anecdotal match.
 
 ### 5. Upload to battle.training
@@ -215,6 +328,7 @@ then attribute the result to one of them.
 - [ ] Adapter matches the current official documentation
 - [ ] `node --check bot.js` passes
 - [ ] Edge cases above pass; decisions are deterministic
+- [ ] Malformed states return `stay` and never throw; grid size is capped
 - [ ] Same-map/same-seed comparison recorded before and after a change
 - [ ] No secrets in `bot.js`; upload confirmed by the user and verified
 - [ ] Paid features, if any were recommended, were disclosed as paid
