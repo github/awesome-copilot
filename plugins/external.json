@@ -2065,6 +2065,33 @@
     }
   },
   {
+    "name": "internet-aesthetics",
+    "description": "Look up 168 named visual styles (Frutiger Aero, vaporwave, Bauhaus and more) with palettes, fonts, rules and credited references to real websites before designing in one.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Ankush Singh",
+      "url": "https://github.com/ankushKun"
+    },
+    "repository": "https://github.com/ankushKun/internetaesthetics.com",
+    "homepage": "https://internetaesthetics.com/agents/",
+    "license": "MIT",
+    "keywords": [
+      "design",
+      "aesthetics",
+      "design-references",
+      "frutiger-aero",
+      "y2k",
+      "vaporwave",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ankushKun/internetaesthetics.com",
+      "ref": "plugin-v1.0.0",
+      "sha": "9e66179c95b492a0e349dbc5314d8fc56daad277"
+    }
+  },
+  {
     "name": "jira-workbench",
     "description": "A Copilot app canvas that shows any Jira project's full hierarchy (epics, issues and subtasks) and traces each item to its Copilot sessions and GitHub pull requests. The canvas only reads Jira; it can start a scoped Copilot session from any issue.",
     "version": "2.4.2",
@@ -3298,6 +3325,33 @@
     }
   },
   {
+    "name": "spellwarden",
+    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
+    "version": "1.13.0",
+    "author": {
+      "name": "Spellwarden",
+      "url": "https://spellwarden.ai"
+    },
+    "repository": "https://github.com/spellwarden-ai/agent-plugin",
+    "homepage": "https://spellwarden.ai/docs/agent-plugin",
+    "license": "Apache-2.0",
+    "keywords": [
+      "security",
+      "skills",
+      "mcp",
+      "plugins",
+      "scanner",
+      "supply-chain"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "spellwarden-ai/agent-plugin",
+      "path": "plugins/spellwarden-portable",
+      "ref": "v1.13.0",
+      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
+    }
+  },
+  {
     "name": "squinch",
     "description": "Turns your coding agent into an architecture diagrammer: it writes a small text model of the system, checks it, and renders SVG, PNG or interactive HTML with real AWS, Azure, Google Cloud and Kubernetes icons. Views zoom from the whole landscape down to one service.",
     "version": "0.26.1",
@@ -3352,33 +3406,6 @@
       "repo": "w3c-cg/sstim",
       "path": "plugins/sstim",
       "sha": "8d6bb892f94edeae52ad9bc9c5635b9e472c5464"
-    }
-  },
-  {
-    "name": "spellwarden",
-    "description": "Scans agent skills, plugins, marketplaces and MCP servers with the open-source Spellwarden scanner on your machine before you install them. Also judges whether findings are real, checks updates and your own content before you publish, and sets up the scan in CI.",
-    "version": "1.13.0",
-    "author": {
-      "name": "Spellwarden",
-      "url": "https://spellwarden.ai"
-    },
-    "repository": "https://github.com/spellwarden-ai/agent-plugin",
-    "homepage": "https://spellwarden.ai/docs/agent-plugin",
-    "license": "Apache-2.0",
-    "keywords": [
-      "security",
-      "skills",
-      "mcp",
-      "plugins",
-      "scanner",
-      "supply-chain"
-    ],
-    "source": {
-      "source": "github",
-      "repo": "spellwarden-ai/agent-plugin",
-      "path": "plugins/spellwarden-portable",
-      "ref": "v1.13.0",
-      "sha": "f9b725e3b11d770fe191c85000c0210e0a658edc"
     }
   },
   {
