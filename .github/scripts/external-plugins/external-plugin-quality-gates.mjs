@@ -6,11 +6,17 @@ import path from "path";
 import { Writable } from "stream";
 import { spawnSync } from "child_process";
 import { runLint, LintConsoleReporter } from "@microsoft/vally";
+import { EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS } from "./external-plugin-validation.mjs";
 import { evaluateRefShaConsistency, normalizeCommitSha } from "./lib/external-plugin-source-ref-sha.mjs";
-import { validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
+import {
+  AGENT_PLUGIN_SCHEMA_URL,
+  validateAgentPluginManifest,
+  validateAgentPluginMcpConfig,
+  validateMcpConfig,
+} from "../lib/agent-plugin-schema.mjs";
+import { extractAgentMetadata } from "../lib/yaml-parser.mjs";
 
 const MAX_OUTPUT_LENGTH = 12000;
-const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const AGENT_PLUGIN_ALLOWED_TOP_LEVEL_FIELDS = new Set([
   "$schema",
   "name",
@@ -165,17 +171,6 @@ function cloneSubmissionRepository(workDir, plugin) {
   };
 }
 
-// The root manifest is authoritative; nested conventions are legacy fallbacks.
-// Both the Copilot CLI and many external repos use nested conventions. We read the
-// manifest ourselves so skill paths can be resolved from the plugin root consistently,
-// regardless of where the manifest lives.
-// NOTE: Keep in sync with EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS in external-plugin-validation.mjs
-const PLUGIN_JSON_CANDIDATES = [
-  ["plugin.json"],
-  [".github", "plugin", "plugin.json"],
-  [".plugin", "plugin.json"],
-];
-
 function toPosixPath(...segments) {
   return segments
     .filter((segment) => segment !== undefined && segment !== null && String(segment).length > 0)
@@ -183,13 +178,26 @@ function toPosixPath(...segments) {
     .join("/");
 }
 
-function findPluginJson(pluginRoot) {
-  for (const segments of PLUGIN_JSON_CANDIDATES) {
-    const candidate = path.join(pluginRoot, ...segments);
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+// Agent Plugins section 4.1 permits links only when the resolved target stays in the package.
+function packageEntry(root, relativePath, kind = "file") {
+  const candidate = path.join(root, relativePath);
+  let resolved;
+  try {
+    resolved = fs.realpathSync.native(candidate);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return null;
+    throw error;
+  }
+  const relative = path.relative(root, resolved);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  const stat = fs.statSync(resolved);
+  return (kind === "directory" ? stat.isDirectory() : stat.isFile()) ? candidate : null;
+}
 
+function findPluginJson(pluginRoot) {
+  const root = fs.realpathSync.native(pluginRoot);
+  for (const manifestPath of EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS) {
+    if (packageEntry(root, manifestPath)) return path.join(pluginRoot, manifestPath);
   }
   return null;
 }
@@ -317,39 +325,146 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
       };
 }
 
-function buildVallyLintArgs(pluginRoot) {
-  const pluginJsonPath = findPluginJson(pluginRoot);
-  if (!pluginJsonPath) {
-    // No recognised plugin.json location — lint the whole plugin root and let
-    // vally surface the real error to the submitter.
-    return [pluginRoot];
-  }
+function packageChildren(root, directory) {
+  const location = packageEntry(root, directory, "directory");
+  return location ? fs.readdirSync(location) : [];
+}
 
-  let pluginJson;
+// Agent Plugins v1.0.0 section 7.1 fixes the location and depth. Neither legacy
+// manifest paths nor vally's recursive workspace discovery apply to this layout.
+function discoverSkillDirectories(root) {
+  const skills = [];
+  for (const name of packageChildren(root, "skills")) {
+    const directory = path.join("skills", name);
+    if (packageChildren(root, directory).includes("SKILL.md") && packageEntry(root, path.join(directory, "SKILL.md"))) {
+      skills.push(path.join(root, directory));
+    }
+  }
+  return skills;
+}
+
+function readComponentConfig(root, relativePath, issues) {
+  const file = packageEntry(root, relativePath);
+  if (!file) return null;
   try {
-    pluginJson = JSON.parse(fs.readFileSync(pluginJsonPath, "utf8"));
-  } catch {
-    // Malformed plugin.json — fall back to linting the full root.
-    return [pluginRoot];
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    issues.push(`${relativePath} is not valid JSON.`);
+    return null;
+  }
+}
+
+const HOOK_EVENTS = new Set([
+  "agentStop", "errorOccurred", "notification", "permissionRequest", "postToolUse", "postToolUseFailure",
+  "preCompact", "preToolUse", "sessionEnd", "sessionStart", "subagentStart", "subagentStop",
+  "userPromptSubmitted", "userPromptTransformed",
+  "Stop", "ErrorOccurred", "Notification", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
+  "PreCompact", "PreToolUse", "SessionEnd", "SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit",
+]);
+
+function hasText(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasHookHandler(event, hook) {
+  if (hook?.type === "http") {
+    return hasText(hook.url) && URL.canParse(hook.url) && new URL(hook.url).protocol === "https:";
+  }
+  if (hook?.type === "prompt") {
+    return ["sessionStart", "SessionStart"].includes(event) && hasText(hook.prompt);
+  }
+  if (!hook || (hook.type !== undefined && hook.type !== "command")) return false;
+  return ["command", "bash", "powershell", "exec", "windows", "linux", "osx"].some((key) => hasText(hook[key]));
+}
+
+function hasHook(config) {
+  if (!config?.hooks || (config.version !== undefined && config.version !== 1)) return false;
+  const events = Object.entries(config.hooks);
+  if (events.some(([, entries]) => !Array.isArray(entries))) return false;
+  return events.some(([event, entries]) => HOOK_EVENTS.has(event) && entries.some((entry) =>
+    Array.isArray(entry?.hooks)
+      ? entry.hooks.some((handler) => hasHookHandler(event, handler))
+      : hasHookHandler(event, entry)));
+}
+
+function hasLspServer(config) {
+  const servers = config?.lspServers;
+  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return false;
+  return Object.values(servers).some((server) =>
+    [server?.command, server?.bash, server?.powershell].some(hasText) &&
+    server.fileExtensions && typeof server.fileExtensions === "object" && !Array.isArray(server.fileExtensions) &&
+    Object.values(server.fileExtensions).some(hasText));
+}
+
+// Inspect entry points only. Never import an extension or start a submitted hook or server.
+function findInstalledComponent(root, issues) {
+  for (const directory of discoverSkillDirectories(root)) {
+    if (hasText(fs.readFileSync(path.join(directory, "SKILL.md"), "utf8"))) return "skill";
+  }
+  const mcp = readComponentConfig(root, "mcp.json", issues);
+  if (mcp && validateAgentPluginMcpConfig(mcp, root).length === 0 && Object.keys(mcp.mcpServers).length > 0) {
+    return "MCP server";
   }
 
-  // Collect skill directory paths from plugin.json.
-  const skillPaths = [].concat(pluginJson.skills ?? [])
-    .map((s) => path.resolve(pluginRoot, s))
-    .filter((p) => fs.existsSync(p) && fs.statSync(p).isDirectory());
+  const client = COPILOT_CLIENT_NAMESPACE;
+  for (const [directory, kind] of [["agents", "agent"], ["commands", "command"], ["rules", "rule"]]) {
+    const location = path.join(client, directory);
+    for (const name of packageChildren(root, location)) {
+      if (!name.endsWith(".md")) continue;
+      const file = packageEntry(root, path.join(location, name));
+      if (!file) continue;
+      const content = directory === "agents" ? extractAgentMetadata(file)?.description : fs.readFileSync(file, "utf8");
+      if (hasText(content)) return kind;
+    }
+  }
+  if (hasHook(readComponentConfig(root, `${client}/hooks/hooks.json`, issues))) return "hook";
+  if (hasLspServer(readComponentConfig(root, `${client}/lsp.json`, issues))) return "LSP server";
 
-  if (skillPaths.length > 0) {
-    return skillPaths;
+  const extensions = path.join(client, COPILOT_EXTENSIONS_DIRECTORY);
+  for (const name of packageChildren(root, extensions)) {
+    for (const entry of ["extension.mjs", "extension.js", "extension.cjs"]) {
+      const file = packageEntry(root, path.join(extensions, name, entry));
+      if (file && fs.statSync(file).size) return "extension";
+    }
+  }
+  return null;
+}
+
+export function inspectInstalledPlugin(pluginRoot) {
+  const root = fs.realpathSync.native(pluginRoot);
+  const issues = [];
+  const manifest = readComponentConfig(root, "plugin.json", issues);
+  if (!manifest || validateAgentPluginManifest(manifest).length) {
+    return {
+      status: "fail",
+      output: issues[0] ?? "The installed plugin must contain a valid Agent Plugins v1.0.0 plugin.json at its root.",
+    };
   }
 
-  // No resolvable skill directories — lint the full plugin root so vally can
-  // surface the specific validation error to the submitter.
-  return [pluginRoot];
+  const component = findInstalledComponent(root, issues);
+  if (!component) {
+    return {
+      status: "fail",
+      output: [
+        "No loadable Copilot components found in the installed plugin.",
+        ...issues,
+        "Check the submitted plugin path. Relative to plugin.json, put skills in skills/<name>/SKILL.md, " +
+          "declare a server in mcp.json, or provide an agent, command, rule, hook, LSP server or extension under com.github.copilot/.",
+        "Top-level <name>/SKILL.md folders and other clients' manifests do not expose skills to Copilot.",
+      ].join("\n"),
+    };
+  }
+  return { status: "pass", output: `Install smoke test succeeded. Found plugin.json and a Copilot component: ${component}.` };
 }
 
 export async function runVallyLintGate(pluginRoot) {
   try {
-    const targets = buildVallyLintArgs(pluginRoot);
+    const targets = discoverSkillDirectories(fs.realpathSync.native(pluginRoot));
+    if (!targets.length) {
+      const output = "Vally lint skipped: no skills/<name>/SKILL.md files in this plugin.";
+      return { status: "not_run", output, logOutput: output };
+    }
 
     let combinedOutput = "";
     let anyFailure = false;
@@ -451,6 +566,7 @@ function runInstallSmokeGate(workDir, plugin) {
     const env = {
       ...process.env,
       HOME: homeDir,
+      COPILOT_HOME: path.join(homeDir, ".copilot"),
       XDG_CONFIG_HOME: path.join(homeDir, ".config"),
       XDG_CACHE_HOME: path.join(homeDir, ".cache"),
       XDG_DATA_HOME: path.join(homeDir, ".local", "share"),
@@ -468,24 +584,16 @@ function runInstallSmokeGate(workDir, plugin) {
       return { status, output: install.output };
     }
 
-    const installedPluginPath = path.join(homeDir, ".copilot", "installed-plugins", "external-plugin-intake", plugin.name);
+    const installedPluginPath = path.join(env.COPILOT_HOME, "installed-plugins", "external-plugin-intake", plugin.name);
     if (!fs.existsSync(installedPluginPath)) {
       return {
         status: "fail",
         output: `Plugin installed but install directory was not found at ${installedPluginPath}`,
       };
     }
-    const pluginManifestPath = findPluginJson(installedPluginPath);
-    if (!pluginManifestPath) {
-      return {
-        status: "fail",
-        output: `Plugin installed but no plugin.json was found in any recognized location under ${installedPluginPath}`,
-      };
-    }
-
     return {
-      status: "pass",
-      output: `Install smoke test succeeded. Verified ${pluginManifestPath}.`,
+      ...inspectInstalledPlugin(installedPluginPath),
+      installedPluginPath,
     };
   } catch (error) {
     return {
@@ -535,8 +643,8 @@ function resolveLocatorReadRef(repoDir, locator, primaryFetchSpec) {
 }
 
 function readPluginManifestAtLocator(repoDir, readRef, locator, normalizedPluginPath) {
-  const manifestCandidates = PLUGIN_JSON_CANDIDATES.map((segments) =>
-    toPosixPath(normalizedPluginPath, ...segments)
+  const manifestCandidates = EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS.map((manifestPath) =>
+    toPosixPath(normalizedPluginPath, manifestPath)
   );
 
   for (const manifestPath of manifestCandidates) {
@@ -1019,9 +1127,9 @@ export async function runExternalPluginQualityGates(plugin, { logFile } = {}) {
   try {
     const { repoDir, fetchSpec } = cloneSubmissionRepository(workDir, plugin);
     const normalizedPluginPath = normalizePluginPath(plugin.source?.path || "/");
-    const pluginRoot = normalizedPluginPath ? path.join(repoDir, normalizedPluginPath) : repoDir;
+    const pluginRoot = packageEntry(fs.realpathSync.native(repoDir), normalizedPluginPath, "directory");
 
-    if (!fs.existsSync(pluginRoot) || !fs.statSync(pluginRoot).isDirectory()) {
+    if (!pluginRoot) {
       result.vally_lint_status = "fail";
       result.smoke_status = "fail";
       result.spec_compliance_status = "fail";
@@ -1030,7 +1138,7 @@ export async function runExternalPluginQualityGates(plugin, { logFile } = {}) {
       result.canvas_structure_status = hasCanvasKeyword(plugin) ? "fail" : "not_run";
       result.overall_status = "fail";
       result.failure_class = "submitter_fixes";
-      result.summary = `Plugin path "${plugin.source?.path || "/"}" was not found in the submitted repository snapshot.`;
+      result.summary = `Plugin path "${plugin.source?.path || "/"}" must resolve to a directory inside the submitted repository snapshot.`;
       result.spec_compliance_output = result.summary;
       result.version_match_output = result.summary;
       if (hasCanvasKeyword(plugin)) {
@@ -1055,14 +1163,15 @@ export async function runExternalPluginQualityGates(plugin, { logFile } = {}) {
     result.canvas_structure_status = canvasStructureResult.status;
     result.canvas_structure_output = canvasStructureResult.output;
 
-    const vallyResult = await runVallyLintGate(pluginRoot);
-    result.vally_lint_status = vallyResult.status;
-    result.vally_lint_output = vallyResult.output;
-    vallyLintLogOutput = vallyResult.logOutput;
-
     const smokeResult = runInstallSmokeGate(workDir, plugin);
     result.smoke_status = smokeResult.status;
     result.smoke_output = smokeResult.output;
+
+    // Keep lint feedback available from the pinned checkout if installation itself failed.
+    const vallyResult = await runVallyLintGate(smokeResult.installedPluginPath ?? pluginRoot);
+    result.vally_lint_status = vallyResult.status;
+    result.vally_lint_output = vallyResult.output;
+    vallyLintLogOutput = vallyResult.logOutput;
 
     result.overall_status = toOverallStatus(result);
     result.failure_class = toFailureClass(result.overall_status);
