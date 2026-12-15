@@ -212,6 +212,37 @@ test("structured og:image properties stay with their own root tag", () => {
     assert.equal(data.diagnostics.find((d) => d.id === "og:image dimensions").ok, false);
 });
 
+test("og:image and og:image:url are equivalent roots; a different URL starts a new image", () => {
+    const data = parseMetadata(
+        `<meta property="og:image" content="https://a.example/1.png">
+<meta property="og:image:alt" content="First">
+<meta property="og:image:url" content="https://a.example/2.png">
+<meta property="og:image:alt" content="Second">`,
+        BASE,
+    );
+    assert.equal(data.resolved.image, "https://a.example/1.png");
+    assert.equal(data.resolved.imageAlt, "First");
+    const same = parseMetadata(
+        `<meta property="og:image" content="https://a.example/1.png">
+<meta property="og:image:url" content="https://a.example/1.png">
+<meta property="og:image:alt" content="Same">`,
+        BASE,
+    );
+    assert.equal(same.resolved.imageAlt, "Same", "repeating the root URL keeps one group");
+});
+
+test("a heading shortened to the length cap is reported as capped", () => {
+    const data = parseMetadata(`<h1>${"x".repeat(250)}</h1>`, BASE);
+    assert.equal(data.h1[0].length, 201);
+    assert.deepEqual(data.capped, ["h1"]);
+});
+
+test("character references without a semicolon decode like HTML", () => {
+    assert.equal(decodeEntities("&#169 &#x41 &amp; &copy 2026 &notit;"), "\u00a9 A & \u00a9 2026 \u00acit;");
+    const data = parseMetadata(`<link rel="canonical" href="/a?x=1&copy=2&amp;y=3&lt">`, BASE);
+    assert.equal(data.canonical, "https://example.com/a?x=1&copy=2&y=3%3C");
+});
+
 test("template contents and item microdata are not page metadata", () => {
     const data = parseMetadata(
         `<head><template><meta name="description" content="Inert"></template></head>

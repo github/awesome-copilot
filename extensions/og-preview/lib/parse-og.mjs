@@ -3,14 +3,41 @@
 
 import { NAMED_ENTITIES } from "./html-entities.mjs";
 
-const ENTITY_RE = /&(?:#[xX]([0-9a-fA-F]+)|#(\d+)|([A-Za-z][A-Za-z0-9]{0,40}));/g;
+const ENTITY_RE = /&(?:#[xX]([0-9a-fA-F]+);?|#(\d+);?|([A-Za-z][A-Za-z0-9]{0,40})(;?))/g;
 
-export function decodeEntities(input) {
+// Named references HTML also recognizes without a trailing semicolon.
+// https://html.spec.whatwg.org/multipage/named-characters.html
+const LEGACY_ENTITIES = new Set(
+    ("AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT " +
+        "Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN " +
+        "Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar " +
+        "ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt " +
+        "iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc " +
+        "ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 " +
+        "szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml").split(" "),
+);
+const LEGACY_MAX = 6;
+
+/**
+ * Decode character references as an HTML parser would. Numeric references may
+ * omit the semicolon; so may legacy named ones, except in an attribute value
+ * where the next character is alphanumeric or `=`.
+ */
+export function decodeEntities(input, { attribute = false } = {}) {
     if (!input) return input;
-    return String(input).replace(ENTITY_RE, (match, hex, dec, name) => {
+    const text = String(input);
+    return text.replace(ENTITY_RE, (match, hex, dec, name, semi, offset) => {
         if (hex) return codePoint(hex, 16);
         if (dec) return codePoint(dec, 10);
-        return NAMED_ENTITIES.get(name) ?? match;
+        if (semi && NAMED_ENTITIES.has(name)) return NAMED_ENTITIES.get(name);
+        for (let len = Math.min(LEGACY_MAX, name.length); len > 1; len -= 1) {
+            const legacy = name.slice(0, len);
+            if (!LEGACY_ENTITIES.has(legacy)) continue;
+            const next = len < name.length ? name[len] : semi || text.charAt(offset + match.length);
+            if (attribute && /[A-Za-z0-9=]/.test(next)) return match;
+            return NAMED_ENTITIES.get(legacy) + match.slice(1 + len);
+        }
+        return match;
     });
 }
 
@@ -72,7 +99,7 @@ function readAttrs(html, i, attrs) {
                 i = valueEnd;
             }
         }
-        if (name && !(name in attrs)) attrs[name] = decodeEntities(value);
+        if (name && !(name in attrs)) attrs[name] = decodeEntities(value, { attribute: true });
     }
     return -1;
 }
@@ -241,6 +268,7 @@ function extractH1(fragments, capped) {
             break;
         }
         const text = fragmentText(fragment);
+        if (text.length > MAX_H1_CHARS) capped.add("h1");
         out.push(text.length > MAX_H1_CHARS ? `${text.slice(0, MAX_H1_CHARS)}…` : text);
     }
     return out;
@@ -598,17 +626,19 @@ const OG_IMAGE_PROPS = new Set(["secure_url", "alt", "width", "height", "type"])
 
 // Open Graph structured properties belong to the preceding root tag
 // (https://ogp.me/#array), so image tags are grouped in document order and the
-// first group is used as a whole. og:image:url is the root's own URL, so it only
-// opens a new group when the current one already declared it.
+// first group is used as a whole. og:image and og:image:url are equivalent
+// roots: a second root opens a new group unless it repeats the current URL.
 function selectOgImage(tags) {
     let group = null;
+    const rootTaken = (value) =>
+        group && [group.image, group.url].some((root) => root !== undefined && root !== value);
     for (const { key, value } of tags) {
         if (key === "og:image") {
-            if (group && (group.image !== undefined || group.url !== undefined)) break;
+            if (rootTaken(value) || group?.image !== undefined) break;
             group ??= {};
             group.image = value;
         } else if (key === "og:image:url") {
-            if (group && group.url !== undefined) break;
+            if (rootTaken(value) || group?.url !== undefined) break;
             group ??= {};
             group.url = value;
         } else if (key.startsWith("og:image:")) {

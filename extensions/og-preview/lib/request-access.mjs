@@ -62,6 +62,9 @@ export function requestAccess(entry, req, url) {
         const capability = capabilities.documents.get(browse[1]);
         const live = capability && (capability.scope === capabilities.local || capability.scope === capabilities.public);
         if (!live || req.method !== "GET") return null;
+        // Keep documents in use ahead of idle ones when the cap evicts.
+        capabilities.documents.delete(browse[1]);
+        capabilities.documents.set(browse[1], capability);
         return { path: browse[2], privileged: false, capability, capabilities };
     }
     if (url.searchParams.get("key") === entry.uiToken) {

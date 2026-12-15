@@ -491,6 +491,7 @@ test("the bridge scrolls fragments in place and keeps history URLs out of native
         const native = [];
         const scrolled = [];
         const listeners = {};
+        const base = { href: `${origin}/docs/page`, setAttribute: (name, value) => (base[name] = value) };
         const context = {
             URL,
             URLSearchParams,
@@ -505,6 +506,7 @@ test("the bridge scrolls fragments in place and keeps history URLs out of native
                 addEventListener: (type, listener) => (listeners[type] = listener),
                 getElementById: (id) => (id === "sec" ? { scrollIntoView: () => scrolled.push(id) } : null),
                 getElementsByName: () => [],
+                querySelector: (sel) => (sel === "base" ? base : null),
             },
             history: {
                 pushState(...args) {
@@ -533,6 +535,7 @@ test("the bridge scrolls fragments in place and keeps history URLs out of native
         context.history.pushState({ step: 1 }, "", "next?x=1");
         assert.deepEqual(native.at(-1), [{ step: 1 }, ""], "the native call never receives the page URL");
         assert.deepEqual([posted.at(-1).url, posted.at(-1).mode], [`${origin}/docs/next?x=1`, "soft"]);
+        assert.equal(base.href, `${origin}/docs/next?x=1`, "relative URLs resolve against the new route");
 
         prevented = false;
         click("/docs/next?x=1#sec");
@@ -581,6 +584,25 @@ test("each framed document keeps its own integrity expectations and loads its pr
         const frameHtml = await frame.text();
         assert.equal((await fetch(url(frameHtml, "shared\\.js"))).status, 502, "the frame's own expectation is enforced");
         assert.equal((await fetch(url(html, "shared\\.js"))).status, 200, "the frame can't replace the page's expectation");
+    });
+});
+
+test("framed documents keep upstream error statuses, navigate within their own proxy, and lose inline documents", async () => {
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        if (req.url === "/frame.html") {
+            res.statusCode = 404;
+            return res.end("<title>Missing</title>");
+        }
+        res.end(`<iframe src="/frame.html" srcdoc="<script>1</script>"></iframe>`);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.doesNotMatch(html, /<iframe[^>]*srcdoc/, "an inline frame document would inherit this capability");
+        assert.match(html, /var NESTED=false/);
+        assert.match(html, /frame-src http:\/\/127\.0\.0\.1:\d+\/browse\/ /);
+        const frame = await fetch(html.match(/http:\/\/[^"]+\/frame\.html/)[0]);
+        assert.equal(frame.status, 404, "page code sees the upstream error");
+        assert.match(await frame.text(), /var NESTED=true/);
     });
 });
 
@@ -661,6 +683,9 @@ test("session actions send a prompt object and metadata actions report truncatio
     assert.equal(messages.length, before + 1);
     assert.equal(typeof messages.at(-1).prompt, "string");
     assert.match(messages.at(-1).prompt, /fix it/);
+    const instructions = messages.at(-1).prompt.slice(0, messages.at(-1).prompt.indexOf("AI fix prompt"));
+    assert.match(instructions, /untrusted values[\s\S]*"repository": "octo\/repo"/, "page-derived values stay in the data block");
+    assert.doesNotMatch(instructions, /`octo\/repo`/);
     const action = canvas.actions.find((a) => a.name === "get_metadata");
     assert.equal((await action.handler({ input: { url: targetUrl } })).truncated, false);
 });

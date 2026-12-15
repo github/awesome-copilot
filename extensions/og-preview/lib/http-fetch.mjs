@@ -46,7 +46,9 @@ function addressKind(ip) {
         (a === 169 && b === 254) ||
         (a === 100 && b >= 64 && b <= 127) ||
         (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-        (a === 203 && b === 0 && c === 113)) return "private";
+        (a === 203 && b === 0 && c === 113) ||
+        // Azure host-platform endpoint (WireServer / IMDS proxy).
+        ip === "168.63.129.16") return "private";
     return "public";
 }
 
@@ -225,6 +227,9 @@ export function fetchUrl(rawUrl, options = {}) {
                         "User-Agent": USER_AGENT,
                         Accept: accept,
                         "Accept-Language": "en-US,en;q=0.9",
+                        // Bodies are parsed and re-served as-is, so never accept
+                        // gzip/Brotli that this transport would leave compressed.
+                        "Accept-Encoding": "identity",
                     },
                 },
                 (res) => {
@@ -306,13 +311,28 @@ function charsetFromContentType(contentType) {
     return m ? m[1] : null;
 }
 
+const META_ATTR_RE = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/g;
+
 function charsetFromMeta(buffer) {
-    // HTML encoding sniffing only looks at the first 1024 bytes.
-    const head = buffer.subarray(0, 1024).toString("latin1");
-    const m = /<meta\s[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head);
-    // A meta-declared UTF-16 is impossible in an ASCII-compatible prescan.
-    if (m && /^utf-?16/i.test(m[1])) return "utf-8";
-    return m ? m[1] : null;
+    // HTML encoding sniffing only looks at the first 1024 bytes, and only at real
+    // <meta> attributes: a `charset` attribute, or a Content-Type `content` when
+    // paired with http-equiv. Comments are skipped.
+    const head = buffer.subarray(0, 1024).toString("latin1").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+    for (const tag of head.matchAll(/<meta[\s\/]([^>]*)>?/gi)) {
+        const attrs = {};
+        for (const [, name, dq, sq, bare] of tag[1].matchAll(META_ATTR_RE)) {
+            const key = name.toLowerCase();
+            if (!(key in attrs)) attrs[key] = dq ?? sq ?? bare ?? "";
+        }
+        let label = attrs.charset?.trim() || null;
+        if (!label && /^\s*content-type\s*$/i.test(attrs["http-equiv"] || "")) {
+            label = /charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(attrs.content || "")?.[1] || null;
+        }
+        if (!label) continue;
+        // A meta-declared UTF-16 is impossible in an ASCII-compatible prescan.
+        return /^utf-?16/i.test(label) ? "utf-8" : label;
+    }
+    return null;
 }
 
 /**

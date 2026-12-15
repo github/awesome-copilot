@@ -119,3 +119,42 @@ test("commented robots directives don't count, bot names must match exactly, and
         await new Promise((resolve) => server.close(resolve));
     }
 });
+
+test("unavailable probes are inconclusive, generic JSON isn't a discovery document, and IP hosts skip DNS", async (t) => {
+    const txt = t.mock.method(dns, "resolveTxt", async () => {
+        throw new Error("ENOTFOUND");
+    });
+    const server = createServer((req, res) => {
+        if (req.url === "/robots.txt" || req.url === "/llms.txt") {
+            res.writeHead(503, { "Content-Type": "text/plain" });
+            return res.end("busy");
+        }
+        if (req.url.startsWith("/.well-known/")) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            return res.end('{"error":"not found"}');
+        }
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("Not found");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    try {
+        const report = await checkAgentReadiness(url, await authorizePreview(url, false), { fresh: true });
+        const checks = Object.fromEntries(report.categories.flatMap((c) => c.checks).map((c) => [c.id, c]));
+        for (const id of ["robots", "sitemap", "llms", "ai-bots"]) {
+            assert.equal(checks[id].status, "info", `${id} is inconclusive, not missing`);
+        }
+        assert.match(checks.robots.detail, /Couldn't check \(HTTP 503\)/);
+        assert.equal(checks.markdown.status, "warn", "a definite answer is still reported missing");
+        assert.equal(report.summary.recommendedMissing, 1);
+        for (const id of ["mcp", "a2a", "agent-skills", "ai-plugin", "oauth-pr", "oauth-as", "api-catalog"]) {
+            assert.notEqual(checks[id].status, "pass", `${id} isn't detected from a JSON error`);
+        }
+        assert.equal(txt.mock.callCount(), 0);
+        assert.match(checks["dns-aid"].detail, /Not applicable/);
+    } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});

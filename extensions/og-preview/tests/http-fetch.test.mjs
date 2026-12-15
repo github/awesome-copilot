@@ -38,7 +38,7 @@ test("blocks private, mapped IPv6, transition, and loopback addresses without se
         "169.254.169.254", "10.0.0.1", "127.0.0.1", "0.0.0.0", "100.64.0.1",
         "[::1]", "[fc00::1]", "[fe80::1]", "[::ffff:169.254.169.254]",
         "[0:0:0:0:0:ffff:a00:1]", "[::ffff:7f00:1]", "[2002:a00:1::]",
-        "[2001::1]", "[64:ff9b::a00:1]",
+        "[2001::1]", "[64:ff9b::a00:1]", "168.63.129.16",
     ]) {
         await assert.rejects(fetchUrl(`http://${host}/`, { allowPrivateNetwork: false }), /authorized/);
     }
@@ -316,4 +316,25 @@ test("decodeBody honors BOMs, HTTP charsets, and meta charsets", () => {
     assert.equal(decodeBody(Buffer.from("Café"), "text/html"), "Café");
     assert.equal(decodeBody(Buffer.from([0xef, 0xbb, 0xbf, 0x41]), "text/html; charset=windows-1252"), "A");
     assert.equal(decodeBody(Buffer.from("ok"), "text/html; charset=bogus-label"), "ok");
+});
+
+test("only real meta charset declarations pick the encoding", () => {
+    const utf8 = Buffer.from("Café");
+    const decoy = Buffer.concat([
+        Buffer.from('<!-- <meta charset="windows-1252"> --><meta name="description" content="About charset=windows-1252"><title>'),
+        utf8,
+    ]);
+    assert.ok(decodeBody(decoy, "text/html").endsWith("Café"));
+    const latin = Buffer.from([0x43, 0x61, 0x66, 0xe9]);
+    const legacy = Buffer.concat([Buffer.from('<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><title>'), latin]);
+    assert.ok(decodeBody(legacy, "text/html").endsWith("Café"));
+});
+
+test("asks servers for an uncompressed body", async () => {
+    let encoding;
+    await withServer((req, res) => {
+        encoding = req.headers["accept-encoding"];
+        res.end("ok");
+    }, (url, policy) => fetchUrl(url, policy));
+    assert.equal(encoding, "identity");
 });

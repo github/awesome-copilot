@@ -68,3 +68,12 @@ test("each document has its own integrity expectations and dies with its scope",
     assert.equal(requestAccess(entry, req, url(first)), null, "revoking the scope revokes its documents");
     assert.equal(requestAccess(entry, req, url(embedded)).capability, embedded);
 });
+
+test("documents in use are not evicted ahead of idle ones", () => {
+    const entry = { ...createAccess(), url: "http://127.0.0.1:4321/" };
+    const active = documentCapability(entry.capabilities, entry.capabilities.public);
+    for (let i = 0; i < 255; i += 1) documentCapability(entry.capabilities, entry.capabilities.public);
+    assert.ok(requestAccess(entry, req, new URL(`/browse/${active.token}/api/proxy`, entry.url)));
+    documentCapability(entry.capabilities, entry.capabilities.public);
+    assert.equal(requestAccess(entry, req, new URL(`/browse/${active.token}/api/proxy`, entry.url)).capability, active);
+});

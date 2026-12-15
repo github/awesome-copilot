@@ -79,9 +79,9 @@ against the same policy as IPv4. The original hostname remains in use for HTTP
 Host and TLS certificate verification.
 
 The host-provided canvas URL contains a private UI capability in its fragment.
-The renderer keeps it in memory for API calls and events and removes it from the
-address before any page loads, because the browse frame inherits that URL; do not
-share the canvas URL. Each sandboxed document receives its own revocable,
+The renderer keeps it in the canvas origin's session storage (so a reload keeps
+working) and removes it from the address before any page loads, because the
+browse frame inherits that URL; do not share the canvas URL. Each sandboxed document receives its own revocable,
 resource-only capability and cannot select origins or invoke session/issue
 actions. That capability is bound to the document's own origin: only a document
 served from the selected local origin can reach local services, and a page
@@ -92,7 +92,9 @@ The browse frame runs scripts without `allow-same-origin`, under a content
 security policy (from the canvas page, which the `srcdoc` frame inherits, plus a
 per-document policy injected before any page content) that only allows requests
 to its own proxy path and blocks form submissions. Nested frames get the same
-per-document policy. The injected bridge routes the page's `fetch`/XHR calls and
+per-document policy, navigate within their own proxy, and a frame whose origin
+narrows its scope is re-entered under its own capability. Inline `srcdoc`
+frames are dropped because they would inherit the parent's capability. The injected bridge routes the page's `fetch`/XHR calls and
 GET forms through the proxy, and each document carries a nonce so navigation
 messages from a replaced document are ignored. Scripts, stylesheets, media,
 import maps, and inline module imports are rewritten against the document's
@@ -190,7 +192,7 @@ always works, but **Open in Copilot** and **Create issue** requests are limited 
 
 | Field | Contents |
 | --- | --- |
-| `url` | Input and final URL, whether it redirected, canonical URL, origin, hostname |
+| `url` | Input and final URL, whether it redirected, whether the input was explicitly selected (not reached by in-preview navigation), canonical URL, origin, hostname |
 | `http` | Status, content type, `bodyTruncated`, and the `x-robots-tag`, `link`, `content-language`, and `last-modified` headers |
 | `seo` | Title and description with their lengths, `lang`, robots (meta, googlebot, `x-robots-tag`), viewport, `h1` headings, hreflang `alternates`, JSON-LD `structuredData` (each block's types and size, plus its data when small enough) |
 | `social` | The `resolved` card fields plus the raw `openGraph` and `twitter` tags |

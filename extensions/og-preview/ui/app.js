@@ -1,8 +1,20 @@
 "use strict";
 
-const previewKey = new URLSearchParams(location.hash.slice(1)).get("key") || "";
 // The browse frame is an about:srcdoc document that inherits this URL, so its
-// scripts could read the key from the fragment. Keep it in memory only.
+// scripts could read the key from the fragment. Keep it out of the URL, in this
+// origin's session storage (unreachable from the opaque-origin frame) so a
+// reload of the canvas keeps working.
+const PREVIEW_KEY_STORE = "og-preview:key";
+const previewKey = (() => {
+    const fromHash = new URLSearchParams(location.hash.slice(1)).get("key") || "";
+    try {
+        if (fromHash) sessionStorage.setItem(PREVIEW_KEY_STORE, fromHash);
+        else return sessionStorage.getItem(PREVIEW_KEY_STORE) || "";
+    } catch {
+        /* storage unavailable: memory only */
+    }
+    return fromHash;
+})();
 if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
 function apiUrl(path) {
     const url = new URL(path, location.origin);
@@ -785,6 +797,7 @@ let codeBody = null;
 let codeHideTimer = null;
 let codeShowTimer = null;
 let codeReqId = 0;
+let codeAnchor = null; // the link the card is showing
 
 function ensureCodeCard() {
     if (codeCard) return codeCard;
@@ -793,6 +806,11 @@ function ensureCodeCard() {
     codeCard = el("div", { class: "code-card", hidden: "" }, [codeHead, codeBody]);
     codeCard.addEventListener("mouseenter", () => clearTimeout(codeHideTimer));
     codeCard.addEventListener("mouseleave", scheduleHideCode);
+    // Keyboard users keep the card open while focus is inside its controls.
+    codeCard.addEventListener("focusin", () => clearTimeout(codeHideTimer));
+    codeCard.addEventListener("focusout", (e) => {
+        if (!codeCard.contains(e.relatedTarget) && e.relatedTarget !== codeAnchor) scheduleHideCode();
+    });
     document.body.appendChild(codeCard);
     return codeCard;
 }
@@ -909,6 +927,7 @@ function renderCodeBody(text, truncated, ext) {
 
 async function showCodeCard(url, node) {
     hideImgTip();
+    codeAnchor = node;
     const raw = githubRawUrl(url);
     const ext = urlExt(raw) || urlExt(url);
     const card = ensureCodeCard();
@@ -960,6 +979,25 @@ function bindCodeHover(node, url) {
     node.addEventListener("mouseleave", () => {
         clearTimeout(codeShowTimer);
         scheduleHideCode();
+    });
+    // Focus opens the card too; ArrowDown moves into its controls.
+    node.setAttribute("aria-keyshortcuts", "ArrowDown");
+    node.addEventListener("focus", () => {
+        clearTimeout(codeHideTimer);
+        clearTimeout(codeShowTimer);
+        showCodeCard(url, node);
+    });
+    node.addEventListener("blur", (e) => {
+        clearTimeout(codeShowTimer);
+        if (!codeCard || !codeCard.contains(e.relatedTarget)) scheduleHideCode();
+    });
+    node.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowDown" || !codeCard || codeCard.hidden || codeAnchor !== node) return;
+        const first = codeCard.querySelector("button, a[href]");
+        if (first) {
+            e.preventDefault();
+            first.focus();
+        }
     });
 }
 
@@ -1358,10 +1396,12 @@ function renderRaw(data) {
         value: i.href,
     }));
     host.replaceChildren(
-        rawGroup("OpenGraph", data.groups.openGraph, "globe"),
-        rawGroup("Twitter / X", data.groups.twitter, "mention"),
-        rawGroup("Other meta", data.groups.other, "tag"),
-        rawGroup("Icons & links", iconRows, "link"),
+        ...[
+            rawGroup("OpenGraph", data.groups.openGraph, "globe"),
+            rawGroup("Twitter / X", data.groups.twitter, "mention"),
+            rawGroup("Other meta", data.groups.other, "tag"),
+            rawGroup("Icons & links", iconRows, "link"),
+        ].filter(Boolean),
     );
     if (!host.childElementCount) {
         host.appendChild(el("p", { class: "muted", text: "No metadata tags found." }));
@@ -2526,8 +2566,15 @@ async function load(rawUrl, opts) {
     if (!url) return;
     const gen = ++loadGen;
     const silent = !!(opts && opts.silent);
-    if (opts && opts.select) tearDownBrowseFrame();
-    if (opts && opts.fresh) readinessFresh = true;
+    if (opts && opts.select) {
+        tearDownBrowseFrame();
+        browseSelectionPending = true;
+    }
+    if (opts && opts.fresh) {
+        readinessFresh = true;
+        // An explicit refresh re-reads hovered source files too.
+        codeCache.clear();
+    }
     hideImgTip();
     hideCodeCard();
     input.value = url;
@@ -2543,6 +2590,7 @@ async function load(rawUrl, opts) {
         );
         const data = await res.json();
         if (gen !== loadGen || data.superseded) return;
+        browseSelectionPending = false;
         if (!res.ok || data.error) {
             throw new Error(data.error || `Request failed (${res.status})`);
         }
@@ -2571,6 +2619,8 @@ async function load(rawUrl, opts) {
         setStatus(null);
     } catch (err) {
         if (gen !== loadGen) return;
+        browseSelectionPending = false;
+        renderLoadFailure();
         setStatus("error", failureMessage("Couldn't load metadata", err));
         $("#footer-summary").textContent = `Failed to load ${url}`;
     } finally {
@@ -2579,6 +2629,16 @@ async function load(rawUrl, opts) {
             document.body.classList.remove("is-busy");
         }
     }
+}
+
+// Replace the loading skeletons so no tab looks busy, and drop the previous
+// page's data so Copy JSON can't return it for the failed URL.
+function renderLoadFailure() {
+    lastData = null;
+    promptState.view = null;
+    const failed = () => el("div", { class: "ar-error", role: "alert", text: "Couldn't load this page." });
+    $("#raw-summary").textContent = "";
+    for (const sel of ["#previews", "#raw", "#diagnostics", "#prompt"]) $(sel).replaceChildren(failed());
 }
 
 /* ---------------- Wiring ---------------- */
@@ -2792,6 +2852,9 @@ const browseFrame = $("#browse-frame");
 const browsePanel = $("#panel-browse");
 let browseFrameUrl = ""; // canonical URL the frame currently points at
 let pendingBrowseUrl = ""; // latest loaded URL the frame should show
+// True while a new selection loads, so the frame can't fetch any URL under it
+// before the selection is in place.
+let browseSelectionPending = false;
 let browseLoadTimer = null;
 let browseNavToken = 0; // guards against out-of-order srcdoc fetches
 // Nonce of the document currently in the frame; navigation messages from any
@@ -2818,6 +2881,7 @@ function tearDownBrowseFrame() {
     browseNavToken += 1;
     browseNonce = null;
     browseFrameUrl = "";
+    pendingBrowseUrl = "";
     browseFrame.srcdoc = "<!doctype html><title></title>";
 }
 
@@ -2855,6 +2919,7 @@ async function navBrowseFrame(rawUrl) {
 // tab visible or already initialised), skipping a redundant reload.
 function syncBrowseFrame(rawUrl) {
     const u = withScheme(rawUrl);
+    if (browseSelectionPending) return;
     if (u) pendingBrowseUrl = u;
     if (!pendingBrowseUrl) return;
     if (!browseActive() && !browsePanel.classList.contains("has-browse")) return;

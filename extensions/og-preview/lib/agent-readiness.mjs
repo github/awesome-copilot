@@ -11,6 +11,7 @@
 // nudges without nagging. Inspired by the categories on isitagentready.com.
 
 import dns from "node:dns/promises";
+import net from "node:net";
 import { fetchUrl } from "./http-fetch.mjs";
 
 // Known AI crawler / agent user-agents to look for in robots.txt.
@@ -67,6 +68,42 @@ function isJsonish(r) {
     return head.startsWith("{") || head.startsWith("[");
 }
 
+// A discovery document counts only when it parses and has the fields its spec
+// requires, so a generic 200 JSON error or SPA fallback isn't a detection. A
+// response cut at the probe limit can't be parsed and falls back to its shape.
+function jsonDoc(r, valid) {
+    if (!isJsonish(r)) return false;
+    if (r.truncated) return true;
+    let doc;
+    try {
+        doc = JSON.parse(r.body.toString("utf8"));
+    } catch {
+        return false;
+    }
+    if (!doc || typeof doc !== "object") return false;
+    if (!Array.isArray(doc) && ("error" in doc || Number(doc.status ?? doc.statusCode) >= 400)) return false;
+    return valid(doc);
+}
+
+const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const nonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
+const DOC_SHAPES = {
+    any: (doc) => (Array.isArray(doc) ? doc.length > 0 : Object.keys(doc).length > 0),
+    // A2A AgentCard: a name plus an endpoint.
+    a2a: (doc) => isObject(doc) && nonEmptyString(doc.name) &&
+        (nonEmptyString(doc.url) || Array.isArray(doc.supportedInterfaces) || Array.isArray(doc.additionalInterfaces)),
+    aiPlugin: (doc) => isObject(doc) && (nonEmptyString(doc.name_for_model) || nonEmptyString(doc.schema_version)),
+    oauthResource: (doc) => isObject(doc) && nonEmptyString(doc.resource), // RFC 9728
+    oauthServer: (doc) => isObject(doc) && nonEmptyString(doc.issuer), // RFC 8414
+    apiCatalog: (doc) => isObject(doc) && Array.isArray(doc.linkset), // RFC 9727
+};
+
+// A probe that failed, timed out, or was refused says nothing about whether the
+// file exists, so it is reported as inconclusive rather than missing.
+function unavailable(r) {
+    return !r || !r.ok || !r.status || r.status >= 500 || r.status === 401 || r.status === 403 || r.status === 429;
+}
+
 function fmtBytes(n, truncated = false) {
     if (!n) return "0 B";
     const size = n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
@@ -74,6 +111,7 @@ function fmtBytes(n, truncated = false) {
 }
 
 function missDetail(r) {
+    if (unavailable(r)) return r && r.ok && r.status ? `Couldn't check (HTTP ${r.status})` : "Couldn't check (request failed)";
     if (r && r.ok && r.status) return `Not found (HTTP ${r.status})`;
     return "Not found";
 }
@@ -83,6 +121,9 @@ function missDetail(r) {
 const DNS_AID_DEADLINE_MS = 5000;
 
 function dnsAid(host, deadlineMs = DNS_AID_DEADLINE_MS) {
+    // IP literals and reserved localhost names can't carry DNS-AID records.
+    const bare = host.replace(/^\[|\]$/g, "");
+    if (net.isIP(bare) || /(^|\.)localhost\.?$/i.test(bare)) return Promise.resolve({ ok: false, skipped: true });
     let timer;
     const deadline = new Promise((resolve) => {
         timer = setTimeout(() => resolve({ ok: false, timedOut: true }), deadlineMs);
@@ -202,16 +243,20 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
     const apiCatalogLink = linkRels.some((r) => /api-catalog/i.test(r));
 
     // --- protocol / agent discovery ---
-    const hasMcp = isJsonish(mcp1) || isJsonish(mcp2) || (mcp1.status === 200 && !looksLikeHtml(mcp1));
-    const hasA2a = isJsonish(a2a1) || isJsonish(a2a2);
-    const hasAiPlugin = isJsonish(aiPlugin);
-    const hasSkills = isJsonish(skills1) || isJsonish(skills2);
-    const hasOauthPr = isJsonish(oauthPr);
-    const hasOauthAs = isJsonish(oauthAs);
-    const apiCatalogFile = apiCatalog.status === 200 && isJsonish(apiCatalog);
+    const hasMcp = jsonDoc(mcp1, DOC_SHAPES.any) || jsonDoc(mcp2, DOC_SHAPES.any);
+    const hasA2a = jsonDoc(a2a1, DOC_SHAPES.a2a) || jsonDoc(a2a2, DOC_SHAPES.a2a);
+    const hasAiPlugin = jsonDoc(aiPlugin, DOC_SHAPES.aiPlugin);
+    const hasSkills = jsonDoc(skills1, DOC_SHAPES.any) || jsonDoc(skills2, DOC_SHAPES.any);
+    const hasOauthPr = jsonDoc(oauthPr, DOC_SHAPES.oauthResource);
+    const hasOauthAs = jsonDoc(oauthAs, DOC_SHAPES.oauthServer);
+    const apiCatalogFile = jsonDoc(apiCatalog, DOC_SHAPES.apiCatalog);
     const hasApiCatalog = apiCatalogFile || apiCatalogLink;
 
-    const scored = (ok, warnIfMissing) => (ok ? "pass" : warnIfMissing ? "warn" : "info");
+    // Missing is only reported when every probe behind a check answered; an
+    // inconclusive recommended check is informational, not a gap to fix.
+    const scored = (ok, warnIfMissing, probes = []) =>
+        ok ? "pass" : warnIfMissing && !probes.some(unavailable) ? "warn" : "info";
+    const robotsDetail = (text) => (unavailable(robots) ? missDetail(robots) : text);
 
     const categories = [
         {
@@ -221,7 +266,7 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                 {
                     id: "robots",
                     label: "robots.txt",
-                    status: scored(hasRobots, true),
+                    status: scored(hasRobots, true, [robots]),
                     detail: hasRobots
                         ? `Found · ${fmtBytes(robots.bytes, robots.truncated)}${sitemapInRobots ? " · declares Sitemap" : ""}`
                         : missDetail(robots),
@@ -229,12 +274,12 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                 {
                     id: "sitemap",
                     label: "XML sitemap",
-                    status: scored(hasSitemap, true),
+                    status: scored(hasSitemap, true, [robots, sitemapXml]),
                     detail: hasSitemap
                         ? sitemapInRobots
                             ? "Declared in robots.txt"
                             : "Found at /sitemap.xml"
-                        : missDetail(sitemapXml),
+                        : unavailable(sitemapXml) ? missDetail(sitemapXml) : robotsDetail(missDetail(sitemapXml)),
                 },
                 {
                     id: "link-headers",
@@ -251,7 +296,7 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                 {
                     id: "llms",
                     label: "llms.txt",
-                    status: scored(hasLlms, true),
+                    status: scored(hasLlms, true, [llms]),
                     detail: hasLlms
                         ? `Found · ${fmtBytes(llms.bytes, llms.truncated)}${hasLlmsFull ? " · llms-full.txt too" : ""}`
                         : missDetail(llms),
@@ -259,10 +304,10 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                 {
                     id: "markdown",
                     label: "Markdown content negotiation",
-                    status: scored(mdOk, true),
+                    status: scored(mdOk, true, [mdNeg]),
                     detail: mdOk
                         ? `Serves ${mdNeg.contentType.split(";")[0]} for Accept: text/markdown`
-                        : "No Markdown returned for Accept: text/markdown",
+                        : unavailable(mdNeg) ? missDetail(mdNeg) : "No Markdown returned for Accept: text/markdown",
                 },
             ],
         },
@@ -273,18 +318,18 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                 {
                     id: "ai-bots",
                     label: "AI crawler rules",
-                    status: scored(aiBotsFound.length > 0, true),
+                    status: scored(aiBotsFound.length > 0, true, [robots]),
                     detail: aiBotsFound.length
                         ? `robots.txt names ${aiBotsFound.length} AI agent(s): ${aiBotsFound.slice(0, 4).join(", ")}${
                               aiBotsFound.length > 4 ? "…" : ""
                           }`
-                        : "No AI-specific user-agent rules in robots.txt",
+                        : robotsDetail("No AI-specific user-agent rules in robots.txt"),
                 },
                 {
                     id: "content-signals",
                     label: "Content Signals",
-                    status: scored(contentSignals, false),
-                    detail: contentSignals ? "Content-Signal directives present" : "No Content-Signal policy in robots.txt",
+                    status: scored(contentSignals, false, [robots]),
+                    detail: contentSignals ? "Content-Signal directives present" : robotsDetail("No Content-Signal policy in robots.txt"),
                 },
             ],
         },
@@ -320,7 +365,13 @@ export async function checkAgentReadiness(rawUrl, policy = {}, { fresh = false }
                     id: "dns-aid",
                     label: "DNS for AI Discovery",
                     status: scored(aid.ok, false),
-                    detail: aid.ok ? `TXT ${aid.name}` : "No agent-discovery TXT record",
+                    detail: aid.ok
+                        ? `TXT ${aid.name}`
+                        : aid.skipped
+                          ? "Not applicable to IP or localhost hosts"
+                          : aid.timedOut
+                            ? "Couldn't check (DNS lookup timed out)"
+                            : "No agent-discovery TXT record",
                 },
             ],
         },
