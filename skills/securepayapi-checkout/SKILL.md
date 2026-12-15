@@ -87,6 +87,17 @@ const paid = pi.status === 'succeeded' && pi.amount === order.amount
 In a sandbox test compare `mode` with `sandbox` instead, and never ship goods
 for a sandbox payment.
 
+## Intent statuses
+
+An expired intent has no status of its own: compare `expires_at` with the clock.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `requires_payment` | Nothing was charged; also while the customer is still paying | Keep the widget open, the customer can pay |
+| `processing` | The charge was sent, the result is not final | Do not fulfil and do not ask for payment again; read it later |
+| `succeeded` | The payment was captured | Fulfil once, after the checks in step 3 |
+| `failed` | The last charge was declined, nothing was taken | The same intent takes another card |
+
 ## Rules that decide money
 
 - **The server decides the money.** Amount, currency and live/sandbox are fixed
