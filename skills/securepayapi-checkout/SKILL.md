@@ -31,7 +31,9 @@ talk to this API.
 2. **Browser**: mount the widget with the publishable key and the
    `client_secret`. The card is typed into an iframe served by securepayAPI,
    and 3-D Secure runs inside it, so card data never reaches the merchant.
-3. **Server**: read the intent back and fulfil only when it is `succeeded`.
+3. **Server**: read the intent back and fulfil only when it is `succeeded`. Run
+   this check from the server's own triggers too, not only from the browser
+   callback: the customer may close the page right after paying.
 
 The base URL is `https://checkout.securepayapi.com`. Keys come from the
 dashboard: `sp_client_...` is publishable, `sp_secret_...` stays on the server.
@@ -47,7 +49,7 @@ const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents'
     amount: 2000,                 // in cents: 2000 is 20.00 USD
     currency: 'USD',              // USD only
     externalid: 'shop-order-123', // optional, max 128 characters
-    notify_url: 'https://example.com/securepay/notify', // optional, public https host
+    notify_url: 'https://example.com/securepay/notify', // public https host, triggers step 3
     mode: 'sandbox',              // or 'live'; fixed at creation
   }),
 });
@@ -83,6 +85,15 @@ const pi = await r.json();
 const paid = pi.status === 'succeeded' && pi.amount === order.amount
   && pi.currency === 'USD' && pi.mode === 'live';
 ```
+
+Run this one function from three places, and make fulfilment happen once:
+
+- the request the page sends after `onSuccess`;
+- the `notify_url` handler;
+- a scheduled job that reads every stored intent whose order is still unpaid,
+  until it is `succeeded` or past `expires_at`. Notifications stop after a few
+  tries, so without this job a paid order can stay unfulfilled. An intent that
+  still reads `processing` at that point goes to a person to check.
 
 In a sandbox test compare `mode` with `sandbox` instead, and never ship goods
 for a sandbox payment.
@@ -123,6 +134,11 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
   `failed` and the same intent takes another card. It lives 7 days. Replace it
   only after `expires_at`, and never while it reads `processing` or
   `succeeded`.
+- **Freeze the order total once the intent exists.** The API cannot change an
+  intent's amount or cancel it, so a page left open can still pay the old
+  amount. If the cart must change, make a new order with its own intent and keep
+  checking the old one. If the old one is paid, honour that order or refund it in
+  the dashboard; never drop it silently.
 - **Never remove or re-create the widget, change the `clientSecret` or navigate
   away while a payment is active**: a wallet sheet or a 3-D Secure challenge may
   be open inside the iframe.
@@ -151,6 +167,8 @@ Report each item to the user as done, not done or not applicable:
 - the amount is computed on the server;
 - the secret key is absent from page code, logs and the repository;
 - fulfilment depends on step 3 only, and runs once per order;
+- an order is fulfilled even when the customer closes the page after paying;
+- the order total cannot change after its intent was created;
 - `pending` and `processing` never lead to a second charge;
 - the live domain is registered for the account;
 - a successful payment, a decline and a 3-D Secure payment were tried in
