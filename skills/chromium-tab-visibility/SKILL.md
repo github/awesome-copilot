@@ -18,7 +18,7 @@ For a public page with a visible event history, use a separate local Chrome prof
 ## Compare with Playwright
 
 - Record the browser version, headed or headless mode, and whether the test launched Chromium or attached to it. Capture the observable event sequence and application result before changing the app.
-- Playwright can apply focus emulation. For a control run in an already running disposable Chrome, attach with `chromium.connectOverCDP(endpoint, { noDefaults: true })` and use the existing default context from `browser.contexts()[0]`. Keep the endpoint private and close only the tabs created for the check. See [Playwright's CDP options](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp).
+- Playwright can apply focus emulation. For a control run in an already running disposable Chrome, attach with `chromium.connectOverCDP(endpoint, { noDefaults: true })` and use the existing default context from `browser.contexts()[0]`. Use Playwright 1.60 or later, which supports `noDefaults`. For earlier versions, use the desktop tab-strip check above. Keep the endpoint private and close only the tabs created for the check. See [the Playwright 1.60 release notes](https://playwright.dev/docs/release-notes#version-160).
 - When using `bringToFront()`, confirm it caused an actual `visibilitychange` on the page under test. Wait with a bounded numeric polling interval if reading a background tab. The default animation-frame polling may stall there. If tab activation changes focus but produces no visibility transition, repeat with the desktop tab strip.
 - A synthetic event can verify a handler receives an event. Use a native browser transition to verify that the application pauses and resumes at the intended times.
 
