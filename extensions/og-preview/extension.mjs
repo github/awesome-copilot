@@ -443,12 +443,18 @@ function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
     return code
         .replace(staticRe, (m, pre, q, s) => {
             const px = proxyResolve(s, baseUrl, prefix);
-            return px ? `${pre}${q}${px}${q}` : m;
+            return px ? `${pre}${jsString(px, q)}` : m;
         })
         .replace(dynamicRe, (m, q, s) => {
             const px = proxyResolve(s, baseUrl, prefix);
-            return px ? `import(${q}${px}${q})` : m;
+            return px ? `import(${jsString(px, q)})` : m;
         });
+}
+
+/** A JavaScript string literal for `value` using quote `q`. */
+function jsString(value, q) {
+    const escaped = String(value).replace(/[\\\n\r\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    return q + escaped.split(q).join(`\\${q}`) + q;
 }
 
 /** Rewrite url(...) and @import targets in CSS to proxied URLs (fixes web fonts,
@@ -466,17 +472,38 @@ function rewriteCss(css, baseUrl, prefix) {
         });
 }
 
+// Parses candidates as HTML does: a URL runs to whitespace (trailing commas end
+// the candidate), and descriptors run to the next comma outside parentheses.
+// Only HTTP(S) URLs are proxied; data: and other URLs are kept as written.
 function rewriteSrcset(value, baseUrl, prefix) {
-    if (/\bdata:/i.test(value)) return value;
-    return value
-        .split(",")
-        .map((candidate) => {
-            const [url, ...descriptors] = candidate.trim().split(/\s+/);
-            if (!url) return candidate;
-            const px = proxyResolve(url, baseUrl, prefix);
-            return [px || url, ...descriptors].join(" ");
-        })
-        .join(", ");
+    const out = [];
+    const n = value.length;
+    let i = 0;
+    while (i < n) {
+        while (i < n && /[\s,]/.test(value[i])) i += 1;
+        if (i >= n) break;
+        let j = i;
+        while (j < n && !/\s/.test(value[j])) j += 1;
+        let url = value.slice(i, j);
+        let descriptors = "";
+        if (url.endsWith(",")) {
+            url = url.replace(/,+$/, "");
+        } else {
+            let k = j;
+            let depth = 0;
+            while (k < n && (depth > 0 || value[k] !== ",")) {
+                if (value[k] === "(") depth += 1;
+                else if (value[k] === ")" && depth > 0) depth -= 1;
+                k += 1;
+            }
+            descriptors = value.slice(j, k).trim();
+            j = k;
+        }
+        i = j;
+        const px = /^data:/i.test(url) ? null : proxyResolve(url, baseUrl, prefix);
+        out.push(descriptors ? `${px || url} ${descriptors}` : px || url);
+    }
+    return out.join(", ");
 }
 
 // Import maps resolve bare specifiers to URLs, so their targets (and URL-like
@@ -842,6 +869,17 @@ async function handleRequest(entry, req, res) {
     const access = requestAccess(entry, req, reqUrl);
     if (!access) return sendJson(res, 403, { error: "Preview access denied." });
     path = access.path;
+    // A page's GET fetch/XHR with custom headers is preflighted from the opaque
+    // origin; answer it for the browse proxy without allowing any other method.
+    if (req.method === "OPTIONS" && !access.privileged && path.startsWith("/api/proxy/")) {
+        res.statusCode = 204;
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Allow-Methods", "GET");
+        const headers = String(req.headers["access-control-request-headers"] || "").replace(/[^\w\s,-]/g, "");
+        if (headers) res.setHeader("Access-Control-Allow-Headers", headers);
+        res.setHeader("Access-Control-Max-Age", "600");
+        return res.end();
+    }
     if (path !== "/api/open-session" && path !== "/api/create-issue" && req.method !== "GET") {
         return sendJson(res, 405, { error: "Use GET." });
     }
@@ -1052,7 +1090,9 @@ async function handleRequest(entry, req, res) {
                 res.setHeader("Content-Type", "text/css; charset=utf-8");
                 return res.end(rewriteCss(decodeBody(r.body, ct), r.url, prefix));
             }
-            if (isHtml) {
+            // HTML read by the page's own fetch/XHR is data, so it is returned
+            // unchanged; only navigations become framed documents.
+            if (isHtml && req.headers["sec-fetch-dest"] !== "empty") {
                 // A framed document gets its own capability under the scope of its
                 // own origin, which can only narrow the requesting document's scope.
                 const scope = capability.scope;
@@ -1061,7 +1101,7 @@ async function handleRequest(entry, req, res) {
                 const docPrefix = prefixFor(doc);
                 // A frame whose scope narrowed must not keep the requester's
                 // capability in its own URL, so it re-enters under its own.
-                if (docScope !== scope && req.headers["sec-fetch-dest"] !== "empty") {
+                if (docScope !== scope) {
                     res.statusCode = 307;
                     res.setHeader("Location", proxyEncode(r.url, docPrefix));
                     return res.end();
@@ -1101,6 +1141,9 @@ async function handleRequest(entry, req, res) {
             res.statusCode = 400;
             return res.end("Missing 'u'");
         }
+        // The renderer only shows its latest browse navigation, so only that one
+        // may change the canvas's authorization.
+        const navSeq = (entry.browseSeq = (entry.browseSeq || 0) + 1);
         try {
             const r = await fetchUrl(normalizeUrl(u), {
                 ...policy,
@@ -1116,7 +1159,7 @@ async function handleRequest(entry, req, res) {
             // Local authority stays with documents from the selected origin; a
             // link or redirect elsewhere gets the public-only capability, and the
             // canvas drops local access until the next explicit selection.
-            bindToDocument(entry, policy, r.url);
+            if (navSeq === entry.browseSeq) bindToDocument(entry, policy, r.url);
             const doc = documentCapability(capabilities, capabilityFor(capabilities, r.url));
             const nonce = randomBytes(16).toString("hex");
             const options = { prefix: prefixFor(doc), nonce, integrity: doc.integrity };
@@ -1199,10 +1242,7 @@ async function startServer(instanceId, currentUrl) {
         titleKey: currentUrl ? titleKey(currentUrl) : "",
         clients: new Set(),
     };
-    if (currentUrl) {
-        entry.policy = await authorizePreview(currentUrl);
-        entry.capabilities = createCapabilities(entry.policy);
-    }
+    if (currentUrl) await selectPreview(entry, currentUrl);
     const server = createServer((req, res) => {
         Promise.resolve(handleRequest(entry, req, res)).catch(() => {
             log("OG Viewer: request failed.", "warning");
@@ -1250,7 +1290,8 @@ const actionHandlers = {
         }
         bindToDocument(entry, selection.policy, data.requestedUrl);
         entry.currentUrl = data.requestedUrl;
-        broadcast(entry, { type: "load", url: data.requestedUrl });
+        // The UI reloads the selected URL, so redirect provenance is kept.
+        broadcast(entry, { type: "load", url: normalizeUrl(url) });
         syncTitle(entry, data.requestedUrl).catch(() => {});
         return { requestedUrl: data.requestedUrl, resolved: data.resolved, truncated: data.truncated };
     },
@@ -1261,6 +1302,8 @@ const actionHandlers = {
         return {
             requestedUrl: data.requestedUrl,
             truncated: data.truncated,
+            // Lists the parser stopped collecting, so `raw` may be incomplete.
+            capped: data.capped,
             resolved: data.resolved,
             raw: data.raw,
             diagnostics: data.diagnostics,

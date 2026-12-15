@@ -377,13 +377,13 @@ function addRepoCandidate(scores, owner, repo, score) {
 export function detectRepository(html) {
     if (!html) return null;
     const scores = new Map();
-    const ghRe = /\bgithub\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)((?:\/[^\s"'<>)]*)?)/gi;
+    const ghRe = /(?<![\w.-])(?:www\.)?github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)((?:\/[^\s"'<>)]*)?)/gi;
     let m;
     while ((m = ghRe.exec(html)) !== null) {
         addRepoCandidate(scores, m[1], m[2], scoreRepoPath(m[3] || ""));
     }
     // raw.githubusercontent.com/<owner>/<repo>/<ref>/... — treat like a blob link.
-    const rawRe = /\braw\.githubusercontent\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)\//gi;
+    const rawRe = /(?<![\w.-])raw\.githubusercontent\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)\//gi;
     while ((m = rawRe.exec(html)) !== null) {
         addRepoCandidate(scores, m[1], m[2], 60);
     }
@@ -632,8 +632,8 @@ function selectOgImage(tags) {
             group.url = value;
         } else if (key.startsWith("og:image:")) {
             const prop = key.slice("og:image:".length);
-            if (!OG_IMAGE_PROPS.has(prop)) continue;
-            group ??= {};
+            // Structured properties belong to a root tag; before one they are ignored.
+            if (!OG_IMAGE_PROPS.has(prop) || !group) continue;
             group[prop] ??= value;
         }
     }

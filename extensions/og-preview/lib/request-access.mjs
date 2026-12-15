@@ -61,7 +61,7 @@ export function requestAccess(entry, req, url) {
         const capabilities = entry.capabilities;
         const capability = capabilities.documents.get(browse[1]);
         const live = capability && (capability.scope === capabilities.local || capability.scope === capabilities.public);
-        if (!live || req.method !== "GET") return null;
+        if (!live || (req.method !== "GET" && req.method !== "OPTIONS")) return null;
         // Keep documents in use ahead of idle ones when the cap evicts.
         capabilities.documents.delete(browse[1]);
         capabilities.documents.set(browse[1], capability);

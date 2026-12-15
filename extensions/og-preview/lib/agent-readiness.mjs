@@ -70,10 +70,11 @@ function isJsonish(r) {
 
 // A discovery document counts only when it parses and has the fields its spec
 // requires, so a generic 200 JSON error or SPA fallback isn't a detection. A
-// response cut at the probe limit can't be parsed and falls back to its shape.
+// response cut at the probe limit can't be parsed, so it only counts where no
+// particular fields are required.
 function jsonDoc(r, valid) {
     if (!isJsonish(r)) return false;
-    if (r.truncated) return true;
+    if (r.truncated) return valid === DOC_SHAPES.any;
     let doc;
     try {
         doc = JSON.parse(r.body.toString("utf8"));

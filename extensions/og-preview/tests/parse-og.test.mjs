@@ -243,6 +243,17 @@ test("character references without a semicolon decode like HTML", () => {
     assert.equal(data.canonical, "https://example.com/a?x=1&copy=2&y=3%3C");
 });
 
+test("og:image structured properties need a root image", () => {
+    const data = parseMetadata(`<meta property="og:image:secure_url" content="https://a.example/1.png">`, BASE);
+    assert.equal(data.resolved.image, "");
+    assert.equal(data.diagnostics.find((d) => d.id === "og:image").ok, false);
+});
+
+test("github.com subdomains such as gist aren't repositories", () => {
+    assert.equal(detectRepository(`<a href="https://gist.github.com/octocat/abc123">gist</a>`), null);
+    assert.equal(detectRepository(`<a href="https://www.github.com/octo/repo/blob/main/a.md">x</a>`).slug, "octo/repo");
+});
+
 test("template contents and item microdata are not page metadata", () => {
     const data = parseMetadata(
         `<head><template><meta name="description" content="Inert"></template></head>

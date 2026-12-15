@@ -606,6 +606,40 @@ test("framed documents keep upstream error statuses, navigate within their own p
     });
 });
 
+test("srcset candidates are parsed individually, fetch/XHR HTML is untouched, and GET preflights pass", async () => {
+    const page = `<img srcset="/a,b.png 1x, data:image/gif;base64,AA 2x, /c.png 3x">`;
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end(req.url === "/frag.html" ? "<li>item</li>" : page);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.match(html, /\/api\/proxy\/http\/127\.0\.0\.1:\d+\/a,b\.png 1x, data:image\/gif;base64,AA 2x, [^"]+\/api\/proxy\/http\/127\.0\.0\.1:\d+\/c\.png 3x/);
+        const fragUrl = html.match(/http:\/\/[^" ]+\/browse\/[a-f0-9]{64}\/api\/proxy/)[0] + `/http/${new URL(origin).host}/frag.html`;
+        const frag = await fetch(fragUrl, { headers: { "Sec-Fetch-Dest": "empty" } });
+        assert.equal(await frag.text(), "<li>item</li>");
+        const preflight = await fetch(fragUrl, { method: "OPTIONS", headers: { "Access-Control-Request-Headers": "x-requested-with" } });
+        assert.equal(preflight.status, 204);
+        assert.equal(preflight.headers.get("access-control-allow-methods"), "GET");
+        assert.equal(preflight.headers.get("access-control-allow-headers"), "x-requested-with");
+        assert.equal((await fetch(fragUrl, { method: "POST" })).status, 403);
+    });
+});
+
+test("rewritten module imports stay valid string literals", async () => {
+    await withTarget((req, res) => {
+        if (req.url === "/mod.js") {
+            res.writeHead(302, { Location: "/it's/mod.js" });
+            return res.end();
+        }
+        res.setHeader("Content-Type", req.url.endsWith(".js") ? "text/javascript" : "text/html");
+        res.end(req.url.endsWith(".js") ? "import './dep.js';" : `<script type="module" src="/mod.js"></script>`);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        const js = await (await fetch(html.match(/http:\/\/[^"]+\/mod\.js/)[0])).text();
+        assert.match(js, /^import '[^']+\/it\\'s\/dep\.js';$/);
+    });
+});
+
 test("integrity that can't be recorded fails closed, and preview images aren't cached", async () => {
     const tags = Array.from({ length: 2001 }, (_, i) => `<script src="/s${i}.js" integrity="sha256-AAAA"></script>`).join("");
     await withTarget((req, res) => {
@@ -687,5 +721,7 @@ test("session actions send a prompt object and metadata actions report truncatio
     assert.match(instructions, /untrusted values[\s\S]*"repository": "octo\/repo"/, "page-derived values stay in the data block");
     assert.doesNotMatch(instructions, /`octo\/repo`/);
     const action = canvas.actions.find((a) => a.name === "get_metadata");
-    assert.equal((await action.handler({ input: { url: targetUrl } })).truncated, false);
+    const metadata = await action.handler({ input: { url: targetUrl } });
+    assert.equal(metadata.truncated, false);
+    assert.deepEqual(metadata.capped, []);
 });
