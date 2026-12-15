@@ -951,6 +951,8 @@ async function handleRequestUnbudgeted(entry, req, res) {
             if (reqUrl.searchParams.get("select") === "1") {
                 ({ policy, gen } = await selectPreview(entry, u));
             }
+            // Browse navigations must carry this selection generation.
+            res.setHeader("X-OG-Select-Gen", String(gen));
             let selected = false;
             try {
                 selected = normalizeUrl(u) === entry.selectedUrl;
@@ -1175,6 +1177,15 @@ async function handleRequestUnbudgeted(entry, req, res) {
         if (!u) {
             res.statusCode = 400;
             return res.end("Missing 'u'");
+        }
+        // A navigation requested by a document from an earlier selection must not
+        // run under a newer selection's policy.
+        if (reqUrl.searchParams.get("gen") !== String(entry.selectGen || 0)) {
+            res.statusCode = 409;
+            res.setHeader("Content-Type", "text/html; charset=utf-8");
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
+            return res.end(browseErrorPage(u, "The selection changed; reload to browse this page."));
         }
         // The renderer only shows its latest browse navigation, so only that one
         // may change the canvas's authorization.

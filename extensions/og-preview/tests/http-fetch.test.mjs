@@ -97,13 +97,19 @@ test("local selection rejects a later DNS answer that leaves its network scope",
     assert.equal(requests.length, 0);
 });
 
-test("a private selection is pinned to the addresses approved at selection", async (t) => {
+test("local selections are pinned to the addresses approved at selection", async (t) => {
     const requests = transport(t);
     t.mock.method(dns, "lookup", async () => [{ address: "10.0.0.5", family: 4 }]);
     const policy = await authorizePreview("http://intranet.example/", true);
     await fetchUrl("http://intranet.example/", policy);
     t.mock.method(dns, "lookup", async () => [{ address: "10.0.0.9", family: 4 }]);
     await assert.rejects(fetchUrl("http://intranet.example/", policy), /authorized addresses/);
+    assert.equal(requests.length, 1);
+
+    t.mock.method(dns, "lookup", async () => [{ address: "127.0.0.1", family: 4 }]);
+    const loopback = await authorizePreview("http://dev.example:3000/", false);
+    t.mock.method(dns, "lookup", async () => [{ address: "127.0.0.2", family: 4 }]);
+    await assert.rejects(fetchUrl("http://dev.example:3000/", loopback), /authorized addresses/, "loopback is pinned too");
     assert.equal(requests.length, 1);
 });
 

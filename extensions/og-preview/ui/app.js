@@ -2611,6 +2611,9 @@ async function load(rawUrl, opts) {
         );
         const data = await res.json();
         if (gen !== loadGen || data.superseded) return;
+        // Browse navigations carry the selection they were loaded under, so a
+        // document from an older selection can't navigate under a newer one.
+        selectGen = res.headers.get("X-OG-Select-Gen") || selectGen;
         browseSelectionPending = false;
         if (!res.ok || data.error) {
             throw new Error(data.error || `Request failed (${res.status})`);
@@ -2879,6 +2882,7 @@ let pendingBrowseUrl = ""; // latest loaded URL the frame should show
 // True while a new selection loads, so the frame can't fetch any URL under it
 // before the selection is in place.
 let browseSelectionPending = false;
+let selectGen = "";
 let browseLoadTimer = null;
 let browseNavToken = 0; // guards against out-of-order srcdoc fetches
 // Nonce of the document currently in the frame; navigation messages from any
@@ -2927,7 +2931,7 @@ async function navBrowseFrame(rawUrl) {
     const token = ++browseNavToken;
     browseNonce = null;
     try {
-        const res = await fetch(apiUrl("/api/proxy?u=" + encodeURIComponent(u)));
+        const res = await fetch(apiUrl("/api/proxy?u=" + encodeURIComponent(u) + "&gen=" + encodeURIComponent(selectGen)));
         const html = await res.text();
         if (token !== browseNavToken) return; // a newer navigation superseded us
         browseNonce = res.headers.get("X-OG-Browse-Nonce");

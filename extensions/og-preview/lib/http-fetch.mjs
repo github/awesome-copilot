@@ -111,9 +111,9 @@ export async function authorizePreview(
     return {
         authorizedOrigin: kind === "public" ? null : parsed.origin,
         authorizedScope: kind === "public" ? null : kind,
-        // Private hosts are pinned to the addresses approved at selection, so a
-        // later answer can't move the origin to another internal service.
-        authorizedAddresses: kind === "private" ? addresses.map((a) => a.address) : null,
+        // Local selections are pinned to the addresses approved at selection, so
+        // a later answer can't move the origin to another local service.
+        authorizedAddresses: kind === "public" ? null : addresses.map((a) => a.address),
         allowPrivateNetwork,
     };
 }

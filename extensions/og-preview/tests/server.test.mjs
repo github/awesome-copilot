@@ -57,9 +57,20 @@ after(async () => {
     await canvas.onClose({ instanceId: "test" });
     await new Promise((resolve) => target.close(resolve));
 });
+// Acts like the UI: browse navigations carry the latest selection generation
+// the metadata API reported.
+let selectGen = "";
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (...args) => {
+    const res = await realFetch(...args);
+    const gen = res.headers.get("x-og-select-gen");
+    if (gen) selectGen = gen;
+    return res;
+};
 function api(path) {
     const url = new URL(path, canvasUrl);
     url.searchParams.set("key", key);
+    if (url.pathname === "/api/proxy" && !url.searchParams.has("gen")) url.searchParams.set("gen", selectGen);
     return url;
 }
 async function browse() {
@@ -665,6 +676,16 @@ test("overlapping opens share one server, and close shuts it down", async () => 
     assert.equal(new URL(first.url).origin, new URL(second.url).origin);
     await canvas.onClose({ instanceId: "overlap" });
     await assert.rejects(fetch(new URL("/", first.url)));
+});
+
+test("browse navigations from an earlier selection are rejected", async () => {
+    await withTarget((req, res) => res.end("<title>Now</title>"), async (origin) => {
+        const stale = String(Number(selectGen) - 1);
+        const res = await fetch(api("/api/proxy?gen=" + stale + "&u=" + encodeURIComponent(origin)));
+        assert.equal(res.status, 409);
+        assert.doesNotMatch(await res.text(), /<title>Now<\/title>/);
+        assert.equal((await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).status, 200);
+    });
 });
 
 test("integrity that can't be recorded fails closed, and preview images aren't cached", async () => {
