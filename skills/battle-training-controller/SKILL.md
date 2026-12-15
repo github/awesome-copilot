@@ -84,7 +84,7 @@ without the platform:
 
 ### 3. Write `bot.js` (flowfield template)
 
-Start from this template and adapt only the adapter functions to the
+A ready-to-run copy of this controller is bundled as `scripts/bot.js`, with a simulation test in `scripts/simulate.mjs` (run `node scripts/simulate.mjs` from the skill directory). Start from that file or the template below, and adapt only the adapter functions to the
 current battle.training documentation. The strategy builds a flowfield
 (distance field) from every target with breadth-first search, then moves to
 the neighbouring cell with the lowest combined cost: distance to a target,
