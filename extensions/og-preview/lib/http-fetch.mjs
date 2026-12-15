@@ -111,6 +111,9 @@ export async function authorizePreview(
     return {
         authorizedOrigin: kind === "public" ? null : parsed.origin,
         authorizedScope: kind === "public" ? null : kind,
+        // Private hosts are pinned to the addresses approved at selection, so a
+        // later answer can't move the origin to another internal service.
+        authorizedAddresses: kind === "private" ? addresses.map((a) => a.address) : null,
         allowPrivateNetwork,
     };
 }
@@ -151,6 +154,7 @@ export function fetchUrl(rawUrl, options = {}) {
         allowPrivateNetwork = ALLOW_PRIVATE_NETWORK,
         authorizedOrigin = null,
         authorizedScope = null,
+        authorizedAddresses = null,
     } = options;
 
     return new Promise((resolvePromise, rejectPromise) => {
@@ -194,6 +198,9 @@ export function fetchUrl(rawUrl, options = {}) {
                     const kind = addressKind(address);
                     if (parsed.origin === localOrigin && (authorizedScope ? kind !== authorizedScope : kind === "public")) {
                         throw new Error("Destination left the authorized network scope.");
+                    }
+                    if (parsed.origin === localOrigin && authorizedAddresses && !authorizedAddresses.includes(address)) {
+                        throw new Error("Destination left the authorized addresses.");
                     }
                     if (kind !== "public" &&
                         (parsed.origin !== localOrigin ||

@@ -490,7 +490,9 @@ function rewriteSrcset(value, baseUrl, prefix) {
         let url = value.slice(i, j);
         let descriptors = "";
         if (url.endsWith(",")) {
-            url = url.replace(/,+$/, "");
+            let end = url.length;
+            while (end > 0 && url.charCodeAt(end - 1) === 44) end -= 1;
+            url = url.slice(0, end);
         } else {
             let k = j;
             let depth = 0;
@@ -561,27 +563,35 @@ function integrityMatches(body, integrity) {
         .filter(Boolean)
         .map((m) => ({ alg: m[1].toLowerCase(), digest: m[2].replace(/-/g, "+").replace(/_/g, "/") }));
     if (!items.length) return true;
-    const strongest = Math.max(...items.map((i) => SRI_ORDER[i.alg]));
-    return items
-        .filter((i) => SRI_ORDER[i.alg] === strongest)
-        .some((i) => createHash(i.alg).update(body).digest("base64") === i.digest);
+    let strongest = items[0];
+    for (const item of items) if (SRI_ORDER[item.alg] > SRI_ORDER[strongest.alg]) strongest = item;
+    // One digest of the body, compared with every candidate of that algorithm.
+    const digest = createHash(strongest.alg).update(body).digest("base64");
+    return items.some((i) => i.alg === strongest.alg && i.digest === digest);
 }
 
 const MAX_INTEGRITY_ENTRIES = 2000;
 const MAX_INTEGRITY_PER_URL = 8;
+// A real SRI list is a few hundred characters; cap what a document can retain.
+const MAX_INTEGRITY_VALUE_CHARS = 2048;
+const MAX_INTEGRITY_DOC_CHARS = 512 * 1024;
 
 // Record an expected digest for a document's resource. Every expectation for a
 // URL must match, and false means the caller must fail closed.
 function recordIntegrity(integrity, url, value) {
     const values = integrity.get(url);
+    if (values?.has(value)) return true;
+    if (value.length > MAX_INTEGRITY_VALUE_CHARS) return false;
+    const size = (integrity.retainedChars || 0) + value.length + (values ? 0 : url.length);
+    if (size > MAX_INTEGRITY_DOC_CHARS) return false;
     if (values) {
-        if (values.has(value)) return true;
         if (values.size >= MAX_INTEGRITY_PER_URL) return false;
         values.add(value);
-        return true;
+    } else {
+        if (integrity.size >= MAX_INTEGRITY_ENTRIES) return false;
+        integrity.set(url, new Set([value]));
     }
-    if (integrity.size >= MAX_INTEGRITY_ENTRIES) return false;
-    integrity.set(url, new Set([value]));
+    integrity.retainedChars = size;
     return true;
 }
 const STRIPPED_META = /^\s*(?:content-security-policy|refresh)\s*$/i;

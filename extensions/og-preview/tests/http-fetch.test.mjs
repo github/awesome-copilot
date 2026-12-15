@@ -97,6 +97,16 @@ test("local selection rejects a later DNS answer that leaves its network scope",
     assert.equal(requests.length, 0);
 });
 
+test("a private selection is pinned to the addresses approved at selection", async (t) => {
+    const requests = transport(t);
+    t.mock.method(dns, "lookup", async () => [{ address: "10.0.0.5", family: 4 }]);
+    const policy = await authorizePreview("http://intranet.example/", true);
+    await fetchUrl("http://intranet.example/", policy);
+    t.mock.method(dns, "lookup", async () => [{ address: "10.0.0.9", family: 4 }]);
+    await assert.rejects(fetchUrl("http://intranet.example/", policy), /authorized addresses/);
+    assert.equal(requests.length, 1);
+});
+
 test("authorization bounds its DNS lookup", async (t) => {
     t.mock.method(dns, "lookup", () => new Promise(() => {}));
     await assert.rejects(authorizePreview("http://slow.example/", false, { timeoutMs: 20 }), /timed out/);
