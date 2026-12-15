@@ -29,9 +29,9 @@ function addressKind(ip) {
             return addressKind(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
         }
         if (canonical === "::1") return "loopback";
-        // Global unicast only; exclude transition and documentation ranges.
+        // Global unicast (2000::/3) only; exclude transition and documentation ranges.
         const [first, second = "0"] = canonical.split(":");
-        if (/^[23]/.test(canonical) &&
+        if ((parseInt(first || "0", 16) & 0xe000) === 0x2000 &&
             !(first === "2001" && (parseInt(second || "0", 16) < 512 || second === "db8")) &&
             first !== "2002" && first !== "3fff") return "public";
         return "private";

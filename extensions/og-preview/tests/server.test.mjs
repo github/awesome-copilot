@@ -6,6 +6,7 @@ import dns from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
+import vm from "node:vm";
 import { registration, messages } from "./fixtures/sdk.mjs";
 
 const hooks = registerHooks({
@@ -159,7 +160,7 @@ for (const route of ["document", "resource"]) {
             const currentResource = resourceUrl(await browse());
             heldResponse.end(html);
             const delayedHtml = await pending;
-            assert.equal(resourceUrl(delayedHtml).href, oldResource.href);
+            assert.equal((await fetch(resourceUrl(delayedHtml))).status, 403, "issued under the revoked selection");
             const currentPrefix = currentResource.pathname.split("/api/proxy")[0];
             assert.ok(!delayedHtml.includes(currentPrefix), "old content never receives the new capability");
             assert.equal((await fetch(oldResource)).status, 403);
@@ -378,6 +379,16 @@ test("get_prompt names a redirect target only inside the page data", async () =>
     });
 });
 
+test("get_prompt returns the full final URL even when the payload clips it", async () => {
+    const action = canvas.actions.find((action) => action.name === "get_prompt");
+    await withSeoPage(async (origin) => {
+        const url = `${origin}/?q=${"a".repeat(1200)}`;
+        const result = await action.handler({ input: { url, includeAgentReadiness: false } });
+        assert.equal(result.url, url);
+        assert.ok(result.payload.url.final.endsWith("…"));
+    });
+});
+
 test("get_prompt composes only the requested modules and instructions", async () => {
     const action = canvas.actions.find((action) => action.name === "get_prompt");
     await withSeoPage(async (origin) => {
@@ -441,7 +452,8 @@ test("browse rewriting honors the document base, decoded attributes, and exact h
         const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/page")))).text();
         const proxied = (path) => new RegExp(`/browse/[a-f0-9]{64}/api/proxy/http/127\\.0\\.0\\.1:\\d+${path.replace(/[?.]/g, "\\$&")}`);
         assert.ok(html.startsWith("<!doctype html>"), "the doctype stays first");
-        assert.match(html, /<html><head><meta http-equiv="Content-Security-Policy"/, "injected into a new head, not <header>");
+        assert.match(html, /^<!doctype html><meta http-equiv="Content-Security-Policy"/, "injected before any page content");
+        assert.doesNotMatch(html, /<header><meta http-equiv/, "never inside <header>");
         assert.match(html, /<base href="http:\/\/127\.0\.0\.1:\d+\/app\/">/);
         assert.match(html, proxied("/app/main.js?a=1&amp;b=2"), "references are decoded once and escaped once");
         assert.doesNotMatch(html, /amp;amp;|amp%3B/);
@@ -453,6 +465,136 @@ test("browse rewriting honors the document base, decoded attributes, and exact h
         assert.doesNotMatch(html, /"integrity"/);
         assert.doesNotMatch(html, /http-equiv="refresh"/);
         assert.match(html, /form-action 'none'/);
+    });
+});
+
+test("the policy precedes page content, and the bridge reports the fetched URL", async () => {
+    const page = `<!-- note --><!doctype html><script>window.early = 1</script><template><head></head></template>
+<html><head><base href="/app/"><constructor></constructor></head><body>
+<script type="importmap">{"imports":{"lib":"vendor/lib.js"},"scopes":{"vendor/":{"x":"y.js"}}}</script></body></html>`;
+    await withTarget((req, res) => res.end(page), async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/page")))).text();
+        assert.doesNotMatch(html, /Couldn't load this page/, "an inherited-property tag name doesn't break the page");
+        assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("window.early"), "no page script runs before the policy");
+        assert.match(html, new RegExp(`var REAL="${origin}/page"`), "the bridge reports the fetched page, not its <base>");
+        assert.match(html, /var HAS_BASE=true/);
+        assert.match(html, /"lib":"http:[^"]+\/api\/proxy\/http\/127\.0\.0\.1:\d+\/app\/vendor\/lib\.js"/, "bare-relative addresses resolve");
+        assert.match(html, /"http:[^"]+\/api\/proxy\/http\/127\.0\.0\.1:\d+\/app\/vendor\/":\{"x":"http:[^"]+\/app\/y\.js"\}/);
+    });
+});
+
+test("the bridge scrolls fragments in place and keeps history URLs out of native calls", async () => {
+    await withTarget((req, res) => res.end("<!doctype html><title>Bridge</title>"), async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/docs/page")))).text();
+        const code = html.match(/<script>(\(function\(\)\{[\s\S]*?\}\)\(\);)<\/script>/)[1];
+        const posted = [];
+        const native = [];
+        const scrolled = [];
+        const listeners = {};
+        const context = {
+            URL,
+            URLSearchParams,
+            parent: { postMessage: (message) => posted.push(message) },
+            localStorage: { getItem() {} },
+            sessionStorage: { getItem() {} },
+            scrollTo: () => scrolled.push("top"),
+            document: {
+                readyState: "complete",
+                baseURI: `${origin}/docs/page`,
+                cookie: "",
+                addEventListener: (type, listener) => (listeners[type] = listener),
+                getElementById: (id) => (id === "sec" ? { scrollIntoView: () => scrolled.push(id) } : null),
+                getElementsByName: () => [],
+            },
+            history: {
+                pushState(...args) {
+                    native.push(args);
+                    if (args.length > 2) throw new Error("SecurityError");
+                },
+                replaceState: (...args) => native.push(args),
+            },
+        };
+        context.window = context;
+        vm.runInNewContext(code, context);
+        assert.equal(posted.at(-1).mode, "init");
+
+        let prevented = false;
+        const click = (href) =>
+            listeners.click({
+                button: 0,
+                preventDefault: () => (prevented = true),
+                target: { closest: () => ({ getAttribute: () => href, href: new URL(href, `${origin}/docs/page`).href, target: "" }) },
+            });
+        click("#sec");
+        assert.ok(prevented);
+        assert.deepEqual(scrolled, ["sec"]);
+        assert.equal(posted.length, 1, "a fragment link is not a navigation");
+
+        context.history.pushState({ step: 1 }, "", "next?x=1");
+        assert.deepEqual(native.at(-1), [{ step: 1 }, ""], "the native call never receives the page URL");
+        assert.deepEqual([posted.at(-1).url, posted.at(-1).mode], [`${origin}/docs/next?x=1`, "soft"]);
+
+        prevented = false;
+        click("/docs/next?x=1#sec");
+        assert.ok(prevented);
+        assert.deepEqual(scrolled, ["sec", "sec"], "a link to the current history URL's fragment scrolls");
+    });
+});
+
+test("proxied resources keep their raw query, and modules resolve relative imports upstream", async () => {
+    const seen = [];
+    await withTarget((req, res) => {
+        seen.push(req.url);
+        if (req.url === "/old/mod.js") {
+            res.writeHead(302, { Location: "/new/mod.js" });
+            return res.end();
+        }
+        res.setHeader("Content-Type", req.url.includes(".js") ? "text/javascript" : "text/html");
+        if (req.url.includes("mod.js")) return res.end(`import "./chunk.js"; import("../up.js");`);
+        if (req.url.includes(".js")) return res.end("1");
+        res.end(`<script src="/q.js?a=%20b&amp;c=~"></script><script type="module" src="/old/mod.js"></script>`);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        const resource = (name) => html.match(new RegExp(`http://[^"]+/${name}[^"]*`))[0].replace(/&amp;/g, "&");
+        assert.equal((await fetch(resource("q\\.js"))).status, 200);
+        assert.ok(seen.includes("/q.js?a=%20b&c=~"), `upstream query bytes are preserved: ${seen}`);
+        const module = await (await fetch(resource("old/mod\\.js"))).text();
+        assert.match(module, /\/api\/proxy\/http\/127\.0\.0\.1:\d+\/new\/chunk\.js/, "resolved against the redirect target");
+        assert.match(module, /\/api\/proxy\/http\/127\.0\.0\.1:\d+\/up\.js/);
+    });
+});
+
+test("each framed document keeps its own integrity expectations and loads its proxied resources", async () => {
+    const script = "console.log('ok');";
+    const good = `sha256-${createHash("sha256").update(script).digest("base64")}`;
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", req.url.endsWith(".js") ? "text/javascript" : "text/html");
+        if (req.url === "/shared.js") return res.end(script);
+        if (req.url === "/frame.html") return res.end(`<script src="/shared.js" integrity="sha256-AAAA"></script>`);
+        res.end(`<script src="/shared.js" integrity="${good}"></script><iframe src="/frame.html"></iframe>`);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        const url = (doc, name) => doc.match(new RegExp(`http://[^"]+/${name}`))[0];
+        const frame = await fetch(url(html, "frame\\.html"));
+        const policy = frame.headers.get("content-security-policy");
+        assert.match(policy, /^sandbox allow-scripts; default-src 'none'; script-src http:\/\/127\.0\.0\.1:\d+\/browse\/[a-f0-9]{64}\/api\/proxy\//);
+        const frameHtml = await frame.text();
+        assert.equal((await fetch(url(frameHtml, "shared\\.js"))).status, 502, "the frame's own expectation is enforced");
+        assert.equal((await fetch(url(html, "shared\\.js"))).status, 200, "the frame can't replace the page's expectation");
+    });
+});
+
+test("integrity that can't be recorded fails closed, and preview images aren't cached", async () => {
+    const tags = Array.from({ length: 2001 }, (_, i) => `<script src="/s${i}.js" integrity="sha256-AAAA"></script>`).join("");
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", req.url.endsWith(".png") ? "image/png" : "text/html");
+        res.end(req.url.endsWith(".png") ? "png" : tags);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.match(html, /\/api\/proxy\/http\/127\.0\.0\.1:\d+\/s1999\.js/);
+        assert.match(html, /<script src="\/s2000\.js" integrity="sha256-AAAA">/, "left unproxied, so the policy blocks it");
+        const image = await fetch(api("/api/img?u=" + encodeURIComponent(origin + "/og.png")));
+        assert.equal(image.headers.get("cache-control"), "no-store");
     });
 });
 

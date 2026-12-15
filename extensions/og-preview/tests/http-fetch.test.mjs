@@ -45,6 +45,15 @@ test("blocks private, mapped IPv6, transition, and loopback addresses without se
     assert.equal(requests.length, 0);
 });
 
+test("only 2000::/3 counts as global IPv6", async (t) => {
+    const requests = transport(t);
+    for (const host of ["[2::1]", "[20::1]", "[1fff::1]", "[4000::1]"]) {
+        await assert.rejects(fetchUrl(`http://${host}/`, { allowPrivateNetwork: false }), /authorized/, host);
+    }
+    assert.equal((await fetchUrl("http://[2606:4700::1]/", { allowPrivateNetwork: false })).status, 200);
+    assert.equal(requests.length, 1);
+});
+
 test("environment/private opt-in alone never permits discovered private destinations", async (t) => {
     const requests = transport(t);
     await assert.rejects(fetchUrl("http://10.0.0.1/", { allowPrivateNetwork: true }), /authorized/);

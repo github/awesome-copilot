@@ -2,18 +2,33 @@ import { randomBytes } from "node:crypto";
 
 const token = () => randomBytes(32).toString("hex");
 
+const MAX_DOCUMENTS = 256;
+
 /**
- * Browse capabilities for one selection. Sandboxed documents receive the
- * `local` capability only when they were served from the selected local origin;
- * every other document receives `public`, which cannot reach local services.
+ * Browse scopes for one selection. A document served from the selected local
+ * origin is issued under the `local` scope; every other document is issued under
+ * `public`, which cannot reach local services.
  */
 export function createCapabilities(policy = {}) {
     return {
         local: policy.authorizedOrigin ? { token: token(), policy } : null,
         public: { token: token(), policy: { ...policy, authorizedOrigin: null } },
-        // Subresource integrity expected by rewritten documents, keyed by URL.
-        integrity: new Map(),
+        documents: new Map(),
     };
+}
+
+/**
+ * A capability for one served document: its scope's network policy plus its own
+ * subresource-integrity expectations, so no other document (such as an embedded
+ * third-party frame) can replace them. Revoking the scope revokes it too.
+ */
+export function documentCapability(capabilities, scope) {
+    const doc = { token: token(), policy: scope.policy, scope, integrity: new Map() };
+    capabilities.documents.set(doc.token, doc);
+    while (capabilities.documents.size > MAX_DOCUMENTS) {
+        capabilities.documents.delete(capabilities.documents.keys().next().value);
+    }
+    return doc;
 }
 
 /** The capability a document served from `url` may hold. */
@@ -44,8 +59,9 @@ export function requestAccess(entry, req, url) {
     const browse = BROWSE_PATH.exec(url.pathname);
     if (browse) {
         const capabilities = entry.capabilities;
-        const capability = [capabilities.local, capabilities.public].find((c) => c && c.token === browse[1]);
-        if (!capability || req.method !== "GET") return null;
+        const capability = capabilities.documents.get(browse[1]);
+        const live = capability && (capability.scope === capabilities.local || capability.scope === capabilities.public);
+        if (!live || req.method !== "GET") return null;
         return { path: browse[2], privileged: false, capability, capabilities };
     }
     if (url.searchParams.get("key") === entry.uiToken) {

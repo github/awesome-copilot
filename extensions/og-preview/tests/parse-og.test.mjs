@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectRepository, parseMetadata } from "../lib/parse-og.mjs";
+import { decodeEntities, detectRepository, parseMetadata } from "../lib/parse-og.mjs";
 
 const BASE = "https://example.com/docs/";
 
@@ -244,4 +244,19 @@ test("repository detection trims long punctuation runs quickly", () => {
     const repo = detectRepository(`https://github.com/octo/x${".".repeat(200000)}a`);
     assert.ok(performance.now() - started < 1000);
     assert.equal(repo.repo, `x${".".repeat(200000)}a`);
+});
+
+test("numeric character references follow HTML's replacement rules", () => {
+    assert.equal(decodeEntities("&#146;&#151;&#x80;&#x9D;"), "\u2019\u2014\u20AC\u009D");
+    for (const ref of ["&#0;", "&#xD800;", "&#xDFFF;", "&#x110000;", "&#99999999999999999999;", "&#x0000000000041;"]) {
+        assert.equal(decodeEntities(ref), ref === "&#x0000000000041;" ? "A" : "\uFFFD", ref);
+    }
+});
+
+test("the absolute og:image check reads the root image, not its secure alternative", () => {
+    const data = parseMetadata(
+        `<meta property="og:image" content="/img.png"><meta property="og:image:secure_url" content="https://example.com/img.png">`,
+        BASE,
+    );
+    assert.equal(data.diagnostics.find((d) => d.id === "Absolute og:image URL").ok, false);
 });

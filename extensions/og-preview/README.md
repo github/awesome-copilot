@@ -79,22 +79,27 @@ against the same policy as IPv4. The original hostname remains in use for HTTP
 Host and TLS certificate verification.
 
 The host-provided canvas URL contains a private UI capability in its fragment.
-The renderer uses it for API calls and events; do not share that URL. Sandboxed
-pages receive a separate, revocable resource-only capability and cannot select
-origins or invoke session/issue actions. That capability is bound to the
-document's own origin: only a document served from the selected local origin can
-reach it, and a page reached by a link or redirect gets a public-only
-capability. Public errors omit exception details.
+The renderer keeps it in memory for API calls and events and removes it from the
+address before any page loads, because the browse frame inherits that URL; do not
+share the canvas URL. Each sandboxed document receives its own revocable,
+resource-only capability and cannot select origins or invoke session/issue
+actions. That capability is bound to the document's own origin: only a document
+served from the selected local origin can reach local services, and a page
+reached by a link or redirect gets a public-only capability. Public errors omit
+exception details.
 
 The browse frame runs scripts without `allow-same-origin`, under a content
 security policy (from the canvas page, which the `srcdoc` frame inherits, plus a
-per-document policy) that only allows requests to its own proxy path and blocks
-form submissions. The injected bridge routes the page's `fetch`/XHR calls and
+per-document policy injected before any page content) that only allows requests
+to its own proxy path and blocks form submissions. Nested frames get the same
+per-document policy. The injected bridge routes the page's `fetch`/XHR calls and
 GET forms through the proxy, and each document carries a nonce so navigation
 messages from a replaced document are ignored. Scripts, stylesheets, media,
 import maps, and inline module imports are rewritten against the document's
 effective `<base>`; `integrity` values are verified against the upstream bytes
-before rewriting. This is a preview transform, not an HTML sanitizer.
+before rewriting, per document, and a resource whose expectation can't be
+recorded is left blocked rather than loaded unchecked. Fragment links scroll in
+place, and history calls update the reported route without leaving the frame. This is a preview transform, not an HTML sanitizer.
 
 Run the dependency-free regression suite with Node.js 24:
 

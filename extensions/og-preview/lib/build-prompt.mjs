@@ -106,6 +106,17 @@ export function estimateTokens(text) {
 
 // Collects the names of every list or value that had to be cut, so the payload
 // can say so instead of letting a reader mistake a capped list for a complete one.
+// Parser caps mapped to the payload lists they can leave incomplete. Caps keep
+// the earliest tags, so first-value fields (title, description, canonical) are
+// unaffected; caps on data the payload doesn't include map to nothing.
+const CAPPED_PAYLOAD_PATHS = {
+    h1: ["seo.h1"],
+    alternates: ["seo.alternates"],
+    structuredData: ["seo.structuredData"],
+    metaTags: ["social.openGraph", "social.twitter", "otherMeta"],
+    linkTags: ["seo.alternates", "icons"],
+};
+
 function createLimiter() {
     const truncated = [];
     const mark = (name) => {
@@ -245,7 +256,9 @@ export function buildPayload({ data, agentReadiness = null, now = new Date() }) 
         document: { tagCount: data.tagCount ?? raw.length },
     };
 
-    for (const name of data.capped ?? []) mark(`seo.${name}`);
+    for (const name of data.capped ?? []) {
+        for (const path of CAPPED_PAYLOAD_PATHS[name] ?? []) mark(path);
+    }
     if (limiter.truncated.length) payload.truncated = limiter.truncated;
     return payload;
 }

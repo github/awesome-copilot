@@ -1,6 +1,9 @@
 "use strict";
 
 const previewKey = new URLSearchParams(location.hash.slice(1)).get("key") || "";
+// The browse frame is an about:srcdoc document that inherits this URL, so its
+// scripts could read the key from the fragment. Keep it in memory only.
+if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
 function apiUrl(path) {
     const url = new URL(path, location.origin);
     if (url.origin !== location.origin) throw new Error("Invalid preview API origin.");
@@ -301,10 +304,11 @@ function proxiedImageUrl(url) {
     return apiUrl("/api/img?u=" + encodeURIComponent(real));
 }
 
-function makeImage(url, className) {
+// Share images carry the page's alt text; favicons stay decorative.
+function makeImage(url, className, alt = "") {
     const src = proxiedImageUrl(url);
     if (!src) return el("div", { class: className });
-    const img = el("img", { class: className, src, alt: "", referrerpolicy: "no-referrer" });
+    const img = el("img", { class: className, src, alt: alt || "", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => {
         if (img.src !== TRANSPARENT) img.src = TRANSPARENT;
     });
@@ -976,7 +980,7 @@ function labeledCard(brand, name, card) {
 
 function facebookCard(d, domain) {
     return el("div", { class: "fb" }, [
-        makeImage(d.image, "card-img"),
+        makeImage(d.image, "card-img", d.imageAlt),
         el("div", { class: "meta" }, [
             el("div", { class: "domain", text: domain }),
             el("div", { class: "title", text: d.title || "(no title)" }),
@@ -992,7 +996,7 @@ function twitterCard(resolved, domain) {
     // Without an image X always falls back to the small (square-thumb) summary card.
     if (isSmall || !d.image) {
         return el("div", { class: "x small" }, [
-            makeImage(d.image, "card-img"),
+            makeImage(d.image, "card-img", d.imageAlt),
             el("div", { class: "meta" }, [
                 el("div", { class: "title", text: d.title || "(no title)" }),
                 d.description ? el("div", { class: "desc", text: d.description }) : null,
@@ -1004,7 +1008,7 @@ function twitterCard(resolved, domain) {
     // the bottom-left — it strips the headline and description text entirely.
     return el("div", { class: "x large" }, [
         el("div", { class: "x-media" }, [
-            makeImage(d.image, "card-img"),
+            makeImage(d.image, "card-img", d.imageAlt),
             el("span", { class: "domain-pill", text: domain }),
         ]),
     ]);
@@ -1012,7 +1016,7 @@ function twitterCard(resolved, domain) {
 
 function linkedinCard(d, domain) {
     return el("div", { class: "li" }, [
-        makeImage(d.image, "card-img"),
+        makeImage(d.image, "card-img", d.imageAlt),
         el("div", { class: "meta" }, [
             el("div", { class: "title", text: d.title || "(no title)" }),
             el("div", { class: "domain", text: domain }),
@@ -1029,7 +1033,7 @@ function slackCard(d, domain) {
         ]),
         el("div", { class: "title", text: d.title || "(no title)" }),
         d.description ? el("div", { class: "desc", text: d.description }) : null,
-        d.image ? makeImage(d.image, "card-img") : null,
+        d.image ? makeImage(d.image, "card-img", d.imageAlt) : null,
     ]);
     // Assign one property: page-supplied colors must never become a style declaration list.
     card.style.borderLeftColor = accent;
@@ -1042,7 +1046,7 @@ function discordCard(d, domain) {
         el("div", { class: "site", text: d.siteName || domain }),
         el("div", { class: "title", text: d.title || "(no title)" }),
         d.description ? el("div", { class: "desc", text: d.description }) : null,
-        d.image ? makeImage(d.image, "card-img") : null,
+        d.image ? makeImage(d.image, "card-img", d.imageAlt) : null,
     ]);
     card.style.borderLeftColor = accent;
     return card;
@@ -1050,7 +1054,7 @@ function discordCard(d, domain) {
 
 function blueskyCard(d, domain) {
     return el("div", { class: "bsky" }, [
-        makeImage(d.image, "card-img"),
+        makeImage(d.image, "card-img", d.imageAlt),
         el("div", { class: "meta" }, [
             el("div", { class: "title", text: d.title || "(no title)" }),
             d.description ? el("div", { class: "desc", text: d.description }) : null,
@@ -1062,7 +1066,7 @@ function blueskyCard(d, domain) {
 function teamsCard(d, domain) {
     return el("div", { class: "teams" }, [
         el("div", { class: "site" }, [d.favicon ? makeImage(d.favicon, "") : null, d.siteName || domain]),
-        d.image ? makeImage(d.image, "card-img") : null,
+        d.image ? makeImage(d.image, "card-img", d.imageAlt) : null,
         el("div", { class: "meta" }, [
             el("div", { class: "title", text: d.title || "(no title)" }),
             d.description ? el("div", { class: "desc", text: d.description }) : null,
@@ -1081,7 +1085,7 @@ function redditCard(d, domain) {
                 octicon("link-external", 12, "rd-ext"),
             ]),
         ]),
-        d.image ? el("div", { class: "reddit-thumb" }, [makeImage(d.image, "card-img")]) : null,
+        d.image ? el("div", { class: "reddit-thumb" }, [makeImage(d.image, "card-img", d.imageAlt)]) : null,
     ]);
 }
 
@@ -1089,7 +1093,7 @@ function redditCard(d, domain) {
 // mirroring Mastodon's .status-card rendering for a large preview image.
 function mastodonCard(d, domain) {
     return el("div", { class: "mastodon" }, [
-        d.image ? makeImage(d.image, "card-img") : null,
+        d.image ? makeImage(d.image, "card-img", d.imageAlt) : null,
         el("div", { class: "meta" }, [
             el("div", { class: "provider", text: d.siteName || domain }),
             el("div", { class: "title", text: d.title || "(no title)" }),
@@ -1813,6 +1817,8 @@ let readinessData = null;
 let readinessStartedFor = null;
 const readinessCache = new Map();
 const READINESS_CACHE_SIZE = 20;
+// Matches the server's origin-probe lifetime so reports don't outlive it.
+const READINESS_CACHE_TTL_MS = 5 * 60 * 1000;
 // Set by an explicit refresh so the next probe skips both the renderer cache
 // and the server's origin cache.
 let readinessFresh = false;
@@ -2037,6 +2043,14 @@ function renderAgentReadiness(body, ar, repo) {
 
 let arSeq = 0;
 
+function originOf(url) {
+    try {
+        return new URL(url).origin;
+    } catch {
+        return url;
+    }
+}
+
 async function refreshAgentReadiness(data) {
     const body = $("#ar-body");
     if (!body) return;
@@ -2050,8 +2064,16 @@ async function refreshAgentReadiness(data) {
     try {
         const fresh = readinessFresh;
         readinessFresh = false;
-        if (fresh) readinessCache.delete(targetUrl);
-        let ar = readinessCache.get(targetUrl);
+        if (fresh) {
+            // Origin-level checks are shared, so a refresh invalidates every
+            // cached report for the same origin.
+            const origin = originOf(targetUrl);
+            for (const key of [...readinessCache.keys()]) {
+                if (originOf(key) === origin) readinessCache.delete(key);
+            }
+        }
+        const cached = readinessCache.get(targetUrl);
+        let ar = cached && Date.now() - cached.at < READINESS_CACHE_TTL_MS ? cached.report : null;
         if (!ar) {
             const res = await fetch(
                 apiUrl("/api/agent-readiness?u=" + encodeURIComponent(targetUrl) + (fresh ? "&fresh=1" : "")),
@@ -2060,7 +2082,7 @@ async function refreshAgentReadiness(data) {
             if (seq !== arSeq) return; // a newer load superseded this probe
             if (!res.ok || ar.error) throw new Error(ar.error || `Request failed (${res.status})`);
             readinessCache.delete(targetUrl);
-            readinessCache.set(targetUrl, ar);
+            readinessCache.set(targetUrl, { at: Date.now(), report: ar });
             while (readinessCache.size > READINESS_CACHE_SIZE) readinessCache.delete(readinessCache.keys().next().value);
         }
         renderAgentReadiness(body, ar, data.repository);

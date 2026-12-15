@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capabilityFor, createAccess, createCapabilities, requestAccess } from "../lib/request-access.mjs";
+import { capabilityFor, createAccess, createCapabilities, documentCapability, requestAccess } from "../lib/request-access.mjs";
 
 const req = { method: "GET", headers: { host: "127.0.0.1:4321" } };
 const local = { authorizedOrigin: "http://127.0.0.1:3000", allowPrivateNetwork: false };
@@ -15,7 +15,10 @@ test("requires the UI key and literal server host for privileged routes", () => 
 
 test("browse keys only grant GET access to exact proxy routes", () => {
     const entry = { ...createAccess(), capabilities: createCapabilities(local), url: "http://127.0.0.1:4321/" };
-    for (const capability of [entry.capabilities.local, entry.capabilities.public]) {
+    for (const scope of [entry.capabilities.local, entry.capabilities.public]) {
+        assert.equal(requestAccess(entry, req, new URL(`/browse/${scope.token}/api/proxy`, entry.url)), null);
+        const capability = documentCapability(entry.capabilities, scope);
+        assert.equal(capability.policy, scope.policy);
         const prefix = `/browse/${capability.token}`;
         for (const path of ["/api/proxy", "/api/proxy/http/example.com/path"]) {
             const url = new URL(prefix + path, entry.url);
@@ -51,4 +54,17 @@ test("only documents from the selected local origin hold local authority", () =>
         assert.equal(capability.policy.authorizedOrigin, null);
     }
     assert.equal(createCapabilities({}).local, null);
+});
+test("each document has its own integrity expectations and dies with its scope", () => {
+    const entry = { ...createAccess(), capabilities: createCapabilities(local), url: "http://127.0.0.1:4321/" };
+    const first = documentCapability(entry.capabilities, entry.capabilities.local);
+    const embedded = documentCapability(entry.capabilities, entry.capabilities.public);
+    first.integrity.set("https://cdn.example/app.js", "sha256-a");
+    embedded.integrity.set("https://cdn.example/app.js", "sha256-b");
+    assert.equal(first.integrity.get("https://cdn.example/app.js"), "sha256-a");
+
+    const url = (doc) => new URL(`/browse/${doc.token}/api/proxy`, entry.url);
+    entry.capabilities.local = null;
+    assert.equal(requestAccess(entry, req, url(first)), null, "revoking the scope revokes its documents");
+    assert.equal(requestAccess(entry, req, url(embedded)).capability, embedded);
 });

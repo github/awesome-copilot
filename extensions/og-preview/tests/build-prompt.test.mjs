@@ -464,3 +464,10 @@ test("extension.json get_prompt schema matches the prompt modules", async () => 
     assert.match(modules.description, new RegExp(`Defaults to: ${DEFAULT_MODULE_IDS.join(", ")}\\.`));
     assert.equal(instructions.maxLength, MAX_INSTRUCTIONS_CHARS);
 });
+
+test("parser caps name the payload lists they affect", () => {
+    const data = parseMetadata("<title>T</title>", FINAL);
+    data.capped = ["metaTags", "linkTags", "microdata"];
+    const { truncated } = buildPayload({ data, now: NOW });
+    assert.deepEqual(truncated, ["social.openGraph", "social.twitter", "otherMeta", "seo.alternates", "icons"]);
+});

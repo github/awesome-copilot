@@ -19,7 +19,7 @@ import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/exte
 import manifest from "./extension.json" with { type: "json" };
 
 import { decodeBody, fetchUrl, normalizeUrl, authorizePreview } from "./lib/http-fetch.mjs";
-import { capabilityFor, createAccess, createCapabilities, requestAccess } from "./lib/request-access.mjs";
+import { capabilityFor, createAccess, createCapabilities, documentCapability, requestAccess } from "./lib/request-access.mjs";
 import { parseMetadata, tokenize } from "./lib/parse-og.mjs";
 import { checkAgentReadiness } from "./lib/agent-readiness.mjs";
 import {
@@ -273,14 +273,18 @@ function escapeHtmlAttr(s) {
 // postMessage navigation events to the parent. It also keeps link clicks and
 // SPA history changes flowing back through /api/proxy so the browse frame stays
 // embeddable and the parent can mirror the live route into the preview.
-function browseBridgeScript(finalUrl, proxyBase, nonce) {
-    const real = JSON.stringify(finalUrl).replace(/</g, "\\u003c");
+function browseBridgeScript(pageUrl, proxyBase, nonce, hasBase) {
+    const real = JSON.stringify(pageUrl).replace(/</g, "\\u003c");
     const base = JSON.stringify(proxyBase).replace(/</g, "\\u003c");
     const id = JSON.stringify(nonce || "").replace(/</g, "\\u003c");
     return `<script>(function(){
 var REAL=${real};
 var PROXY=${base};
 var NONCE=${id};
+/* The page's current URL (advanced by history calls), and whether the page
+   declared its own <base>; otherwise the injected <base> is just the page URL. */
+var CUR=REAL;
+var HAS_BASE=${hasBase ? "true" : "false"};
 /* This frame is sandboxed without allow-same-origin (so it can't escape to the
    host canvas), which gives it an opaque origin. On an opaque origin, touching
    localStorage / sessionStorage / document.cookie throws SecurityError, which
@@ -302,24 +306,43 @@ function px(a){return PROXY+"?u="+encodeURIComponent(a);}
    window.location (which is about:srcdoc in this frame), yielding values like
    "about:srcdoc?aspire-lang=csharp". Re-apply such a URL's query/hash onto the
    real page URL so navigation points at a real page, not about:srcdoc. */
-function resolveNav(u){
- var x;try{x=new URL(String(u),REAL);}catch(_){return null;}
+function resolveNav(u,base){
+ var x;try{x=new URL(String(u),base||CUR);}catch(_){return null;}
  if(/^https?:$/i.test(x.protocol))return x.toString();
- if(x.protocol==="about:"){try{var b=new URL(REAL);b.search=x.search||"";b.hash=x.hash||"";return b.toString();}catch(_){return null;}}
+ if(x.protocol==="about:"){try{var b=new URL(CUR);b.search=x.search||"";b.hash=x.hash||"";return b.toString();}catch(_){return null;}}
  return null;
 }
+/* The injected http(s) <base> would send fragment links away from this
+   about:srcdoc document, so same-document fragments scroll in place. */
+function scrollToFragment(hash){
+ var id=String(hash||"").replace(/^#/,"");try{id=decodeURIComponent(id);}catch(_){}
+ var t=id?(document.getElementById(id)||document.getElementsByName(id)[0]):null;
+ if(t&&t.scrollIntoView)t.scrollIntoView();else if(!id||id.toLowerCase()==="top")window.scrollTo(0,0);
+}
+function samePage(a,b){try{var x=new URL(a),y=new URL(b);x.hash="";y.hash="";return x.href===y.href;}catch(_){return false;}}
 document.addEventListener("click",function(e){
  if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
  var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;
  if(!a)return;
  var href=a.getAttribute("href");
- if(!href||href.charAt(0)==="#")return;
+ if(!href)return;
  if(/^(mailto:|tel:|javascript:|data:)/i.test(href))return;
  if(a.target&&a.target!==""&&a.target!=="_self")return;
+ if(href.charAt(0)==="#"){e.preventDefault();scrollToFragment(href);return;}
  var abs=resolveNav(a.href);if(!abs)return;
- e.preventDefault();post(abs,"hard");
+ e.preventDefault();
+ if(samePage(abs,CUR)&&abs.indexOf("#")!==-1){scrollToFragment(new URL(abs).hash);return;}
+ post(abs,"hard");
 },true);
-function wrap(n){var o=history[n];if(typeof o!=="function")return;history[n]=function(){var r=o.apply(this,arguments);try{var u=arguments[2];if(u!=null){var nav=resolveNav(u);if(nav)post(nav,"soft");}}catch(_){}return r;};}
+/* A page-relative history URL resolves against the injected http(s) base and
+   throws SecurityError in this about:srcdoc frame, so the URL is tracked here
+   instead of being passed to the native call. */
+function wrap(n){var o=history[n];if(typeof o!=="function")return;history[n]=function(state,title,u){
+ if(u==null)return o.call(this,state,title);
+ var nav=resolveNav(u,HAS_BASE?document.baseURI:CUR);
+ try{o.call(this,state,title);}catch(_){}
+ if(nav){CUR=nav;post(nav,"soft");}
+};}
 wrap("pushState");wrap("replaceState");
 /* Forms cannot submit directly (form-action 'none'); unhandled GET forms become
    proxied navigations. */
@@ -395,9 +418,9 @@ function proxyDecodePath(pathname, search) {
 }
 
 /** Rewrite ES-module import specifiers in JS to proxied URLs. Root-relative and
- *  absolute specifiers are always rewritten. Relative (./, ../) specifiers are
- *  rewritten only for inline modules (`relative: true`); in proxied module files
- *  they already resolve against the proxied module URL. Every quantifier is
+ *  absolute specifiers are always rewritten; relative (./, ../) specifiers are
+ *  rewritten with `relative: true`, resolved against the module's real (final)
+ *  URL so redirects and `../` above the upstream root stay correct. Every quantifier is
  *  bounded so hostile input cannot trigger quadratic scans. */
 function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
     const spec = relative ? "(?:\\/|https?:\\/\\/|\\.\\.?\\/)" : "(?:\\/|https?:\\/\\/)";
@@ -446,8 +469,12 @@ function rewriteSrcset(value, baseUrl, prefix) {
 }
 
 // Import maps resolve bare specifiers to URLs, so their targets (and URL-like
-// keys) must point into the proxy as well. Integrity entries are verified by the
-// proxy against upstream bytes and dropped, since the frame receives rewritten code.
+// keys) must point into the proxy as well. Addresses and scope prefixes are
+// resolved against the base like any URL; only specifier keys may be bare names.
+// Integrity entries are verified by the proxy against upstream bytes and dropped,
+// since the frame receives rewritten code. One that can't be recorded stays in
+// the map under its proxied URL, so the browser rejects the rewritten bytes
+// rather than loading the module unchecked.
 function rewriteImportMap(text, baseUrl, prefix, integrity) {
     let map;
     try {
@@ -457,10 +484,11 @@ function rewriteImportMap(text, baseUrl, prefix, integrity) {
     }
     if (!map || typeof map !== "object") return text;
     const urlLike = (s) => /^(?:\/|\.\.?\/|https?:\/\/)/i.test(s);
-    const mapUrl = (s) => (typeof s === "string" && urlLike(s) && proxyResolve(s, baseUrl, prefix)) || s;
+    const mapUrl = (s) => (typeof s === "string" && proxyResolve(s, baseUrl, prefix)) || s;
+    const mapKey = (s) => (urlLike(s) ? mapUrl(s) : s);
     const mapSpecifierMap = (m) =>
         m && typeof m === "object"
-            ? Object.fromEntries(Object.entries(m).map(([k, v]) => [mapUrl(k), mapUrl(v)]))
+            ? Object.fromEntries(Object.entries(m).map(([k, v]) => [mapKey(k), mapUrl(v)]))
             : m;
     if (map.imports) map.imports = mapSpecifierMap(map.imports);
     if (map.scopes && typeof map.scopes === "object") {
@@ -469,11 +497,14 @@ function rewriteImportMap(text, baseUrl, prefix, integrity) {
         );
     }
     if (map.integrity && typeof map.integrity === "object") {
+        const unrecorded = {};
         for (const [url, value] of Object.entries(map.integrity)) {
             const abs = resolveHttp(url, baseUrl);
-            if (abs && typeof value === "string" && integrity.size < MAX_INTEGRITY_ENTRIES) integrity.set(abs, value);
+            if (!abs || typeof value !== "string") continue;
+            if (!recordIntegrity(integrity, abs, value)) unrecorded[proxyEncode(abs, prefix)] = value;
         }
-        delete map.integrity;
+        if (Object.keys(unrecorded).length) map.integrity = unrecorded;
+        else delete map.integrity;
     }
     return JSON.stringify(map).replace(/</g, "\\u003c");
 }
@@ -496,6 +527,19 @@ function integrityMatches(body, integrity) {
 }
 
 const MAX_INTEGRITY_ENTRIES = 2000;
+
+// Record an expected digest for a document's resource. Every expectation for a
+// URL must match, and false means the caller must fail closed.
+function recordIntegrity(integrity, url, value) {
+    const values = integrity.get(url);
+    if (values) {
+        if (!values.includes(value)) values.push(value);
+        return true;
+    }
+    if (integrity.size >= MAX_INTEGRITY_ENTRIES) return false;
+    integrity.set(url, [value]);
+    return true;
+}
 const STRIPPED_META = /^\s*(?:content-security-policy|refresh)\s*$/i;
 const PROXIED_LINK_RELS = /(?:^|\s)(?:stylesheet|preload|modulepreload|prefetch|icon|apple-touch-icon|manifest)(?:\s|$)/i;
 const RESOURCE_ATTRS = {
@@ -509,6 +553,13 @@ const RESOURCE_ATTRS = {
     object: ["data"],
     iframe: ["src"],
 };
+
+/** Drop only the UI's `key` parameter, leaving every other query byte intact. */
+function withoutKeyParam(search) {
+    if (!search) return "";
+    const parts = search.slice(1).split("&").filter((part) => part.split("=")[0] !== "key");
+    return parts.length ? `?${parts.join("&")}` : "";
+}
 
 function serializeTag(name, attrs, selfClosing) {
     let s = `<${name}`;
@@ -536,20 +587,36 @@ function browseCsp(prefix) {
     ].join("; ");
 }
 
-function browseHead({ baseUrl, prefix, nonce }) {
+// `baseUrl` resolves resources; `pageUrl` is the fetched page the bridge reports.
+function browseHead({ baseUrl, pageUrl = baseUrl, prefix, nonce }) {
     return (
         `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(browseCsp(prefix))}">` +
         `<base href="${escapeHtmlAttr(baseUrl)}">` +
-        browseBridgeScript(baseUrl, prefix + "/api/proxy", nonce)
+        browseBridgeScript(pageUrl, prefix + "/api/proxy", nonce, baseUrl !== pageUrl)
     );
+}
+
+/** Index just past a leading doctype (after a BOM, whitespace, and comments), or -1. */
+function doctypeEnd(html) {
+    let i = html.charCodeAt(0) === 0xfeff ? 1 : 0;
+    for (;;) {
+        while (i < html.length && /\s/.test(html[i])) i += 1;
+        if (!html.startsWith("<!--", i)) break;
+        const close = html.indexOf("-->", i + 4);
+        if (close === -1) return -1;
+        i = close + 3;
+    }
+    if (html.slice(i, i + 9).toLowerCase() !== "<!doctype") return -1;
+    const end = html.indexOf(">", i + 9);
+    return end === -1 ? -1 : end + 1;
 }
 
 // Rewrite a fetched HTML document so it renders AND runs inside the browse frame,
 // in one linear pass over its tokens: drop the page's own <base>/CSP/refresh,
 // route scripts, stylesheets, media, and inline-style urls through the proxy
 // (resolved against the document's effective base, with HTML references decoded
-// once), rewrite inline module imports, then inject a network policy, the
-// effective <base>, and the nav bridge.
+// once), rewrite inline module imports, and inject a network policy, the
+// effective <base>, and the nav bridge ahead of any page-controlled content.
 function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
     // Stream tokens twice instead of materializing them: tag-heavy documents
     // near the size cap would otherwise retain millions of token objects.
@@ -565,24 +632,24 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
     }
     const baseUrl = (baseTag && resolveHttp(baseTag.attrs.href, finalUrl)) || finalUrl;
 
+    // The policy and bridge go right after a leading doctype (and any comments
+    // before it), so no page script or <template> can precede them. The parser
+    // places them in the implied <head>, and the page's own <html>/<head> tags
+    // that follow still apply.
     const out = [];
     let cursor = 0;
-    let fallbackAt = 0;
-    const doctype = /^\uFEFF?\s*<!doctype\b/i.exec(html);
-    if (doctype) {
-        const end = html.indexOf(">", doctype[0].length);
-        if (end !== -1) {
-            out.push(html.slice(0, end + 1));
-            cursor = end + 1;
-            fallbackAt = out.length;
-        }
+    const prologEnd = doctypeEnd(html);
+    if (prologEnd !== -1) {
+        out.push(html.slice(0, prologEnd));
+        cursor = prologEnd;
     }
-    let headAt = -1;
-    let htmlAt = -1;
+    out.push(browseHead({ baseUrl, pageUrl: finalUrl, prefix, nonce }));
+    // A resource with an integrity value is proxied only when its expectation is
+    // recorded; otherwise it keeps its upstream URL, which the policy blocks.
     const proxied = (spec, record) => {
         const abs = resolveHttp(spec, baseUrl);
         if (!abs) return null;
-        if (record && integrity.size < MAX_INTEGRITY_ENTRIES) integrity.set(abs, record);
+        if (record && !recordIntegrity(integrity, abs, record)) return null;
         return proxyResolve(spec, baseUrl, prefix);
     };
 
@@ -612,7 +679,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
                 delete attrs.integrity;
                 changed = true;
             }
-        } else if (RESOURCE_ATTRS[name]) {
+        } else if (Object.hasOwn(RESOURCE_ATTRS, name)) {
             for (const key of RESOURCE_ATTRS[name]) {
                 if (!attrs[key]) continue;
                 const next = key === "srcset" ? rewriteSrcset(attrs[key], baseUrl, prefix) : proxied(attrs[key]);
@@ -644,15 +711,8 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity }) {
             out.push(text);
             cursor = token.end + token.text.length;
         }
-        if (name === "head" && headAt === -1) headAt = out.length;
-        if (name === "html" && htmlAt === -1) htmlAt = out.length;
     }
     out.push(html.slice(cursor));
-
-    const inject = browseHead({ baseUrl, prefix, nonce });
-    if (headAt !== -1) out.splice(headAt, 0, inject);
-    else if (htmlAt !== -1) out.splice(htmlAt, 0, `<head>${inject}</head>`);
-    else out.splice(fallbackAt, 0, `<head>${inject}</head>`);
     return out.join("");
 }
 
@@ -839,7 +899,8 @@ async function handleRequest(entry, req, res) {
             const img = await fetchUrl(u, { ...policy, accept: "image/*,*/*;q=0.8", timeoutMs: 12000 });
             res.statusCode = img.status >= 400 ? img.status : 200;
             res.setHeader("Content-Type", img.contentType || "application/octet-stream");
-            res.setHeader("Cache-Control", "public, max-age=300");
+            // Reload must show an edited image even when og:image is unchanged.
+            res.setHeader("Cache-Control", "no-store");
             // Untrusted bytes: never sniffed, and inert if opened as a document.
             res.setHeader("X-Content-Type-Options", "nosniff");
             res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
@@ -916,19 +977,24 @@ async function handleRequest(entry, req, res) {
     // load them, and rewrites JS imports / CSS urls so the dependency graph stays
     // inside the proxy. The path layout makes relative module imports resolve.
     if (path.startsWith("/api/proxy/")) {
-        const search = new URLSearchParams(reqUrl.search);
-        if (access.privileged) search.delete("key");
-        const target = proxyDecodePath(path, search.size ? `?${search}` : "");
+        // Keep the raw query: reserializing it changes bytes (%20 to +, ~ to %7E),
+        // which breaks signed URLs and integrity lookups.
+        const search = access.privileged ? withoutKeyParam(reqUrl.search) : reqUrl.search;
+        const target = proxyDecodePath(path, search);
         if (!target) {
             res.statusCode = 400;
             return res.end("Bad proxy path");
         }
-        const capability = access.privileged ? capabilityFor(capabilities, target) : access.capability;
+        const capability = access.privileged
+            ? documentCapability(capabilities, capabilityFor(capabilities, target))
+            : access.capability;
         const prefix = prefixFor(capability);
+        // Expectations belong to the requesting document and are read before the
+        // fetch, so nothing recorded meanwhile can change what this response needs.
+        const expected = [...(capability.integrity.get(resolveHttp(target)) ?? [])];
         try {
             const r = await fetchUrl(target, { ...capability.policy, accept: "*/*", timeoutMs: 15000 });
-            const expected = capabilities.integrity.get(resolveHttp(target));
-            if (expected && !integrityMatches(r.body, expected)) {
+            if (expected.some((value) => !integrityMatches(r.body, value))) {
                 throw new Error("Subresource integrity mismatch.");
             }
             const ct = r.contentType || "";
@@ -951,7 +1017,7 @@ async function handleRequest(entry, req, res) {
             if (isJs) {
                 res.statusCode = r.status >= 400 ? r.status : 200;
                 res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-                return res.end(rewriteJs(decodeBody(r.body, ct), r.url, prefix));
+                return res.end(rewriteJs(decodeBody(r.body, ct), r.url, prefix, { relative: true }));
             }
             if (isCss) {
                 res.statusCode = r.status >= 400 ? r.status : 200;
@@ -959,17 +1025,24 @@ async function handleRequest(entry, req, res) {
                 return res.end(rewriteCss(decodeBody(r.body, ct), r.url, prefix));
             }
             if (isHtml) {
-                // A framed document gets the capability of its own origin, which
-                // can only narrow the requesting document's capability.
-                const docCapability = capability.policy.authorizedOrigin ? capabilityFor(capabilities, r.url) : capability;
+                // A framed document gets its own capability under the scope of its
+                // own origin, which can only narrow the requesting document's scope.
+                const scope = capability.scope;
+                const doc = documentCapability(
+                    capabilities,
+                    scope.policy.authorizedOrigin ? capabilityFor(capabilities, r.url) : scope,
+                );
+                const docPrefix = prefixFor(doc);
                 res.statusCode = 200;
-                res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
+                // Still sandboxed when opened directly, but allowed to load its own
+                // proxied scripts, styles, and fonts like the top-level document.
+                res.setHeader("Content-Security-Policy", `sandbox allow-scripts; ${browseCsp(docPrefix)}`);
                 res.setHeader("Content-Type", "text/html; charset=utf-8");
                 return res.end(
                     rewriteBrowseDoc(decodeBody(r.body, ct), r.url, {
-                        prefix: prefixFor(docCapability),
+                        prefix: docPrefix,
                         nonce: randomBytes(16).toString("hex"),
-                        integrity: capabilities.integrity,
+                        integrity: doc.integrity,
                     }),
                 );
             }
@@ -1010,9 +1083,9 @@ async function handleRequest(entry, req, res) {
             // link or redirect elsewhere gets the public-only capability, and the
             // canvas drops local access until the next explicit selection.
             bindToDocument(entry, policy, r.url);
-            const capability = capabilityFor(capabilities, r.url);
+            const doc = documentCapability(capabilities, capabilityFor(capabilities, r.url));
             const nonce = randomBytes(16).toString("hex");
-            const options = { prefix: prefixFor(capability), nonce, integrity: capabilities.integrity };
+            const options = { prefix: prefixFor(doc), nonce, integrity: doc.integrity };
             res.setHeader("Cache-Control", "no-store");
             res.setHeader("X-Content-Type-Options", "nosniff");
             res.setHeader("Content-Security-Policy", DIRECT_OPEN_CSP);
@@ -1194,7 +1267,7 @@ const actionHandlers = {
         }
         const payload = buildPayload({ data, agentReadiness });
         return {
-            url: payload.url.final,
+            url: data.requestedUrl,
             modules: selection.ids,
             prompt: composePrompt({ payload, moduleIds: selection.ids, instructions }),
             payload,
