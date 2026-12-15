@@ -189,6 +189,9 @@ const MAX_JSON_LD_TYPES = 20;
 const MAX_META_TAGS = 2000;
 const MAX_LINK_TAGS = 1000;
 const MAX_MICRODATA = 50;
+// Resolved link URLs repeat the page's base, so their length is bounded too.
+const MAX_LINK_URL_CHARS = 2048;
+const MAX_LINK_URL_TOTAL_CHARS = 256 * 1024;
 
 const hasToken = (value, token) => new RegExp(`(?:^|\\s)${token}(?:\\s|$)`).test(value);
 
@@ -435,20 +438,29 @@ export function parseMetadata(html, baseUrl) {
     let canonical = "";
     const icons = [];
     const alternates = [];
+    let linkUrlChars = 0;
+    // A resolved URL kept for icons/alternates, or null once a limit is hit.
+    const keepUrl = (href, list) => {
+        const url = resolveUrl(href, docBase);
+        if (url.length > MAX_LINK_URL_CHARS || linkUrlChars + url.length > MAX_LINK_URL_TOTAL_CHARS) {
+            capped.add(list);
+            return null;
+        }
+        linkUrlChars += url.length;
+        return url;
+    };
     for (const a of doc.links) {
         const rel = (a.rel || "").toLowerCase();
         if (!rel || !a.href) continue;
         if (hasToken(rel, "canonical") && !canonical) canonical = httpUrl(a.href, docBase);
         if (rel.includes("icon")) {
-            icons.push({ rel, href: resolveUrl(a.href, docBase), sizes: a.sizes || "" });
+            const href = keepUrl(a.href, "icons");
+            if (href !== null) icons.push({ rel, href, sizes: a.sizes || "" });
         }
         if (hasToken(rel, "alternate") && !hasToken(rel, "stylesheet")) {
             if (alternates.length < MAX_ALTERNATES) {
-                alternates.push({
-                    hreflang: a.hreflang || "",
-                    type: a.type || "",
-                    href: resolveUrl(a.href, docBase),
-                });
+                const href = keepUrl(a.href, "alternates");
+                if (href !== null) alternates.push({ hreflang: a.hreflang || "", type: a.type || "", href });
             } else {
                 capped.add("alternates");
             }

@@ -688,6 +688,15 @@ test("browse navigations from an earlier selection are rejected", async () => {
     });
 });
 
+test("a document past the rewrite limit is cut off instead of served unrewritten", async () => {
+    const tags = `<img src="/a.png">`.repeat(50000) + `<iframe srcdoc="<script>1</script>"></iframe>`;
+    await withTarget((req, res) => res.end(tags), async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.doesNotMatch(html, /<iframe/);
+        assert.doesNotMatch(html, /<img src="\/a\.png">/);
+    });
+});
+
 test("integrity that can't be recorded fails closed, and preview images aren't cached", async () => {
     const tags = Array.from({ length: 2001 }, (_, i) => `<script src="/s${i}.js" integrity="sha256-AAAA"></script>`).join("");
     await withTarget((req, res) => {

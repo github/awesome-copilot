@@ -115,6 +115,7 @@ const CAPPED_PAYLOAD_PATHS = {
     structuredData: ["seo.structuredData"],
     metaTags: ["social.openGraph", "social.twitter", "otherMeta"],
     linkTags: ["seo.alternates", "icons"],
+    icons: ["icons"],
 };
 
 function createLimiter() {

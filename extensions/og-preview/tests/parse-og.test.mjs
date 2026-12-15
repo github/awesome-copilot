@@ -254,6 +254,14 @@ test("github.com subdomains such as gist aren't repositories", () => {
     assert.equal(detectRepository(`<a href="https://www.github.com/octo/repo/blob/main/a.md">x</a>`).slug, "octo/repo");
 });
 
+test("resolved icon and alternate URLs are bounded in size", () => {
+    const base = `https://example.com/${"d".repeat(1900)}/`;
+    const links = `<link rel="icon" href="i.png">`.repeat(1000);
+    const data = parseMetadata(`<base href="${base}">${links}<link rel="icon" href="/${"x".repeat(3000)}">`, BASE);
+    assert.ok(data.icons.reduce((n, i) => n + i.href.length, 0) <= 256 * 1024);
+    assert.ok(data.capped.includes("icons"));
+});
+
 test("template contents and item microdata are not page metadata", () => {
     const data = parseMetadata(
         `<head><template><meta name="description" content="Inert"></template></head>

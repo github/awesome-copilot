@@ -712,13 +712,18 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
     };
 
     // Untouched source stays in one pending span and only rewritten tags add
-    // output entries, which are capped; tags past the cap are left as written,
-    // so their resources stay blocked by the policy.
+    // output entries, which are capped.
     let skipUntil = cursor;
     let rewrites = 0;
     for (const token of tokenize(html)) {
         if (token.start < skipUntil || token.type === "end") continue;
-        if (rewrites >= MAX_BROWSE_REWRITES) break;
+        // Past the limit the document is cut off rather than served unrewritten,
+        // so no tag skips isolation steps such as dropping iframe srcdoc.
+        if (rewrites >= MAX_BROWSE_REWRITES) {
+            // Everything before this token was already checked.
+            out.push(html.slice(cursor, token.start));
+            return out.join("");
+        }
         skipUntil = token.end;
         const { name } = token;
         const attrs = { ...token.attrs };
