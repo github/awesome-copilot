@@ -1258,6 +1258,31 @@
     }
   },
   {
+    "name": "copilot-log-player",
+    "description": "Replay a GitHub Copilot session log (events.jsonl) as a step-by-step teaching player in the browser: the agent loop, the messages sent to the LLM on every call, context and token breakdown, prompt cache use and AI-credit cost. Type /replay in chat; no Python or Node needed.",
+    "version": "0.4.0",
+    "author": {
+      "name": "cnkbekir",
+      "url": "https://github.com/cnkbekir"
+    },
+    "repository": "https://github.com/cnkbekir/copilot-cli-log-player",
+    "license": "MIT",
+    "keywords": [
+      "copilot-cli",
+      "session-log",
+      "agent-loop",
+      "context-window",
+      "token-usage",
+      "education"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "cnkbekir/copilot-cli-log-player",
+      "ref": "v0.4.0",
+      "sha": "50ee11f8f7fda90822f934ff467d754bf51b9bd6"
+    }
+  },
+  {
     "name": "copilot-session-dj",
     "description": "A playful, local Strudel soundtrack for the current GitHub Copilot session and its subagents. Includes an English/Japanese DJ Canvas, three synth-only presets, and silent-until-clicked playback with explicit stop controls.",
     "version": "0.1.0",
