@@ -107,7 +107,7 @@
       "name": "adobe-illustrator",
       "source": "plugins/adobe-illustrator",
       "description": "Adobe Illustrator scripting, extension and plug-in development, MCP and command-line automation, and Creative Cloud asset management, led by an expert technical artist agent for Adobe Creative Cloud.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "agent-council",
@@ -1436,6 +1436,31 @@
       }
     },
     {
+      "name": "copilot-log-player",
+      "description": "Replay a GitHub Copilot session log (events.jsonl) as a step-by-step teaching player in the browser: the agent loop, the messages sent to the LLM on every call, context and token breakdown, prompt cache use and AI-credit cost. Type /replay in chat; no Python or Node needed.",
+      "version": "0.4.0",
+      "author": {
+        "name": "cnkbekir",
+        "url": "https://github.com/cnkbekir"
+      },
+      "repository": "https://github.com/cnkbekir/copilot-cli-log-player",
+      "license": "MIT",
+      "keywords": [
+        "copilot-cli",
+        "session-log",
+        "agent-loop",
+        "context-window",
+        "token-usage",
+        "education"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "cnkbekir/copilot-cli-log-player",
+        "ref": "v0.4.0",
+        "sha": "50ee11f8f7fda90822f934ff467d754bf51b9bd6"
+      }
+    },
+    {
       "name": "copilot-sdk",
       "source": "plugins/copilot-sdk",
       "description": "Build applications with the Microsoft Copilot SDK, transitioning from GitHub Copilot SDK, across multiple programming languages. Includes instructions for C#, Go, Node.js/TypeScript, and Python.",
@@ -1617,7 +1642,7 @@
     {
       "name": "dependabot-triage",
       "description": "Triage Dependabot alerts and recommend safe, evidence-based dependency updates.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": {
         "name": "Aaron Powell"
       },
@@ -1632,7 +1657,7 @@
       "source": {
         "source": "github",
         "repo": "aaronpowell/github-copilot-dependabot-canvas",
-        "sha": "206c4682b6f383f631b35b9a51408fb46789eac1"
+        "sha": "a7a6019249387e4d6d5e12a0d3de0c4ef6b666ae"
       }
     },
     {
@@ -1859,12 +1884,12 @@
     {
       "name": "easybrandkit",
       "description": "Gets a product's real brand from its website before the agent designs anything for it. It opens the site in the Chrome, Chromium, Edge or Brave you already have and saves the logo files (PNG and SVG), colors by role, fonts, first screen and app store images as BRAND.md and brand.json.",
-      "version": "0.2.1",
+      "version": "0.4.5",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
       },
-      "repository": "https://github.com/EminBudak/easybrandkit",
+      "repository": "https://github.com/MakersMCP/easybrandkit",
       "license": "MIT",
       "keywords": [
         "brand",
@@ -1875,8 +1900,9 @@
       ],
       "source": {
         "source": "github",
-        "repo": "EminBudak/easybrandkit",
-        "sha": "5ab4e4bbb274e8ad097f0f2433223f594d898341"
+        "repo": "MakersMCP/easybrandkit",
+        "ref": "v0.4.5",
+        "sha": "ee392ed716ec2cce3c1b8bbb4d8797b00dee0343"
       }
     },
     {
@@ -2179,7 +2205,7 @@
     {
       "name": "frontier-tuning",
       "description": "Create and improve AI agents tailored to your business. Frontier Tuning helps you turn domain expertise into evaluation criteria, measure quality, optimize agent performance, and deploy with confidence.",
-      "version": "1.2.24",
+      "version": "1.3.11",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2198,7 +2224,7 @@
       "source": {
         "source": "github",
         "repo": "microsoft/frontier-tuning-ghcp-plugin",
-        "sha": "efbe27478978763b490014166dc95aec033fb1b6"
+        "sha": "ed286537ddee723d164afb8583af185624a24ec0"
       }
     },
     {
@@ -2232,7 +2258,7 @@
       "name": "gem-team",
       "source": "plugins/gem-team",
       "description": "Self-Learning Multi-agent orchestration framework for spec-driven development and automated verification. With smarter tool calling and leaner context.",
-      "version": "1.156.0"
+      "version": "1.157.0"
     },
     {
       "name": "gesture-review",
@@ -2243,7 +2269,7 @@
     {
       "name": "gh-skills-builder",
       "description": "Design, build, review, and publish GitHub Skills-style exercises with one coordinating agent and five Agent Skills for learner journeys, workflow-backed validation, and release readiness.",
-      "version": "3.0.1",
+      "version": "3.1.1",
       "author": {
         "name": "Ari LiVigni",
         "url": "https://github.com/arilivigni"
@@ -2261,8 +2287,7 @@
       "source": {
         "source": "github",
         "repo": "arilivigni/gh-skills-builder",
-        "ref": "v3.0.1",
-        "sha": "ee198d0a6d45ccb760e87eeea167681b113f8611"
+        "sha": "ea799561d0823267aae30f69bfa5097507d2dfc0"
       }
     },
     {
@@ -2410,6 +2435,33 @@
       }
     },
     {
+      "name": "internet-aesthetics",
+      "description": "Look up 168 named visual styles (Frutiger Aero, vaporwave, Bauhaus and more) with palettes, fonts, rules and credited references to real websites before designing in one.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Ankush Singh",
+        "url": "https://github.com/ankushKun"
+      },
+      "repository": "https://github.com/ankushKun/internetaesthetics.com",
+      "homepage": "https://internetaesthetics.com/agents/",
+      "license": "MIT",
+      "keywords": [
+        "design",
+        "aesthetics",
+        "design-references",
+        "frutiger-aero",
+        "y2k",
+        "vaporwave",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ankushKun/internetaesthetics.com",
+        "ref": "plugin-v1.0.0",
+        "sha": "9e66179c95b492a0e349dbc5314d8fc56daad277"
+      }
+    },
+    {
       "name": "java-development",
       "source": "plugins/java-development",
       "description": "Comprehensive collection of prompts and instructions for Java development including Spring Boot, Quarkus, testing, documentation, and best practices.",
@@ -2483,6 +2535,32 @@
       }
     },
     {
+      "name": "kendo-angular-plugin",
+      "description": "Plugin and MCP server that bring Kendo UI for Angular capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
+      "version": "1.0.6",
+      "author": {
+        "name": "Progress",
+        "url": "https://www.telerik.com/"
+      },
+      "repository": "https://github.com/telerik/ai-plugins",
+      "homepage": "https://www.telerik.com/kendo-angular-ui/components/ai-tools/agentic-ui-generator",
+      "license": "MIT",
+      "keywords": [
+        "kendo",
+        "angular",
+        "kendo-ui-for-angular",
+        "kendo-angular",
+        "mcp",
+        "progress-design-system"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "telerik/ai-plugins",
+        "path": "plugins/kendo-angular-plugin",
+        "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+      }
+    },
+    {
       "name": "kendo-react-plugin",
       "description": "Plugin and MCP server that bring KendoReact capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
       "version": "1.1.0",
@@ -2551,12 +2629,12 @@
     {
       "name": "launch-film",
       "description": "Makes a 20 to 40 second launch film for a product from its website or App Store page: an MP4 at 1920x1080 with music, using the product's real logo, colors, fonts and screens. Everything renders locally with Chrome and ffmpeg, with no account or API key.",
-      "version": "0.2.0",
+      "version": "0.3.4",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
       },
-      "repository": "https://github.com/EminBudak/launch-film",
+      "repository": "https://github.com/MakersMCP/launch-film",
       "license": "MIT",
       "keywords": [
         "video",
@@ -2567,8 +2645,9 @@
       ],
       "source": {
         "source": "github",
-        "repo": "EminBudak/launch-film",
-        "sha": "940979bf3d82be136c4529a0b08aee7198ef178f"
+        "repo": "MakersMCP/launch-film",
+        "ref": "v0.3.4",
+        "sha": "b23686adcc22e988709cacd2a4d3a9bcb8656f9d"
       }
     },
     {
@@ -2691,6 +2770,33 @@
       }
     },
     {
+      "name": "microkit",
+      "description": "Audit a React interface for missing interaction feedback and fix each gap with an accessible component from the MicroKit shadcn registry.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Henrique Barone",
+        "url": "https://github.com/henriquegpb"
+      },
+      "repository": "https://github.com/henriquegpb/microkit",
+      "homepage": "https://microkit.co",
+      "license": "MIT",
+      "keywords": [
+        "microinteractions",
+        "animation",
+        "shadcn",
+        "react",
+        "tailwindcss",
+        "ui"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "henriquegpb/microkit",
+        "path": "plugins/microkit",
+        "ref": "v1.0.0",
+        "sha": "6526e28f74487db965222b10e2ad6147dea4ec47"
+      }
+    },
+    {
       "name": "microsoft-docs",
       "description": "Access official Microsoft documentation, API references, and code samples for Azure, .NET, Windows, and more.",
       "version": "0.3.1",
@@ -2747,7 +2853,7 @@
     {
       "name": "microsoft-foundry",
       "description": "Skills and interactive Copilot canvas for designing, configuring, testing and deploying agents to Microsoft Foundry.",
-      "version": "1.0.22",
+      "version": "1.0.23",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2768,7 +2874,7 @@
         "source": "github",
         "repo": "microsoft/foundry-dev-tools",
         "path": "microsoft-foundry",
-        "sha": "c7d794f96a75fc55b8a23e9854e191a2877a9dbf"
+        "sha": "eb5b888ddcb7f3bf592a35602df0dc2e47ac3a68"
       }
     },
     {
@@ -2858,7 +2964,7 @@
     {
       "name": "mobile-use",
       "description": "Observe and interact with real Android 11+ devices over USB or paired wireless ADB, and iOS 17+ devices via WebDriverAgent (experimental preview). Supports multiple devices in one session, plus Android screen recording and APK management.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Microsoft",
         "url": "https://github.com/microsoft"
@@ -2880,7 +2986,7 @@
         "source": "github",
         "repo": "microsoft/mobile-use",
         "path": "plugins/mobile-use",
-        "sha": "9a5662b5ccad32d33b6c0a4eb4a5a905cffbf17d"
+        "sha": "d98bbbee87e2bd0958dab40aac672e9239500aee"
       }
     },
     {
@@ -3258,7 +3364,7 @@
     {
       "name": "pixelbolt",
       "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-      "version": "0.23.0",
+      "version": "0.24.0",
       "author": {
         "name": "skulitom",
         "url": "https://github.com/skulitom"
@@ -3279,8 +3385,8 @@
       "source": {
         "source": "github",
         "repo": "skulitom/Pixelbolt",
-        "ref": "v0.23.0",
-        "sha": "14805e63264908630597cdb8091ef6eb7d4e868f"
+        "ref": "v0.24.0",
+        "sha": "0bdf94590db9383b8e8640443c213f88c4a5f2f0"
       }
     },
     {
@@ -3309,6 +3415,34 @@
         "source": "github",
         "repo": "Avyayalaya/pm-skills-arsenal",
         "ref": "v2.1.0"
+      }
+    },
+    {
+      "name": "pmitz",
+      "description": "Add subscription plans, feature access and usage limits to an application with Pmitz. Includes a skill, a hosted MCP server that creates a temporary Pmitz sandbox with no account, and a local MCP server for your own Pmitz server.",
+      "version": "0.1.6",
+      "author": {
+        "name": "Terpomo Software",
+        "url": "https://terpomosoft.com/"
+      },
+      "repository": "https://github.com/terpomo-io/pmitz-plugin",
+      "homepage": "https://terpomosoft.com/pmitz/",
+      "license": "Apache-2.0",
+      "keywords": [
+        "pmitz",
+        "subscriptions",
+        "entitlements",
+        "usage-limits",
+        "feature-gating",
+        "java",
+        "rest"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "terpomo-io/pmitz-plugin",
+        "path": "plugins/pmitz",
+        "ref": "v0.1.6",
+        "sha": "b008b58a68fc265200650e6868b538109180be43"
       }
     },
     {
@@ -3464,6 +3598,36 @@
       "source": "plugins/project-planning",
       "description": "Tools and guidance for software project planning, feature breakdown, epic management, implementation planning, and task organization for development teams.",
       "version": "1.0.0"
+    },
+    {
+      "name": "publora",
+      "description": "Draft, schedule and publish social media posts to LinkedIn, X, Instagram, Threads, TikTok, YouTube, Facebook, Bluesky, Mastodon and Telegram through the hosted Publora MCP server with OAuth sign-in, plus 9 skills with each network's rules.",
+      "version": "1.0.2",
+      "author": {
+        "name": "Publora",
+        "url": "https://publora.com"
+      },
+      "repository": "https://github.com/publora-team/copilot-publora",
+      "homepage": "https://publora.com",
+      "license": "MIT",
+      "keywords": [
+        "publora",
+        "social-media",
+        "scheduling",
+        "linkedin",
+        "instagram",
+        "tiktok",
+        "threads",
+        "bluesky",
+        "mcp",
+        "oauth"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "publora-team/copilot-publora",
+        "ref": "v1.0.2",
+        "sha": "8f14a89c6ad084e74cf81545fef095c1e4884a1e"
+      }
     },
     {
       "name": "python-mcp-development",
@@ -3732,35 +3896,9 @@
       }
     },
     {
-      "name": "sap-ux-fiori-tools",
-      "description": "MCP server and skills for SAP Fiori development. Helps AI coding assistants build, modify, and test SAP Fiori Elements applications connected to CAP or ABAP OData services. Provides 7 skills covering app generation, analytical charts, visual filters, OPA5 testing, ESLint, tree tables, and the Fiori tools CLI.",
-      "version": "1.17.10",
-      "author": {
-        "name": "SAP SE",
-        "url": "https://www.sap.com"
-      },
-      "repository": "https://github.com/SAP/open-ux-tools",
-      "homepage": "https://github.com/SAP/open-ux-tools/tree/main/plugins-coding-agents/fiori",
-      "license": "Apache-2.0",
-      "keywords": [
-        "sap",
-        "fiori",
-        "ui5",
-        "cap",
-        "mcp",
-        "fiori-elements"
-      ],
-      "source": {
-        "source": "github",
-        "repo": "SAP/open-ux-tools",
-        "path": "plugins-coding-agents/fiori",
-        "sha": "f4dfa4e839992ddde5b0ab1ca5108d004eafd79f"
-      }
-    },
-    {
       "name": "searchplus",
       "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
-      "version": "1.2.1",
+      "version": "1.2.4",
       "author": {
         "name": "Explor3Universe",
         "url": "https://github.com/Explor3Universe"
@@ -3778,8 +3916,8 @@
       "source": {
         "source": "github",
         "repo": "Explor3Universe/SearchPlus",
-        "ref": "v1.2.1",
-        "sha": "845747e34b10825c5ed42bdc3f1c6837d414dd15"
+        "ref": "v1.2.4",
+        "sha": "d0cab15a440160c99bdf0efb16ad8feff14b3772"
       }
     },
     {
@@ -4031,7 +4169,7 @@
     {
       "name": "sstim-sensory-reference",
       "description": "Resolve and cite versioned sensory-stimulation terms, compare frozen releases, and validate draft SSTIM records for reproducible stimulus descriptions.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "SSTIM W3C Community Group",
         "url": "https://www.w3.org/community/sstim/"
@@ -4052,7 +4190,7 @@
         "source": "github",
         "repo": "w3c-cg/sstim",
         "path": "plugins/sstim",
-        "sha": "36f951bbf48da55fe9ef356b246d8b47d8c6104d"
+        "sha": "8d6bb892f94edeae52ad9bc9c5635b9e472c5464"
       }
     },
     {
@@ -4616,7 +4754,7 @@
     {
       "name": "ux-grandmaster",
       "description": "A design methodology for AI agents: frame the problem, research, design with your system and platform guidelines, get an independent critique, measure accessibility, then hand off. Also finds UX and accessibility problems in code with file and line.",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "author": {
         "name": "Kemal Salih Carfi",
         "url": "https://kscarfi.com"
@@ -4637,8 +4775,8 @@
       "source": {
         "source": "github",
         "repo": "kscarfi/ux-grandmaster",
-        "ref": "refs/tags/v1.1.1",
-        "sha": "68952d3803fd15dd9aa252388175ed5481a4ce28"
+        "ref": "refs/tags/v1.2.0",
+        "sha": "1d3ce59b42c784ba1eb0e7afe4c13fd919a9ac57"
       }
     },
     {
@@ -4924,6 +5062,30 @@
         "path": "plugin",
         "ref": "v0.8.3",
         "sha": "d7e2c3caa203731e030ec63fe273638b9fd92c59"
+      }
+    },
+    {
+      "name": "zabbix-ai-skills",
+      "description": "Zabbix workflows as skills: status, incident history, investigation, graphs, reports, capacity, audits, maintenance. They work through the Zabbix MCP Server.",
+      "version": "2.0.1",
+      "author": {
+        "name": "initMAX s.r.o.",
+        "url": "https://www.initmax.com"
+      },
+      "repository": "https://github.com/initMAX/zabbix-ai-skills",
+      "homepage": "https://github.com/initMAX/zabbix-ai-skills",
+      "license": "Apache-2.0",
+      "keywords": [
+        "zabbix",
+        "monitoring",
+        "mcp",
+        "sre",
+        "devops"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "initMAX/zabbix-ai-skills",
+        "sha": "559a67a87485189ae9b2cf70f844f8b32b87a968"
       }
     }
   ]
