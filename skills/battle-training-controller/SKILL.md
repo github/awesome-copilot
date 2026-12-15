@@ -92,7 +92,7 @@ plus a penalty for cells near threats, minus the value of a target cell.
 `normalizeState` strictly validates types, finite numbers, and bounds and
 returns `null` for malformed states; `buildFlowfield` re-checks the grid
 caps so it stays bounded even when called directly; and `decide` catches
-any unexpected error and returns the `stay` fallback.
+any unexpected error and returns the `stay` fallback through `toAction` (via `stayAction`), so the platform action shape is applied on every path, including fallbacks.
 
 ```js
 'use strict';
@@ -244,12 +244,23 @@ function threatPenalty(state, x, y) {
   return Number.isFinite(penalty) ? penalty : 0;
 }
 
+// Every fallback goes through toAction so the platform action shape
+// is applied consistently; only if the adapter itself throws do we
+// return the raw stay move as a last resort.
+function stayAction() {
+  try {
+    return toAction({ ...STAY });
+  } catch {
+    return { ...STAY };
+  }
+}
+
 function decide(rawState) {
   try {
     const state = normalizeState(rawState);
-    if (!state || state.targets.length === 0) return { ...STAY };
+    if (!state || state.targets.length === 0) return stayAction();
     const dist = buildFlowfield(state);
-    if (dist.size === 0) return { ...STAY };
+    if (dist.size === 0) return stayAction();
     const valueAt = new Map(
       state.targets.map((t) => [t.x + ',' + t.y, t.value])
     );
@@ -267,9 +278,9 @@ function decide(rawState) {
       if (!Number.isFinite(score)) continue;
       if (best === null || score < best.score) best = { dir, score };
     }
-    return toAction(best ? best.dir : { ...STAY });
+    return best ? toAction(best.dir) : stayAction();
   } catch {
-    return { ...STAY }; // malformed state: never throw, stay in place
+    return stayAction(); // malformed state: never throw, stay in place
   }
 }
 
