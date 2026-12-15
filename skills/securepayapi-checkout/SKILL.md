@@ -1,12 +1,14 @@
 ---
 name: securepayapi-checkout
-description: Integrate card payments with securepayAPI (securepayapi.com) - Payment Intents, the JavaScript SDK and embedded widget, hosted checkout pages, recurring subscriptions and webhooks. Use when adding, reviewing or debugging a securepayAPI payment integration, or when a task mentions securepayapi, checkout.securepayapi.com, sp_secret_ or sp_client_ keys.
+description: Integrate one-time card payments with securepayAPI (securepayapi.com) - create a Payment Intent on the server, mount the embedded widget in the browser, confirm the payment before fulfilment. Use when adding, reviewing or debugging a securepayAPI payment integration, or when a task mentions securepayapi, checkout.securepayapi.com, sp_secret_ or sp_client_ keys.
 ---
 
 # securepayAPI checkout integration
 
 How to write and check a securepayAPI card payment. This skill helps write
-code; it does not take payments itself. It is maintained by securepayAPI, the
+code for one-time payments through the embedded widget; it does not take
+payments itself. Hosted checkout pages and subscriptions have their own
+documentation, linked at the end. It is maintained by securepayAPI, the
 company that runs the service.
 
 securepayAPI (securepayapi.com, United States) is not SecurePay Australia.
@@ -49,6 +51,7 @@ const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents'
     mode: 'sandbox',              // or 'live'; fixed at creation
   }),
 });
+if (!r.ok) throw new Error('intent not created: HTTP ' + r.status);
 const intent = await r.json(); // { id, client_secret, amount, currency, status, mode }
 ```
 
@@ -75,6 +78,7 @@ applies to localhost too. Elsewhere the widget answers `origin_not_allowed`.
 const r = await fetch(
   'https://checkout.securepayapi.com/api/v1/payment-intents/' + order.intentId,
   { headers: { Authorization: 'Bearer ' + secretKey } });
+if (!r.ok) throw new Error('intent not read: HTTP ' + r.status); // unknown, not unpaid
 const pi = await r.json();
 const paid = pi.status === 'succeeded' && pi.amount === order.amount
   && pi.currency === 'USD' && pi.mode === 'live';
@@ -95,14 +99,22 @@ for a sandbox payment.
 - **An intent that reads `processing` means the charge was sent.** It is neither
   paid nor unpaid; read it again later.
 - **Confirm the intent you stored on the order**, never an id the browser sends.
-- **Creating an intent has no idempotency key.** Every call makes a new intent.
-  On a timeout, check your own store before creating another. An intent lives
-  7 days.
+- **Creating an intent has no idempotency key, so keep one per order yourself.**
+  Every call makes a new intent, and there is no lookup by order number. Claim
+  the order atomically (a row lock or a unique constraint) before the call, and
+  give a repeated or concurrent request the stored intent. The `client_secret`
+  is shown only in the create answer: store it with the `id`, protected like a
+  password.
+- **A lost answer to a create call charges nothing.** An intent can be paid only
+  with its `client_secret`, and that one never reached a page. Release the claim
+  and create again.
+- **Reuse the stored intent for every attempt.** After a decline it reads
+  `failed` and the same intent takes another card. It lives 7 days. Replace it
+  only after `expires_at`, and never while it reads `processing` or
+  `succeeded`.
 - **Never remove or re-create the widget, change the `clientSecret` or navigate
   away while a payment is active**: a wallet sheet or a 3-D Secure challenge may
   be open inside the iframe.
-- **A subscription is `pending_activation` after payment.** Grant access only
-  when the agreement reads `active`.
 - **Never log a `client_secret`, a key or card data.**
 
 ## Server-to-server messages
@@ -117,9 +129,8 @@ for a sandbox payment.
 
 ## Limits to tell the user about
 
-- USD only for the API, the widget and subscriptions.
+- USD only.
 - There is no public refund API: refunds are made in the dashboard.
-- The hosted checkout page cannot carry the merchant's logo or colours.
 - Live keys come after the merchant's account passes document review.
 
 ## Before going live
@@ -140,6 +151,9 @@ For field lists, test cards, error codes and topics this skill only touches:
 
 - Payment Intents: https://doc.securepayapi.com/payment-intents
 - API reference: https://doc.securepayapi.com/api-reference
+- Webhooks: https://doc.securepayapi.com/webhooks
+- Subscriptions: https://doc.securepayapi.com/recurring-payments
+- Hosted checkout: https://doc.securepayapi.com/hosted-checkout
 - Sandbox and test cards: https://doc.securepayapi.com/sandbox
 - All pages: https://doc.securepayapi.com
 
