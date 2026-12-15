@@ -35,12 +35,14 @@ are used, because the right-hand side is a credential by design.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -151,17 +153,144 @@ def available_commands(repo: Path, files: list[str]) -> tuple[dict[str, set[str]
     return npm, make
 
 
+def strip_shell_comment(line: str) -> str:
+    """A hash starts a comment only at the start of an unquoted shell word."""
+    quote = None
+    escaped = False
+    word_start = True
+    for i, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "#" and word_start:
+            return line[:i]
+        else:
+            word_start = char.isspace() or char in ";&|()<>"
+            continue
+        word_start = False
+    return line
+
+
 def fenced_blocks(text: str) -> list[tuple[int, str]]:
-    """Yield (line_number, line) for lines inside fenced code blocks."""
+    """Collect numbered lines for command checks, excluding shell comments."""
     out: list[tuple[int, str]] = []
     inside = False
+    shell = False
     for i, line in enumerate(text.splitlines(), start=1):
         if FENCE.match(line.strip()):
             inside = not inside
+            if inside:
+                language = line.strip()[3:].strip().lower()
+                shell = language in {"sh", "bash", "shell", "zsh"}
             continue
         if inside:
-            out.append((i, line))
+            out.append((i, strip_shell_comment(line) if shell else line))
     return out
+
+
+def python_env_constant_reads(text: str) -> dict[int, list[str]]:
+    """Resolve simple module constants without importing or executing the scanned file."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}  # The existing literal scan still works on incomplete Python.
+
+    os_imports = {
+        alias: (stmt.lineno, stmt.col_offset)
+        for stmt in tree.body if isinstance(stmt, ast.Import)
+        for alias in stmt.names if alias.name.split(".")[0] == "os" and not alias.asname
+    }
+    if not os_imports:
+        return {}
+    first_import = min(os_imports.values())
+    constants = {}
+    annotations = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+        elif isinstance(stmt, ast.AnnAssign):
+            target = stmt.target
+            if stmt.value is None:
+                # A module annotation alone does not bind the name.
+                annotations.add(target)
+                continue
+        else:
+            continue
+        value = stmt.value
+        if (isinstance(target, ast.Name) and isinstance(value, ast.Constant)
+                and isinstance(value.value, str) and ENV_NAME.fullmatch(value.value)):
+            if target.id == "os":
+                return {}
+            constants[target.id] = (target, value.value)
+    if not constants:
+        return {}
+
+    # Function and method bodies can read globals defined later. Defaults
+    # and decorators are evaluated in the enclosing scope. Traverse each
+    # subtree once, even for nested definitions.
+    deferred = set()
+    pending = [tree]
+    while pending:
+        parent = pending.pop()
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt in parent.body:
+                deferred.update(child for child in ast.walk(stmt)
+                                if isinstance(child, (ast.Call, ast.Subscript)))
+        else:
+            pending.extend(ast.iter_child_nodes(parent))
+
+    # Be conservative about shadowing. A second binding anywhere in the file
+    # makes the name ambiguous, even if only some uses are affected.
+    candidates = []
+    for node in ast.walk(tree):
+        if node in annotations:
+            continue
+        bound = None
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            if node.id not in constants or constants[node.id][0] is not node:
+                bound = node.id
+        elif isinstance(node, ast.arg):
+            bound = node.arg
+        elif isinstance(node, ast.alias):
+            if node not in os_imports:
+                bound = node.asname or node.name.split(".")[0]
+        else:
+            # Definitions, exception targets and structural pattern captures.
+            bound = getattr(node, "name", None) or getattr(node, "rest", None)
+        if bound in ("os", "*"):
+            return {}
+        constants.pop(bound, None)
+
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            obj = node.func.value
+            if node.func.attr == "get" and isinstance(obj, ast.Attribute) and obj.attr == "environ":
+                obj = obj.value
+            elif node.func.attr != "getenv":
+                continue
+            key = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "key"), None)
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load)
+              and isinstance(node.value, ast.Attribute) and node.value.attr == "environ"):
+            key, obj = node.slice, node.value.value
+        else:
+            continue
+        if isinstance(obj, ast.Name) and obj.id == "os" and isinstance(key, ast.Name):
+            candidates.append((node, key.id))
+    reads: dict[int, list[str]] = {}
+    for node, key in candidates:
+        if key not in constants:
+            continue
+        target, name = constants[key]
+        last_binding = max(first_import, (target.lineno, target.col_offset))
+        if node in deferred or last_binding < (node.lineno, node.col_offset):
+            reads.setdefault(node.lineno, []).append(name)
+    return reads
 
 
 def env_names_from_code(repo: Path, files: list[str]) -> dict[str, list[str]]:
@@ -173,7 +302,12 @@ def env_names_from_code(repo: Path, files: list[str]) -> dict[str, list[str]]:
         text = read(repo / rel)
         if not text or "env" not in text.lower():
             continue
+        constants = {}
+        if rel.endswith(".py") and "os" in text:
+            constants = python_env_constant_reads(text)
         for i, line in enumerate(text.splitlines(), start=1):
+            for name in constants.get(i, ()):
+                found.setdefault(name, []).append(f"{rel}:{i}")
             for pattern in ENV_IN_CODE:
                 for name in pattern.findall(line):
                     found.setdefault(name, []).append(f"{rel}:{i}")
@@ -193,11 +327,15 @@ def unreferenced_modules(repo: Path, files: list[str]) -> set[str]:
     entrypoint = re.compile(
         r"(^|/)(server|main|index|app|cli|__init__|__main__|conftest|setup|wsgi|asgi)\.[A-Za-z]+$",
         re.I)
+    python_main_guard = re.compile(r"""^if[ \t]+__name__[ \t]*==[ \t]*(['"])__main__\1[ \t]*:""", re.M)
+    standalone: set[str] = set()
     imported: set[str] = set()
     for rel in code:
         text = read(repo / rel)
         if not text:
             continue
+        if rel.endswith(".py") and python_main_guard.search(text):
+            standalone.add(rel)
         for groups in IMPORT_SPEC.findall(text):
             ref = next((g for g in groups if g), "").strip()
             if not ref:
@@ -209,7 +347,7 @@ def unreferenced_modules(repo: Path, files: list[str]) -> set[str]:
                     imported.add(part.lower())
     out = set()
     for rel in code:
-        if entrypoint.search(rel):
+        if rel in standalone or entrypoint.search(rel):
             continue
         stem = Path(rel).stem.lower()
         if stem not in imported and Path(rel).name.lower() not in imported:
@@ -298,13 +436,19 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                         f"documents `make {target}`, which is not a target in the Makefile.",
                         source="Makefile")
             for whole, inner in CMD_SCRIPT.findall(line):
-                candidate = (inner or whole).lstrip("./")
+                raw = inner or whole
+                candidate = raw.lstrip("./")
                 if not candidate or PLACEHOLDER.search(candidate):
                     continue
                 if candidate.endswith("/") or any(part in SKIP_DIRS
                                                   for part in Path(candidate).parts):
                     continue
-                if candidate not in file_set and not (repo / candidate).exists():
+                # A doc's commands may run from its own folder, e.g. a SKILL.md
+                # whose bundled `scripts/` are relative to the skill directory.
+                # Use the raw path so `../` segments are kept.
+                if (candidate not in file_set and not (repo / candidate).exists()
+                        and (raw.startswith("/")
+                             or not (repo / Path(doc).parent / raw).exists())):
                     add("missing-script-file", "high", doc, lineno,
                         f"documents running `{candidate}`, which does not exist.")
 
@@ -316,7 +460,11 @@ def build(repo: Path, files: list[str], check_paths: bool = False) -> dict:
                     continue
                 if PLACEHOLDER.search(t):
                     continue
-                if not (repo / Path(doc).parent / t).exists():
+                decoded = unquote(t)
+                # Check for drives, roots and UNC shares on every platform before any I/O.
+                if PureWindowsPath(decoded).anchor:
+                    continue
+                if not (repo / Path(doc).parent / decoded).exists():
                     add("broken-link", "high", doc, i,
                         f"relative link `{t}` does not resolve.")
             for chunk in (BACKTICK.findall(line) if check_paths else []):

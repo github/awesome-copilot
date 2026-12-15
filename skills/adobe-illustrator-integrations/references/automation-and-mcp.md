@@ -1,6 +1,6 @@
 # Automation, MCP Servers, and Computer Use
 
-Every route from outside Illustrator ends in the same place: ExtendScript running inside Illustrator. This file covers starting that script from an OS script or another language, passing it parameters, reading its result, wrapping it as an MCP server for AI tools, and the rules for computer-use sessions when no scripting route exists.
+OS scripts and the MCP patterns shown below can end in ExtendScript running inside Illustrator. This file covers automation routes from outside Illustrator, including launching ExtendScript through OS scripting, wrapping Illustrator automation as an MCP server, passing parameters, reading results, and using computer-use tools when no suitable scripting route exists. The examples below focus on ExtendScript-based automation; an MCP server can also expose other supported host APIs or automation backends through separate implementations.
 
 ## Starting a Script From Outside
 
@@ -185,7 +185,7 @@ Pipeline tips:
 
 ## MCP Servers for Illustrator
 
-An Illustrator MCP server is a process an AI tool starts (usually over stdio) that exposes tools; each tool runs ExtendScript in Illustrator through COM or AppleScript and returns the result.
+An Illustrator MCP server is a process an AI tool calls (usually over stdio) to expose Illustrator operations as tools. One implementation can launch ExtendScript through COM or AppleScript, as shown below. Other implementations may use different automation backends; MCP itself does not require ExtendScript.
 
 ```text
 AI tool  <->  MCP server (stdio)  <->  COM / AppleScript  <->  Illustrator (ExtendScript)
