@@ -640,6 +640,33 @@ test("rewritten module imports stay valid string literals", async () => {
     });
 });
 
+test("proxied requests in flight are bounded per canvas and released when done", async () => {
+    const held = [];
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/plain");
+        if (req.url.startsWith("/hold")) return held.push(res);
+        res.end("ok");
+    }, async (origin) => {
+        const proxied = (path) => fetch(api(`/api/proxy/http/${new URL(origin).host}${path}`));
+        const pending = Array.from({ length: 24 }, (_, i) => proxied(`/hold${i}`));
+        while (held.length < 24) await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal((await proxied("/extra")).status, 503);
+        for (const res of held) res.end("done");
+        await Promise.all(pending);
+        assert.equal((await proxied("/extra")).status, 200);
+    });
+});
+
+test("overlapping opens share one server, and close shuts it down", async () => {
+    const [first, second] = await Promise.all([
+        canvas.open({ instanceId: "overlap", input: {} }),
+        canvas.open({ instanceId: "overlap", input: {} }),
+    ]);
+    assert.equal(new URL(first.url).origin, new URL(second.url).origin);
+    await canvas.onClose({ instanceId: "overlap" });
+    await assert.rejects(fetch(new URL("/", first.url)));
+});
+
 test("integrity that can't be recorded fails closed, and preview images aren't cached", async () => {
     const tags = Array.from({ length: 2001 }, (_, i) => `<script src="/s${i}.js" integrity="sha256-AAAA"></script>`).join("");
     await withTarget((req, res) => {

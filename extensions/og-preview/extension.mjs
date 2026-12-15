@@ -71,6 +71,9 @@ const CONTENT_TYPES = {
 
 // instanceId -> { instanceId, server, url, currentUrl, titleKey, clients:Set<res> }
 const instances = new Map();
+// Startups still in progress, so overlapping opens share one server and close
+// can wait for it.
+const startups = new Map();
 
 // Default panel handle used when the agent opens the canvas via the
 // `open_og_preview` tool without specifying one.
@@ -850,7 +853,29 @@ function broadcast(entry, payload) {
     }
 }
 
+// Proxied fetches buffer whole upstream bodies, so each canvas has a bounded
+// number in flight; excess requests are refused rather than queued.
+const MAX_PROXY_IN_FLIGHT = 24;
+
 async function handleRequest(entry, req, res) {
+    if (!/\/api\/proxy(?:\/|$)/.test(new URL(req.url, "http://127.0.0.1").pathname)) {
+        return handleRequestUnbudgeted(entry, req, res);
+    }
+    if ((entry.proxyInFlight || 0) >= MAX_PROXY_IN_FLIGHT) {
+        res.statusCode = 503;
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Retry-After", "1");
+        return res.end("Too many preview requests in flight.");
+    }
+    entry.proxyInFlight = (entry.proxyInFlight || 0) + 1;
+    try {
+        return await handleRequestUnbudgeted(entry, req, res);
+    } finally {
+        entry.proxyInFlight -= 1;
+    }
+}
+
+async function handleRequestUnbudgeted(entry, req, res) {
     const reqUrl = new URL(req.url, "http://127.0.0.1");
     let path = reqUrl.pathname;
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -1358,9 +1383,22 @@ const ogCanvas = createCanvas({
     open: async (ctx) => {
         let entry = instances.get(ctx.instanceId);
         const inputUrl = ctx.input?.url;
-        if (!entry) {
-            entry = await startServer(ctx.instanceId, inputUrl);
-        } else if (inputUrl) {
+        let started = false;
+        if (!entry && !startups.has(ctx.instanceId)) {
+            started = true;
+            const startup = startServer(ctx.instanceId, inputUrl);
+            startups.set(ctx.instanceId, startup);
+            try {
+                entry = await startup;
+            } finally {
+                startups.delete(ctx.instanceId);
+            }
+            if (instances.get(ctx.instanceId) !== entry) throw new CanvasError("closed", "The canvas was closed while opening.");
+        } else if (!entry) {
+            entry = await startups.get(ctx.instanceId);
+            if (instances.get(ctx.instanceId) !== entry) throw new CanvasError("closed", "The canvas was closed while opening.");
+        }
+        if (inputUrl && !started) {
             // Title refreshes use currentUrl and must not grant permissions to
             // a redirect or a route reported by the sandboxed page.
             if (inputUrl !== entry.currentUrl) await selectPreview(entry, inputUrl);
@@ -1376,6 +1414,8 @@ const ogCanvas = createCanvas({
         };
     },
     onClose: async (ctx) => {
+        const pending = startups.get(ctx.instanceId);
+        if (pending) await pending.catch(() => {});
         const entry = instances.get(ctx.instanceId);
         if (!entry) return;
         instances.delete(ctx.instanceId);
