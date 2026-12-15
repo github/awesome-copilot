@@ -181,12 +181,23 @@ function threatPenalty(state, x, y) {
  * Never throws: malformed states and unexpected errors (including
  * throwing getters on the input) return the stay fallback.
  */
+// Every fallback goes through toAction so the platform action shape
+// is applied consistently; only if the adapter itself throws do we
+// return the raw stay move as a last resort.
+function stayAction() {
+  try {
+    return toAction({ ...STAY });
+  } catch {
+    return { ...STAY };
+  }
+}
+
 function decide(rawState) {
   try {
     const state = normalizeState(rawState);
-    if (!state || state.targets.length === 0) return { ...STAY };
+    if (!state || state.targets.length === 0) return stayAction();
     const dist = buildFlowfield(state);
-    if (dist.size === 0) return { ...STAY };
+    if (dist.size === 0) return stayAction();
     const valueAt = new Map(state.targets.map((t) => [t.x + ',' + t.y, t.value]));
     let best = null;
     for (const dir of DIRECTIONS) {
@@ -202,14 +213,15 @@ function decide(rawState) {
       if (!Number.isFinite(score)) continue;
       if (best === null || score < best.score) best = { dir, score };
     }
-    return toAction(best ? best.dir : { ...STAY });
+    return best ? toAction(best.dir) : stayAction();
   } catch {
-    return { ...STAY }; // malformed state: never throw, stay in place
+    return stayAction(); // malformed state: never throw, stay in place
   }
 }
 
 module.exports = {
   decide,
+  stayAction,
   buildFlowfield,
   normalizeState,
   DIRECTIONS,
