@@ -407,13 +407,27 @@ function proxyEncode(absUrl, prefix) {
     return `${prefix}/api/proxy/${scheme}/${u.host}${u.pathname}${u.search}${u.hash}`;
 }
 
+// Resolving against a long page-supplied base can make every reference much
+// longer than its source, so each rewrite has a per-URL limit and draws on a
+// shared budget. A reference past either is left as written, which the frame's
+// policy blocks.
+const MAX_PROXY_URL_CHARS = 8192;
+const MAX_REWRITE_EXPANSION_CHARS = 16 * 1024 * 1024;
+const rewriteBudget = () => ({ left: MAX_REWRITE_EXPANSION_CHARS });
+
 /** Resolve a (possibly relative) spec against baseUrl and proxy it, or null. */
-function proxyResolve(spec, baseUrl, prefix) {
+function proxyResolve(spec, baseUrl, prefix, budget = null) {
     const s = String(spec || "").trim();
     const abs = resolveHttp(s, baseUrl);
     if (!abs) return null;
     const hash = s.indexOf("#");
-    return proxyEncode(abs, prefix) + (hash >= 0 ? s.slice(hash) : "");
+    const out = proxyEncode(abs, prefix) + (hash >= 0 ? s.slice(hash) : "");
+    if (out.length > MAX_PROXY_URL_CHARS) return null;
+    if (budget) {
+        if (budget.left < out.length) return null;
+        budget.left -= out.length;
+    }
+    return out;
 }
 
 /** Decode a path-style proxy path back to the real target URL (or null). */
@@ -436,7 +450,7 @@ function proxyDecodePath(pathname, search) {
  *  rewritten with `relative: true`, resolved against the module's real (final)
  *  URL so redirects and `../` above the upstream root stay correct. Every quantifier is
  *  bounded so hostile input cannot trigger quadratic scans. */
-function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
+function rewriteJs(code, baseUrl, prefix, { relative = false, budget = rewriteBudget() } = {}) {
     const spec = relative ? "(?:\\/|https?:\\/\\/|\\.\\.?\\/)" : "(?:\\/|https?:\\/\\/)";
     const staticRe = new RegExp(
         `(\\bfrom\\s{0,20}|\\bimport\\s{0,20}|\\bexport\\s{0,20}(?:\\*|\\{[^}]{0,2000}\\})\\s{0,20}from\\s{0,20})(["'])(${spec}[^"'\\n]{0,2000})\\2`,
@@ -445,11 +459,11 @@ function rewriteJs(code, baseUrl, prefix, { relative = false } = {}) {
     const dynamicRe = new RegExp(`\\bimport\\(\\s{0,20}(["'])(${spec}[^"'\\n]{0,2000})\\1\\s{0,20}\\)`, "g");
     return code
         .replace(staticRe, (m, pre, q, s) => {
-            const px = proxyResolve(s, baseUrl, prefix);
+            const px = proxyResolve(s, baseUrl, prefix, budget);
             return px ? `${pre}${jsString(px, q)}` : m;
         })
         .replace(dynamicRe, (m, q, s) => {
-            const px = proxyResolve(s, baseUrl, prefix);
+            const px = proxyResolve(s, baseUrl, prefix, budget);
             return px ? `import(${jsString(px, q)})` : m;
         });
 }
@@ -462,15 +476,15 @@ function jsString(value, q) {
 
 /** Rewrite url(...) and @import targets in CSS to proxied URLs (fixes web fonts,
  *  which are CORS-fetched and otherwise blocked from the opaque-origin frame). */
-function rewriteCss(css, baseUrl, prefix) {
+function rewriteCss(css, baseUrl, prefix, budget = rewriteBudget()) {
     return css
         .replace(/url\(\s{0,20}(["']?)([^"'()\n]{1,2048})\1\s{0,20}\)/gi, (m, q, s) => {
             if (/^data:/i.test(s)) return m;
-            const px = proxyResolve(s, baseUrl, prefix);
+            const px = proxyResolve(s, baseUrl, prefix, budget);
             return px ? `url(${q}${px}${q})` : m;
         })
         .replace(/@import\s{1,20}(["'])([^"'\n]{1,2048})\1/gi, (m, q, s) => {
-            const px = proxyResolve(s, baseUrl, prefix);
+            const px = proxyResolve(s, baseUrl, prefix, budget);
             return px ? `@import ${q}${px}${q}` : m;
         });
 }
@@ -478,7 +492,7 @@ function rewriteCss(css, baseUrl, prefix) {
 // Parses candidates as HTML does: a URL runs to whitespace (trailing commas end
 // the candidate), and descriptors run to the next comma outside parentheses.
 // Only HTTP(S) URLs are proxied; data: and other URLs are kept as written.
-function rewriteSrcset(value, baseUrl, prefix) {
+function rewriteSrcset(value, baseUrl, prefix, budget = null) {
     const out = [];
     const n = value.length;
     let i = 0;
@@ -505,7 +519,7 @@ function rewriteSrcset(value, baseUrl, prefix) {
             j = k;
         }
         i = j;
-        const px = /^data:/i.test(url) ? null : proxyResolve(url, baseUrl, prefix);
+        const px = /^data:/i.test(url) ? null : proxyResolve(url, baseUrl, prefix, budget);
         out.push(descriptors ? `${px || url} ${descriptors}` : px || url);
     }
     return out.join(", ");
@@ -518,7 +532,7 @@ function rewriteSrcset(value, baseUrl, prefix) {
 // since the frame receives rewritten code. One that can't be recorded stays in
 // the map under its proxied URL, so the browser rejects the rewritten bytes
 // rather than loading the module unchecked.
-function rewriteImportMap(text, baseUrl, prefix, integrity) {
+function rewriteImportMap(text, baseUrl, prefix, integrity, budget = null) {
     let map;
     try {
         map = JSON.parse(text);
@@ -527,7 +541,7 @@ function rewriteImportMap(text, baseUrl, prefix, integrity) {
     }
     if (!map || typeof map !== "object") return text;
     const urlLike = (s) => /^(?:\/|\.\.?\/|https?:\/\/)/i.test(s);
-    const mapUrl = (s) => (typeof s === "string" && proxyResolve(s, baseUrl, prefix)) || s;
+    const mapUrl = (s) => (typeof s === "string" && proxyResolve(s, baseUrl, prefix, budget)) || s;
     const mapKey = (s) => (urlLike(s) ? mapUrl(s) : s);
     const mapSpecifierMap = (m) =>
         m && typeof m === "object"
@@ -704,11 +718,12 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
     out.push(browseHead({ baseUrl, pageUrl: finalUrl, prefix, nonce, nested }));
     // A resource with an integrity value is proxied only when its expectation is
     // recorded; otherwise it keeps its upstream URL, which the policy blocks.
+    const budget = rewriteBudget();
     const proxied = (spec, record) => {
         const abs = resolveHttp(spec, baseUrl);
         if (!abs) return null;
         if (record && !recordIntegrity(integrity, abs, record)) return null;
-        return proxyResolve(spec, baseUrl, prefix);
+        return proxyResolve(spec, baseUrl, prefix, budget);
     };
 
     // Untouched source stays in one pending span and only rewritten tags add
@@ -746,7 +761,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
         } else if (Object.hasOwn(RESOURCE_ATTRS, name)) {
             for (const key of RESOURCE_ATTRS[name]) {
                 if (!attrs[key]) continue;
-                const next = key === "srcset" ? rewriteSrcset(attrs[key], baseUrl, prefix) : proxied(attrs[key]);
+                const next = key === "srcset" ? rewriteSrcset(attrs[key], baseUrl, prefix, budget) : proxied(attrs[key]);
                 if (next && next !== attrs[key]) {
                     attrs[key] = next;
                     changed = true;
@@ -754,7 +769,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
             }
         }
         if (attrs.style) {
-            const style = rewriteCss(attrs.style, baseUrl, prefix);
+            const style = rewriteCss(attrs.style, baseUrl, prefix, budget);
             if (style !== attrs.style) {
                 attrs.style = style;
                 changed = true;
@@ -772,11 +787,11 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
         let textOut = null;
         if (token.text !== undefined) {
             let text = token.text;
-            if (name === "style") text = rewriteCss(text, baseUrl, prefix);
+            if (name === "style") text = rewriteCss(text, baseUrl, prefix, budget);
             else if (name === "script" && !attrs.src && /^\s*module\s*$/i.test(attrs.type || "")) {
-                text = rewriteJs(text, baseUrl, prefix, { relative: true });
+                text = rewriteJs(text, baseUrl, prefix, { relative: true, budget });
             } else if (name === "script" && !attrs.src && /^\s*importmap\s*$/i.test(attrs.type || "")) {
-                text = rewriteImportMap(text, baseUrl, prefix, integrity);
+                text = rewriteImportMap(text, baseUrl, prefix, integrity, budget);
             }
             skipUntil = token.end + token.text.length;
             if (text !== token.text) textOut = text;

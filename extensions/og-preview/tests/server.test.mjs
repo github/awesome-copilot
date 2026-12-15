@@ -690,10 +690,28 @@ test("browse navigations from an earlier selection are rejected", async () => {
 
 test("a document past the rewrite limit is cut off instead of served unrewritten", async () => {
     const tags = `<img src="/a.png">`.repeat(50000) + `<iframe srcdoc="<script>1</script>"></iframe>`;
-    await withTarget((req, res) => res.end(tags), async (origin) => {
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end(tags);
+    }, async (origin) => {
         const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.match(html, /<img src="[^"]+\/api\/proxy\/http\/127\.0\.0\.1:\d+\/a\.png">/, "the rewriter ran");
         assert.doesNotMatch(html, /<iframe/);
         assert.doesNotMatch(html, /<img src="\/a\.png">/);
+    });
+});
+
+test("proxied URLs are bounded per reference and in total", async () => {
+    const base = `/${"b".repeat(4000)}/`;
+    const refs = `<img src="x.png">`.repeat(6000);
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<base href="${base}"><img src="/${"y".repeat(9000)}.png">${refs}`);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.match(html, /<img src="\/y{9000}\.png">/, "an oversized URL is left as written");
+        assert.ok(html.length < 6000 * 4200, "total expansion stays within the budget");
+        assert.match(html, /<img src="x\.png">/, "references past the budget are left as written");
     });
 });
 
