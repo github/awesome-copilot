@@ -2089,6 +2089,33 @@
     }
   },
   {
+    "name": "internet-aesthetics",
+    "description": "Look up 168 named visual styles (Frutiger Aero, vaporwave, Bauhaus and more) with palettes, fonts, rules and credited references to real websites before designing in one.",
+    "version": "1.0.0",
+    "author": {
+      "name": "Ankush Singh",
+      "url": "https://github.com/ankushKun"
+    },
+    "repository": "https://github.com/ankushKun/internetaesthetics.com",
+    "homepage": "https://internetaesthetics.com/agents/",
+    "license": "MIT",
+    "keywords": [
+      "design",
+      "aesthetics",
+      "design-references",
+      "frutiger-aero",
+      "y2k",
+      "vaporwave",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ankushKun/internetaesthetics.com",
+      "ref": "plugin-v1.0.0",
+      "sha": "9e66179c95b492a0e349dbc5314d8fc56daad277"
+    }
+  },
+  {
     "name": "jira-workbench",
     "description": "A Copilot app canvas that shows any Jira project's full hierarchy (epics, issues and subtasks) and traces each item to its Copilot sessions and GitHub pull requests. The canvas only reads Jira; it can start a scoped Copilot session from any issue.",
     "version": "2.4.2",

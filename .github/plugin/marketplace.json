@@ -2435,6 +2435,33 @@
       }
     },
     {
+      "name": "internet-aesthetics",
+      "description": "Look up 168 named visual styles (Frutiger Aero, vaporwave, Bauhaus and more) with palettes, fonts, rules and credited references to real websites before designing in one.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Ankush Singh",
+        "url": "https://github.com/ankushKun"
+      },
+      "repository": "https://github.com/ankushKun/internetaesthetics.com",
+      "homepage": "https://internetaesthetics.com/agents/",
+      "license": "MIT",
+      "keywords": [
+        "design",
+        "aesthetics",
+        "design-references",
+        "frutiger-aero",
+        "y2k",
+        "vaporwave",
+        "mcp"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "ankushKun/internetaesthetics.com",
+        "ref": "plugin-v1.0.0",
+        "sha": "9e66179c95b492a0e349dbc5314d8fc56daad277"
+      }
+    },
+    {
       "name": "java-development",
       "source": "plugins/java-development",
       "description": "Comprehensive collection of prompts and instructions for Java development including Spring Boot, Quarkus, testing, documentation, and best practices.",
