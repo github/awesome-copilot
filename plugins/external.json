@@ -2063,6 +2063,35 @@
     }
   },
   {
+    "name": "hermoso",
+    "description": "Launch tasks that start from your repository: fix Open Graph and Twitter card tags, make social preview images and favicons, write launch posts from a release or changelog, App Store and Google Play listing copy from the app's source, and ad copy whose claims point to files. Optional Hermoso steps (image generation, ad research, posting to X) are priced first and run only after the user agrees.",
+    "version": "2.0.1",
+    "author": {
+      "name": "Hermoso AI",
+      "url": "https://hermoso.ai"
+    },
+    "repository": "https://github.com/hermoso-ai/hermoso",
+    "homepage": "https://hermoso.ai/docs/mcp/",
+    "license": "MIT",
+    "keywords": [
+      "open-graph",
+      "social-preview",
+      "release-notes",
+      "launch",
+      "app-store",
+      "ad-copy",
+      "marketing",
+      "mcp"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "hermoso-ai/hermoso",
+      "path": "copilot-plugin",
+      "ref": "copilot-plugin-v2.0.1",
+      "sha": "f34cd8e1510f729ec179031555461587f5671283"
+    }
+  },
+  {
     "name": "incident-io",
     "description": "Official incident.io plugins for AI agents: skills for working with [incident.io](https://incident.io/) — incidents, on-call, and investigations — and for authoring the operational content our platform draws on.",
     "version": "1.20261207.599",
