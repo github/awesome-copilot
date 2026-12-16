@@ -45,7 +45,8 @@ dashboard: `sp_client_...` is publishable, `sp_secret_...` stays on the server.
 // order was claimed and frozen first, see "Rules that decide money"
 if (order.currency !== 'USD') throw new Error('securepayAPI charges USD only');
 
-// secretKey comes from the server's own configuration
+// secretKey and paymentMode ('sandbox' or 'live') come from the server's own
+// configuration; steps 1 and 3 use the same paymentMode
 const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents', {
   method: 'POST',
   headers: { Authorization: 'Bearer ' + secretKey, 'Content-Type': 'application/json' },
@@ -54,7 +55,7 @@ const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents'
     currency: 'USD',              // USD only
     externalid: 'shop-order-123', // optional, max 128 characters
     notify_url: 'https://example.com/securepay/notify', // public https host, triggers step 3
-    mode: 'sandbox',              // or 'live'; fixed at creation
+    mode: paymentMode,            // fixed at creation
   }),
 });
 if (!r.ok) throw new Error('intent not created: HTTP ' + r.status);
@@ -88,7 +89,7 @@ if (!r.ok) throw new Error('intent not read: HTTP ' + r.status); // unknown, not
 const pi = await r.json();
 const paid = pi.status === 'succeeded' && pi.amount === order.amount
   && order.currency === 'USD' && pi.currency === order.currency
-  && pi.mode === 'live';
+  && pi.mode === paymentMode;
 ```
 
 Run this one function from three places, and make fulfilment happen once:
@@ -102,17 +103,20 @@ Run this one function from three places, and make fulfilment happen once:
 The job stops reading an intent only after one of these:
 
 - it is `succeeded` and passes every check: fulfil;
-- it is `succeeded` in live mode but the amount or currency does not match: the
-  customer was charged, so alert a person to honour or refund it, never just
-  skip it;
+- it is `succeeded` but the amount, currency or mode does not match: do not
+  fulfil, and alert a person. If `mode` is `live` the customer was charged, so
+  that person honours or refunds it;
 - it was read once more **after** `expires_at` and is `requires_payment` or
   `failed`: nothing was charged. A read made before expiry is not enough, the
-  payment may have landed since;
-- it still reads `processing` after `expires_at`: alert a person, and do not mark
-  the order unpaid. A read that fails is not an answer: try it again.
+  payment may have landed since.
 
-In a sandbox test compare `mode` with `sandbox` instead, and never ship goods
-for a sandbox payment.
+An intent that still reads `processing` after `expires_at` is not final. Alert a
+person once, do not mark the order unpaid, and keep reading it at growing
+intervals until it reaches one of the results above. A read that fails is not an
+answer either: try it again.
+
+With `paymentMode` set to `sandbox`, a paid result only proves that the test
+worked: never ship goods for it. Check that `paymentMode` is `live` before launch.
 
 ## Intent statuses
 
