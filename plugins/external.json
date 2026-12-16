@@ -1075,7 +1075,7 @@
   {
     "name": "clickhouse-loom",
     "description": "Shared long-term memory, document search and a code index from a self-hosted ClickHouse Loom server, over MCP, with the loom, loom-memory, loom-code and loom-status skills that say when to recall, save and ask the code index. Experimental: checked with Copilot CLI 1.0.112.",
-    "version": "1.3.0",
+    "version": "1.4.2",
     "author": {
       "name": "ClickHouse",
       "url": "https://github.com/ClickHouse"
@@ -1095,7 +1095,7 @@
     "source": {
       "source": "github",
       "repo": "ClickHouse/loom",
-      "sha": "7278690ba791097f8dee56cfddd205ac94258bd9"
+      "sha": "40732fbd7c4d0f9cbaadc48eff7cb2f68df96da1"
     }
   },
   {
@@ -3784,7 +3784,7 @@
   {
     "name": "timebase",
     "description": "Connect your AI agent to TimeBase, a high-performance database for financial market and other time-series data, via MCP tools and skills for QQL query and TimeBase client code generation.",
-    "version": "0.1.7",
+    "version": "0.1.10",
     "author": {
       "name": "EPAM Systems",
       "url": "https://www.epam.com/"
@@ -3801,8 +3801,8 @@
     "source": {
       "source": "github",
       "repo": "epam/TimeBase-Agent-Plugins",
-      "ref": "v0.1.7",
-      "sha": "d5b0d7bd57b7dd7bd051238527bfe3d87e15da29"
+      "ref": "v0.1.10",
+      "sha": "c20bdb8df53d7d0111a66b3975485f76b4c4d5a1"
     }
   },
   {
