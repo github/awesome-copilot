@@ -183,8 +183,10 @@ function uiCsp(origin) {
     ].join("; ");
 }
 
-// Applied to proxied responses so a URL opened directly as a document stays inert.
-const DIRECT_OPEN_CSP = "sandbox allow-scripts; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+// Applied to proxied responses so a URL opened directly as a document (e.g. a
+// framed SVG) stays inert. It can't make any proxy requests: its URL may carry
+// the requesting document's capability.
+const DIRECT_OPEN_CSP = "sandbox allow-scripts; default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 function sendJson(res, status, obj) {
     res.statusCode = status;

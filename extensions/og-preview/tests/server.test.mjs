@@ -757,6 +757,9 @@ test("non-HTML documents are wrapped in a viewer, and proxied responses stay ine
         const img = await fetch(api("/api/img?u=" + encodeURIComponent(origin + "/a.svg")));
         assert.equal(img.headers.get("x-content-type-options"), "nosniff");
         assert.match(img.headers.get("content-security-policy"), /^sandbox/);
+        const viewerHtml = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/a.svg")))).text();
+        const svg = await fetch(viewerHtml.match(/<img src="([^"]+\/a\.svg)"/)[1]);
+        assert.doesNotMatch(svg.headers.get("content-security-policy"), /'self'/, "a framed SVG can't reuse its URL's capability");
     });
     const ui = await fetch(new URL("/", canvasUrl));
     const csp = ui.headers.get("content-security-policy");
