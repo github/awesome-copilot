@@ -100,6 +100,22 @@ function readAttrs(html, i, attrs) {
  * Yields { type: "start", name, attrs, start, end, text?, closed? } and
  * { type: "end", name, start, end }. Raw-text elements carry their `text`.
  */
+/**
+ * Index just past the comment that starts at `i` (`<!--`), or -1 when it never
+ * closes. Matches the HTML parser: `<!-->` and `<!--->` close immediately, and
+ * `--!>` closes like `-->`.
+ */
+export function commentEnd(html, i) {
+    const body = i + 4;
+    if (html.startsWith(">", body)) return body + 1;
+    if (html.startsWith("->", body)) return body + 2;
+    const a = html.indexOf("-->", body);
+    const b = html.indexOf("--!>", body);
+    if (a === -1 && b === -1) return -1;
+    if (b === -1 || (a !== -1 && a < b)) return a + 3;
+    return b + 4;
+}
+
 export function* tokenize(html) {
     const n = html.length;
     let i = 0;
@@ -109,9 +125,9 @@ export function* tokenize(html) {
         i = lt;
         const next = html[i + 1];
         if (html.startsWith("<!--", i)) {
-            const close = html.indexOf("-->", i + 4);
+            const close = commentEnd(html, i);
             if (close === -1) return;
-            i = close + 3;
+            i = close;
         } else if (next === "!" || next === "?") {
             const close = html.indexOf(">", i + 2);
             if (close === -1) return;

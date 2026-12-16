@@ -94,7 +94,8 @@ per-document policy injected before any page content) that only allows requests
 to its own proxy path and blocks form submissions. Nested frames get the same
 per-document policy, navigate within their own proxy, and a frame whose origin
 narrows its scope is re-entered under its own capability. Inline `srcdoc`
-frames are dropped because they would inherit the parent's capability. The injected bridge routes the page's `fetch`/XHR calls and
+frames (static or script-created) and `blob:`/`data:` frames are blocked because
+they would inherit the parent's capability. The injected bridge routes the page's `fetch`/XHR calls and
 GET forms through the proxy, and each document carries a nonce so navigation
 messages from a replaced document are ignored. Scripts, stylesheets, media,
 import maps, and inline module imports are rewritten against the document's

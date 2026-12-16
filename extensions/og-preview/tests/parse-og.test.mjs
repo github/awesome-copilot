@@ -262,6 +262,13 @@ test("resolved icon and alternate URLs are bounded in size", () => {
     assert.ok(data.capped.includes("icons"));
 });
 
+test("comments close where the HTML parser closes them", () => {
+    for (const comment of ["<!-->", "<!--->", "<!-- x --!>"]) {
+        const data = parseMetadata(`${comment}<meta property="og:title" content="Seen">`, BASE);
+        assert.equal(data.resolved.title, "Seen", comment);
+    }
+});
+
 test("template contents and item microdata are not page metadata", () => {
     const data = parseMetadata(
         `<head><template><meta name="description" content="Inert"></template></head>

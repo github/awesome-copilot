@@ -20,7 +20,7 @@ import manifest from "./extension.json" with { type: "json" };
 
 import { decodeBody, fetchUrl, normalizeUrl, authorizePreview } from "./lib/http-fetch.mjs";
 import { capabilityFor, createAccess, createCapabilities, documentCapability, requestAccess } from "./lib/request-access.mjs";
-import { parseMetadata, tokenize } from "./lib/parse-og.mjs";
+import { commentEnd, parseMetadata, tokenize } from "./lib/parse-og.mjs";
 import { checkAgentReadiness } from "./lib/agent-readiness.mjs";
 import {
     DEFAULT_MODULE_IDS,
@@ -307,6 +307,12 @@ var NESTED=${nested ? "true" : "false"};
 function memStore(){var m={};var api={getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},setItem:function(k,v){m[String(k)]=String(v);},removeItem:function(k){delete m[String(k)];},clear:function(){for(var k in m){if(Object.prototype.hasOwnProperty.call(m,k))delete m[k];}},key:function(i){return Object.keys(m)[i]||null;}};try{Object.defineProperty(api,"length",{get:function(){return Object.keys(m).length;}});}catch(_){}return api;}
 function shimStore(name){try{window[name].getItem("__og_probe__");return;}catch(e){}try{Object.defineProperty(window,name,{value:memStore(),configurable:true});}catch(_){}}
 shimStore("localStorage");shimStore("sessionStorage");
+/* Inline frame documents (srcdoc) would inherit this document's policy and the
+   capability in it, so scripts can't create them either. */
+try{var IF=HTMLIFrameElement.prototype;Object.defineProperty(IF,"srcdoc",{configurable:false,get:function(){return "";},set:function(){}});
+var osa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n){if(this instanceof HTMLIFrameElement&&String(n).toLowerCase()==="srcdoc")return;return osa.apply(this,arguments);};
+var osan=Element.prototype.setAttributeNS;Element.prototype.setAttributeNS=function(ns,n){if(this instanceof HTMLIFrameElement&&String(n).toLowerCase()==="srcdoc")return;return osan.apply(this,arguments);};
+new MutationObserver(function(ms){ms.forEach(function(m){if(m.type==="attributes"){if(m.target.removeAttribute)m.target.removeAttribute("srcdoc");return;}m.addedNodes.forEach(function(nd){if(!nd.querySelectorAll)return;var l=nd.matches&&nd.matches("iframe[srcdoc]")?[nd]:[];l=l.concat(Array.prototype.slice.call(nd.querySelectorAll("iframe[srcdoc]")));l.forEach(function(e){e.removeAttribute("srcdoc");});});});}).observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:["srcdoc"]});}catch(_){}
 try{document.cookie;}catch(ce){var _ck="";try{Object.defineProperty(document,"cookie",{configurable:true,get:function(){return _ck;},set:function(v){var p=String(v).split(";")[0];if(p)_ck=_ck?_ck+"; "+p:p;}});}catch(_){}}
 function post(u,mode){if(NESTED){if(mode==="hard"){var t=toProxy(u);if(t!==u){try{t+=new URL(u).hash;}catch(_){}location.href=t;}}return;}try{parent.postMessage({source:"og-browse",type:"nav",url:u,mode:mode||"hard",nonce:NONCE},"*");}catch(e){}}
 /* Route the page's own requests through the policy-checked proxy; the frame's
@@ -653,7 +659,8 @@ function browseCsp(prefix) {
         `worker-src ${p} blob:`,
         // Frames may hold any capability; the server checks each one, and a frame
         // navigating itself stays within its own capability's proxy.
-        `frame-src ${prefix.slice(0, prefix.lastIndexOf("/") + 1)} blob: data:`,
+        // blob: and data: frames would inherit this policy and its capability.
+        `frame-src ${prefix.slice(0, prefix.lastIndexOf("/") + 1)}`,
         `manifest-src ${p}`,
         "form-action 'none'",
     ].join("; ");
@@ -674,9 +681,9 @@ function doctypeEnd(html) {
     for (;;) {
         while (i < html.length && /\s/.test(html[i])) i += 1;
         if (!html.startsWith("<!--", i)) break;
-        const close = html.indexOf("-->", i + 4);
+        const close = commentEnd(html, i);
         if (close === -1) return -1;
-        i = close + 3;
+        i = close;
     }
     if (html.slice(i, i + 9).toLowerCase() !== "<!doctype") return -1;
     const end = html.indexOf(">", i + 9);

@@ -494,6 +494,13 @@ test("the policy precedes page content, and the bridge reports the fetched URL",
     });
 });
 
+test("the policy goes before live scripts after short-form comments", async () => {
+    await withTarget((req, res) => res.end("<!--><!doctype html><script>window.early = 1</script>"), async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("window.early"));
+    });
+});
+
 test("the bridge scrolls fragments in place and keeps history URLs out of native calls", async () => {
     await withTarget((req, res) => res.end("<!doctype html><title>Bridge</title>"), async (origin) => {
         const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/docs/page")))).text();
@@ -610,7 +617,8 @@ test("framed documents keep upstream error statuses, navigate within their own p
         const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
         assert.doesNotMatch(html, /<iframe[^>]*srcdoc/, "an inline frame document would inherit this capability");
         assert.match(html, /var NESTED=false/);
-        assert.match(html, /frame-src http:\/\/127\.0\.0\.1:\d+\/browse\/ /);
+        assert.match(html, /frame-src http:\/\/127\.0\.0\.1:\d+\/browse\/;/, "no blob: or data: frames, which would inherit this policy");
+        assert.match(html, /Object\.defineProperty\(IF,"srcdoc"/, "scripts can't create inline frame documents");
         const frame = await fetch(html.match(/http:\/\/[^"]+\/frame\.html/)[0]);
         assert.equal(frame.status, 404, "page code sees the upstream error");
         assert.match(await frame.text(), /var NESTED=true/);
