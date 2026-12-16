@@ -25,9 +25,10 @@ talk to this API.
 
 ## The flow
 
-1. **Server**: create a payment intent with the secret key and the order's
-   exact amount. Store the intent `id` on the order and hand the
-   `client_secret` to that customer's page.
+1. **Server**: freeze the order, check that it is priced in USD, then create a
+   payment intent with the secret key and the order's exact amount. Store the
+   intent `id` on the order and hand the `client_secret` to that customer's
+   page.
 2. **Browser**: mount the widget with the publishable key and the
    `client_secret`. The card is typed into an iframe served by securepayAPI,
    and 3-D Secure runs inside it, so card data never reaches the merchant.
@@ -41,12 +42,15 @@ dashboard: `sp_client_...` is publishable, `sp_secret_...` stays on the server.
 ### 1. Create the intent (server)
 
 ```js
+// order was claimed and frozen first, see "Rules that decide money"
+if (order.currency !== 'USD') throw new Error('securepayAPI charges USD only');
+
 // secretKey comes from the server's own configuration
 const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents', {
   method: 'POST',
   headers: { Authorization: 'Bearer ' + secretKey, 'Content-Type': 'application/json' },
   body: JSON.stringify({
-    amount: 2000,                 // in cents: 2000 is 20.00 USD
+    amount: order.amount,         // in cents: 2000 is 20.00 USD
     currency: 'USD',              // USD only
     externalid: 'shop-order-123', // optional, max 128 characters
     notify_url: 'https://example.com/securepay/notify', // public https host, triggers step 3
@@ -83,17 +87,29 @@ const r = await fetch(
 if (!r.ok) throw new Error('intent not read: HTTP ' + r.status); // unknown, not unpaid
 const pi = await r.json();
 const paid = pi.status === 'succeeded' && pi.amount === order.amount
-  && pi.currency === 'USD' && pi.mode === 'live';
+  && order.currency === 'USD' && pi.currency === order.currency
+  && pi.mode === 'live';
 ```
 
 Run this one function from three places, and make fulfilment happen once:
 
 - the request the page sends after `onSuccess`;
 - the `notify_url` handler;
-- a scheduled job that reads every stored intent whose order is still unpaid,
-  until it is `succeeded` or past `expires_at`. Notifications stop after a few
-  tries, so without this job a paid order can stay unfulfilled. An intent that
-  still reads `processing` at that point goes to a person to check.
+- a scheduled job that reads every stored intent whose order is still unpaid.
+  Notifications stop after a few tries, so without this job a paid order can
+  stay unfulfilled.
+
+The job stops reading an intent only after one of these:
+
+- it is `succeeded` and passes every check: fulfil;
+- it is `succeeded` in live mode but the amount or currency does not match: the
+  customer was charged, so alert a person to honour or refund it, never just
+  skip it;
+- it was read once more **after** `expires_at` and is `requires_payment` or
+  `failed`: nothing was charged. A read made before expiry is not enough, the
+  payment may have landed since;
+- it still reads `processing` after `expires_at`: alert a person, and do not mark
+  the order unpaid. A read that fails is not an answer: try it again.
 
 In a sandbox test compare `mode` with `sandbox` instead, and never ship goods
 for a sandbox payment.
@@ -123,22 +139,26 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 - **Confirm the intent you stored on the order**, never an id the browser sends.
 - **Creating an intent has no idempotency key, so keep one per order yourself.**
   Every call makes a new intent, and there is no lookup by order number. Claim
-  the order atomically (a row lock or a unique constraint) before the call, and
-  give a repeated or concurrent request the stored intent. The `client_secret`
+  the order atomically before the call (see the next rule), and give a
+  repeated or concurrent request the stored intent. The `client_secret`
   is shown only in the create answer: store it with the `id`, protected like a
   password.
+- **Freeze the order in the same transaction that claims it**, before its amount
+  is read and the API is called. From then on reject changes to its items, total
+  and currency. Otherwise a cart edit can land while the intent is being created,
+  and the customer pays an amount that no longer matches the order.
+- **A frozen order stays frozen.** The API cannot change an intent's amount or
+  cancel it, so a page left open can still pay the old amount. If the cart must
+  change, make a new order with its own intent and keep checking the old one. If
+  the old one is paid, honour that order or refund it in the dashboard; never
+  drop it silently.
 - **A lost answer to a create call charges nothing.** An intent can be paid only
-  with its `client_secret`, and that one never reached a page. Release the claim
-  and create again.
+  with its `client_secret`, and that one never reached a page. Release the claim,
+  keep the order frozen, and create again.
 - **Reuse the stored intent for every attempt.** After a decline it reads
   `failed` and the same intent takes another card. It lives 7 days. Replace it
   only after `expires_at`, and never while it reads `processing` or
   `succeeded`.
-- **Freeze the order total once the intent exists.** The API cannot change an
-  intent's amount or cancel it, so a page left open can still pay the old
-  amount. If the cart must change, make a new order with its own intent and keep
-  checking the old one. If the old one is paid, honour that order or refund it in
-  the dashboard; never drop it silently.
 - **Never remove or re-create the widget, change the `clientSecret` or navigate
   away while a payment is active**: a wallet sheet or a 3-D Secure challenge may
   be open inside the iframe.
@@ -168,7 +188,9 @@ Report each item to the user as done, not done or not applicable:
 - the secret key is absent from page code, logs and the repository;
 - fulfilment depends on step 3 only, and runs once per order;
 - an order is fulfilled even when the customer closes the page after paying;
-- the order total cannot change after its intent was created;
+- the order is frozen before its intent is created, and orders not in USD are
+  refused;
+- a charge that does not match its order, or stays `processing`, reaches a person;
 - `pending` and `processing` never lead to a second charge;
 - the live domain is registered for the account;
 - a successful payment, a decline and a 3-D Secure payment were tried in
