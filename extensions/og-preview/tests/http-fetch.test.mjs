@@ -334,6 +334,12 @@ test("decodeBody honors BOMs, HTTP charsets, and meta charsets", () => {
     assert.equal(decodeBody(Buffer.from("ok"), "text/html; charset=bogus-label"), "ok");
 });
 
+test("only a localhost host portion defaults to http", () => {
+    assert.equal(normalizeUrl("example.com/docs/page.localhost"), "https://example.com/docs/page.localhost");
+    assert.equal(normalizeUrl("app.localhost:3000/x"), "http://app.localhost:3000/x");
+    assert.equal(normalizeUrl("localhost"), "http://localhost/");
+});
+
 test("only real meta charset declarations pick the encoding", () => {
     const utf8 = Buffer.from("Café");
     const decoy = Buffer.concat([

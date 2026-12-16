@@ -109,11 +109,12 @@ export function commentEnd(html, i) {
     const body = i + 4;
     if (html.startsWith(">", body)) return body + 1;
     if (html.startsWith("->", body)) return body + 2;
-    const a = html.indexOf("-->", body);
-    const b = html.indexOf("--!>", body);
-    if (a === -1 && b === -1) return -1;
-    if (b === -1 || (a !== -1 && a < b)) return a + 3;
-    return b + 4;
+    // One forward scan for either terminator keeps comment-heavy pages linear.
+    for (let j = html.indexOf("--", body); j !== -1; j = html.indexOf("--", j + 1)) {
+        if (html.startsWith(">", j + 2)) return j + 3;
+        if (html.startsWith("!>", j + 2)) return j + 4;
+    }
+    return -1;
 }
 
 export function* tokenize(html) {

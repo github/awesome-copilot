@@ -692,6 +692,17 @@ function doctypeEnd(html) {
 
 const MAX_BROWSE_REWRITES = 50000;
 
+// The tokenizer reads some content differently from a browser (for example SVG
+// <title> or <noscript> with scripting on), so a final pass over the output
+// renames any srcdoc attribute on anything that looks like an iframe tag.
+// Inline frame documents would inherit this document's capability.
+const IFRAME_TAG = /<iframe(?=[\s/>])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi;
+function stripInlineFrames(html) {
+    return html.replace(IFRAME_TAG, (tag) =>
+        tag.replace(/("[^"]*"|'[^']*')|\bsrcdoc\b/gi, (m, quoted) => quoted || "data-og-blocked-srcdoc"),
+    );
+}
+
 // Rewrite a fetched HTML document so it renders AND runs inside the browse frame,
 // in one linear pass over its tokens: drop the page's own <base>/CSP/refresh,
 // route scripts, stylesheets, media, and inline-style urls through the proxy
@@ -746,7 +757,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
         if (rewrites >= MAX_BROWSE_REWRITES) {
             // Everything before this token was already checked.
             out.push(html.slice(cursor, token.start));
-            return out.join("");
+            return stripInlineFrames(out.join(""));
         }
         skipUntil = token.end;
         const { name } = token;
@@ -815,7 +826,7 @@ function rewriteBrowseDoc(html, finalUrl, { prefix, nonce, integrity, nested = f
         }
     }
     out.push(html.slice(cursor));
-    return out.join("");
+    return stripInlineFrames(out.join(""));
 }
 
 /** HTML viewer for a non-HTML main document (image, media, text, or other). */

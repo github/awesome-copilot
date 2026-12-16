@@ -263,7 +263,7 @@ test("resolved icon and alternate URLs are bounded in size", () => {
 });
 
 test("comments close where the HTML parser closes them", () => {
-    for (const comment of ["<!-->", "<!--->", "<!-- x --!>"]) {
+    for (const comment of ["<!-->", "<!--->", "<!-- x --!>", "<!-- a -- b -->"]) {
         const data = parseMetadata(`${comment}<meta property="og:title" content="Seen">`, BASE);
         assert.equal(data.resolved.title, "Seen", comment);
     }

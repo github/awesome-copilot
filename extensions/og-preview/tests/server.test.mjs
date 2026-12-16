@@ -501,6 +501,18 @@ test("the policy goes before live scripts after short-form comments", async () =
     });
 });
 
+test("iframes the tokenizer reads as text still lose srcdoc", async () => {
+    const page = `<svg><title><iframe title=">" srcdoc="<script>1</script>"></iframe></title></svg><noscript><iframe srcdoc=x></iframe></noscript>`;
+    await withTarget((req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end(page);
+    }, async (origin) => {
+        const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin)))).text();
+        assert.doesNotMatch(html, /<iframe[^>]*\ssrcdoc=/);
+        assert.match(html, /<iframe title=">" data-og-blocked-srcdoc=/);
+    });
+});
+
 test("the bridge scrolls fragments in place and keeps history URLs out of native calls", async () => {
     await withTarget((req, res) => res.end("<!doctype html><title>Bridge</title>"), async (origin) => {
         const html = await (await fetch(api("/api/proxy?u=" + encodeURIComponent(origin + "/docs/page")))).text();
