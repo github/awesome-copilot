@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "og-preview",
+      "displayName": "OG Viewer",
+      "description": "Preview how a URL unfurls on Facebook, X, Bluesky, LinkedIn, Slack, Teams, and Discord, with a raw OpenGraph metadata and diagnostics view. Supports localhost.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Optional URL to load immediately (supports http://localhost)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "preview_url",
+          "description": "Load a URL into the open OpenGraph Preview canvas and return its parsed metadata.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL to preview."
+              }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "get_metadata",
+          "description": "Fetch a URL and return all parsed OpenGraph / Twitter / meta tags as raw JSON, without requiring the canvas to be open. Supports localhost.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL to inspect."
+              }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "get_prompt",
+          "description": "Build a ready-to-use AI prompt for a URL: a full JSON payload of its SEO and social metadata (URL and redirects, HTTP headers, title, description, canonical, robots, hreflang, structured data, Open Graph, Twitter, diagnostics, agent readiness) wrapped in composable task prompts. Works without the canvas being open. Supports localhost.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL to inspect."
+              },
+              "modules": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["audit", "fix-tags", "copy", "social-image", "structured-data", "agent-readiness", "implement", "verify"]
+                },
+                "description": "Task modules to include. Defaults to: audit, fix-tags. An empty list returns only the context and the JSON payload."
+              },
+              "instructions": {
+                "type": "string",
+                "maxLength": 8000,
+                "description": "Extra instructions to include in the prompt."
+              },
+              "includeAgentReadiness": {
+                "type": "boolean",
+                "description": "Also run the agent-readiness checks (about 17 extra requests). Defaults to true."
+              },
+              "refreshAgentReadiness": {
+                "type": "boolean",
+                "description": "Re-probe the origin instead of reusing agent-readiness results cached for up to five minutes. Use after editing robots.txt, llms.txt, or well-known files. Defaults to false."
+              }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "open_og_preview",
+      "description": "Open (or focus) the OpenGraph Preview canvas in the side panel, optionally loading a URL immediately. Supports localhost. Use whenever the user asks to open/show/add the OpenGraph (OG) preview, or to preview how a URL unfurls on social platforms.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Optional URL to load immediately. Scheme is optional — https:// is assumed (http:// for localhost)."
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Optional panel handle (defaults to 'og-main'). Reuse the same value to refocus the same panel; pass a new value to open an additional panel."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}
