@@ -216,4 +216,11 @@ og-preview/
   ui/index.html        renderer markup
   ui/styles.css        platform-styled cards + app-theme chrome
   ui/app.js            client logic (fetch, render, tabs, SSE)
+  THIRD_PARTY_NOTICES.md  upstream license notices
 ```
+
+## License
+
+MIT. Portions of `ui/app.js` and `ui/styles.css` are derived from
+[microsoft/aspire.dev](https://github.com/microsoft/aspire.dev) (MIT, Copyright (c)
+Microsoft Corporation); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

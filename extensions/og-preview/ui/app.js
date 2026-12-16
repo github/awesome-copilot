@@ -1,3 +1,5 @@
+// Portions derived from microsoft/aspire.dev (MIT, Copyright (c) Microsoft Corporation).
+// See ../THIRD_PARTY_NOTICES.md.
 "use strict";
 
 // The browse frame is an about:srcdoc document that inherits this URL, so its
