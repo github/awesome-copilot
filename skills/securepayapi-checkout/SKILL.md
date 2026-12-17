@@ -62,6 +62,7 @@ const r = await fetch('https://checkout.securepayapi.com/api/v1/payment-intents'
 });
 if (!r.ok) throw new Error('intent not created: HTTP ' + r.status);
 const intent = await r.json(); // { id, client_secret, amount, currency, status, mode }
+// no expires_at here: only the read answer in step 3 has it
 ```
 
 ### 2. Mount the widget (browser)
@@ -88,7 +89,7 @@ const r = await fetch(
   'https://checkout.securepayapi.com/api/v1/payment-intents/' + order.intentId,
   { headers: { Authorization: 'Bearer ' + secretKey } });
 if (!r.ok) throw new Error('intent not read: HTTP ' + r.status); // unknown, not unpaid
-const pi = await r.json();
+const pi = await r.json(); // the fields above without client_secret, plus expires_at
 const matches = pi.amount === order.amount && order.currency === 'USD'
   && pi.currency === order.currency && pi.mode === paymentMode;
 
@@ -129,6 +130,13 @@ An intent that still reads `processing` after `expires_at` is not final. Alert a
 person once, do not mark the order unpaid, and keep reading it at growing
 intervals until it reaches one of the results above. A read that fails is not an
 answer either: try it again.
+
+Take `expires_at` from the read answer (`pi.expires_at`). The create answer does
+not have it, and a check against the missing field never fires. A mock provider
+in tests must leave it out of the create answer too.
+
+"Alert a person" means a message someone receives, such as an email or a chat
+message. A flag in memory or a line in a log is not one.
 
 With `paymentMode` set to `sandbox`, a paid result only proves that the test
 worked: never ship goods for it.
@@ -177,7 +185,8 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 - **Reuse the stored intent for every attempt.** After a decline it reads
   `failed` and the same intent takes another card. It lives 7 days. Replace it
   only after `expires_at`, and never while it reads `processing` or
-  `succeeded`.
+  `succeeded`: read it again right before replacing it, a status stored earlier
+  is not enough. The scheduled job then watches the new intent.
 - **Never remove or re-create the widget, change the `clientSecret` or navigate
   away while a payment is active**: a wallet sheet or a 3-D Secure challenge may
   be open inside the iframe.
