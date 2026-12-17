@@ -1,6 +1,11 @@
 ---
 name: 'model-handoff'
 description: 'Pack a compact (<1,500 est. tokens) HANDOFF.md snapshot when switching between AI models or coding agents (Copilot, Claude, Codex, Gemini, Ollama) so the next session continues immediately with verified facts, constraints, and next steps.'
+license: MIT
+metadata:
+  author: Prefy-ai
+  version: "1.0"
+  source: "https://github.com/Prefy-ai/portable-agent-memory/tree/304d8abd3603c37a3efa6defa8b7af5f69e80bf2/skills/model-handoff"
 ---
 
 # Model Handoff
@@ -68,7 +73,7 @@ Clamp webhook `Retry-After` delays to 1–300 seconds with unit test coverage.
 ## 5. Next 3 Steps
 1. Add HTTP-date parsing test in `tests/retry.test.ts` and run `npm test -- retry.test.ts`.
 2. Run `npm run typecheck && npm run lint`.
-3. Open a draft pull request with verification output.
+3. Open a draft pull request and verify it exists with `gh pr create --draft --fill && gh pr view --json url,isDraft`.
 ```
 
 ## Verification Before Finishing
