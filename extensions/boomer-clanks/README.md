@@ -19,24 +19,28 @@ Every email has a line called **What really happened**, such as "Copilot edited 
 | Doug gets a quote | Copilot used the web or an MCP server |
 | Craig holds a kickoff | A sub-agent started |
 | Phyllis files it | Copilot ran git, or used a tool nobody recognizes |
+| Phyllis shreds it | Copilot deleted a file |
 | Linda needs your signature | Copilot is waiting for you in the chat |
 | Ron says DONE | Copilot finished, with the totals |
 
-The **S: drive** tab lists every file Copilot changed in the session, with its real path and the number of edits.
+The **S: drive** tab lists the files Copilot changed with its editing tools in the session, with their real paths and the
+number of edits. Files changed by a shell command, such as `sed -i`, aren't listed, because the session doesn't report them.
 
 ## Agent actions
 
-- `get_log`: the plain record behind the emails. Files changed, steps that failed, and whether anything is waiting on you.
+- `get_log`: the plain record behind the emails. Files changed with editing tools, steps that failed, and whether anything
+  is waiting on you.
 - `call_meeting { topic }`: sends everyone to conference room B for 20 seconds. It holds nothing up.
 
 ## What it keeps
 
-The panel listens to session events while it's open, and reads the session's earlier events when it opens. It keeps tool
-names, program names, file paths, website host names and whether a step worked. It doesn't keep your messages, Copilot's
-answers, file contents, command arguments or error text.
+The panel listens to session events only while it's open, and reads the session's earlier events when it opens. It keeps
+tool, MCP server and sub-agent names, program names, file paths, website host names and whether a step worked. It doesn't
+keep your messages, Copilot's answers, file contents, command arguments or error text. When it can't tell a program's name
+from its arguments, it says "a command".
 
-All of it stays in memory and goes away with the session. The panel is a read-only page served on `127.0.0.1` at an address
-with a random token. It makes no network requests, has no dependencies and writes no files.
+All of it stays in memory, and is forgotten when you close the panel. The panel is a read-only page served on `127.0.0.1`
+at an address with a random token. It makes no network requests, has no dependencies and writes no files.
 
 ## Files
 

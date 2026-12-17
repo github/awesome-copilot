@@ -52,17 +52,30 @@ export function officeName(path, version) {
     return `${stem}${suffix}${extension}`;
 }
 
-/** The first program in a command, and nothing after it: arguments can hold secrets. */
+/**
+ * The first program in a command, and nothing after it: arguments can hold secrets.
+ *
+ * Quoted text, escaped characters, comments and redirects can look like more commands, so they are blanked out first. If what comes
+ * before the program still can't be read with certainty, this says "a command".
+ */
 export function programName(command) {
-    if (typeof command !== "string") return "a command";
-    for (const part of command.split(/&&|\|\||[;\n]/)) {
-        const words = part.trim().split(/\s+/).filter(word => !/^[A-Za-z_]\w*=/.test(word));
+    const unknown = "a command";
+    if (typeof command !== "string") return unknown;
+    const bare = command.replace(/\\\r?\n|\\[^\w.]|'[^']*'|"(?:\\[^]|[^"\\])*"|(?<![^\s;&|])#.*|\d?[<>]&\d?|&>/g,
+        text => /^["'\\](?!\r?\n)/.test(text) ? "…" : " ");
+    for (const part of bare.split(/[;&|\n]/)) {
+        const words = part.trim().split(/\s+/).filter(Boolean);
+        while (/^[A-Za-z_]\w*=[^'"`()<]*$/.test(words[0])) words.shift();
         if (words[0] === "sudo") words.shift();
-        if (!words[0] || ["cd", "set", "export", "echo", "#"].includes(words[0])) continue;
+        if (!words.length) continue;
+        if (["cd", "set", "export", "echo"].includes(words[0]) || /^\$[\w:]+(=|$)/.test(words[0])) {
+            if (/['"`()<]/.test(part)) return unknown;
+            continue;
+        }
         const name = words[0].split(/[\\/]/).pop();
-        if (/^[\w.+-]{1,40}$/.test(name)) return name;
+        return /^\w[\w.+-]{0,39}$/.test(name) ? name : unknown;
     }
-    return "a command";
+    return unknown;
 }
 
 function hostName(url) {
@@ -145,8 +158,10 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
         shell: job => `running ${job.label}`, web: job => `checking ${job.label}`, mcp: job => `using ${job.label}`, other: job => `using ${job.label}`,
     };
 
-    function record(path, created) {
+    function record(path, kind) {
+        const created = kind === "create";
         const file = files.get(path) ?? { path, edits: 0, version: created ? 0 : 1, created };
+        file.deleted = kind === "delete";
         file.edits++;
         file.version++;
         file.name = officeName(path, file.version);
@@ -156,10 +171,20 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
         return file;
     }
 
-    function editMail(path, created, at) {
+    function editMail(path, kind, at) {
+        if (!path) {
+            send("tom", "gary", "A spreadsheet", "I've changed one of the files. I didn't write down which one.",
+                "Copilot changed a file, but the event didn't say which one.", at);
+            return;
+        }
+        const created = kind === "create";
         const before = files.get(path)?.name ?? path.split("/").pop();
-        const file = record(path, created);
+        const file = record(path, kind);
         if (request) request.changed.add(path);
+        if (kind === "delete") {
+            send("phyllis", "tom", "Shredded", `${before} has been through the shredder. I kept a copy of the cover sheet.`, `Copilot deleted ${path}.`, at);
+            return;
+        }
         if (created && file.edits === 1) {
             send("tyler", "craig", "Already did it", pick("create", [
                 `I made ${file.name}. It's on the S: drive.`,
@@ -268,19 +293,19 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
         const took = duration(at - job.at);
         const exit = data.shellExecution?.exitCode;
         if (job.kind === "shell" && request) request.commands++;
+        // A step can change some files and then fail, so these count either way.
+        const edits = data.fileEdits ?? [];
+        for (const edit of edits) editMail(shownPath(edit.path), edit.kind, at);
         if (!data.success || (exit !== undefined && exit !== 0)) {
             problemMail(job, job.kind === "shell" ? `${job.label} failed${exit === undefined ? "" : ` with exit code ${exit}`}${took}.`
-                : job.kind === "edit" || job.kind === "create" ? `Copilot couldn't change ${job.label}.`
-                : job.kind === "read" ? `Copilot couldn't read ${job.label}.` : `Copilot tried ${job.label} and it didn't work.`, at);
+                : job.kind === "edit" || job.kind === "create" ? `Copilot couldn't change ${job.path || "a file"}.`
+                : job.kind === "read" ? `Copilot couldn't ${job.path ? `read ${job.path}` : "finish a search"}.`
+                : `Copilot tried ${job.label} and it didn't work.`, at);
             return true;
         }
         setbacks = 0;
-        if (job.kind === "edit" || job.kind === "create") {
-            const edits = data.fileEdits?.length ? data.fileEdits : [{ path: job.path, kind: job.kind }];
-            for (const edit of edits) editMail(shownPath(edit.path) || "a file", edit.kind === "create" || edit.kind === "add", at);
-        } else {
-            doneMail(job, at, took);
-        }
+        if (job.kind !== "edit" && job.kind !== "create") doneMail(job, at, took);
+        else if (!edits.length) editMail(job.path, job.kind, at);
         return true;
     }
 
@@ -360,6 +385,8 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
             return true;
         },
         "session.idle": (event, at) => {
+            // A sub-agent going quiet says nothing about the request.
+            if (event.agentId) return false;
             running.clear();
             signatures.clear();
             if (!request?.open || event.data?.mode === "autopilot" && !event.data.aborted) return true;
@@ -391,10 +418,13 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
 
     function status() {
         const job = [...running.values()].filter(({ kind }) => kind !== "quiet").at(-1);
-        if ([...signatures.values()].some(Boolean)) return { who: "linda", text: "Waiting for you in the chat", waiting: true };
-        if (job) return { who: WHO[job.kind], text: `${STAFF.find(person => person.id === WHO[job.kind]).name} is ${DOING[job.kind](job)}` };
-        if (request?.open) return { who: "linda", text: `Linda has ${request.id} and is asking around` };
-        return { who: null, text: requests ? "Everyone is back at their desks" : "The office is open" };
+        if ([...signatures.values()].some(Boolean)) return { text: "Waiting for you in the chat", fact: "Copilot is waiting for you in the chat", waiting: true };
+        if (job) {
+            const doing = DOING[job.kind](job);
+            return { text: `${STAFF.find(person => person.id === WHO[job.kind]).name} is ${doing}`, fact: `Copilot is ${doing}` };
+        }
+        if (request?.open) return { text: `Linda has ${request.id} and is asking around`, fact: "Copilot is working" };
+        return requests ? { text: "Everyone is back at their desks", fact: "Copilot has finished" } : { text: "The office is open", fact: "Nothing has happened yet" };
     }
 
     function snapshot() {
@@ -404,7 +434,7 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
             stream, revision, status: status(), request: request && { id: request.id, open: request.open },
             busy: [...new Set([...running.values()].map(job => WHO[job.kind]).filter(Boolean))],
             meeting: meeting && { ...meeting }, emails: emails.map(({ reads, request: _, ...email }) => email),
-            files: [...files.values()].reverse().map(({ path, name, edits, created }) => ({ path, name, edits, created })),
+            files: [...files.values()].reverse().map(({ path, name, edits, created, deleted }) => ({ path, name, edits, created, deleted })),
             problems: problems.length,
         };
     }
@@ -433,7 +463,7 @@ export function createOffice({ root = "", now = Date.now, later = (run, ms) => s
             return {
                 request: request?.id ?? null,
                 state: [...signatures.values()].some(Boolean) ? "waiting for the user" : request?.open ? "working" : "idle",
-                filesChanged: [...files.values()].map(({ path, edits, created }) => ({ path, edits, created })),
+                filesChanged: [...files.values()].map(({ path, edits, created, deleted }) => ({ path, edits, created, deleted })),
                 failedSteps: problems.map(({ what, at }) => ({ what, at: new Date(at).toISOString() })),
             };
         },

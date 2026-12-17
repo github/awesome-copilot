@@ -16,12 +16,32 @@ const HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
 };
 
+/** Sends a panel the latest state. If the panel stops reading, it misses the states in between instead of queueing them. */
+function follow(response) {
+    let blocked = false;
+    let missed = null;
+    function send(state) {
+        if (blocked) {
+            missed = state;
+            return;
+        }
+        blocked = !response.write(`data: ${JSON.stringify(state)}\n\n`);
+    }
+    response.on("drain", () => {
+        blocked = false;
+        const state = missed;
+        missed = null;
+        if (state) send(state);
+    });
+    return send;
+}
+
 /** Serves one panel on this computer only. It is read-only, and every address starts with a token other pages can't guess. */
 export async function startServer(office) {
     const token = randomUUID();
-    const clients = new Set();
+    const clients = new Map();
     const unsubscribe = office.subscribe(state => {
-        for (const client of clients) client.write(`data: ${JSON.stringify(state)}\n\n`);
+        for (const send of clients.values()) send(state);
     });
     let host;
 
@@ -37,9 +57,10 @@ export async function startServer(office) {
         const name = path.slice(token.length + 2);
         if (name === "events") {
             response.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
-            response.write(`data: ${JSON.stringify(office.snapshot())}\n\n`);
-            clients.add(response);
-            request.on("close", () => clients.delete(response));
+            const send = follow(response);
+            send(office.snapshot());
+            clients.set(response, send);
+            response.on("close", () => clients.delete(response));
             return;
         }
         const page = PAGES.get(name);
@@ -66,7 +87,7 @@ export async function startServer(office) {
         url: `http://${host}/${token}/`,
         async close() {
             unsubscribe();
-            for (const client of clients) client.end();
+            for (const client of clients.keys()) client.end();
             clients.clear();
             const closed = new Promise(resolve => server.close(resolve));
             server.closeAllConnections();

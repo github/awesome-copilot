@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { createOffice } from "./office.mjs";
 import { startServer } from "./server.mjs";
@@ -41,4 +42,26 @@ test("sends the office as it is, then every change, and lets go when it closes",
     await server.close();
     assert.equal((await reader.read()).done, true);
     await assert.rejects(get(server.url));
+});
+
+test("a panel that stops reading gets the latest state, not a backlog", async t => {
+    let publish;
+    const state = number => ({ number, padding: "x".repeat(500_000) });
+    const server = await startServer({ snapshot: () => state(0), subscribe: listener => { publish = listener; return () => {}; } });
+    t.after(() => server.close());
+    const response = await new Promise((resolve, reject) => request(`${server.url}events`, resolve).on("error", reject).end());
+    response.pause();
+    for (let number = 1; number <= 200; number++) {
+        publish(state(number));
+        if (number % 20 === 0) await sleep(1);
+    }
+    const numbers = [];
+    let text = "";
+    response.setEncoding("utf8").on("data", chunk => {
+        text += chunk;
+        for (let end; (end = text.indexOf("\n\n")) >= 0; text = text.slice(end + 2)) numbers.push(JSON.parse(text.slice(6, end)).number);
+    });
+    response.resume();
+    while (numbers.at(-1) !== 200) await sleep(5);
+    assert.ok(numbers.length < 50, `${numbers.length} states were queued`);
 });

@@ -4,11 +4,13 @@ const $ = id => document.getElementById(id);
 const byId = new Map(people.map(person => [person.id, person]));
 const nameOf = id => id === "you" ? "You" : byId.get(id).name;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const plain = () => $("plain").checked;
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 let state;
 let openId = null;
 let delivered = null;
+let shown = null;
 
 function element(tag, text, className) {
     const made = document.createElement(tag);
@@ -54,8 +56,8 @@ function row(email) {
     button.type = "button";
     button.dataset.id = email.id;
     if (email.id === openId) button.setAttribute("aria-current", "true");
-    button.append(element("b", nameOf(email.from)), element("span", $("plain").checked ? email.fact : email.subject, "subject"),
-        element("time", clock.format(email.at)));
+    if (!plain()) button.append(element("b", nameOf(email.from)));
+    button.append(element("span", plain() ? email.fact : email.subject, "subject"), element("time", clock.format(email.at)));
     item.append(button);
     return item;
 }
@@ -74,9 +76,17 @@ function drawList() {
 
 function drawReader() {
     const email = state.emails.find(({ id }) => id === openId);
+    // Leave an email alone while it's being read, so that selected text stays selected.
+    const showing = JSON.stringify([email, plain()]);
+    if (showing === shown) return;
+    shown = showing;
     if (!email) return $("reader").replaceChildren();
     const to = email.to.length > 4 ? "Everyone" : email.to.map(nameOf).join(", ");
     const fact = element("p", undefined, email.problem ? "fact problem" : "fact");
+    if (plain()) {
+        fact.append(email.fact);
+        return $("reader").replaceChildren(fact);
+    }
     fact.append(element("b", "What really happened"), email.fact);
     $("reader").replaceChildren(element("h2", email.subject),
         element("p", `From ${nameOf(email.from)}, ${byId.get(email.from).title}. To ${to}.${email.files ? ` Attached: ${email.files.join(", ")}` : ""}`, "route"),
@@ -85,25 +95,27 @@ function drawReader() {
 
 function drawFiles() {
     $("file-count").textContent = state.files.length ? `(${state.files.length})` : "";
-    if (!state.files.length) return $("files").replaceChildren(element("p", "Nothing has been saved to the S: drive. Files that Copilot changes turn up here.", "empty"));
+    if (!state.files.length) return $("files").replaceChildren(element("p", "Nothing has been saved to the S: drive. Files that Copilot changes with its editing tools turn up here.", "empty"));
     const table = element("table");
     const head = element("tr");
-    for (const title of ["What it's called now", "What it's really called", "Changes"]) {
+    for (const title of plain() ? ["File", "Changes"] : ["What it's called now", "What it's really called", "Changes"]) {
         const cell = element("th", title);
         cell.scope = "col";
         head.append(cell);
     }
     table.createTHead().append(head);
     const body = table.createTBody();
-    for (const { name, path, edits, created } of state.files) {
+    for (const { name, path, edits, created, deleted } of state.files) {
         const line = body.insertRow();
-        for (const text of [name, path, `${edits}${created ? ", new" : ""}`]) line.insertCell().textContent = text;
+        const changes = [edits, created && "new", deleted && "deleted"].filter(Boolean).join(", ");
+        for (const text of plain() ? [path, changes] : [name, path, changes]) line.insertCell().textContent = text;
     }
     $("files").replaceChildren(table);
 }
 
 function draw() {
-    $("status").textContent = state.status.text;
+    document.body.classList.toggle("plain", plain());
+    $("status").textContent = plain() ? state.status.fact : state.status.text;
     $("status").classList.toggle("waiting", Boolean(state.status.waiting));
     $("request").textContent = state.request ? `${state.request.id}${state.request.open ? "" : ", done"}` : "";
     for (const person of people) $(`desk-${person.id}`).classList.toggle("busy", state.busy.includes(person.id));
@@ -167,7 +179,7 @@ for (const tab of tabs) {
         other.focus();
     });
 }
-$("plain").addEventListener("change", () => state && drawList());
+$("plain").addEventListener("change", () => state && draw());
 
 const events = new EventSource("events");
 events.onmessage = ({ data }) => receive(JSON.parse(data));

@@ -14,7 +14,7 @@
       "actions": [
         {
           "name": "get_log",
-          "description": "Read the plain record behind the emails: files changed in this session with edit counts, steps that failed, and whether work is waiting on the user.",
+          "description": "Read the plain record behind the emails: files changed with editing tools in this session, with edit counts, steps that failed, and whether work is waiting on the user. Files changed by shell commands aren't included.",
           "inputSchema": {
             "type": "object",
             "properties": {},

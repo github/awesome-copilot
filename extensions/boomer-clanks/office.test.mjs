@@ -48,7 +48,7 @@ test("the log gives Copilot plain facts", () => {
     call("edit", { path: "/elsewhere/c.ts" });
     const log = office.log();
     assert.equal(log.state, "working");
-    assert.deepEqual(log.filesChanged, [{ path: "b.ts", edits: 1, created: true }, { path: "/elsewhere/c.ts", edits: 1, created: false }]);
+    assert.deepEqual(log.filesChanged, [{ path: "b.ts", edits: 1, created: true, deleted: false }, { path: "/elsewhere/c.ts", edits: 1, created: false, deleted: false }]);
     assert.deepEqual(log.failedSteps.map(({ what }) => what), ["Copilot couldn't change a.ts."]);
 });
 
@@ -71,7 +71,18 @@ test("program names", () => {
     for (const [command, name] of [
         ["npm test -- --token=abc", "npm"], ["cd app && FOO=1 ./node_modules/.bin/tsc -p .", "tsc"], ["sudo rm -rf x", "rm"],
         ["C:\\tools\\dotnet.exe build", "dotnet.exe"], ["echo hi; git push", "git"], ["$(cat key)", "a command"], ["", "a command"], [undefined, "a command"],
-    ]) assert.equal(programName(command), name);
+        ['cd "my app" && npm test', "npm"], ["npm \\\n  test", "npm"], ["# don't panic\nnpm test", "npm"], ["echo hi >&2; npm test", "npm"],
+        ["$env:CI = 'true'; npm test", "npm"], ["cat <<'EOF' > a.txt\nhello\nEOF", "cat"], ["sudo -u pat npm test", "a command"],
+    ]) assert.equal(programName(command), name, command);
+});
+
+test("text that looks like another command is never mistaken for a program", () => {
+    for (const command of [
+        'PASSWORD="correct SECRET battery" npm test', "PASSWORD='correct SECRET battery' npm test", "PASSWORD=correct\\ SECRET npm test",
+        "PASSWORD=$(vault read SECRET) npm test", "PASSWORD=`vault SECRET` npm test", 'echo "saved; SECRET is the key"', "echo 'saved && SECRET'",
+        "echo saved\\; SECRET", "# saved; SECRET", 'echo "a \\"; SECRET"', "export KEY=$(cat <<EOF\nSECRET\nEOF\n)", 'echo "never closed; SECRET',
+        "$env:KEY = \"a; SECRET\"; npm test", "echo it's; SECRET",
+    ]) assert.ok(!programName(command).includes("SECRET"), command);
 });
 
 test("a file's name gets worse with every edit", () => {
@@ -154,4 +165,30 @@ test("a long day stays a reasonable size", () => {
     for (let i = 0; i < 300; i++) call("bash", { command: "make" }, { success: i % 2 === 0 });
     assert.equal(office.snapshot().emails.length, 80);
     assert.equal(office.log().failedSteps.length, 50);
+});
+
+test("only files that are known to have changed are listed", () => {
+    const { office, call, ask, tell, last } = open();
+    ask();
+    call("apply_patch", "*** Begin Patch");
+    assert.equal(last().fact, "Copilot changed a file, but the event didn't say which one.");
+    call("bash", { command: "sed -i s/a/b/ z.ts" });
+    assert.deepEqual(office.log().filesChanged, []);
+    call("apply_patch", "*** Begin Patch", { fileEdits: [{ path: "/work/shop/a.ts", kind: "edit" }, { path: "/work/shop/b.ts", kind: "delete" }] });
+    assert.equal(last().fact, "Copilot deleted b.ts.");
+    call("apply_patch", "*** Begin Patch", { success: false, fileEdits: [{ path: "/work/shop/c.ts", kind: "create" }] });
+    assert.equal(last().fact, "Copilot couldn't change a file.");
+    tell("session.idle");
+    assert.match(last().fact, /3 files changed/);
+    assert.deepEqual(office.log().filesChanged.map(({ path, created, deleted }) => [path, created, deleted]), [["a.ts", false, false], ["b.ts", false, true], ["c.ts", true, false]]);
+});
+
+test("a sub-agent going quiet doesn't end the request", () => {
+    const { office, ask, tell, last } = open();
+    ask();
+    tell("tool.execution_start", { toolCallId: "long", toolName: "bash", arguments: { command: "npm test" } });
+    tell("session.idle", {}, { agentId: "helper" });
+    assert.equal(office.log().state, "working");
+    tell("tool.execution_complete", { toolCallId: "long", success: true });
+    assert.match(last().fact, /Copilot ran npm/);
 });

@@ -32,7 +32,8 @@ button, input { font: inherit; color: inherit; }
 .envelope.problem { background-color: #f6b8ad; }
 @keyframes type { 50% { transform: translateY(1px); } }
 
-.tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; }
+.tabs { display: flex; align-items: center; padding: 6px 8px 0; }
+.tabs [role="tablist"] { display: flex; gap: 4px; }
 .tabs button { padding: 4px 12px; background: var(--face); border: 1px solid; border-color: var(--light) var(--dark) transparent var(--light); cursor: pointer; }
 .tabs button[aria-selected="true"] { background: #fff; font-weight: 700; }
 .tabs label { margin-left: auto; display: flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -43,6 +44,9 @@ main { flex: 1; min-height: 0; margin: 0 8px 8px; background: #fff; border: 1px 
 #list button { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; width: 100%; padding: 4px 8px; text-align: left; background: none; border: 0; border-bottom: 1px solid #e7e4dc; cursor: pointer; }
 #list button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #list b { font-weight: 700; }
+.plain #floor { display: none; }
+.plain #list button { grid-template-columns: minmax(0, 1fr) auto; }
+.plain #list .subject { white-space: normal; overflow-wrap: anywhere; }
 #list time { color: #5a564c; }
 #list .problem .subject { color: #a11c10; }
 #list .urgent { background: #fff3c4; }
