@@ -8,6 +8,8 @@ license: MIT
 
 Use this skill when configuring or operating [computer-use-mini](https://github.com/joenayer/computer-use-mini) (`mini-mcpd`), a single-binary Rust MCP server that gives GitHub Copilot local browser, desktop, terminal, and file tools without launching logged-out headless browsers or stealing desktop focus.
 
+> **Trust boundary & permissions:** Connecting Copilot to `mini-mcpd` grants access to your local machine, including signed-in browser cookies, desktop input, persistent shells, and local file writes. Start with `RO` or `Scoped` tool permissions in the localhost Control Center (`http://127.0.0.1:8787/ui`), review `audit.jsonl` periodically, and require explicit user confirmation before sensitive browser, desktop, shell, or file actions.
+
 ## When to Use
 
 - The user wants GitHub Copilot (VS Code or Copilot CLI) to inspect or automate pages inside their already signed-in Chrome session without hitting 2FA or login walls.
@@ -41,7 +43,13 @@ mini-mcpd --tui
 mini-mcpd
 ```
 
-4. Optional: load the unpacked MV3 Chrome extension from `extension/` to let Copilot operate inside an isolated, color-coded Chrome Tab Group (`Agent`) using your existing cookies and logins.
+4. Optional (signed-in browser workflow): installing this skill only adds `SKILL.md`, so clone the upstream repository to obtain the companion MV3 extension and load it into Chrome:
+
+```bash
+git clone https://github.com/joenayer/computer-use-mini.git
+```
+
+   Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the cloned `computer-use-mini/extension/` directory. This lets Copilot operate inside an isolated, color-coded Chrome Tab Group (`Agent`) using your existing cookies and logins.
 
 ## Core Tool Groups & Safe Usage Patterns
 
