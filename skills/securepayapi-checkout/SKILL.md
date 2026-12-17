@@ -87,10 +87,24 @@ const r = await fetch(
   { headers: { Authorization: 'Bearer ' + secretKey } });
 if (!r.ok) throw new Error('intent not read: HTTP ' + r.status); // unknown, not unpaid
 const pi = await r.json();
-const paid = pi.status === 'succeeded' && pi.amount === order.amount
-  && order.currency === 'USD' && pi.currency === order.currency
-  && pi.mode === paymentMode;
+const matches = pi.amount === order.amount && order.currency === 'USD'
+  && pi.currency === order.currency && pi.mode === paymentMode;
+
+let result;
+if (pi.status === 'succeeded') result = matches ? 'paid' : 'mismatch';
+else if (pi.status === 'processing') result = 'processing';
+else if (pi.status === 'requires_payment' || pi.status === 'failed') result = 'unpaid';
+else throw new Error('unknown intent status: ' + pi.status); // not unpaid
 ```
+
+| Result | What to do |
+| --- | --- |
+| `paid` | Fulfil once |
+| `mismatch` | The payment succeeded but is not the one this order expects. Do not fulfil, alert a person |
+| `processing` | Sent, not final. Do not fulfil and do not charge again, read it later |
+| `unpaid` | Nothing was charged so far. The customer can still pay until `expires_at` |
+
+Keep the four results apart: a `mismatch` treated as `unpaid` hides a charge.
 
 Run this one function from three places, and make fulfilment happen once:
 
@@ -102,12 +116,11 @@ Run this one function from three places, and make fulfilment happen once:
 
 The job stops reading an intent only after one of these:
 
-- it is `succeeded` and passes every check: fulfil;
-- it is `succeeded` but the amount, currency or mode does not match: do not
-  fulfil, and alert a person. If `mode` is `live` the customer was charged, so
-  that person honours or refunds it;
-- it was read once more **after** `expires_at` and is `requires_payment` or
-  `failed`: nothing was charged. A read made before expiry is not enough, the
+- the result is `paid`: fulfil;
+- the result is `mismatch`: alert a person. If the intent's `mode` is `live` the
+  customer was charged, so that person honours or refunds it;
+- it was read once more **after** `expires_at` and the result is `unpaid`:
+  nothing was charged. A read made before expiry is not enough, the
   payment may have landed since.
 
 An intent that still reads `processing` after `expires_at` is not final. Alert a
@@ -116,7 +129,7 @@ intervals until it reaches one of the results above. A read that fails is not an
 answer either: try it again.
 
 With `paymentMode` set to `sandbox`, a paid result only proves that the test
-worked: never ship goods for it. Check that `paymentMode` is `live` before launch.
+worked: never ship goods for it.
 
 ## Intent statuses
 
@@ -190,6 +203,8 @@ Report each item to the user as done, not done or not applicable:
 
 - the amount is computed on the server;
 - the secret key is absent from page code, logs and the repository;
+- `paymentMode` is `live` in production: the keys are the same in sandbox, so a
+  shop left in sandbox would fulfil payments made with public test cards;
 - fulfilment depends on step 3 only, and runs once per order;
 - an order is fulfilled even when the customer closes the page after paying;
 - the order is frozen before its intent is created, and orders not in USD are
