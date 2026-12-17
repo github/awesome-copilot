@@ -115,9 +115,10 @@ Reuse one `YOLF`/`YOLFA`/`YOLFS` instance across a batch (`detect(...)` reloads 
 ## Server & Docker
 
 ```bash
-yolf serve --model yolo26s.pt --host 127.0.0.1 --port 5000 --variant base --device cpu --api-key "$YOLF_SERVER_API_KEY"
+export YOLF_SERVER_API_KEY="<your-api-key>"  # read from env; avoid --api-key on shared hosts
+yolf serve --model yolo26s.pt --host 127.0.0.1 --port 5000 --variant base --device cpu
 ```
-- Defaults to `127.0.0.1`. Bind `0.0.0.0` only when explicitly requested, require `--api-key` (`YOLF_SERVER_API_KEY`), and put remote deployments behind TLS/reverse proxy.
+- Defaults to `127.0.0.1`. Bind `0.0.0.0` only when explicitly requested, require `YOLF_SERVER_API_KEY` (via env rather than `--api-key` in process args), and put remote deployments behind TLS/reverse proxy.
 - Local paths (`--allow-local-paths`, `--input-dir`) and remote URLs (`--allow-remote-images`, `--allowed-hosts`) are disabled by default. Keep `--max-upload-bytes`, `--max-image-pixels`, and `--rate-limit` enabled.
 - Endpoints: `GET /`, `GET /health`, `GET /info`, `GET /metrics` (Prometheus), `POST /predict` (`_yolf`, `_yolf_a`, `_yolf_s`).
 - Multipart test: `curl -sS -X POST http://127.0.0.1:5000/predict -H "Authorization: Bearer $YOLF_SERVER_API_KEY" -F "file=@image.jpg"` (use `curl.exe` on Windows).
