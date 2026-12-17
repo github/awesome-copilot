@@ -4906,6 +4906,32 @@
       }
     },
     {
+      "name": "webmcp",
+      "description": "Teaches coding agents to use the WebMCP tools a web page registers (discover with getTools, call with executeTool on the page's modelContext object) instead of clicking through the page.",
+      "version": "0.2.1",
+      "author": {
+        "name": "hadarge",
+        "url": "https://github.com/hadarge"
+      },
+      "repository": "https://github.com/hadarge/webmcp-agent-skill",
+      "homepage": "https://hadarge.github.io/webmcp-agent-skill/",
+      "license": "MIT",
+      "keywords": [
+        "webmcp",
+        "browser",
+        "agents",
+        "chrome",
+        "skill"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "hadarge/webmcp-agent-skill",
+        "path": "plugin",
+        "ref": "v0.2.1",
+        "sha": "61251520648b1a905981bcb7a8d301884bdc0272"
+      }
+    },
+    {
       "name": "whatidid",
       "description": "Turn your Copilot sessions into proof of impact — research-grounded HTML reports with effort estimation, skills analysis, and ROI metrics from local session logs.",
       "version": "1.0.0",
