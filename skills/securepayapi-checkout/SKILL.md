@@ -20,7 +20,9 @@ talk to this API.
 - securepayAPI is a commercial service. A merchant account supplies the API
   keys; reading the documentation needs none.
 - A server is required: the secret key must never reach a browser.
-- The domain that shows the widget must be registered in the dashboard.
+- The domain that shows the widget must be registered on the account. The
+  account's own website and its subdomains are; securepayAPI adds any other on
+  request, `localhost` with its port included.
 - Building and testing happen in sandbox mode, which moves no money.
 
 ## The flow
@@ -195,7 +197,8 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 
 - USD only.
 - There is no public refund API: refunds are made in the dashboard.
-- Live keys come after the merchant's account passes document review.
+- API keys, sandbox included, work only after the merchant's account passes
+  document review.
 
 ## Before going live
 
