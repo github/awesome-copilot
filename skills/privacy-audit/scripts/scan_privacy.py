@@ -9,8 +9,9 @@ a human verdict, not a verdict: compare them with what the README and privacy po
 
 Only hostnames are reported for URLs, never paths, query strings or credentials; a URL whose host
 cannot be read safely is listed as incomplete. Network code is reported by library name, not source text.
-Symbolic links are not followed but listed as incomplete. Use --build-output when PATH is a built site, so folders
-named build/, out/, release/ etc. inside it are scanned too. Files that cannot be read or are larger than --max-mb are
+Symbolic links are not followed and pipes, sockets and devices are not read; both are listed as
+incomplete. Use --build-output when PATH is a built site, so folders named build/, out/, release/ etc.
+inside it are scanned too. Files that cannot be read or are larger than --max-mb are
 listed as "incomplete" rather than silently skipped.
 
 Exit codes: 0 nothing found, 1 findings, 2 incomplete scan or bad target.
@@ -20,7 +21,9 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import os
 import re
+import stat
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -53,6 +56,9 @@ RESOURCE_ATTRS = {
     "audio": {"src"}, "video": {"src", "poster"}, "track": {"src"}, "embed": {"src"}, "object": {"data"},
     "input": {"src"}, "image": {"href", "xlink:href"}, "use": {"href", "xlink:href"}, "feimage": {"href", "xlink:href"},
 }
+# HTML and CSS separate tokens only with ASCII whitespace; str.isspace() and str.split() also take NBSP
+# and other Unicode spaces, which would cut a URL inside its userinfo and report a credential as the host.
+ASCII_WS = " \t\n\f\r"
 NON_FETCH_LINK_RELS = {"alternate", "canonical", "me", "sitemap", "author", "license", "help", "search", "next", "prev"}
 
 # Each match is reported by a fixed library label (its group 1, or the fixed label given), never as raw
@@ -108,7 +114,7 @@ class MarkupScanner(HTMLParser):
         elif tag == "meta" and a.get("http-equiv", "").strip().lower() == "content-security-policy" and a.get("content", "").strip():
             self.has_csp = True
         elif tag == "link":
-            rels = set(a.get("rel", "").lower().split())
+            rels = set(re.split(f"[{ASCII_WS}]+", a.get("rel", "").lower())) - {""}
             # Skip a link only when every rel is a non-fetching one: rel="preload alternate" still loads.
             if a.get("href") and not (rels and rels <= NON_FETCH_LINK_RELS):
                 self.urls.append((line, "html link", a["href"]))
@@ -130,6 +136,9 @@ def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool
     def rel(p: Path) -> str:
         return str(p.relative_to(root)) if root.is_dir() else p.name
 
+    if not root.is_dir() and not root.is_file():
+        incomplete.append({"path": root.name, "reason": "not a regular file or directory, not read"})
+        return
     if root.is_file():
         size = root.stat().st_size
         if size > max_bytes:
@@ -161,6 +170,10 @@ def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool
                 elif e.suffix.lower() in TEXT_EXT or e.name in DEPENDENCY_FILES:
                     if e.name == "package-lock.json":
                         continue
+                    if not e.is_file():
+                        # A named pipe, socket or device could block the read or never end.
+                        incomplete.append({"path": rel(e), "reason": "not a regular file (pipe, socket or device), not read"})
+                        continue
                     size = e.stat().st_size
                     if size > max_bytes:
                         incomplete.append({"path": rel(e), "reason": f"{size:,} bytes, over the --max-mb limit; rerun with a higher --max-mb"})
@@ -184,14 +197,15 @@ HOSTNAME = re.compile(r"[\w.-]{1,253}|[0-9a-f:.]{2,45}")  # DNS name (IDN letter
 
 
 def srcset_urls(value: str) -> list[str]:
-    """URLs in a srcset, split as the HTML standard does: a URL is a run of non-space characters, so a
-    comma inside it (even in userinfo) does not end it; only trailing commas do."""
+    """URLs in a srcset, split as the HTML standard does: a URL is a run of non-ASCII-whitespace characters,
+    so a comma or a Unicode space such as NBSP inside it (even in userinfo) does not end it; only trailing
+    commas do."""
     urls, i, n = [], 0, len(value)
     while i < n:
-        while i < n and (value[i].isspace() or value[i] == ","):
+        while i < n and (value[i] in ASCII_WS or value[i] == ","):
             i += 1
         start = i
-        while i < n and not value[i].isspace():
+        while i < n and value[i] not in ASCII_WS:
             i += 1
         url = value[start:i]
         if url.endswith(","):
@@ -214,7 +228,7 @@ def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, boo
 
     Returns (value, closed). Escapes are decoded the way the language does (JS \\xHH, \\uHHHH, \\u{H..};
     CSS \\H{1,6}), so a URL is read as the browser sees it. Reading stops at the closing quote, or for an
-    unquoted CSS url() at whitespace or ")", or after MAX_LITERAL decoded characters (closed is False then).
+    unquoted CSS url() at ASCII whitespace or ")", or after MAX_LITERAL decoded characters (closed is False then).
     """
     out: list[str] = []
     i, n = pos, len(text)
@@ -224,7 +238,7 @@ def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, boo
         c = text[i]
         if quote and c == quote:
             return "".join(out), True
-        if not quote and (c.isspace() or c in ")\"'("):
+        if not quote and (c in ASCII_WS or c in ")\"'("):
             return "".join(out), True
         if quote != "`" and c in "\r\n":
             return "".join(out), True  # unterminated string ends at the line break
@@ -311,6 +325,25 @@ def url_host(url: str, complete: bool = True) -> tuple[str, str | None]:
     return "host", name.rstrip(".")
 
 
+def read_regular(f: Path, max_bytes: int) -> str:
+    """Read f only if it is still a regular file once opened, and at most max_bytes + 1 bytes of it.
+
+    The walker already skips pipes and devices; checking the open handle as well closes the gap where
+    the path is swapped for one between the walk and the read. O_NONBLOCK keeps open() from waiting on
+    a FIFO, and O_NOFOLLOW from following a link put there in the meantime (both POSIX only).
+    """
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(f, flags)
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise OSError(0, "not a regular file (pipe, socket or device), not read")
+        data = fh.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise OSError(0, f"over {max_bytes:,} bytes, over the --max-mb limit; rerun with a higher --max-mb")
+    # Same text as Path.read_text() gave: universal newlines.
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def manifest_source_set(f: Path) -> str:
     """Android source set of a manifest: src/<set>/AndroidManifest.xml -> <set>."""
     return f.parent.name.lower()
@@ -346,7 +379,7 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
 
     for f in files(root, max_bytes, incomplete, build_output):
         try:
-            text = f.read_text(encoding="utf-8", errors="replace")
+            text = read_regular(f, max_bytes)
         except OSError as e:
             incomplete.append({"path": rel(f), "reason": f"cannot read: {e.strerror or e}"})
             continue

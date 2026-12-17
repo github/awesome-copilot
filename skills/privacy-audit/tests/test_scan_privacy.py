@@ -12,6 +12,7 @@ checks the findings, the incomplete list and the exit code.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,17 @@ class NoSecretsInOutput(unittest.TestCase):
     def test_comma_in_srcset_userinfo(self):
         _, report, text = run({"p.html": '<img srcset="a.png 1x, https://alice,s3cr@img.example.com/b.png 2x">'})
         self.assertEqual(details(report, "fetch"), ["html img srcset -> img.example.com"])
+        self.assert_no_secrets(report, text)
+
+    def test_nbsp_in_srcset_userinfo(self):
+        # HTMLParser decodes &nbsp; to U+00A0; srcset splits only on ASCII whitespace, so the URL is whole.
+        _, report, text = run({"p.html": '<img srcset="https://alice&nbsp;s3cr@img.example.com/x.png 2x">'})
+        self.assertEqual(details(report, "fetch"), ["html img srcset -> img.example.com"])
+        self.assert_no_secrets(report, text)
+
+    def test_nbsp_in_unquoted_css_url_userinfo(self):
+        _, report, text = run({"a.css": "a { background: url(https://alice s3cr@cdn.example.com/x.png); }"})
+        self.assertEqual(details(report, "fetch"), ["css url() -> cdn.example.com"])
         self.assert_no_secrets(report, text)
 
     def test_escapes_in_js_and_css_literals(self):
@@ -177,6 +189,20 @@ class Detection(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertEqual((proc.returncode, report["findings"]), (2, []))
         self.assertEqual([i["path"] for i in report["incomplete"]], ["linked.js"])
+
+    def test_named_pipe_is_incomplete_not_read(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("named pipes need a POSIX system")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os.mkfifo(root / "pipe.js")  # nothing ever writes to it: reading it would block forever
+            (root / "a.js").write_text('fetch("https://api.example.com/x");', encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", str(SCANNER), str(root), "--json"],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=30)
+        report = json.loads(proc.stdout)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(details(report, "fetch"), ["js request -> api.example.com"])
+        self.assertEqual([i["path"] for i in report["incomplete"]], ["pipe.js"])
 
     def test_php_cookie(self):
         _, report, _ = run({"index.php": "<?php setcookie('a', 'b'); ?>"})
