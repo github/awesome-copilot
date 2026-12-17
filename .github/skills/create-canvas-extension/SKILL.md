@@ -12,7 +12,7 @@ Use this skill only for the `github/awesome-copilot` repository. Canvas extensio
 
 Before creating files, ask for each missing value:
 
-1. **Extension ID**: lowercase kebab-case, matching the source folder and plugin name.
+1. **Extension ID**: lowercase kebab-case, matching the source folder and, for a standalone plugin, the plugin name.
 2. **Display metadata**:
    - description
    - version (default `1.0.0`)
