@@ -1129,7 +1129,7 @@
   {
     "name": "figma",
     "description": "Plugin that includes the Figma MCP server and Skills for common workflows.",
-    "version": "2.2.124",
+    "version": "2.2.268",
     "author": {
       "name": "Figma",
       "url": "https://www.figma.com"
@@ -1145,7 +1145,8 @@
     "repository": "https://github.com/figma/mcp-server-guide",
     "source": {
       "source": "github",
-      "repo": "figma/mcp-server-guide"
+      "repo": "figma/mcp-server-guide",
+      "sha": "e148867014aba9505c83f8f44c6567a729f77ef6"
     }
   },
   {
