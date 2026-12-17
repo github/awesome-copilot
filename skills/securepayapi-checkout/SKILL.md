@@ -34,7 +34,7 @@ talk to this API.
 2. **Browser**: mount the widget with the publishable key and the
    `client_secret`. The card is typed into an iframe served by securepayAPI,
    and 3-D Secure runs inside it, so card data never reaches the merchant.
-3. **Server**: read the intent back and fulfil only when it is `succeeded`. Run
+3. **Server**: read the intent back and fulfil only a live, matching payment. Run
    this check from the server's own triggers too, not only from the browser
    callback: the customer may close the page right after paying.
 
@@ -94,7 +94,8 @@ const matches = pi.amount === order.amount && order.currency === 'USD'
   && pi.currency === order.currency && pi.mode === paymentMode;
 
 let result;
-if (pi.status === 'succeeded') result = matches ? 'paid' : 'mismatch';
+if (pi.status === 'succeeded' && !matches) result = 'mismatch';
+else if (pi.status === 'succeeded') result = pi.mode === 'live' ? 'paid' : 'test_paid';
 else if (pi.status === 'processing') result = 'processing';
 else if (pi.status === 'requires_payment' || pi.status === 'failed') result = 'unpaid';
 else throw new Error('unknown intent status: ' + pi.status); // not unpaid
@@ -102,12 +103,13 @@ else throw new Error('unknown intent status: ' + pi.status); // not unpaid
 
 | Result | What to do |
 | --- | --- |
-| `paid` | Fulfil once |
+| `paid` | Real money, the right payment. Fulfil once |
+| `test_paid` | A sandbox payment, no money moved. Mark the order as a test, never ship or activate anything for it |
 | `mismatch` | The payment succeeded but is not the one this order expects. Do not fulfil, alert a person |
 | `processing` | Sent, not final. Do not fulfil and do not charge again, read it later |
 | `unpaid` | Nothing was charged so far. The customer can still pay until `expires_at` |
 
-Keep the four results apart: a `mismatch` treated as `unpaid` hides a charge.
+Keep these results apart: a `mismatch` treated as `unpaid` hides a charge.
 
 Run this one function from three places, and make fulfilment happen once:
 
@@ -120,6 +122,7 @@ Run this one function from three places, and make fulfilment happen once:
 The job stops reading an intent only after one of these:
 
 - the result is `paid`: fulfil;
+- the result is `test_paid`: mark the order as a test, do not fulfil;
 - the result is `mismatch`: alert a person. If the intent's `mode` is `live` the
   customer was charged, so that person honours or refunds it;
 - it was read once more **after** `expires_at` and the result is `unpaid`:
@@ -138,9 +141,6 @@ in tests must leave it out of the create answer too.
 "Alert a person" means a message someone receives, such as an email or a chat
 message. A flag in memory or a line in a log is not one.
 
-With `paymentMode` set to `sandbox`, a paid result only proves that the test
-worked: never ship goods for it.
-
 ## Intent statuses
 
 An expired intent has no status of its own: compare `expires_at` with the clock.
@@ -149,7 +149,7 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 | --- | --- | --- |
 | `requires_payment` | Nothing was charged; also while the customer is still paying | Keep the widget open, the customer can pay |
 | `processing` | The charge was sent, the result is not final | Do not fulfil and do not ask for payment again; read it later |
-| `succeeded` | The payment was captured | Fulfil once, after the checks in step 3 |
+| `succeeded` | The payment was captured; in sandbox no money moved | Act on the result of step 3 |
 | `failed` | The last charge was declined, nothing was taken | The same intent takes another card |
 
 ## Rules that decide money
@@ -216,7 +216,7 @@ Report each item to the user as done, not done or not applicable:
 - the amount is computed on the server;
 - the secret key is absent from page code, logs and the repository;
 - `paymentMode` is `live` in production: the keys are the same in sandbox, so a
-  shop left in sandbox would fulfil payments made with public test cards;
+  shop left in sandbox takes public test cards and never gets a `paid` result;
 - fulfilment depends on step 3 only, and runs once per order;
 - an order is fulfilled even when the customer closes the page after paying;
 - the order is frozen before its intent is created, and orders not in USD are
