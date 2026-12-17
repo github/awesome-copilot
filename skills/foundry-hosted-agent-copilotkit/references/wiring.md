@@ -88,11 +88,11 @@ from ag_ui.core import EventType
 from agent_framework.foundry import FoundryAgent
 from agent_framework_ag_ui import AgentFrameworkAgent, add_agent_framework_fastapi_endpoint
 from azure.identity.aio import DefaultAzureCredential
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 
 class HostedApprovalSafeAgent(AgentFrameworkAgent):
-    """Interop fixes verified with agent-framework-ag-ui 1.4.0 + CopilotKit 1.76 / @ag-ui/client 1.0.1.
+    """Interop fixes verified with agent-framework-ag-ui 1.4.0–1.8.2 + CopilotKit 1.76–1.92.1 / @ag-ui/client 1.0.1–1.0.5.
 
     1. CopilotKit sends an interrupt decision twice: as `resume` AND as a tool message keyed by
        the interrupt id. The duplicate makes the adapter skip the model's reply and leaves the
@@ -119,6 +119,11 @@ class HostedApprovalSafeAgent(AgentFrameworkAgent):
             yield event
 
 
+def resolve_user_scope(request: Request) -> str:
+    """Return the authenticated caller identity (required by agent-framework-ag-ui >= 1.8)."""
+    return request.headers.get("x-ms-client-principal-id") or "local-dev-user"
+
+
 hosted = FoundryAgent(
     project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
     agent_name=os.environ["FOUNDRY_AGENT_NAME"],   # same name as in azure.yaml
@@ -131,6 +136,7 @@ add_agent_framework_fastapi_endpoint(
     HostedApprovalSafeAgent(agent=hosted, use_service_session=True,
                             service_session_id_from_thread_id=True),  # threadId == Foundry conv_ id
     "/",
+    authorization_scope_resolver=resolve_user_scope,  # or single_user=True for local prototypes
 )
 ```
 
@@ -143,7 +149,7 @@ Dependencies: `agent-framework-ag-ui`, `agent-framework-foundry`, `azure-identit
   - The same conversation keeps working, so the user simply asks again.
 
   Everything else survives restarts. For more than one replica, use session affinity so a resume reaches the replica that issued the approval.
-- **Authorization:** the gateway trusts the thread ID it receives. In a multi-user app, record which user created each conversation (in the §3 route) and reject other users' thread IDs. This mapping is written once per conversation, not on every turn.
+- **Authorization:** `agent-framework-ag-ui` 1.8+ fails closed at startup unless you pass `authorization_scope_resolver` (a FastAPI dependency returning a non-empty caller scope, such as an Entra principal ID) or explicitly declare `single_user=True` for local/single-user prototypes. In a multi-user app, also record which user created each conversation (in the §3 route) and reject other users' thread IDs. This mapping is written once per conversation, not on every turn.
 - Resume shape, for curl tests: `"resume": [{"interruptId": "<mcpr_ id from RUN_FINISHED.outcome.interrupts>", "status": "resolved", "payload": {"approved": true}}]`. Send it with the previous `MESSAGES_SNAPSHOT` as `messages`.
 
 ## 3. CopilotKit runtime and React
@@ -162,7 +168,7 @@ export const GET = handler;
 export const POST = handler;
 ```
 
-For Hono or Express servers, use `createCopilotHonoHandler` / `createCopilotExpressHandler` from `@copilotkit/runtime/v2`.
+For Hono or Express servers, use `createCopilotHonoHandler` / `createCopilotExpressHandler` from `@copilotkit/runtime/v2`. In CopilotKit 1.92+, `GET /threads` and `POST /threads/clear` return HTTP 403 unless `CopilotRuntime` is given `identifyUser: (request) => ({ id, name })` (or `threads: { access: "open" }` for single-user dev).
 
 Create the Foundry conversation server-side. Its ID becomes the AG-UI thread ID. Put this in `app/api/thread/route.ts` (needs `@azure/identity`, plus `FOUNDRY_PROJECT_ENDPOINT` and `FOUNDRY_AGENT_NAME` in the Next.js server env):
 
@@ -197,9 +203,10 @@ import { ApprovalUI } from "./approval";   // useInterrupt, see hitl.md
 
 function ToolRows() {
   // Hosted tools run remotely; without a renderer their results are invisible in the chat.
+  // DefaultRenderProps exposes `parameters` (not `args`) in @copilotkit/react-core 1.92+.
   useDefaultRenderTool({
-    render: ({ name, result }) => name === "confirm_changes" ? null :
-      <div>{name}: {typeof result === "string" ? result : JSON.stringify(result ?? "")}</div>,
+    render: ({ name, parameters, result }) => name === "confirm_changes" ? null :
+      <div>{name}({JSON.stringify(parameters ?? {})}): {typeof result === "string" ? result : JSON.stringify(result ?? "")}</div>,
   });
   return null;
 }
