@@ -2246,6 +2246,32 @@
     }
   },
   {
+    "name": "kendo-vue-plugin",
+    "description": "Plugin and MCP server that bring Kendo UI for Vue capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
+    "version": "1.1.1",
+    "author": {
+      "name": "Progress",
+      "url": "https://www.telerik.com/"
+    },
+    "repository": "https://github.com/telerik/ai-plugins",
+    "homepage": "https://www.telerik.com/kendo-vue-ui/components/ai-tools/agentic-ui-generator",
+    "license": "MIT",
+    "keywords": [
+      "kendo",
+      "vue",
+      "kendo-ui-for-vue",
+      "kendo-vue",
+      "mcp",
+      "progress-design-system"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "telerik/ai-plugins",
+      "path": "plugins/kendo-vue-plugin",
+      "sha": "ed0fb85376fad35a8ecf177a6c53a128a3b3f65a"
+    }
+  },
+  {
     "name": "kody",
     "description": "Your agents' cloud for individuals and teams. Search, execute, packages, jobs, credentials, and durable memory through MCP.",
     "version": "1.0.7",
