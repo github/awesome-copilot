@@ -939,6 +939,12 @@
       }
     },
     {
+      "name": "boomer-clanks",
+      "source": "plugins/boomer-clanks",
+      "description": "Follow what Copilot is doing as office email: ten coworkers write to each other about every step, with a plain account of what really happened.",
+      "version": "1.0.0"
+    },
+    {
       "name": "bootui",
       "description": "Diagnose running Spring Boot and Quarkus applications with BootUI. Includes a setup and troubleshooting skill plus a local MCP connection for runtime diagnostics and evidence-based recommendations.",
       "version": "2.1.0",

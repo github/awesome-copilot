@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boomer Clanks</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Boomer Clanks</h1>
+  <span id="request"></span>
+</header>
+<p id="status" role="status">Opening the office…</p>
+<section id="floor" aria-label="The office">
+  <ul id="desks"></ul>
+  <div id="room" hidden><b>Conference room B</b><span id="topic"></span></div>
+</section>
+<div class="tabs" role="tablist" aria-label="Office">
+  <button role="tab" id="tab-inbox" aria-controls="inbox" aria-selected="true">Inbox</button>
+  <button role="tab" id="tab-files" aria-controls="files" aria-selected="false" tabindex="-1">S: drive <span id="file-count"></span></button>
+  <label><input type="checkbox" id="plain"> Plain English</label>
+</div>
+<main>
+  <div id="inbox" role="tabpanel" aria-labelledby="tab-inbox">
+    <ol id="list" aria-label="Emails, newest first"></ol>
+    <article id="reader" aria-label="Open email" tabindex="0"></article>
+  </div>
+  <div id="files" role="tabpanel" aria-labelledby="tab-files" hidden></div>
+</main>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>
