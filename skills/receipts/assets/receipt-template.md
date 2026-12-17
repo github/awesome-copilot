@@ -30,7 +30,7 @@ Bars: filled blocks = round(10 × count ÷ y). Proof's y is the total in-scope c
 
 | Date | Commit | Status (Built · Proof) | Time to bar (range, likely) | Done since | Actual agent time (source) | Why estimate changed |
 |---|---|---|---|---|---|---|
-| <YYYY-MM-DD> | `<sha[+dirty]>` | `<built b/y · proof p/y (p of b built)>` | `<low>–<high>, likely ~<n> (<uncalibrated | calibrated>)` | Baseline receipt | `unmeasured — baseline` | <initial task breakdown & key unknowns> |
+| <YYYY-MM-DD> | `<sha[+dirty]>` | `<built b/y · proof p/y (p of b built)>` | `<low>–<high>, likely ~<n> (<uncalibrated / calibrated>)` | Baseline receipt | `unmeasured — baseline` | <initial task breakdown & key unknowns> |
 
 ## Critical risks
 
