@@ -178,7 +178,7 @@ When adding a new agent, instruction, skill, hook, workflow, or plugin:
 **For Canvas Extensions:**
 
 1. Create/update the extension in `extensions/<extension-id>/` with `extension.mjs` (and `extension.json` with `"schemaVersion": 1` and `"initialization": "module"` when opting into request-driven activation for `canvases`, `tools`, and/or `commands`; import `./extension.json` with `{ type: "json" }` in `extension.mjs` to prevent drift, or omit `extension.json` for eager `hooks`/`systemMessage` extensions)
-2. Add the matching plugin manifest under `plugins/<extension-id>/plugin.json`:
+2. For a standalone extension plugin, add the matching manifest under `plugins/<extension-id>/plugin.json`:
    ```json
    {
      "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
