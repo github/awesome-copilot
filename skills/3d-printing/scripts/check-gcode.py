@@ -808,7 +808,7 @@ def check(read, a):
                 if rrf and '"' in rest:
                     pass
                 elif cmd == "M117" and dialect in ("marlin", None):
-                    scan = " ".join(re.findall(r"G\s*\d+(?:\.\d+)?", rest.upper()))
+                    scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest.upper()))
                 else:
                     scan = ""
             elif cmd == "M486" and dialect != "rrf":
@@ -1017,7 +1017,14 @@ def check(read, a):
             t = int(words["T"]) if "T" in words else active
             if dialect == "marlin" and ("B" in words or "F" in words):
                 note_unknown("Marlin autotemperature parameters", no)
-            v = words.get("S", 0.0) if e_rule == "klipper" else words.get("S", words.get("R"))
+            if rrf and cmd == "M104":
+                if "R" in words:
+                    note_temp("nozzle", words["R"])
+                    if not nozzle_ok(words["R"]):
+                        bad_temps.add((no, cmd, "standby %s C is outside the allowed ranges" % fmt(words["R"])))
+                v = words.get("S")
+            else:
+                v = words.get("S", 0.0) if e_rule == "klipper" else words.get("S", words.get("R"))
             if v is None:
                 if cmd == "M109":
                     wait_current(t, no, cmd)
@@ -1047,7 +1054,10 @@ def check(read, a):
                 note_temp("nozzle", words["R"])
                 if not nozzle_ok(words["R"]):
                     bad_temps.add((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
+        elif cmd == "G10":
+            unresolved.add((no, "G10 firmware retract: configured Z lift is not known"))
         elif cmd == "G11":
+            unresolved.add((no, "G11 firmware unretract: configured Z lift is not known"))
             # A firmware unretract feeds filament back, so it needs a ready nozzle as an
             # extruding move does. The retract (G10) pulls it, as a negative E move does.
             st = tools[active]
