@@ -17,7 +17,7 @@ How to drive each CAD program to make printable parts: the scripting route, unit
 
 **Run a script.** `freecadcmd script.py` runs a Python file with no window and exits. Import `FreeCAD`, `Part`, `Mesh`, and `MeshPart`. FreeCAD works in millimeters. Version 1.1.0 is the one tested here; FreeCAD moved to calendar versions after it (26.3 in December 2026). For the API in depth, use the freecad-scripts skill.
 
-**Exit code.** `freecadcmd` prints "Exception while processing file" and still exits with code 0 when the script raises. Check that the output files exist, or end a failed run with `sys.exit(1)`, which does set the exit code. Output printed just before `sys.exit()` can be lost, so write results that matter to a file. Every mesh it writes also prints a run of progress percentages; filter them out or read the results from that file.
+**Exit code.** `freecadcmd` prints "Exception while processing file" and still exits with code 0 when the script raises. Run into a newly created, empty output directory and require all solid and mesh checks to complete successfully; file existence alone is not proof of success. Catch failures and end with `sys.exit(1)`, or write a success marker only after every validation and export completes. Output printed just before `sys.exit()` can be lost, so write results that matter to a file. Every mesh it writes also prints a run of progress percentages; filter them out or read the results from that file.
 
 **Model.** Part workbench shapes (`Part.makeBox`, `Part.makeCylinder`, `fuse`, `cut`, `common`) suit generated parts. PartDesign (a Body with features) suits parts a person will edit later, and its Hole feature models standard holes and threads. FreeCAD 1.0 reduced, but did not solve, the topological naming problem: a sketch attached to a face by its name (`Face6`) can move to another face when the model changes. Attach to the body's origin planes with an offset instead.
 
@@ -180,6 +180,8 @@ def one_solid(make, chamfers=(CHAMFER, CHAMFER + 0.05, CHAMFER - 0.05, CHAMFER +
 def export(shape, name):
     mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.02,
                                   AngularDeflection=0.2, Relative=False)
+    if not mesh.isSolid() or mesh.hasNonManifolds():
+        raise RuntimeError(name + ": mesh is not closed or has non-manifold edges")
     mesh.write(os.path.join(OUT, name + ".stl"))
     return mesh
 

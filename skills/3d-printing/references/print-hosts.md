@@ -140,7 +140,8 @@ Only when the user asks, and only a file that passed the checks in `printers-and
 OctoPrint (`local` is OctoPrint's own upload folder). Upload to `local` only: `printer` (called `sdcard` before 2.0) is the printer's own storage, which OctoPrint writes through the printer's connection.
 
 ```bash
-curl --fail -H "X-Api-Key: $_OCTOPRINT_API_KEY" \
+printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
+  curl --fail -H @- \
   -F "file=@out/plate.gcode" -F "select=false" -F "print=false" \
   "http://<octoprint-host>/api/files/local"
 ```
@@ -211,7 +212,7 @@ Start a print only when every item holds. Otherwise leave the uploaded file on t
    - A request to get the file ready, send it to the printer, or automate the work does not say to start; ask, or stop at the upload.
    - One instruction covers one start of the file made for that request. A re-slice with changed settings, a retry after a failure or a cancel, or printing it again later needs a new instruction. When the user has more than one printer and names none, ask.
 2. **The file is for this printer.** It was sliced with this printer's and filament's profile and passed every check in `printers-and-slicers.md`, and its flavor and labels match the host (G-code for Each Host).
-3. **The bed is clear and the right filament is loaded.** The host cannot see either, and a finished print usually leaves its part on the bed. The user's instructions say so for this print, or the user confirms it now. Otherwise stop at the upload.
+3. **The bed is clear, the right filament is loaded, and someone can supervise.** The host cannot verify these. The user's instructions say so for this print, or the user confirms them now, including that someone will watch the first layer and stay within reach. Otherwise stop at the upload.
 4. **The printer is idle.** If it is busy, disconnected, or in error, stop and report; do not connect it.
    - OctoPrint: `GET /api/printer` answers 200 with `state.flags.operational` and `state.flags.ready` true, and `state.flags.printing`, `paused`, and `error` false. It answers 409 when no printer is connected.
    - Moonraker: `GET /printer/info` shows `state` `ready`. `GET /printer/objects/query?print_stats&idle_timeout&pause_resume` shows `print_stats.state` `standby`, `complete`, or `cancelled`, `idle_timeout.state` not `Printing` (Klipper is running commands), and `pause_resume.is_paused` false. When the host has a job queue, `GET /server/job_queue/status` shows no `queued_jobs`, or `queue_state` `paused`.

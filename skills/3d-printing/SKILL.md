@@ -14,7 +14,7 @@ Design parts that print, fit, and fasten, model them in the CAD program at hand,
 - Add a hole for a fastener: clearance hole, heat-set insert, tapped hole, printed thread, nut pocket, or screw boss.
 - Export STL or 3MF, check a mesh, or slice one or more models into one G-code file.
 - Choose a process, printer, slicer, or material, or read a G-code file.
-- Choose or set up a print host (OctoPrint, Klipper with Moonraker and Mainsail or Fluidd, PrusaLink, Duet Web Control), match the G-code to it, or upload a checked file to it.
+- Choose or set up a print host (OctoPrint, Klipper with Moonraker and Mainsail or Fluidd, PrusaLink, Duet Web Control), match the G-code to it, or upload a checked file to OctoPrint or Moonraker.
 - Design a prototype that will later be injection molded, cast, machined, or fired.
 
 ## Workflow
@@ -124,14 +124,14 @@ Slice from the command line with a profile for the printer and filament. The pro
 
 Check every G-code file before handing it over:
 
-- The file exists. `G28` (home) comes before the first extruding move.
+- The file exists and is not empty. Verify that the target printer's homing sequence homes every required axis before printing moves: an unqualified `G28` homes all axes, while axis-specific `G28` commands home only the named axes. Allow pre-homing moves only when they are part of the printer maker's documented safe sequence.
 - An `M109` (wait for the nozzle) to the filament's temperature comes before the first extruding move.
-- On Klipper, a start macro (`START_PRINT`) often does the homing and heating instead: check that it runs before the first extruding move and that its `EXTRUDER_TEMP` and `BED_TEMP` values are in the filament's range.
-- In absolute mode (`G90`), every X and Y move stays inside the bed or the printer's stated travel, and Z never exceeds the build height.
-- Hotend (`M104`, `M109`) and bed (`M140`, `M190`) temperatures are 0 or inside the filament maker's range.
+- On Klipper, inspect the target printer's active `START_PRINT` definition and any macros it calls. Verify that the supplied parameters match those definitions, that the required axes are homed and heater waits complete before extrusion, and that the call precedes extrusion. If the definitions cannot be verified, report homing/heating as unverified and leave starting to the user.
+- Resolve physical X, Y, and Z positions through both `G90` and `G91`, accounting for coordinate offsets introduced by `G92`. Check every move against the lower and upper limits of the printer's stated travel/build volume, using bed bounds where no wider travel is documented; report unresolved motion as unverified.
+- Validate hotend (`M104`, `M109`) and bed (`M140`, `M190`) targets in command order against the verified printer/filament profile and hardware limits, allowing 0 (off) and documented lower probing or standby targets. Before each extrusion, require the active nozzle's printing-range target and a completed nozzle wait not invalidated by a later shutdown or target/tool change that requires reheating; lower nozzle probing or standby targets are valid only during non-extruding phases.
 - No command that changes firmware settings or stops the machine: `M500`, `M502`, `M303`, `M92`, `M206`, `M428`, `M851`, `M997`, or `M112`.
 - The extrusion mode is set (`M82` or `M83`), and the total extrusion is positive.
-- Every part is present: object labels (`; printing object`, `M486`, `;MESH:`, `EXCLUDE_OBJECT_DEFINE`) or separate islands of extrusion on the layers just above the first, where every part is still printing.
+- Every expected part has actual extrusion toolpaths. Use object labels (`; printing object`, `M486`, `;MESH:`, `EXCLUDE_OBJECT_DEFINE`) to identify distinct objects, then verify extruding moves within each object's labeled sections; declarations or repeated labels alone are not proof. Without usable labels, verify the expected parts' separate extrusion islands on layers just above the first where every part is still printing, excluding skirts, purge lines, and other auxiliary toolpaths.
 - No `G2` or `G3` arcs unless the firmware and any viewer handle them (PrusaSlicer `arc_fitting = disabled` is the default).
 - Report the layer count, maximum Z, and the slicer's time and filament estimates.
 
