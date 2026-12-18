@@ -834,6 +834,8 @@ def check(read, a):
                 homed[ax], pos[ax] = False, None
         elif cmd in ("M104", "M109"):
             t = int(words["T"]) if "T" in words else active
+            if dialect == "marlin" and ("B" in words or "F" in words):
+                note_unknown("Marlin autotemperature parameters", no)
             v = words.get("S", 0.0) if e_rule == "klipper" else words.get("S", words.get("R"))
             if v is None:
                 if cmd == "M109":
@@ -926,6 +928,8 @@ def check(read, a):
                     reasons.append("arc without I and J, or from an unknown position")
                 else:
                     # Check the arc's extreme points before sampling anything.
+                    if words.get("P", 0.0) != 0.0:
+                        reasons.append("arc with P circles is not modeled")
                     r, a0, sign, sweep, extremes = arc_geometry(x0, y0, pos["X"], pos["Y"], cx, cy, cmd == "G2")
                     worst = None
                     for px, py in extremes:
