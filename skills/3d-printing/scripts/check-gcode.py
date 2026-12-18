@@ -141,7 +141,7 @@ CELL = 1.0                # island raster cell, mm
 RASTER_BUDGET = 20000000  # raster steps before island counting stops
 CODE = re.compile(r"([GMT])0*(\d+(?:\.\d+)?)", re.I)
 WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
-PARAM = re.compile(r"(\w+)=(\"[^\"]*\"|\S+)")
+PARAM = re.compile(r'\b(\w+)=("[^"]*"|\S+)')
 INFO = (
     ("slicer", r"generated (?:by|with) (.+?)(?: on \d{4}-.*)?$"),
     ("slicer", r"Generated with (.+)$"),
@@ -425,7 +425,7 @@ def check(read, a):
             has_markers = has_markers or is_layer_marker(c)
     low = (flavor or "").lower()
     rrf = "reprapfirmware" in low or "reprap (reprap)" in low
-    e_rule = "klipper" if "klipper" in low else "marlin" if ("marlin" in low or "sprinter" in low) else None
+    e_rule = "m8x" if rrf else "klipper" if "klipper" in low else "marlin" if ("marlin" in low or "sprinter" in low) else None
     dialect = "klipper" if e_rule == "klipper" else "rrf" if rrf else e_rule
     native = NATIVE[dialect]
 
@@ -559,6 +559,7 @@ def check(read, a):
         if len(home_events) < 8:
             home_events.append((no, clip(key, 40)))
         for st in tools.values():
+            st["target"] = None
             st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
         e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which this script cannot read and may "
                                   "change the extrusion mode and E position" % (clip(key, 40), no))
@@ -606,6 +607,9 @@ def check(read, a):
             if "(" in rest or ")" in rest:
                 note_unknown("parenthesized syntax", no)
                 continue
+            if "{" in rest or "}" in rest:
+                note_unknown("expression-valued parameters", no)
+                continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             if not all(math.isfinite(v) for v in words.values()):
                 note_unknown("number out of range", no)
@@ -619,8 +623,8 @@ def check(read, a):
             # before any of it is read.
             if cmd not in TEXT_CMDS and not (cmd == "M118" and dialect in ("marlin", "klipper")):
                 scan = re.sub(r'"[^"]*"', "", rest.upper())
-                if cmd == "M486":
-                    scan = scan.split("A", 1)[0]  # an object name runs to the end of the line
+                if cmd == "M486" and dialect != "rrf":
+                    scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
                 more = [c + re.sub(r"^0+(?=\d)", "", n)
                         for c, n in re.findall(r"(?<![A-Z_])([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
                         if c != "T" or cmd not in T_PARAM_CMDS]
@@ -639,12 +643,14 @@ def check(read, a):
             params = {k.upper(): v.strip('"') for k, v in PARAM.findall(rest)}
 
         if cmd.startswith("T") and m:
+            if dialect == "klipper" and cmd not in allow:
+                note_unknown(cmd, no)
             t = float(m.group(2))
             if not t <= MAX_TOOL:
                 note_unknown("T above %d" % MAX_TOOL, no)
                 continue
             t = int(t)
-            if t != active:
+            if t != active or dialect == "klipper":
                 active = t
                 st = tools.setdefault(t, {"target": None, "ready": None, "why": ""})
                 st["ready"] = None
@@ -688,7 +694,7 @@ def check(read, a):
             # its named parameter passes; nothing else in the call is taken on trust.
             nozzle_p, bed_p = macros[key]
             for ax in "XYZ":
-                homed[ax], pos[ax], offset[ax] = True, None, 0.0
+                homed[ax], pos[ax], offset[ax] = True, None, None
             abs_xyz = None
             if len(home_events) < 8:
                 home_events.append((no, key))

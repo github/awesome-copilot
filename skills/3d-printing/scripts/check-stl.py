@@ -48,6 +48,8 @@ def read_stl(path):
     for line in text.splitlines():
         parts = line.split()
         if parts and parts[0].lower() == "vertex":
+            if len(parts) != 4:
+                raise ValueError("an ASCII STL vertex must have three coordinates")
             verts.append(tuple(float(p) for p in parts[1:4]))
             if len(verts) == 3:
                 tris.append(tuple(verts))
