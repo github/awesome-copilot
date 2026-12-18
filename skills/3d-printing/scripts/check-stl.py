@@ -144,6 +144,8 @@ def read_ascii(fh, head, max_bytes, max_facets):
                 verts = []
     if not started:
         raise ValueError(NOT_STL)
+    if verts:
+        raise ValueError("the ASCII STL ended with an incomplete facet")
     return tris
 
 

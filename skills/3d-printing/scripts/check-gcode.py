@@ -288,6 +288,7 @@ def fmt(v):
 
 
 def clip(text, n=200):
+    text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
@@ -907,6 +908,8 @@ def check(read, a):
                 continue  # sets the idle timeout
             for ax in (letters & set("XYZ")) if letters else "XYZ":
                 homed[ax], pos[ax] = False, None
+        elif cmd in ("M104", "M109", "M140", "M190") and dialect in ("marlin", None) and "I" in words:
+            note_unknown("unresolved heater preset", no)
         elif cmd in ("M104", "M109"):
             t = int(words["T"]) if "T" in words else active
             if dialect == "marlin" and ("B" in words or "F" in words):
@@ -1002,6 +1005,8 @@ def check(read, a):
                 if plane != "XY":
                     # Traced only in the XY plane, where slicers put their arcs.
                     reasons.append(plane_why)
+                elif "R" in words:
+                    reasons.append("R arcs, including mixed R/I/J arcs, are not modeled")
                 elif cx is None or not (math.isfinite(cx) and math.isfinite(cy)):
                     reasons.append("arc without I and J, or from an unknown position")
                 else:

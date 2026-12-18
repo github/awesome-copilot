@@ -74,7 +74,7 @@ retract_speed = <mm/s>
 use_relative_e_distances = <0 or 1>
 arc_fitting = disabled
 gcode_label_objects = <octoprint or firmware; see print-hosts.md>
-start_gcode = M190 S[first_layer_bed_temperature]\nM109 S[first_layer_temperature]\nG28\n<the printer's purge line>
+start_gcode = G21\nG90\nM190 S[first_layer_bed_temperature]\nM109 S[first_layer_temperature]\nG28\n<the printer's purge line>
 end_gcode = <the printer's end script>
 ```
 

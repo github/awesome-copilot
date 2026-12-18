@@ -159,7 +159,7 @@ OctoPrint (`local` is OctoPrint's own upload folder), through the tunnel. Upload
 
 ```bash
 printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
-  curl --fail -H @- \
+  curl --fail --noproxy '*' -H @- \
   -F "file=@out/plate.gcode" -F "select=false" -F "print=false" \
   "http://127.0.0.1:15000/api/files/local"
 ```
