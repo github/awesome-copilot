@@ -194,6 +194,8 @@ When you work inside `packages/api/`, Copilot loads configuration from `packages
 
 ### Personal Skills Directory
 
+In trusted workspaces, Copilot CLI also loads project skills from `.copilot/skills/`.
+
 In addition to repository-level skills, GitHub Copilot CLI supports **personal skills directories** at `~/.copilot/skills/` and `~/.agents/skills/`. Skills you place in either location are discovered automatically across all your projects, making them ideal for personal workflows and reusable utilities that are not project-specific.
 
 ```
@@ -517,6 +519,10 @@ copilot --name "auth-refactor"          # start a session with a given name
 copilot --resume="auth-refactor"        # resume that session by name
 ```
 
+To list local or remote sessions without opening the interactive CLI, run `copilot sessions list`. Add `--json` for script-friendly output.
+
+To keep folder access across sessions in the same repository, run `/add-dir <dir> --save` (or accept the save option in an eligible permission prompt). Use `/list-dirs` to view saved folders and `/remove-dir` to revoke access.
+
 The `/session delete` command removes sessions you no longer need:
 
 ```
@@ -681,7 +687,9 @@ Use `/diagnose` when a session is behaving unexpectedly — it inspects session 
 
 **Inline image rendering**: The CLI can display images inline in the terminal when your terminal supports it. If an MCP tool, agent, or attachment returns an image, it is rendered directly in the conversation timeline rather than shown as a file path or URL. This works in terminals with image protocol support (such as iTerm2, Kitty, Wezterm, and tmux with appropriate configuration).
 
-**Voice dictation**: Press **Ctrl+Space** to toggle voice dictation on or off, letting you speak a prompt instead of typing it.
+**Programmatic tool calling**: Opt in from `/settings` (off by default; restart Copilot CLI to apply).
+
+**Voice dictation**: Press **Ctrl+Space** to toggle voice dictation on or off, letting you speak a prompt instead of typing it. Dictation also works when Copilot asks you a free-text question. Set `voice.language` to tell it which language to expect instead of relying on automatic detection.
 
 The `/ask` command lets you ask a quick question without affecting your conversation history. The current session context is preserved, so you can use it for one-off lookups without derailing an ongoing task. Responses are rendered as full markdown, including tables and formatted links:
 
@@ -941,7 +949,7 @@ Run `/config` to open a dedicated sidebar configuration screen inside the CLI, g
 
 ### Sandbox Network Allow/Deny Rules
 
-`/sandbox` supports per-host network allow/deny rules that layer on top of your configured upstream proxy, instead of replacing it. This lets you permit or block specific hosts for sandboxed commands without reconfiguring your whole proxy setup — useful when a sandboxed build or test needs to reach one extra domain (like a package registry mirror) while keeping the rest of your network policy intact. Host rules accept IPv4/IPv6 CIDR ranges (for example, a private subnet), and filesystem deny rules accept glob patterns. A **Sandbox extensions** setting runs extension processes inside the sandbox too, and on Windows `sandbox.userPolicy.filesystem.enumeratePaths` in `settings.json` grants enumerate-only access to directories. Windows sandboxes allow package queries by default; set `sandbox.userPolicy.capabilities` to `[]` to opt out. On macOS, `sandbox.userPolicy.seatbelt.extraMachLookups` permits specific Mach service lookups without enabling Keychain access, and `/sandbox policy` shows which GitHub account sandboxed `gh` commands use. If your network uses a TLS-intercepting proxy, set `sandbox.userPolicy.network.extraCaCertificates` in user or managed settings so sandboxed commands trust your custom CA certificates. `/sandbox policy` also warns about grants that point to broken symlinks, which can prevent sandboxed commands from starting.
+`/sandbox` supports per-host network allow/deny rules that layer on top of your configured upstream proxy, instead of replacing it. This lets you permit or block specific hosts for sandboxed commands without reconfiguring your whole proxy setup — useful when a sandboxed build or test needs to reach one extra domain (like a package registry mirror) while keeping the rest of your network policy intact. Host rules accept IPv4/IPv6 CIDR ranges (for example, a private subnet), and filesystem deny rules accept glob patterns. A **Sandbox extensions** setting runs extension processes inside the sandbox too, and on Windows `sandbox.userPolicy.filesystem.enumeratePaths` in `settings.json` grants enumerate-only access to directories. Windows sandboxes allow package queries by default; set `sandbox.userPolicy.capabilities` to `[]` to opt out. On macOS, `sandbox.userPolicy.seatbelt.extraMachLookups` permits specific Mach service lookups (by name or prefix) and global Mach service registration without enabling Keychain access, and `/sandbox policy` shows which GitHub account sandboxed `gh` commands use. If your network uses a TLS-intercepting proxy, set `sandbox.userPolicy.network.extraCaCertificates` in user or managed settings so sandboxed commands trust your custom CA certificates. On Linux and macOS, sandboxed processes cannot reach the host SSH agent and get a private temporary directory when none is configured. When MCP sandboxing is enabled, built-in Computer Use is disabled by default; set `sandbox.computerUseBypass` (also available in managed settings and the `/sandbox` dialog) to opt in to running it unsandboxed. Use the `reasoningSummary` setting to choose automatic, concise, detailed, or no reasoning summaries. Use `sandbox.userPolicy.filesystem.platforms` to define filesystem rules separately for Windows, Linux, and macOS. `/sandbox policy` also warns about grants that point to broken symlinks, which can prevent sandboxed commands from starting.
 
 Set `showTimelineTimestamps` in `/settings` to show start times, end times, and elapsed durations on timeline items.
 
@@ -995,6 +1003,7 @@ This section collects settings and behaviors that **changed or were renamed** in
 - **Auto allow-all mode requires experimental mode.** The previous `AUTO_APPROVAL` environment variable approach was removed in favor of `/experimental on` (or `--experimental`) plus `/allow-all auto`.
 - **Ctrl+D no longer queues messages.** It now uses its default terminal behavior; use **Ctrl+Q** or **Ctrl+Enter** to queue a message instead.
 - **The CLI's command-line parser was rewritten** (moving off Commander to a Rust-based grammar). As a result, some error and help wording changed, `copilot login --host` now works correctly, and `--max-autopilot-continues` no longer accepts scientific notation as a value.
+- **Sandboxed `gh` config is always isolated.** `GH_CONFIG_DIR` is isolated on all platforms; if you relied on a readable config with `sandbox.auth.gh` off, set `sandbox.auth.gh: true` for GitHub CLI authentication.
 - **Model availability changes over time.** The model picker periodically retires older models; if a model you previously pinned in a custom agent or config disappears from `/model`, switch to a current model or a [family alias](#model-picker) instead.
 
 ## Common Questions

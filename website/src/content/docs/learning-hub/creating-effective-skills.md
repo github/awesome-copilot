@@ -114,6 +114,8 @@ Use [templates/test-template.ts](templates/test-template.ts) as a starting struc
 
 The YAML frontmatter controls how Copilot discovers and executes your skill.
 
+Skill descriptions share a prompt budget. If Copilot CLI warns that skill information was shortened or omitted, trim descriptions or raise the limit with the `SKILL_CHAR_BUDGET` environment variable.
+
 ### Required Fields
 
 **name**: Kebab-case identifier matching the folder name
