@@ -18,7 +18,7 @@ The English text in this file is authoritative. For the full Japanese version of
 ### 1. Trigger on live signals, not on "studying the framework"
 - Trigger this skill on **observable states and user signals** — repeated corrections, frustration, stalled or unverified work, recurring failures, quota overrun, or getting stuck yourself — not only when someone asks about methodology.
 - **Entrance contract:** When you notice a signal, open **one** matching unit from the Signal index below *before* improvising an ad-hoc fix or closing with an apology.
-- **When not to pull:** Do not open a unit for a one-off question with no recurring signal, for a mechanism-layer problem (host congestion, concurrency caps, stop flags, external rate limits; use the sister skill), or to adopt the whole method pre-emptively before any signal has appeared.
+- **When not to pull:** Do not open a unit for a one-off question with no recurring signal, for a mechanism-layer problem (host congestion, concurrency caps, stop flags, external rate limits; use the sister skill), or to adopt the whole method preemptively before any signal has appeared.
 - **Honest limit:** A prose skill can define trigger keywords (`description`) and an entrance contract, but it cannot auto-fire in a runtime that does not load skills. Where automatic loading is absent, the human shares the URL or a single unit on demand.
 
 ### 2. Recovery procedure on complaints or stalls (do not close with an apology)
