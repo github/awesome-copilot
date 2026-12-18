@@ -6,7 +6,12 @@ import { fileURLToPath } from "url";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
 import { readExternalPlugins } from "../external-plugins/external-plugin-validation.mjs";
 import { validateLicenseField } from "../lib/license.mjs";
-import { AGENT_PLUGIN_SCHEMA_URL, validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
+import {
+  AGENT_PLUGIN_SCHEMA_1_1_URL,
+  AGENT_PLUGIN_SCHEMA_URL,
+  validateAgentPluginManifest,
+  validateMcpConfig,
+} from "../lib/agent-plugin-schema.mjs";
 import { validateExtensionManifest, validateExtensionManifestFile } from "../lib/extension-manifest.mjs";
 
 export { validateExtensionManifest, validateExtensionManifestFile, validateMcpConfig };
@@ -14,12 +19,11 @@ export { validateExtensionManifest, validateExtensionManifestFile, validateMcpCo
 const PLUGINS_DIR = path.join(ROOT_FOLDER, "plugins");
 const EXTENSIONS_DIR = path.join(ROOT_FOLDER, "extensions");
 
-const AGENT_PLUGINS_SCHEMA = AGENT_PLUGIN_SCHEMA_URL;
 const COPILOT_NAMESPACE = "com.github.copilot";
 const AWESOME_COPILOT_NAMESPACE = "com.github.awesome-copilot";
 
 // Validation functions
-function validateName(name, folderName) {
+function validateName(name, folderName, schema) {
   const errors = [];
   if (!name || typeof name !== "string") {
     errors.push("name is required and must be a string");
@@ -28,7 +32,10 @@ function validateName(name, folderName) {
   if (name.length < 1 || name.length > 64) {
     errors.push("name must be between 1 and 64 characters");
   }
-  if (!/^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(name)) {
+  const validName = schema === AGENT_PLUGIN_SCHEMA_1_1_URL
+    ? /^[a-z0-9]/.test(name) && !/[^a-z0-9.-]|[.-]$|--|\.\./.test(name)
+    : /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(name);
+  if (!validName) {
     errors.push("name must contain only lowercase letters, numbers, hyphens, and dots (spec §5.5)");
   }
   if (name !== folderName) {
@@ -37,9 +44,10 @@ function validateName(name, folderName) {
   return errors;
 }
 
-function validateSchema(parsed) {
-  if (parsed["$schema"] !== AGENT_PLUGINS_SCHEMA) {
-    return `$schema must be "${AGENT_PLUGINS_SCHEMA}"`;
+export function validateSchema(parsed) {
+  const schema = parsed["$schema"];
+  if (schema !== AGENT_PLUGIN_SCHEMA_URL && schema !== AGENT_PLUGIN_SCHEMA_1_1_URL) {
+    return `$schema must be "${AGENT_PLUGIN_SCHEMA_URL}" or "${AGENT_PLUGIN_SCHEMA_1_1_URL}"`;
   }
   const schemaErrors = validateAgentPluginManifest(parsed);
   return schemaErrors.length ? `manifest does not conform to Agent Plugins schema: ${schemaErrors.join("; ")}` : null;
@@ -289,7 +297,7 @@ function validatePlugin(folderName) {
   if (schemaError) errors.push(schemaError);
 
   // Rule 4 & 5: name, description, version
-  const nameErrors = validateName(plugin.name, folderName);
+  const nameErrors = validateName(plugin.name, folderName, plugin.$schema);
   errors.push(...nameErrors);
 
   const descError = validateDescription(plugin.description);
@@ -326,16 +334,24 @@ function validatePlugin(folderName) {
   errors.push(...extensionRefErrors);
 
   if (isExtensionPlugin) {
-    const extension = plugin.extensions;
-    const namespace = extension?.[COPILOT_NAMESPACE];
-    if (!namespace || namespace.logo !== "assets/preview.png") {
-      errors.push(`extensions["${COPILOT_NAMESPACE}"].logo must be exactly "assets/preview.png" for extension plugins`);
-    } else {
-      validateExtensionScreenshotPath(extensionDir, namespace.logo, `extensions["${COPILOT_NAMESPACE}"].logo`, errors);
-    }
+    errors.push(...validateExtensionPluginLogo(plugin, extensionDir));
   }
 
   return { errors, warnings, plugin: parsedPlugin };
+}
+
+export function validateExtensionPluginLogo(plugin, extensionDir) {
+  const errors = [];
+  if (plugin.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL) {
+    return errors;
+  }
+  const namespace = plugin.extensions?.[COPILOT_NAMESPACE];
+  if (!namespace || namespace.logo !== "assets/preview.png") {
+    errors.push(`extensions["${COPILOT_NAMESPACE}"].logo must be exactly "assets/preview.png" for extension plugins`);
+  } else {
+    validateExtensionScreenshotPath(extensionDir, namespace.logo, `extensions["${COPILOT_NAMESPACE}"].logo`, errors);
+  }
+  return errors;
 }
 
 function validateExtensionScreenshotPath(extensionDir, pathValue, fieldName, errors) {
