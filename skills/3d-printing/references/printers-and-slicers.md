@@ -149,12 +149,13 @@ Each check prints PASS, FAIL, or UNVERIFIED. FAIL means the file must not be pri
 - `--allow CMD,...` for a command checked against the printer's documentation and its maker's profile, such as Prusa's `M862.3`, or `G2,G3` when the firmware and any viewer handle arcs.
 - `--start-macro NAME` once the macro's definition on the printer has been read and it homes X, Y, and Z and waits for the nozzle.
 - `--plate N` for one plate of a `.gcode.3mf`.
+- `--max-mb N` for a file larger than 256 MiB (counted after unpacking a `.gcode.3mf`). A file over the limit is not checked: the script stops with a read error instead of filling memory.
 
 The checks:
 
 - **The file exists and is not empty.** A slicer can exit without an error and write nothing.
 - **Homing first.** X, Y, and Z are homed before every move that extrudes. A `G28` with no axis letters homes all three; `G28 X Y` homes only those named; `M84` or `M18` turns the motors off and loses the homing. A move before homing is allowed only when the printer maker's start sequence makes it.
-- **Heat before extruding.** Every move that extrudes comes after an `M109` (or `M116`) to a temperature inside the filament's range, and no `M104 S0`, lower standby target, or tool change has undone that wait since. An `M104` alone does not wait; raising or lowering the target within the range keeps the wait.
+- **Heat before extruding.** Every move that extrudes comes after an `M109` to a temperature inside the filament's range, and no `M104 S0`, lower standby target, or tool change has undone that wait since. An `M104` alone does not wait; raising or lowering the target within the range keeps the wait. On RepRapFirmware, `G10 P<tool> S<temp>` sets a tool's temperature and `M116` waits for it: `M116 P1` waits only for tool 1, and an `M116 H` that names heaters is unverified until someone matches the heaters to the tools. Marlin and Klipper do not know `M116`.
 - **Start macros.** On Klipper the start G-code often calls `START_PRINT` with the temperatures as parameters instead of `G28` and `M109`. Read the macro's definition in `printer.cfg` and any macros it calls: it must home X, Y, and Z and wait for the heaters before the first extrusion, and its `EXTRUDER_TEMP` and `BED_TEMP` values must be inside the filament's range. The `M140 S0` and `M104 S0` before it only stop the slicer's own heating. Until the definition is read, homing and heating are unverified.
 - **On the bed.** Follow `G90`, `G91`, and `G92` to know where the head is. Every move, arcs along their whole path, stays inside the bed or the printer's stated travel, and Z stays between 0 and the build height. A move whose position cannot be known, such as a relative move from an unknown position, is unverified.
 - **Temperatures.** Every `M104` and `M109` value is 0, inside the filament maker's nozzle range, or a lower probing or standby target from the maker's profile; every `M140` and `M190` value is 0 or inside the bed range.
@@ -169,14 +170,14 @@ The checks:
 - **3MF** stores units (millimeters by default), several objects, their placement on the plate, and materials. Slicer settings inside a 3MF are vendor metadata, such as PrusaSlicer's `Metadata/Slic3r_PE.config`, so another slicer ignores them.
 - **STEP** keeps exact CAD surfaces for exchange between CAD programs; slicers mesh it on import.
 
-Check every mesh before slicing: every edge shared by exactly two facets with opposite directions (closed and consistently wound), a positive signed volume for every shell (normals outward), one shell per part, and the expected size. The skill's `scripts/check-stl.py` runs these checks on binary and ASCII STL:
+Check every mesh before slicing: every edge shared by exactly two facets with opposite directions (closed and consistently wound), normals pointing out of the material (an outer surface has a positive signed volume; the inner surface of an enclosed cavity a negative one), one shell per part plus one for each enclosed cavity, and the expected size. The skill's `scripts/check-stl.py` runs these checks on binary and ASCII STL:
 
 ```text
 python scripts/check-stl.py out/base.stl out/bolt.stl --max-size 220x220x250
 python scripts/check-stl.py out/base.stl --size 40x40x15.75
 ```
 
-`--size` compares one file with its designed size (within `--tol`, 0.1 mm by default), and `--shells N` accepts a print-in-place assembly made of N separate shells. With several files it also prints the gap between them. For a 3MF, check the STL of each part.
+`--size` compares one file with its designed size (within `--tol`, 0.1 mm by default), and `--shells N` accepts a part with N separate shells, such as a print-in-place assembly or a part with an enclosed cavity (the cavity counts as a shell). With several files it also prints the gap between them. For a 3MF, check the STL of each part.
 
 ## Bambu Printers and .gcode.3mf
 

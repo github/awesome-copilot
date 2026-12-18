@@ -7,8 +7,11 @@ these checks, each PASS or FAIL:
 
   closed     every directed edge has its opposite (no holes, consistent winding)
   manifold   no edge is shared by more than two facets
-  outward    every shell has a positive signed volume (normals point out)
-  shells     the number of separate shells is --shells (default 1: one part per file)
+  outward    every shell faces out of the material: an outer surface has a positive
+             signed volume, and the surface of an enclosed cavity (a shell inside one
+             other shell) a negative one; a part held inside a cavity is positive again
+  shells     the number of separate shells, cavities included, is --shells (default
+             1: one part per file)
   fits       the size fits inside --max-size, when given
   size       the size matches --size within --tol, when given
 
@@ -20,8 +23,11 @@ and 2 on a usage or read error.
 import argparse
 import collections
 import itertools
+import math
 import struct
 import sys
+
+WINDING_BUDGET = 10000000  # facet evaluations for the shell nesting test
 
 
 def read_stl(path):
@@ -88,16 +94,71 @@ def analyse(tris):
             for i in range(3):
                 lo[i] = min(lo[i], p[i])
                 hi[i] = max(hi[i], p[i])
-    shells = collections.defaultdict(float)
+    shells = collections.OrderedDict()
     for n, v in enumerate(vol6):
-        shells[root(n)] += v / 6.0
+        sh = shells.setdefault(root(n), {"volume": 0.0, "facets": []})
+        sh["volume"] += v / 6.0
+        sh["facets"].append(n)
     unpaired = sum(max(0, n - directed.get((w, u), 0)) for (u, w), n in directed.items())
     nonmanifold = sum(1 for n in undirected.values() if n > 2)
     return {
         "facets": len(tris), "unpaired": unpaired, "nonmanifold": nonmanifold,
-        "volume": sum(vol6) / 6.0, "shell_volumes": sorted(shells.values()), "degenerate": degenerate,
+        "volume": sum(vol6) / 6.0, "shells": list(shells.values()), "degenerate": degenerate,
         "lo": lo, "hi": hi,
     }
+
+
+def solid_angle(p, a, b, c):
+    """Signed solid angle of triangle abc seen from point p (Van Oosterom and Strackee)."""
+    ax, ay, az = a[0] - p[0], a[1] - p[1], a[2] - p[2]
+    bx, by, bz = b[0] - p[0], b[1] - p[1], b[2] - p[2]
+    cx, cy, cz = c[0] - p[0], c[1] - p[1], c[2] - p[2]
+    det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    if abs(det) < 1e-12:  # p in the facet's plane, or a degenerate facet
+        return 0.0
+    la = math.sqrt(ax * ax + ay * ay + az * az)
+    lb = math.sqrt(bx * bx + by * by + bz * bz)
+    lc = math.sqrt(cx * cx + cy * cy + cz * cz)
+    den = (la * lb * lc + (ax * bx + ay * by + az * bz) * lc
+           + (ax * cx + ay * cy + az * cz) * lb + (bx * cx + by * cy + bz * cz) * la)
+    return 2.0 * math.atan2(det, den)
+
+
+def nesting(tris, shells):
+    """For each shell, how many other shells enclose it, by the generalized winding
+    number of a point on its largest facet. None when the work budget runs out."""
+    boxes, points = [], []
+    for sh in shells:
+        lo, hi = [float("inf")] * 3, [float("-inf")] * 3
+        best, point = -1.0, None
+        for f in sh["facets"]:
+            a, b, c = tris[f]
+            for p in (a, b, c):
+                for i in range(3):
+                    lo[i], hi[i] = min(lo[i], p[i]), max(hi[i], p[i])
+            u = [b[i] - a[i] for i in range(3)]
+            v = [c[i] - a[i] for i in range(3)]
+            area = math.sqrt((u[1] * v[2] - u[2] * v[1]) ** 2 + (u[2] * v[0] - u[0] * v[2]) ** 2
+                             + (u[0] * v[1] - u[1] * v[0]) ** 2)
+            if area > best:
+                best, point = area, tuple((a[i] + b[i] + c[i]) / 3.0 for i in range(3))
+        boxes.append((lo, hi))
+        points.append(point)
+    depths, work = [], 0
+    for i, p in enumerate(points):
+        depth = 0
+        for j, other in enumerate(shells):
+            lo, hi = boxes[j]
+            if i == j or not all(lo[k] <= p[k] <= hi[k] for k in range(3)):
+                continue
+            work += len(other["facets"])
+            if work > WINDING_BUDGET:
+                return None
+            winding = sum(solid_angle(p, *tris[f]) for f in other["facets"]) / (4 * math.pi)
+            if abs(winding) > 0.5:
+                depth += 1
+        depths.append(depth)
+    return depths
 
 
 def fmt(v):
@@ -124,7 +185,8 @@ def main(argv):
                     help="designed size XxYxZ in mm; give one file per run")
     ap.add_argument("--tol", type=float, default=0.1, help="tolerance for --size in mm (default 0.1)")
     ap.add_argument("--shells", type=int, default=1,
-                    help="separate shells each file should hold (default 1; a print-in-place assembly holds more)")
+                    help="separate shells each file should hold, cavities included (default 1; a print-in-place "
+                    "assembly holds one per part, and a part with an enclosed cavity holds one more)")
     a = ap.parse_args(argv)
 
     failed_any = False
@@ -142,15 +204,24 @@ def main(argv):
         r = analyse(tris)
         size = [r["hi"][i] - r["lo"][i] for i in range(3)]
         boxes.append((path, r["lo"], r["hi"]))
-        shells = r["shell_volumes"]
-        inverted = [v for v in shells if v <= 0]
+        shells = r["shells"]
+        depths = nesting(tris, shells) if len(shells) > 1 else [0]
+        if depths is None:
+            outward = (False, "too many overlapping shells to check their nesting within the work limit")
+            cavities = ""
+        else:
+            # An enclosed cavity (odd depth) faces into the void, so its volume is negative.
+            wrong = [sh for sh, d in zip(shells, depths) if (sh["volume"] > 0) != (d % 2 == 0)]
+            n_cav = sum(1 for d in depths if d % 2)
+            cavities = ", %d of them enclosed cavit%s" % (n_cav, "y" if n_cav == 1 else "ies") if n_cav else ""
+            outward = (not wrong, "signed volume %s; %d of %d shells inside out" % (
+                fmt(r["volume"]), len(wrong), len(shells)))
         checks = [
             ("closed", r["unpaired"] == 0, "%d unpaired edges" % r["unpaired"]),
             ("manifold", r["nonmanifold"] == 0, "%d edges shared by more than two facets" % r["nonmanifold"]),
-            ("outward", not inverted, "signed volume %s; %d of %d shells inside out"
-             % (fmt(r["volume"]), len(inverted), len(shells))),
-            ("shells", len(shells) == a.shells, "%d shell%s (expected %d)"
-             % (len(shells), "" if len(shells) == 1 else "s", a.shells)),
+            ("outward",) + outward,
+            ("shells", len(shells) == a.shells, "%d shell%s%s (expected %d)"
+             % (len(shells), "" if len(shells) == 1 else "s", cavities, a.shells)),
         ]
         if a.max_size:
             fits = all(size[i] <= a.max_size[i] + 1e-6 for i in range(3))

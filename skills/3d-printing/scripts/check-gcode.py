@@ -11,19 +11,26 @@ hand, and report it with the file):
   file       the file has extruding moves
   home       X, Y, and Z are homed before every extruding move
   heat       every extruding move runs at a nozzle target inside --nozzle, after a
-             wait (M109, M116) that no later shutdown, standby target, or tool change
-             has undone
+             wait (M109, or M116 in a RepRapFirmware file) that no later shutdown,
+             standby target, or tool change has undone
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp
   commands   nothing that changes firmware settings or stops the machine, and every
-             other command is one this script knows or one given with --allow
+             other command is one this script knows for the file's firmware flavor
+             or one given with --allow
   extrusion  M82 or M83 states the extrusion mode, and net extrusion is positive
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
              and supports do not count
+
+Limits, so that a damaged or hostile file cannot exhaust memory or time: the file,
+or its plate in a .gcode.3mf once decompressed, may hold at most --max-mb MiB (256 by
+default; more is a read error); a line longer than 1 MiB is read in pieces; an arc
+longer than 10 m is reported as UNVERIFIED instead of being sampled; and island
+counting stops, as UNVERIFIED, after a fixed amount of work.
 
 Standard library only. It reads the file and never sends anything to a printer.
 Exit code 0 when every check passes, 1 when any fails, 3 when none fails but some
@@ -32,10 +39,13 @@ are unverified, and 2 on a usage or read error.
 
 import argparse
 import collections
+import contextlib
 import math
+import os
 import re
 import sys
 import zipfile
+import zlib
 
 FORBIDDEN = {
     "M500": "save settings to EEPROM",
@@ -55,11 +65,13 @@ FORBIDDEN = {
 KNOWN = {
     "G0", "G1", "G4", "G10", "G11", "G17", "G21", "G28", "G29", "G80", "G90", "G91", "G92",
     "M17", "M18", "M73", "M75", "M76", "M77", "M82", "M83", "M84", "M104", "M105", "M106",
-    "M107", "M109", "M114", "M115", "M116", "M117", "M118", "M140", "M190", "M201", "M203",
+    "M107", "M109", "M114", "M115", "M117", "M118", "M140", "M190", "M201", "M203",
     "M204", "M205", "M220", "M221", "M300", "M400", "M420", "M486", "M572", "M900",
     "EXCLUDE_OBJECT_DEFINE", "EXCLUDE_OBJECT_START", "EXCLUDE_OBJECT_END",
     "SET_PRINT_STATS_INFO", "SET_PRESSURE_ADVANCE", "SET_VELOCITY_LIMIT", "TURN_OFF_HEATERS",
 }
+# Known only in a RepRapFirmware file: Marlin and Klipper do not wait on M116.
+RRF_KNOWN = {"M116"}
 LIMITS = {"M201", "M203", "M204", "M205", "SET_VELOCITY_LIMIT"}
 AUX_FEATURES = ("skirt", "brim", "wipe", "prime", "purge", "support", "custom")
 NOZZLE_PARAMS = ("EXTRUDER", "HOTEND", "NOZZLE")
@@ -71,6 +83,16 @@ STYLE_NAMES = {
     "mesh": "';MESH:' labels",
 }
 EPS = 1e-3
+MAX_MB = 256              # default size budget, MiB
+MAX_LINE = 1 << 20        # longest line read at once, bytes
+MAX_ARC_MM = 10000        # longest arc sampled, mm
+MAX_TOOL = 255            # highest tool number followed
+MAX_NAMES = 5000          # labeled objects kept per label style
+MAX_UNKNOWN = 64          # unknown command names kept
+KEEP = 4                  # failing lines kept for each report
+KEPT_LAYERS = 11          # lowest layers kept for island counting
+CELL = 1.0                # island raster cell, mm
+RASTER_BUDGET = 20000000  # raster steps before island counting stops
 CODE = re.compile(r"([GMT])0*(\d+(?:\.\d+)?)", re.I)
 WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 PARAM = re.compile(r"(\w+)=(\"[^\"]*\"|\S+)")
@@ -86,6 +108,29 @@ INFO = (
     ("print_profile", r"print_settings_id = (.*)$"),
     ("filament_profile", r"filament_settings_id = (.*)$"),
 )
+
+
+class ReadError(Exception):
+    """The file cannot be read within the limits."""
+
+
+class Tally:
+    """A count and the first few entries: enough to report, and bounded for any file."""
+
+    def __init__(self):
+        self.count, self.items = 0, []
+
+    def add(self, item):
+        self.count += 1
+        if len(self.items) < KEEP:
+            self.items.append(item)
+
+    def __bool__(self):
+        return self.count > 0
+
+    @property
+    def first(self):
+        return self.items[0]
 
 
 def parse_range(text):
@@ -117,8 +162,22 @@ def parse_names(text):
     return [n.strip().upper() for n in text.split(",") if n.strip()]
 
 
+def positive_int(text):
+    if not re.fullmatch(r"\s*\d+\s*", text) or int(text) < 1:
+        raise argparse.ArgumentTypeError("expected a whole number of 1 or more")
+    return int(text)
+
+
 def fmt(v):
     return ("%.2f" % (v + 0.0)).rstrip("0").rstrip(".")
+
+
+def clip(text, n=200):
+    return text if len(text) <= n else text[:n - 3] + "..."
+
+
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
 def within(v, rng):
@@ -129,8 +188,9 @@ def is_layer_marker(comment):
     return comment in ("LAYER_CHANGE", "CHANGE_LAYER") or re.fullmatch(r"LAYER:-?\d+", comment) is not None
 
 
-def arc_path(x0, y0, x1, y1, cx, cy, clockwise):
-    """Points about 1 mm apart along an arc, and its extreme points in X and Y."""
+def arc_geometry(x0, y0, x1, y1, cx, cy, clockwise):
+    """Radius, start angle, direction, sweep, and the extreme points in X and Y of an
+    arc, found without sampling it."""
     r = math.hypot(x0 - cx, y0 - cy)
     a0 = math.atan2(y0 - cy, x0 - cx)
     a1 = math.atan2(y1 - cy, x1 - cx)
@@ -138,27 +198,24 @@ def arc_path(x0, y0, x1, y1, cx, cy, clockwise):
     sweep = (sign * (a1 - a0)) % (2 * math.pi)
     if sweep < 1e-9:
         sweep = 2 * math.pi  # start and end coincide: a full circle
-    n = max(4, int(r * sweep))
-    path = [(cx + r * math.cos(a0 + sign * sweep * i / n), cy + r * math.sin(a0 + sign * sweep * i / n))
-            for i in range(n)] + [(x1, y1)]
     extremes = []
     for k in range(4):
         ang = k * math.pi / 2
         if (sign * (ang - a0)) % (2 * math.pi) <= sweep:
             extremes.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-    return path, extremes
+    return r, a0, sign, sweep, extremes
 
 
-def islands(segments, cell=1.0, min_size=5.0):
-    """Connected groups of extrusion on one layer: rasterize each segment to cells of
-    `cell` mm and join touching cells (8 neighbours). Returns the size of each group that
-    is at least min_size mm across."""
-    cells = set()
-    for x0, y0, x1, y1 in segments:
-        n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / (cell / 2)) + 1)
-        for i in range(n + 1):
-            t = i / n
-            cells.add((int((x0 + (x1 - x0) * t) // cell), int((y0 + (y1 - y0) * t) // cell)))
+def arc_points(cx, cy, r, a0, sign, sweep, x1, y1):
+    """Points about 1 mm apart along an arc; the caller keeps r * sweep under MAX_ARC_MM."""
+    n = max(4, int(r * sweep))
+    return [(cx + r * math.cos(a0 + sign * sweep * i / n), cy + r * math.sin(a0 + sign * sweep * i / n))
+            for i in range(n)] + [(x1, y1)]
+
+
+def islands(cells, min_size=5.0):
+    """Connected groups of raster cells (8 neighbours). Returns the size of each group
+    that is at least min_size mm across."""
     seen, sizes = set(), []
     for start in cells:
         if start in seen:
@@ -175,34 +232,67 @@ def islands(segments, cell=1.0, min_size=5.0):
                     if nb in cells and nb not in seen:
                         seen.add(nb)
                         stack.append(nb)
-        size = max(max(xs) - min(xs), max(ys) - min(ys)) * cell + cell
+        size = max(max(xs) - min(xs), max(ys) - min(ys)) * CELL + CELL
         if size >= min_size:
             sizes.append(size)
     return sorted(sizes, reverse=True)
 
 
-def read_gcode(path, plate):
-    """Return a label for the file and its lines."""
+def open_gcode(path, plate, budget):
+    """Return a label and a function that opens the G-code as a binary stream. The size
+    budget is checked here against the file size or the ZIP entry's stated size, and
+    again in read_lines() against the bytes actually read."""
+    over = "%s is over the %d MiB size budget; raise --max-mb if the file is genuine"
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as zf:
             plates = sorted((n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)),
                             key=lambda n: int(re.search(r"(\d+)\.gcode$", n).group(1)))
             if not plates:
-                raise ValueError("a 3MF package with no Metadata/plate_<n>.gcode; slice it to .gcode.3mf first")
+                raise ReadError("a 3MF package with no Metadata/plate_<n>.gcode; slice it to .gcode.3mf first")
             if plate is None and len(plates) > 1:
-                raise ValueError("%d plates (%s); choose one with --plate N" % (len(plates), ", ".join(plates)))
+                raise ReadError("%d plates (%s); choose one with --plate N"
+                                % (len(plates), clip(", ".join(plates))))
             name = plates[0] if plate is None else "Metadata/plate_%d.gcode" % plate
             if name not in plates:
-                raise ValueError("no %s; the package holds %s" % (name, ", ".join(plates)))
-            return "%s (%s)" % (path, name), zf.read(name).decode("utf-8", errors="replace").splitlines()
+                raise ReadError("no %s; the package holds %s" % (name, clip(", ".join(plates))))
+            if zf.getinfo(name).file_size > budget:
+                raise ReadError(over % (name + " uncompressed", budget >> 20))
+
+        @contextlib.contextmanager
+        def opener():
+            with zipfile.ZipFile(path) as zf, zf.open(name) as fh:
+                yield fh
+        return "%s (%s)" % (path, name), opener
+
+    if os.path.getsize(path) > budget:
+        raise ReadError(over % ("the file", budget >> 20))
     with open(path, "rb") as fh:
-        data = fh.read()
-    if data[:4] == b"GCDE":
-        raise ValueError("binary G-code (.bgcode); export plain G-code (PrusaSlicer binary_gcode = 0) to check it")
-    return path, data.decode("utf-8", errors="replace").splitlines()
+        if fh.read(4) == b"GCDE":
+            raise ReadError("binary G-code (.bgcode); export plain G-code (PrusaSlicer binary_gcode = 0) to check it")
+
+    @contextlib.contextmanager
+    def opener():
+        with open(path, "rb") as fh:
+            yield fh
+    return path, opener
 
 
-def check(lines, a):
+def read_lines(opener, budget):
+    """Yield the decoded lines, stopping with a ReadError once more than `budget` bytes
+    have been read, whatever the ZIP entry said about its size."""
+    total = 0
+    with opener() as fh:
+        while True:
+            chunk = fh.readline(MAX_LINE)
+            if not chunk:
+                return
+            total += len(chunk)
+            if total > budget:
+                raise ReadError("more than %d MiB once decompressed, over the size budget (--max-mb)" % (budget >> 20))
+            yield chunk.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def check(read, a):
     noz, bed_rng, standby = a.nozzle, a.bed_temp, a.nozzle_standby
     xr, yr = a.travel if a.travel else ((0.0, a.bed[0]), (0.0, a.bed[1]))
     limit = {"X": xr, "Y": yr, "Z": (0.0, a.max_z)}
@@ -212,15 +302,16 @@ def check(lines, a):
     # The flavor sits at the end of PrusaSlicer files, and layer markers decide what
     # counts as the purge line, so read both first.
     flavor, has_markers = None, False
-    for raw in lines:
+    for raw in read():
         s = raw.strip()
         if s.startswith(";"):
             c = s[1:].strip()
             m = re.match(r"(?:gcode_flavor = |FLAVOR:)(.+)$", c)
             if m and flavor is None:
-                flavor = m.group(1).strip()
+                flavor = clip(m.group(1).strip())
             has_markers = has_markers or is_layer_marker(c)
     low = (flavor or "").lower()
+    rrf = "reprapfirmware" in low or "reprap (reprap)" in low
     e_rule = "klipper" if "klipper" in low else "marlin" if ("marlin" in low or "sprinter" in low) else None
 
     homed = dict.fromkeys("XYZ", False)       # True, False, or None (unknown after a macro)
@@ -228,41 +319,63 @@ def check(lines, a):
     offset = dict.fromkeys("XYZ", 0.0)        # physical minus logical (G92), None when unknown
     abs_xyz, m83, marlin_rel = True, False, False
     e_pos = {"marlin": 0.0, "klipper": 0.0, "m8x": 0.0}
-    e_mode_cmd, net_e, ambiguous_e = None, 0.0, []
+    e_mode_cmd, net_e, ambiguous_e = None, 0.0, Tally()
     active = 0
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
-    first_extrude, extruding_moves = None, 0
-    home_events, prehome, home_fail, home_unknown = [], [], None, None
-    heat_fail, heat_unverified = [], []
-    unresolved, oob = [], []
+    first_extrude, extruding_moves, line_count = None, 0, 0
+    home_events, home_fail, home_unknown = [], None, None
+    prehome, last_prehome = Tally(), None
+    heat_fail, heat_unverified = Tally(), Tally()
+    unresolved, oob = Tally(), Tally()
     lo = dict.fromkeys("XYZ", float("inf"))
     hi = dict.fromkeys("XYZ", float("-inf"))
     z_print = float("-inf")
     temps = {"nozzle": set(), "bed": set()}
-    bad_temps, forbidden = [], []
+    bad_temps, forbidden = Tally(), Tally()
     unknown = collections.OrderedDict()
     limit_cmds = arcs = layer_markers = 0
     styles = collections.OrderedDict()
-    m486_names, m486_last = {}, None
+    m486_names, m486_last, names_over = {}, None, False
     feature, in_layers = None, not has_markers
-    layers = collections.defaultdict(list)
+    layers, z_levels = {}, set()              # lowest layers: z -> raster cells
+    raster_work, raster_over = 0, False
     info = {}
 
-    def section(style, name):
+    def note_unknown(key, no):
+        key = clip(key, 40)
+        if key not in unknown and len(unknown) >= MAX_UNKNOWN:
+            key = "other commands"
+        unknown.setdefault(key, [no, 0])[1] += 1
+
+    def declare(style, name):
+        nonlocal names_over
         st = styles.setdefault(style, {"current": None, "objects": collections.OrderedDict()})
-        st["current"] = name
         if name is not None:
-            st["objects"].setdefault(name, 0.0)
+            name = clip(name) if isinstance(name, str) else name
+            if name not in st["objects"]:
+                if len(st["objects"]) >= MAX_NAMES:
+                    names_over = True
+                    return st, None
+                st["objects"][name] = 0.0
+        return st, name
+
+    def section(style, name):
+        st, name = declare(style, name)
+        st["current"] = name
+
+    def note_temp(kind, v):
+        if len(temps[kind]) < 32:
+            temps[kind].add(v)
 
     def nozzle_ok(v):
         return v == 0 or within(v, noz) or (standby is not None and within(v, standby))
 
     def set_nozzle(t, v, wait, no, cmd):
         nonlocal first_wait
-        temps["nozzle"].add(v)
+        note_temp("nozzle", v)
         if not nozzle_ok(v):
-            bad_temps.append((no, cmd, "nozzle %s C is outside %s-%s" % (fmt(v), fmt(noz[0]), fmt(noz[1]))))
+            bad_temps.add((no, cmd, "nozzle %s C is outside %s-%s" % (fmt(v), fmt(noz[0]), fmt(noz[1]))))
         st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
         st["target"] = v
         if v == 0:
@@ -283,11 +396,39 @@ def check(lines, a):
             first_wait = first_wait or (no, cmd, st["target"])
 
     def set_bed(v, no, cmd):
-        temps["bed"].add(v)
+        note_temp("bed", v)
         if v != 0 and not within(v, bed_rng):
-            bad_temps.append((no, cmd, "bed %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
+            bad_temps.add((no, cmd, "bed %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
 
-    for no, raw in enumerate(lines, 1):
+    def on_bed(x, y):
+        return None not in (x, y) and within(x, limit["X"]) and within(y, limit["Y"])
+
+    def raster(z, segments):
+        """Add extrusion to the island raster, keeping only the lowest layers and
+        stopping once the work budget is spent."""
+        nonlocal raster_work, raster_over
+        if raster_over:
+            return
+        if z not in layers:
+            if len(layers) >= KEPT_LAYERS:
+                top = max(layers)
+                if z > top:
+                    return
+                del layers[top]
+            layers[z] = set()
+        cells = layers[z]
+        for x0, y0, x1, y1 in segments:
+            n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / (CELL / 2)) + 1)
+            raster_work += n
+            if raster_work > RASTER_BUDGET:
+                raster_over = True
+                return
+            for i in range(n + 1):
+                t = i / n
+                cells.add((int((x0 + (x1 - x0) * t) // CELL), int((y0 + (y1 - y0) * t) // CELL)))
+
+    for no, raw in enumerate(read(), 1):
+        line_count = no
         s = raw.strip()
         if not s:
             continue
@@ -298,7 +439,7 @@ def check(lines, a):
                 in_layers = True
             m = re.match(r"(?:TYPE|FEATURE):\s*(.+)$", c)
             if m:
-                feature = m.group(1).strip().lower()
+                feature = clip(m.group(1).strip().lower())
             m = re.match(r"start printing object, unique label id:\s*(\d+)", c)
             if m:
                 section("label id", "label id " + m.group(1))
@@ -314,7 +455,7 @@ def check(lines, a):
             for key, pat in INFO:
                 m = re.match(pat, c)
                 if m and key not in info and m.group(1).strip() not in ("", '""'):
-                    info[key] = m.group(1).strip()
+                    info[key] = clip(m.group(1).strip())
             continue
 
         code = s.split(";", 1)[0].strip()
@@ -327,9 +468,12 @@ def check(lines, a):
             cmd = m.group(1).upper() + m.group(2)
             rest = code[m.end():]
             if "(" in rest or ")" in rest:
-                unknown.setdefault("parenthesized syntax", [no, 0])[1] += 1
+                note_unknown("parenthesized syntax", no)
                 continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
+            if not all(math.isfinite(v) for v in words.values()):
+                note_unknown("number out of range", no)
+                continue
             params = {}
         else:
             cmd = code.split()[0].upper()
@@ -338,7 +482,11 @@ def check(lines, a):
             params = {k.upper(): v.strip('"') for k, v in PARAM.findall(rest)}
 
         if cmd.startswith("T") and m:
-            t = int(float(m.group(2)))
+            t = float(m.group(2))
+            if not t <= MAX_TOOL:
+                note_unknown("T above %d" % MAX_TOOL, no)
+                continue
+            t = int(t)
             if t != active:
                 active = t
                 st = tools.setdefault(t, {"target": None, "ready": None, "why": ""})
@@ -350,33 +498,43 @@ def check(lines, a):
             continue
 
         key = cmd
-        if cmd == "G10" and set(words) - {"P", "S", "R"}:
-            key = "G10 with offsets"
+        if cmd == "G10":
+            # RepRapFirmware sets tool temperatures with G10 P S R; elsewhere G10 is a
+            # firmware retract, and other words set offsets.
+            extra = set(words) - ({"P", "S", "R"} if rrf else {"S"})
+            if extra:
+                key = "G10 with " + ",".join(sorted(extra))
         if cmd == "G92" and not set(words) & set("XYZE"):
             key = "G92 with no axes"
+        tool_word = "T" if cmd in ("M104", "M109") else "P" if cmd in ("M116", "G10") else None
+        if tool_word in words and not 0 <= words[tool_word] <= MAX_TOOL:
+            key = "%s with a tool above %d" % (cmd, MAX_TOOL)
         if key in FORBIDDEN:
-            forbidden.append((no, key))
+            forbidden.add((no, key))
             continue
-        allowed = key in KNOWN or key in allow or key in macros
+        allowed = key in KNOWN or (rrf and key in RRF_KNOWN) or key in allow or key in macros
         if not allowed:
-            unknown.setdefault(key, [no, 0])[1] += 1
+            note_unknown(key, no)
         if key in LIMITS:
             limit_cmds += 1
 
         if key in macros:
             for ax in "XYZ":
                 homed[ax], pos[ax], offset[ax] = True, None, 0.0
-            home_events.append((no, key))
+            if len(home_events) < 8:
+                home_events.append((no, key))
             nozzle_seen = False
             for name, val in params.items():
                 try:
                     v = float(val)
                 except ValueError:
                     continue
+                if not math.isfinite(v):
+                    continue
                 if "BED" in name:
                     set_bed(v, no, key)
                 elif any(p in name for p in NOZZLE_PARAMS):
-                    set_nozzle(active, v, True, no, "%s %s=" % (key, name))
+                    set_nozzle(active, v, True, no, "%s %s=" % (key, clip(name, 40)))
                     nozzle_seen = True
             if not nozzle_seen:
                 st = tools[active]
@@ -385,8 +543,7 @@ def check(lines, a):
 
         if not m:  # extended (Klipper) commands and macros
             if key == "EXCLUDE_OBJECT_DEFINE" and "NAME" in params:
-                styles.setdefault("klipper", {"current": None, "objects": collections.OrderedDict()})
-                styles["klipper"]["objects"].setdefault(params["NAME"], 0.0)
+                declare("klipper", params["NAME"])
             elif key == "EXCLUDE_OBJECT_START" and "NAME" in params:
                 section("klipper", params["NAME"])
             elif key == "EXCLUDE_OBJECT_END":
@@ -401,10 +558,13 @@ def check(lines, a):
                     for ax in "XYZ":
                         if homed[ax] is False:
                             homed[ax] = None
-                    home_events.append((no, key))
+                    if len(home_events) < 8:
+                        home_events.append((no, clip(key, 40)))
                     for st in tools.values():
-                        st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (key, no)
+                        st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
             continue
+        if key != cmd and not allowed:
+            continue  # a variant the script cannot follow, already reported
 
         if cmd == "G90":
             abs_xyz, marlin_rel = True, False
@@ -413,7 +573,7 @@ def check(lines, a):
         elif cmd in ("M82", "M83"):
             m83 = marlin_rel = cmd == "M83"
             e_mode_cmd = cmd
-        elif key == "G92":
+        elif cmd == "G92":
             for ax in "XYZ":
                 if ax in words:
                     offset[ax] = pos[ax] - words[ax] if pos[ax] is not None else None
@@ -423,7 +583,8 @@ def check(lines, a):
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
             for ax in axes:
                 homed[ax], pos[ax], offset[ax] = True, None, 0.0
-            home_events.append((no, "G28"))
+            if len(home_events) < 8:
+                home_events.append((no, "G28"))
         elif cmd in ("M84", "M18"):
             letters = set(re.findall(r"[XYZE]", rest.upper()))
             if not letters and "S" in words:
@@ -438,43 +599,58 @@ def check(lines, a):
                     wait_current(t, no, cmd)
             else:
                 set_nozzle(t, v, cmd == "M109", no, cmd)
-        elif cmd == "M116":
-            for t in list(tools):
-                wait_current(t, no, cmd)
-        elif cmd == "G10" and key == "G10" and "P" in words:
+        elif cmd == "M116" and allowed:
+            # RepRapFirmware: no selector waits for every heater; P waits for one tool's
+            # heaters; H names heaters the script cannot map to tools; C is the chamber.
+            sel = rest.upper()
+            p = re.search(r"P\s*([\d:]+)", sel)
+            h = re.search(r"H\s*[\d:]+", sel)
+            if p and ":" not in p.group(1):
+                wait_current(int(p.group(1)), no, "M116 P" + p.group(1))
+            if h or (p and ":" in p.group(1)):
+                for st in tools.values():
+                    if st["ready"] is not True:
+                        st["ready"], st["why"] = None, (
+                            "M116 at line %d waits for heaters the script cannot match to tools" % no)
+            elif not p and not re.search(r"C", sel):
+                for t in list(tools):
+                    wait_current(t, no, cmd)
+        elif cmd == "G10" and rrf and "P" in words:
             t = int(words["P"])
             if "S" in words:
                 set_nozzle(t, words["S"], False, no, "G10")
             if "R" in words:
-                temps["nozzle"].add(words["R"])
+                note_temp("nozzle", words["R"])
                 if not nozzle_ok(words["R"]):
-                    bad_temps.append((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
+                    bad_temps.add((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
         elif cmd in ("M140", "M190"):
             v = words.get("S", words.get("R"))
             if v is not None:
                 set_bed(v, no, cmd)
         elif cmd == "M486":
-            mm = re.match(r'\s*S\s*(-?\d+)(?:\s+A\s*"?([^"]*)"?)?', rest, re.I)
+            mm = re.match(r'\s*S\s*(-?\d{1,9})(?:\s+A\s*"?([^"]*)"?)?', rest, re.I)
             if mm:
                 sid = int(mm.group(1))
                 section("m486", None if sid < 0 else sid)
                 if sid >= 0:
                     m486_last = sid
-                    if mm.group(2):
-                        m486_names[sid] = mm.group(2).strip()
+                    if mm.group(2) and (sid in m486_names or len(m486_names) < MAX_NAMES):
+                        m486_names[sid] = clip(mm.group(2).strip())
             else:
                 mm = re.match(r'\s*A\s*"?([^"]*)"?', rest, re.I)
-                if mm and m486_last is not None:
-                    m486_names[m486_last] = mm.group(1).strip()
+                if mm and m486_last is not None and (m486_last in m486_names or len(m486_names) < MAX_NAMES):
+                    m486_names[m486_last] = clip(mm.group(1).strip())
         elif cmd in ("G0", "G1", "G2", "G3"):
             x0, y0 = pos["X"], pos["Y"]
             reasons = []
+            outside = False
             for ax in "XYZ":
                 if ax not in words:
                     continue
                 if homed[ax] is False:
-                    if not prehome or prehome[-1] != no:
-                        prehome.append(no)
+                    if first_extrude is None and last_prehome != no:
+                        prehome.add(no)
+                        last_prehome = no
                     reasons.append("%s is not homed" % ax)
                 elif homed[ax] is None:
                     reasons.append("%s may not be homed" % ax)
@@ -489,25 +665,44 @@ def check(lines, a):
                 if pos[ax] is not None:
                     lo[ax], hi[ax] = min(lo[ax], pos[ax]), max(hi[ax], pos[ax])
                     if not within(pos[ax], limit[ax]):
-                        oob.append((no, "%s%s outside %s to %s" % (ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
+                        oob.add((no, "%s%s outside %s to %s" % (ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
+                        outside = True
             path = None
             if cmd in ("G2", "G3"):
                 arcs += 1
                 ends = (x0, y0, pos["X"], pos["Y"])
+                cx = cy = None
                 if ("I" in words or "J" in words) and None not in ends:
-                    path, extremes = arc_path(x0, y0, pos["X"], pos["Y"],
-                                              x0 + words.get("I", 0.0), y0 + words.get("J", 0.0), cmd == "G2")
+                    cx, cy = x0 + words.get("I", 0.0), y0 + words.get("J", 0.0)
+                if cx is None or not (math.isfinite(cx) and math.isfinite(cy)):
+                    reasons.append("arc without I and J, or from an unknown position")
+                else:
+                    # Check the arc's extreme points before sampling anything.
+                    r, a0, sign, sweep, extremes = arc_geometry(x0, y0, pos["X"], pos["Y"], cx, cy, cmd == "G2")
+                    worst = None
                     for px, py in extremes:
                         for ax, v in (("X", px), ("Y", py)):
                             lo[ax], hi[ax] = min(lo[ax], v), max(hi[ax], v)
                             if not within(v, limit[ax]):
-                                oob.append((no, "arc reaches %s%s, outside %s to %s"
-                                            % (ax, fmt(v), fmt(limit[ax][0]), fmt(limit[ax][1]))))
-                                break
-                else:
-                    reasons.append("arc without I and J, or from an unknown position")
+                                miss = max(limit[ax][0] - v, v - limit[ax][1])
+                                if worst is None or miss > worst[0]:
+                                    worst = (miss, ax, v)
+                    if worst is not None:
+                        # One entry per arc: the point farthest outside the limits.
+                        _, ax, v = worst
+                        oob.add((no, "arc reaches %s%s, outside %s to %s"
+                                 % (ax, fmt(v), fmt(limit[ax][0]), fmt(limit[ax][1]))))
+                        outside = True
+                    if r < EPS:
+                        reasons.append("arc with no radius")
+                    elif outside:
+                        pass  # already a bounds failure; nothing to sample
+                    elif not r * sweep <= MAX_ARC_MM:
+                        reasons.append("arc longer than %d mm, not sampled" % MAX_ARC_MM)
+                    elif on_bed(x0, y0):
+                        path = arc_points(cx, cy, r, a0, sign, sweep, pos["X"], pos["Y"])
             if reasons:
-                unresolved.append((no, "; ".join(reasons)))
+                unresolved.add((no, "; ".join(reasons)))
             if pos["Z"] is not None:
                 hi["Z"] = max(hi["Z"], pos["Z"])
 
@@ -516,12 +711,15 @@ def check(lines, a):
             w = words["E"]
             rel = {"marlin": marlin_rel, "klipper": (not abs_xyz) or m83, "m8x": m83}
             deltas = {}
-            for r in rel:
-                deltas[r] = w if rel[r] else w - e_pos[r]
-                e_pos[r] = e_pos[r] + w if rel[r] else w
-            if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
-                ambiguous_e.append(no)
+            for r_ in rel:
+                deltas[r_] = w if rel[r_] else w - e_pos[r_]
+                e_pos[r_] = e_pos[r_] + w if rel[r_] else w
             delta = deltas[e_rule or "marlin"]
+            if not math.isfinite(delta):
+                note_unknown("E value out of range", no)
+                continue
+            if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
+                ambiguous_e.add(no)
             net_e += delta
             if delta <= EPS:
                 continue
@@ -538,20 +736,23 @@ def check(lines, a):
             if st["ready"] is True:
                 pass
             elif st["ready"] is None:
-                heat_unverified.append((no, st["why"]))
+                heat_unverified.add((no, st["why"]))
             else:
-                heat_fail.append((no, st["why"] or "no nozzle wait (M109) before it"))
+                heat_fail.add((no, st["why"] or "no nozzle wait (M109) before it"))
 
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
             z = pos["Z"]
             if z is not None:
                 z_print = max(z_print, z)
+                zr = round(z, 3)
+                if len(z_levels) < 100000:
+                    z_levels.add(zr)
                 if path:
                     pts = [(x0, y0)] + path
-                    layers[round(z, 3)].extend((p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:]))
-                elif None not in (x0, y0, pos["X"], pos["Y"]):
-                    layers[round(z, 3)].append((x0, y0, pos["X"], pos["Y"]))
+                    raster(zr, [(p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:])])
+                elif not outside and on_bed(x0, y0) and on_bed(pos["X"], pos["Y"]):
+                    raster(zr, [(x0, y0, pos["X"], pos["Y"])])
             has_xy_path = (
                 None not in (x0, y0, pos["X"], pos["Y"])
                 and (path is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS)
@@ -569,10 +770,9 @@ def check(lines, a):
         for name in ("file", "home", "heat"):
             add(name, "FAIL", "no extruding moves: an empty or failed slice")
     else:
-        add("file", "PASS", "%d lines, %d extruding moves" % (len(lines), extruding_moves))
+        add("file", "PASS", "%d lines, %d extruding moves" % (line_count, extruding_moves))
         before = [(n, name) for n, name in home_events if n < first_extrude]
         by = ", ".join("%s at line %d" % (name, n) for n, name in before) or "nothing"
-        early = [n for n in prehome if n < first_extrude]
         if home_fail:
             add("home", "FAIL", "%s not homed at the extruding move on line %d (homed by %s)"
                 % (", ".join(home_fail[1]), home_fail[0], by))
@@ -580,38 +780,38 @@ def check(lines, a):
             macro = [name for n, name in home_events if n < home_unknown and name != "G28"]
             add("home", "UNVERIFIED", "homing before line %d depends on %s; read its definition on the printer, "
                 "then pass --start-macro %s" % (home_unknown, ", ".join(macro) or "a macro", macro[0] if macro else "NAME"))
-        elif early:
-            add("home", "UNVERIFIED", "%d move%s before homing (first at line %d); allowed only when the printer "
-                "maker's start sequence makes them" % (len(early), "" if len(early) == 1 else "s", early[0]))
+        elif prehome:
+            add("home", "UNVERIFIED", "%s before homing (first at line %d); allowed only when the printer "
+                "maker's start sequence makes them" % (plural(prehome.count, "move"), prehome.first))
         else:
             add("home", "PASS", "X, Y, and Z homed (%s) before the first extrusion at line %d" % (by, first_extrude))
 
         if heat_fail:
-            add("heat", "FAIL", "%d extruding move%s without a ready nozzle; first at line %d: %s"
-                % (len(heat_fail), "" if len(heat_fail) == 1 else "s", heat_fail[0][0], heat_fail[0][1]))
+            add("heat", "FAIL", "%s without a ready nozzle; first at line %d: %s"
+                % (plural(heat_fail.count, "extruding move"), heat_fail.first[0], heat_fail.first[1]))
         elif heat_unverified:
-            add("heat", "UNVERIFIED", "%d extruding move%s the script cannot check; first at line %d: %s"
-                % (len(heat_unverified), "" if len(heat_unverified) == 1 else "s", heat_unverified[0][0],
-                   heat_unverified[0][1]))
+            add("heat", "UNVERIFIED", "%s the script cannot check; first at line %d: %s"
+                % (plural(heat_unverified.count, "extruding move"), heat_unverified.first[0],
+                   heat_unverified.first[1]))
         else:
             add("heat", "PASS", "every extruding move follows a nozzle wait at %s-%s C (first: %s at line %d, %s C)"
                 % (fmt(noz[0]), fmt(noz[1]), first_wait[1], first_wait[0], fmt(first_wait[2])))
 
     lim = "X %s to %s, Y %s to %s, Z 0 to %s" % (fmt(xr[0]), fmt(xr[1]), fmt(yr[0]), fmt(yr[1]), fmt(a.max_z))
-    tail = "; %d more move%s the script cannot place (first at line %d: %s)" % (
-        len(unresolved), "" if len(unresolved) == 1 else "s", unresolved[0][0], unresolved[0][1]) if unresolved else ""
+    tail = "; %s more the script cannot place (first at line %d: %s)" % (
+        plural(unresolved.count, "move"), unresolved.first[0], unresolved.first[1]) if unresolved else ""
     if oob:
-        add("bounds", "FAIL", "%d move%s outside %s: %s%s" % (len(oob), "" if len(oob) == 1 else "s", lim,
-                                                         "; ".join("line %d %s" % o for o in oob[:3]), tail))
+        add("bounds", "FAIL", "%s outside %s: %s%s" % (plural(oob.count, "move"), lim,
+                                                      "; ".join("line %d %s" % o for o in oob.items[:3]), tail))
     elif unresolved:
-        add("bounds", "UNVERIFIED", "%d move%s the script cannot place (first at line %d: %s); the rest stay inside %s"
-            % (len(unresolved), "" if len(unresolved) == 1 else "s", unresolved[0][0], unresolved[0][1], lim))
+        add("bounds", "UNVERIFIED", "%s the script cannot place (first at line %d: %s); the rest stay inside %s"
+            % (plural(unresolved.count, "move"), unresolved.first[0], unresolved.first[1], lim))
     else:
         seen = ", ".join("%s %s to %s" % (ax, fmt(lo[ax]), fmt(hi[ax])) for ax in "XYZ" if lo[ax] <= hi[ax])
         add("bounds", "PASS", "%s, inside %s" % (seen or "no moves", lim))
 
     if bad_temps:
-        add("temps", "FAIL", "; ".join("line %d %s: %s" % t for t in bad_temps[:4]))
+        add("temps", "FAIL", "; ".join("line %d %s: %s" % t for t in bad_temps.items))
     else:
         ranges = "%s-%s" % (fmt(noz[0]), fmt(noz[1]))
         if standby:
@@ -623,13 +823,14 @@ def check(lines, a):
     if forbidden or unknown:
         parts = []
         if forbidden:
-            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN[c]) for n, c in forbidden[:4]))
+            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN[c]) for n, c in forbidden.items))
         if unknown:
-            plain = [k for k in unknown if " " not in k]
-            parts.append("not known to this script: %s. Check each against the printer's documentation and its "
-                         "maker's profile, then pass --allow %s (--start-macro for a start macro)"
-                         % (", ".join("%s (line %d, %dx)" % (k, v[0], v[1]) for k, v in list(unknown.items())[:8]),
-                            ",".join(plain) or "the command"))
+            plain = [k for k in unknown if re.fullmatch(r"[A-Z0-9_]+(?:\.\d+)?", k)]
+            parts.append("not known to this script%s: %s. Check each against the printer's documentation and "
+                         "its maker's profile, then pass --allow %s (--start-macro for a start macro)"
+                         % (" for flavor " + flavor if flavor else "",
+                            ", ".join("%s (line %d, %dx)" % (k, v[0], v[1]) for k, v in list(unknown.items())[:8]),
+                            ",".join(plain[:8]) or "the command"))
         add("commands", "FAIL", "; ".join(parts))
     else:
         add("commands", "PASS", "no firmware-changing or stop commands; every command is known or allowed")
@@ -639,16 +840,17 @@ def check(lines, a):
     elif net_e <= 0:
         add("extrusion", "FAIL", "%s set, but net extrusion is %s mm" % (e_mode_cmd, fmt(net_e)))
     elif ambiguous_e:
-        add("extrusion", "UNVERIFIED", "%d E move%s read differently by Marlin, Klipper, and other firmware "
-            "(first at line %d); the file names flavor %s" % (len(ambiguous_e), "" if len(ambiguous_e) == 1 else "s",
-                                                             ambiguous_e[0], flavor or "none"))
+        add("extrusion", "UNVERIFIED", "%s read differently by Marlin, Klipper, and other firmware "
+            "(first at line %d); the file names flavor %s" % (plural(ambiguous_e.count, "E move"),
+                                                             ambiguous_e.first, flavor or "none"))
     else:
         add("extrusion", "PASS", "%s (%s); net extrusion %s mm" % (
             e_mode_cmd, "absolute" if e_mode_cmd == "M82" else "relative", fmt(net_e)))
 
     labeled = [(style, st) for style, st in styles.items() if st["objects"]]
-    zs = sorted(layers)
-    if labeled:
+    if names_over:
+        add("parts", "FAIL", "more than %d labeled objects in one label style" % MAX_NAMES)
+    elif labeled:
         ok, texts = True, []
         for style, st in labeled:
             def show(k):
@@ -657,17 +859,20 @@ def check(lines, a):
             empty = [str(show(k)) for k, v in st["objects"].items() if v <= EPS]
             ok = ok and len(printed) == a.parts and not empty
             texts.append("%s: %d with extrusion, %s%s" % (
-                STYLE_NAMES[style], len(printed), ", ".join(printed) or "none",
-                "; declared with no extrusion: " + ", ".join(empty) if empty else ""))
+                STYLE_NAMES[style], len(printed), ", ".join(printed[:12]) or "none",
+                "; declared with no extrusion: " + ", ".join(empty[:12]) if empty else ""))
         add("parts", "PASS" if ok else "FAIL", "%s (need %d)" % ("; ".join(texts), a.parts))
+    elif raster_over:
+        add("parts", "UNVERIFIED", "no object labels, and too much extrusion on the lowest layers to count "
+            "islands within the work limit: turn on object labels")
     else:
-        counts = [len(islands(layers[z])) for z in zs[1:11]]
+        counts = [len(islands(layers[z])) for z in sorted(layers)[1:]]
         found = 0
         if counts:
             tally = collections.Counter(counts)
             found = max(c for c, n in tally.items() if n == max(tally.values()))
-        text = "no object labels; %d island%s of extrusion at least 5 mm across (most common count on layers " \
-               "2 to %d: %s) (need %d)" % (found, "" if found == 1 else "s", len(counts) + 1,
+        text = "no object labels; %s of extrusion at least 5 mm across (most common count on layers " \
+               "2 to %d: %s) (need %d)" % (plural(found, "island"), len(counts) + 1,
                                            " ".join(str(c) for c in counts) or "none", a.parts)
         if found == a.parts:
             add("parts", "PASS", text)
@@ -676,9 +881,10 @@ def check(lines, a):
         else:
             add("parts", "UNVERIFIED", text + "; a part can print as several islands: turn on object labels")
 
+    levels = "%d%s" % (len(z_levels), "+" if len(z_levels) >= 100000 else "")
     notes = [
-        "layers %d (%s), print height %s mm, highest move %s mm" % (
-            layer_markers or len(zs), "layer markers" if layer_markers else "Z levels with extrusion",
+        "layers %s (%s), print height %s mm, highest move %s mm" % (
+            layer_markers or levels, "layer markers" if layer_markers else "Z levels with extrusion",
             fmt(z_print) if z_print != float("-inf") else "n/a", fmt(hi["Z"]) if hi["Z"] != float("-inf") else "n/a"),
         "slicer %s; flavor %s; time %s; filament %s" % (
             info.get("slicer", "not stated"), flavor or "not stated",
@@ -711,15 +917,18 @@ def main(argv):
                     help="a start macro whose definition was read on the printer: it homes X, Y, and Z and "
                     "waits for the nozzle at its nozzle temperature parameter, such as START_PRINT")
     ap.add_argument("--plate", type=int, help="plate number in a .gcode.3mf")
+    ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
+                    help="size budget in MiB for the file, or its plate once decompressed (default %d)" % MAX_MB)
     a = ap.parse_args(argv)
 
+    budget = a.max_mb << 20
     try:
-        label, lines = read_gcode(a.file, a.plate)
-    except (OSError, ValueError, zipfile.BadZipFile) as err:
+        label, opener = open_gcode(a.file, a.plate, budget)
+        results, notes = check(lambda: read_lines(opener, budget), a)
+    except (OSError, ReadError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as err:
         print("check-gcode: cannot check %s: %s" % (a.file, err))
         return 2
 
-    results, notes = check(lines, a)
     print("check-gcode: %s" % label)
     for name, status, text in results:
         print("%-10s %-9s %s" % (status, name, text))
