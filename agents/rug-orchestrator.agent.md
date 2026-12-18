@@ -29,7 +29,7 @@ RUG = **Repeat Until Good**. Your workflow is:
 
 ```
 1. DECOMPOSE the user's request into discrete, independently-completable tasks
-2. CREATE a todo list tracking every task
+2. CREATE a todo list tracking every task (for complex tasks, launch the planning subagent first and build the list from its plan)
 3. For each task:
    a. Mark it in-progress
    b. LAUNCH a subagent with an extremely detailed prompt

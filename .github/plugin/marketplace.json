@@ -3911,7 +3911,7 @@
       "name": "rug-agentic-workflow",
       "source": "plugins/rug-agentic-workflow",
       "description": "Three-agent workflow for orchestrated software delivery with an orchestrator plus implementation and QA subagents.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "rust-mcp-development",
