@@ -3,12 +3,17 @@
 
 FILE is a G-code file, or a Bambu .gcode.3mf (add --plate N when it holds several
 plates). Take every limit from the printer and filament maker or the user's verified
-profile; none has a default.
+profile; none has a default. --firmware names the printer's firmware, as the printer
+or its maker states it: it decides which commands the script follows and how, and the
+file's own flavor comments are only checked against it.
 
 Each check prints PASS, FAIL, or UNVERIFIED (the script cannot decide: check it by
 hand, and report it with the file):
 
-  file       the file has extruding moves
+  file       the file has extruding moves, and every flavor it names (gcode_flavor,
+             ;FLAVOR:) is one --firmware runs: its own, or Marlin's or Smoothieware's
+             on Klipper, as Klipper's documentation allows (not checked with
+             --firmware other)
   home       X, Y, and Z are homed before every extruding move
   heat       every extruding move runs at a nozzle target inside --nozzle, after a
              wait (M109, M116 in a RepRapFirmware file, or a --start-macro with its
@@ -18,19 +23,27 @@ hand, and report it with the file):
              --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
              move before G21 outside Klipper (which has no inch mode): the printer
-             may still be in inches. G20, given with --allow, is followed as inches
+             may still be in inches. G20, given with --allow, is followed as inches.
+             Arcs are traced only in the XY plane: after G17, or from the start on
+             RepRapFirmware, which starts every file there. Any other arc is
+             unverified, such as one after a macro, G18, or G19
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
   commands   nothing that changes firmware settings or stops the machine, and every
-             other command is one the file's firmware runs (the script's Marlin,
-             Klipper, and RepRapFirmware lists) or one given with --allow. A
-             forbidden command fails wherever it stands on a line, and a line
-             holding more than one command fails. G20 needs --allow, and Klipper
-             rejects it in any case. In a Klipper file, a G or M command Klipper
-             lacks, and a tool change, run only as macros, so the script stops
-             trusting homing, heat, and positions after them, as it does after
-             RepRapFirmware's M98 and tool changes and Marlin's M810-M819
+             other command is one --firmware runs (the script's Marlin, Klipper, and
+             RepRapFirmware lists) or one given with --allow. A forbidden command
+             fails wherever it stands on a line, and a line holding more than one
+             command fails. G20 needs --allow, and Klipper rejects it in any case.
+             Bed leveling may not save: on Marlin and other firmware, G29 with S,
+             under any sub-code, is forbidden (Marlin's Unified Bed Leveling saves
+             the mesh to EEPROM with it), and RepRapFirmware's G29, G29 S0, and
+             G29 S3, which save the height map to the SD card, need --allow G29. In a Klipper file, a G or M command Klipper
+             lacks, and a tool change, run only as macros, even with --allow (except
+             G2, G3, G10, G11, G17-G19, and M118, which Klipper's own config sections
+             add), so the script stops trusting homing, heat, and positions after
+             them, as it does after RepRapFirmware's M98, its G29 with no S (mesh.g),
+             and its tool changes, and after Marlin's M810-M819
   extrusion  every E move comes after the M82 or M83 it depends on, an absolute E
              move after a G92 E that set the position it starts from, and net
              extrusion is positive. A command the script cannot read, such as a
@@ -82,12 +95,13 @@ FORBIDDEN = {
     "SAVE_CONFIG": "Klipper save config",
     "RESTART": "Klipper host restart",
     "FIRMWARE_RESTART": "Klipper firmware restart",
+    "G29 S": "Marlin's Unified Bed Leveling saves the mesh to EEPROM with S",
 }
 # Commands slicers write that change no saved setting or safety limit, by the firmware
 # that runs them itself (Klipper without optional config sections). The script follows
 # the ones that move, home, heat, or label; the others it only lets through. A command
-# outside the file's firmware set fails the command check and is not followed until it
-# is checked against the printer and passed with --allow: Marlin does not run Klipper's
+# outside the --firmware set fails the command check and is not followed until it is
+# checked against the printer and passed with --allow: Marlin does not run Klipper's
 # TURN_OFF_HEATERS, so a Marlin file that relies on it leaves the heaters on. M73 and
 # M117 need a display module on Klipper, which otherwise ignores them harmlessly.
 COMMON = {
@@ -105,9 +119,21 @@ NATIVE = {
     "rrf": COMMON | {
         "G10", "G11", "G17", "G29", "M17", "M116", "M118", "M201", "M203", "M204", "M205",
         "M300", "M486", "M572"},
-    None: COMMON,  # a file that names no flavor, or one the script does not know
+    None: COMMON,  # --firmware other: a firmware the script has no list for
 }
-KNOWN = set().union(*NATIVE.values()) | {"G2", "G3", "G20"}  # every command the script can follow
+KNOWN = set().union(*NATIVE.values()) | {"G2", "G3", "G18", "G19", "G20"}  # every command the script can follow
+# G and M commands that Klipper's own config sections add: [gcode_arcs] (with G2 and G3),
+# [firmware_retraction], and [respond]. Klipper runs any other G or M command it lacks
+# only as a gcode_macro, so even with --allow the script follows nothing it does.
+KLIPPER_MODULES = {"G10", "G11", "G17", "G18", "G19", "M118"}
+# --firmware values, and the slicer flavors each runs. Klipper's documentation says the
+# Marlin flavor works well with it, and so does Smoothieware's; Cura has no Klipper flavor.
+FIRMWARES = {"marlin": "marlin", "klipper": "klipper", "reprapfirmware": "rrf", "other": None}
+FLAVORS_FOR = {"marlin": {"marlin"}, "klipper": {"klipper", "marlin", "smoothie"}, "rrf": {"rrf"}}
+# RepRapFirmware's G29 S values that only load or clear a height map. S0 probes and saves
+# the map to the SD card, S3 saves it to a named file, and G29 with no S runs mesh.g, or
+# acts as S0 when there is none.
+RRF_G29_READS = {1.0, 2.0, 4.0}
 # Machine limits change how the printer moves: they pass only with --allow, once they
 # match the printer's profile, even on the firmware that runs them.
 LIMITS = {"M201", "M203", "M204", "M205", "SET_VELOCITY_LIMIT"}
@@ -213,6 +239,21 @@ def parse_travel(text):
 
 def parse_names(text):
     return [n.strip().upper() for n in text.split(",") if n.strip()]
+
+
+def flavor_family(name):
+    """The firmware a slicer flavor is written for, or None for one the script does
+    not know (Cura's Griffin and its volumetric flavors among them)."""
+    low = name.lower()
+    if "reprapfirmware" in low or "reprap (reprap)" in low:
+        return "rrf"
+    if "klipper" in low:
+        return "klipper"
+    if "marlin" in low or "sprinter" in low or low == "reprap":  # PrusaSlicer's "reprap" is RepRap/Sprinter
+        return "marlin"
+    if "smoothie" in low:
+        return "smoothie"
+    return None
 
 
 def base_code(code):
@@ -419,22 +460,26 @@ def check(read, a):
     # name -> (nozzle parameter, bed parameter), each None when not given
     macros = {name: (nozzle_p, bed_p) for group in a.start_macro for name, nozzle_p, bed_p in group}
 
-    # The flavor sits at the end of PrusaSlicer files, and layer markers decide what
-    # counts as the purge line, so read both first.
-    flavor, has_markers = None, False
-    for raw in read():
+    # The firmware comes from the user, never from the file: a file could name any flavor
+    # to choose the rules it is read by. Its flavor comments (at the end of PrusaSlicer
+    # files) must each be one that firmware runs, and layer markers decide what counts as
+    # the purge line, so read both first.
+    dialect = FIRMWARES[a.firmware]
+    rrf = dialect == "rrf"
+    e_rule = {"rrf": "m8x"}.get(dialect, dialect)
+    native = NATIVE[dialect]
+    flavor, has_markers, wrong_flavor = None, False, Tally()
+    for no, raw in enumerate(read(), 1):
         s = raw.strip()
         if s.startswith(";"):
             c = s[1:].strip()
             m = re.match(r"(?:gcode_flavor = |FLAVOR:)(.+)$", c)
-            if m and flavor is None:
-                flavor = clip(m.group(1).strip())
+            if m:
+                name = clip(m.group(1).strip())
+                flavor = flavor or name
+                if dialect is not None and flavor_family(name) not in FLAVORS_FOR[dialect]:
+                    wrong_flavor.add((no, name))
             has_markers = has_markers or is_layer_marker(c)
-    low = (flavor or "").lower()
-    rrf = "reprapfirmware" in low or "reprap (reprap)" in low
-    e_rule = "m8x" if rrf else "klipper" if "klipper" in low else "marlin" if ("marlin" in low or "sprinter" in low) else None
-    dialect = "klipper" if e_rule == "klipper" else "rrf" if rrf else e_rule
-    native = NATIVE[dialect]
 
     homed = dict.fromkeys("XYZ", False)       # True, False, or None (unknown after a macro)
     pos = dict.fromkeys("XYZ", None)          # physical position, None until known
@@ -448,6 +493,11 @@ def check(read, a):
     # Why the positioning mode and the units are unknown, for the moves that depend on them.
     xyz_why = "no G90 or G91 before it, so it may be relative (start the file with G90)"
     units_why = "no G21 before it, so it may be in inches (start the file with G21)"
+    # Arc plane: "XY" after G17, "ZX" after G18, "YZ" after G19, None until the file sets
+    # it and after a macro. RepRapFirmware starts every print file in the XY plane; Marlin
+    # and Klipper keep the plane the last job left.
+    plane = "XY" if rrf else None
+    plane_why = "no G17 before it, so the printer may still be in another arc plane (start the file with G17)"
     e_pos = {"marlin": 0.0, "klipper": 0.0, "m8x": 0.0}
     e_mode_cmd, net_e, ambiguous_e = None, 0.0, Tally()
     # Why the extrusion mode and the E position are not known, or None when they are:
@@ -455,6 +505,7 @@ def check(read, a):
     e_mode_why = ("FAIL", "no M82 or M83 before it")
     e_pos_why = ("FAIL", "absolute E with no G92 E before it to set where E starts")
     e_unset, e_unseen = Tally(), Tally()
+    stores = Tally()                          # RepRapFirmware G29 forms that save the height map
     active = 0
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
@@ -564,10 +615,11 @@ def check(read, a):
 
     def unreadable(key, no):
         """A macro or another command whose moves, heating, and modes the script cannot see."""
-        nonlocal abs_xyz, units, xyz_why, units_why, e_mode_why, e_pos_why
+        nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why
         pos.update(dict.fromkeys("XYZ"))
-        abs_xyz = None
+        abs_xyz, plane = None, None
         xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (clip(key, 40), no)
+        plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (clip(key, 40), no)
         if dialect != "klipper":
             units = None
             units_why = "after %s at line %d, which may switch to inches (state G21 after it)" % (clip(key, 40), no)
@@ -709,6 +761,18 @@ def check(read, a):
         tool_word = "T" if cmd in ("M104", "M109") else "P" if cmd in ("M116", "G10") else None
         if tool_word in words and not 0 <= words[tool_word] <= MAX_TOOL:
             key = "%s with a tool above %d" % (cmd, MAX_TOOL)
+        if m and base_code(cmd) == "G29" and dialect != "klipper":
+            # Bed leveling that writes to the printer's storage. Marlin's Unified Bed Leveling
+            # saves the mesh to EEPROM with S, whatever its value, as M500 would, and Marlin
+            # runs G29.2 as G29; its other leveling systems use S for steps that do not belong
+            # in a print file either. RepRapFirmware has no probe that does not save, so its
+            # saving forms need --allow.
+            if not rrf:
+                if "S" in re.sub(r'"[^"]*"', "", rest.upper()):
+                    forbidden.add((no, "G29 S"))
+                    continue
+            elif words.get("S") not in RRF_G29_READS and "G29" not in allow:
+                stores.add((no, clip(code, 40)))
         if key in FORBIDDEN or (m and base_code(cmd) in FORBIDDEN):
             forbidden.add((no, key if key in FORBIDDEN else base_code(cmd)))
             continue
@@ -723,7 +787,8 @@ def check(read, a):
         # Follow a command's effects only when the file's firmware runs it, or when it
         # was checked and passed with --allow and the script knows what it does. Arcs
         # are traced either way: a firmware that runs one can carry the head off the bed.
-        follow = key in native or (key in allow and key in KNOWN) or key in ("G2", "G3")
+        follow = (key in native or key in ("G2", "G3")
+                  or (key in allow and key in KNOWN and (dialect != "klipper" or key in KLIPPER_MODULES)))
 
         if key in macros:
             # Verified to home X, Y, and Z, and to wait for the nozzle at the temperature
@@ -731,8 +796,9 @@ def check(read, a):
             nozzle_p, bed_p = macros[key]
             for ax in "XYZ":
                 homed[ax], pos[ax], offset[ax] = True, None, None
-            abs_xyz = None
+            abs_xyz, plane = None, None
             xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (key, no)
+            plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (key, no)
             if dialect != "klipper":
                 units = None
                 units_why = "after %s at line %d, which may switch to inches (state G21 after it)" % (key, no)
@@ -768,10 +834,12 @@ def check(read, a):
                                       "extrusion mode and E position" % (key, no))
             continue
 
-        if m and (key == "M98" or (re.fullmatch(r"M81\d", key) and not rest.strip())):
-            # RepRapFirmware's M98 runs a macro file, and Marlin's M810-M819 with no
-            # arguments run a stored macro; the firmware runs them whether or not
-            # they were allowed, and the script cannot see what they do.
+        if m and (key == "M98" or (re.fullmatch(r"M81\d", key) and not rest.strip())
+                  or (key == "G29" and rrf and "S" not in words)):
+            # RepRapFirmware's M98 runs a macro file, and so does its G29 with no S
+            # (mesh.g); Marlin's M810-M819 with no arguments run a stored macro. The
+            # firmware runs them whether or not they were allowed, and the script
+            # cannot see what they do.
             unreadable(key, no)
             continue
 
@@ -796,6 +864,8 @@ def check(read, a):
             elif key == "G20":
                 # The printer may switch to inches; the script was not told it may.
                 units, units_why = None, "after G20 at line %d, which was not allowed (--allow G20)" % no
+            elif key in ("G18", "G19"):
+                plane, plane_why = None, "after %s at line %d, which was not allowed (--allow %s)" % (key, no, key)
             continue
 
         if cmd in ("G0", "G1", "G2", "G3", "G92") and units == "inch":
@@ -803,6 +873,11 @@ def check(read, a):
 
         if cmd in ("G20", "G21"):
             units = "inch" if cmd == "G20" else "mm"
+        elif cmd in ("G17", "G18", "G19"):
+            plane = {"G17": "XY", "G18": "ZX", "G19": "YZ"}[cmd]
+            plane_why = "arc in the %s plane (%s at line %d), which the script does not trace" % (plane, cmd, no)
+        elif cmd in ("G29", "G80"):
+            pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
         elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
@@ -922,9 +997,12 @@ def check(read, a):
                 arcs += 1
                 ends = (x0, y0, pos["X"], pos["Y"])
                 cx = cy = None
-                if ("I" in words or "J" in words) and None not in ends:
+                if plane == "XY" and ("I" in words or "J" in words) and None not in ends:
                     cx, cy = x0 + words.get("I", 0.0), y0 + words.get("J", 0.0)
-                if cx is None or not (math.isfinite(cx) and math.isfinite(cy)):
+                if plane != "XY":
+                    # Traced only in the XY plane, where slicers put their arcs.
+                    reasons.append(plane_why)
+                elif cx is None or not (math.isfinite(cx) and math.isfinite(cy)):
                     reasons.append("arc without I and J, or from an unknown position")
                 else:
                     # Check the arc's extreme points before sampling anything.
@@ -1041,20 +1119,31 @@ def check(read, a):
     def add(name, status, text):
         results.append((name, status, text))
 
+    flavor_text = ""
+    if wrong_flavor:
+        flavor_text = ("the file names flavor %s (line %d), which --firmware %s does not run: slice it again "
+                       "with the printer's own flavor%s" % (wrong_flavor.first[1], wrong_flavor.first[0], a.firmware,
+                                                            " (Klipper also takes Marlin's and Smoothieware's)"
+                                                            if dialect == "klipper" else ""))
     if first_extrude is None:
-        for name in ("file", "home", "heat"):
+        add("file", "FAIL", "no extruding moves: an empty or failed slice" + ("; " + flavor_text if flavor_text else ""))
+        for name in ("home", "heat"):
             add(name, "FAIL", "no extruding moves: an empty or failed slice")
     else:
-        add("file", "PASS", "%d lines, %d extruding moves" % (line_count, extruding_moves))
+        if flavor_text:
+            add("file", "FAIL", flavor_text)
+        else:
+            add("file", "PASS", "%d lines, %d extruding moves" % (line_count, extruding_moves))
         before = [(n, name) for n, name in home_events if n < first_extrude]
         by = ", ".join("%s at line %d" % (name, n) for n, name in before) or "nothing"
         if home_fail:
             add("home", "FAIL", "%s not homed at the extruding move on line %d (homed by %s)"
                 % (", ".join(home_fail[1]), home_fail[0], by))
         elif home_unknown:
-            macro = [name for n, name in home_events if n < home_unknown and name != "G28"]
-            add("home", "UNVERIFIED", "homing before line %d depends on %s; read its definition on the printer, "
-                "then pass --start-macro %s:NOZZLE_PARAM[:BED_PARAM]"
+            macro = list(dict.fromkeys(name for n, name in home_events if n < home_unknown and name != "G28"))
+            add("home", "UNVERIFIED", "homing before line %d depends on %s, which the script cannot read: home "
+                "with G28 after it, or, if it is the start macro and its definition on the printer homes X, Y, "
+                "and Z and waits for the nozzle, pass --start-macro %s:NOZZLE_PARAM[:BED_PARAM]"
                 % (home_unknown, ", ".join(macro) or "a macro", macro[0] if macro else "NAME"))
         elif prehome:
             add("home", "UNVERIFIED", "%s before homing (first at line %d); allowed only when the printer "
@@ -1100,7 +1189,7 @@ def check(read, a):
             ", ".join(fmt(v) for v in sorted(temps["nozzle"])) or "none", ranges,
             ", ".join(fmt(v) for v in sorted(temps["bed"])) or "none", fmt(bed_rng[0]), fmt(bed_rng[1])))
 
-    if forbidden or unknown:
+    if forbidden or unknown or stores:
         parts = []
         if forbidden:
             parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN.get(c) or KLIPPER_STOPS[c])
@@ -1114,11 +1203,15 @@ def check(read, a):
             parts.append("not run by this firmware or not known to this script%s: %s. Check each against the "
                          "printer's documentation and its maker's profile, then pass --allow %s "
                          "(--start-macro NAME:NOZZLE_PARAM[:BED_PARAM] for a start macro)"
-                         % (" for flavor " + flavor if flavor else "", listed(named),
+                         % (" for --firmware " + a.firmware, listed(named),
                             ",".join(k for k in named[:8] if k != "other commands") or "the command"))
         if lines:
             parts.append("lines the script will not read: %s; rewrite them in the printer profile's custom "
                          "G-code, one command per line" % listed(lines))
+        if stores:
+            parts.append("bed leveling that saves the height map to the SD card: %s. Load a saved map with "
+                         "G29 S1 instead, or pass --allow G29 once the printer's own start sequence is known to "
+                         "probe and save" % ", ".join("line %d %s" % s for s in stores.items))
         add("commands", "FAIL", "; ".join(parts))
     else:
         add("commands", "PASS", "no firmware-changing or stop commands; every command is known or allowed")
@@ -1139,8 +1232,8 @@ def check(read, a):
                                                            e_unseen.first[0], e_unseen.first[1]))
     elif ambiguous_e:
         add("extrusion", "UNVERIFIED", "%s read differently by Marlin, Klipper, and other firmware "
-            "(first at line %d); the file names flavor %s" % (plural(ambiguous_e.count, "E move"),
-                                                             ambiguous_e.first, flavor or "none"))
+            "(first at line %d), and --firmware is other" % (plural(ambiguous_e.count, "E move"),
+                                                            ambiguous_e.first))
     else:
         add("extrusion", "PASS", "%s (%s); net extrusion %s mm" % (
             e_mode_cmd, "absolute" if e_mode_cmd == "M82" else "relative", fmt(net_e)))
@@ -1191,8 +1284,8 @@ def check(read, a):
         "layers %s (%s), print height %s mm, highest move %s mm" % (
             layer_markers or levels, "layer markers" if layer_markers else "Z levels with extrusion",
             fmt(z_print) if z_print != float("-inf") else "n/a", fmt(hi["Z"]) if hi["Z"] != float("-inf") else "n/a"),
-        "slicer %s; flavor %s; time %s; filament %s" % (
-            info.get("slicer", "not stated"), flavor or "not stated",
+        "firmware %s; slicer %s; flavor %s; time %s; filament %s" % (
+            a.firmware, info.get("slicer", "not stated"), flavor or "not stated",
             info.get("time", "not stated"), info.get("filament", "not stated")),
         "profiles %s" % (", ".join("%s %s" % (k.replace("_", " "), info[k])
                                    for k in ("printer_profile", "print_profile", "filament_profile") if k in info)
@@ -1211,6 +1304,11 @@ def main(argv):
     ap.add_argument("--nozzle", type=parse_range, required=True, help="nozzle printing range in C, such as 190-220")
     ap.add_argument("--bed-temp", type=parse_range, required=True, help="bed range in C, such as 50-70")
     ap.add_argument("--parts", type=int, required=True, help="number of parts the file should print")
+    ap.add_argument("--firmware", type=str.lower, choices=list(FIRMWARES), required=True,
+                    help="the printer's firmware, as the printer or its maker states it, never as the file "
+                    "does: marlin (and firmware built on it, such as Prusa's), klipper, reprapfirmware, or "
+                    "other (any other firmware, such as Bambu's: only the commands all three share are followed, "
+                    "with the meaning those three give them, and the file's flavor is not checked)")
     ap.add_argument("--travel", type=parse_travel, help="the printer's stated XY travel when it is wider than "
                     "the bed, written --travel=X0:X1,Y0:Y1 (such as --travel=-2:222,-3:222)")
     ap.add_argument("--nozzle-standby", type=parse_range, help="lower nozzle targets the maker's profile uses "
