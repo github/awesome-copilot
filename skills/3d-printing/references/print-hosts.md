@@ -165,6 +165,7 @@ printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
 ```
 
 - `-H @-` reads the header from standard input, which keeps the key out of the list of running processes.
+- `--noproxy '*'` keeps the call on the tunnel. curl sends even `127.0.0.1` through a proxy set in `http_proxy` or `ALL_PROXY`, which would receive the key and the file.
 - The key is the user's own API key (OctoPrint's User Settings) or one issued through the Application Keys plugin's authorization workflow. `Authorization: Bearer <key>` also works. The global API key is deprecated and will be removed in OctoPrint 2.1.0.
 - With `X-OctoPrint-Api-Version: 2.0.0`, OctoPrint answers with its 2.0 data model; without the header it answers as before 2.0.
 
@@ -173,7 +174,7 @@ Moonraker (Klipper), through the tunnel:
 ```bash
 _sha=$(sha256sum out/plate.gcode | cut -d " " -f 1)
 printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
-  curl --fail -H @- \
+  curl --fail --noproxy '*' -H @- \
   -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$_sha" -F "print=false" \
   "http://127.0.0.1:17125/server/files/upload"
 ```
@@ -184,12 +185,12 @@ printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
 In PowerShell, call `curl.exe` (not the `curl` alias), pipe the header with the key from `$env:` into `-H '@-'`, and end continued lines with a backtick:
 
 ```powershell
-"X-Api-Key: $env:_OCTOPRINT_API_KEY" | curl.exe --fail -H '@-' `
+"X-Api-Key: $env:_OCTOPRINT_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' `
   -F "file=@out/plate.gcode" -F "select=false" -F "print=false" `
   "http://127.0.0.1:15000/api/files/local"
 
 $sha = (Get-FileHash out\plate.gcode -Algorithm SHA256).Hash.ToLower()
-"X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail -H '@-' `
+"X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' `
   -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$sha" -F "print=false" `
   "http://127.0.0.1:17125/server/files/upload"
 ```
@@ -241,12 +242,12 @@ Start a print only when every item holds. Otherwise leave the uploaded file on t
    ```bash
    # OctoPrint, through the tunnel
    printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
-     curl --fail -H @- -H "Content-Type: application/json" \
+     curl --fail --noproxy '*' -H @- -H "Content-Type: application/json" \
      -d '{"command": "select", "print": true}' \
      "http://127.0.0.1:15000/api/files/local/<path>"
    # Moonraker, through the tunnel
    printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
-     curl --fail -X POST -H @- \
+     curl --fail --noproxy '*' -X POST -H @- \
      "http://127.0.0.1:17125/printer/print/start?filename=<path>"
    ```
 

@@ -13,12 +13,17 @@ hand, and report it with the file):
   file       the file has extruding moves, and every flavor it names (gcode_flavor,
              ;FLAVOR:) is one --firmware runs: its own, or Marlin's or Smoothieware's
              on Klipper, as Klipper's documentation allows (not checked with
-             --firmware other)
+             --firmware other). Cura's ;FLAVOR:RepRap is RepRapFirmware; PrusaSlicer's
+             gcode_flavor = reprap is RepRap/Sprinter, whose G-code Marlin reads. A
+             volumetric flavor, whose E values are filament volume, fails on any
+             --firmware
   home       X, Y, and Z are homed before every extruding move
   heat       every extruding move runs at a nozzle target inside --nozzle, after a
              wait (M109, M116 in a RepRapFirmware file, or a --start-macro with its
              nozzle parameter named) that no later shutdown, standby target, or tool
-             change has undone
+             change has undone; so does a firmware unretract (G11). Marlin's M109 S
+             waits only while the nozzle heats (M109 R also waits for it to cool), so
+             a nozzle left hotter by an earlier job is not seen
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
@@ -26,7 +31,11 @@ hand, and report it with the file):
              may still be in inches. G20, given with --allow, is followed as inches.
              Arcs are traced only in the XY plane: after G17, or from the start on
              RepRapFirmware, which starts every file there. Any other arc is
-             unverified, such as one after a macro, G18, or G19
+             unverified, such as one after a macro, G18, or G19. So is an extruding
+             move that names an axis and ends with X, Y, or Z unknown: G28 and
+             macros leave an axis unknown until a move sets it. The start of a move,
+             and an E-only move, are where the nozzle already is. A firmware retract
+             (G10, G11) may lift Z by a firmware setting the script does not read
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
@@ -34,7 +43,17 @@ hand, and report it with the file):
              other command is one --firmware runs (the script's Marlin, Klipper, and
              RepRapFirmware lists) or one given with --allow. A forbidden command
              fails wherever it stands on a line, and a line holding more than one
-             command fails. G20 needs --allow, and Klipper rejects it in any case.
+             command fails. That includes a command after the quoted text of M117
+             and the other text commands on RepRapFirmware, which runs it, and a G
+             command with a number in M117 text on Marlin and other firmware, quoted
+             or not, which Marlin before 1.1 ran. So does a parameter the script
+             reads (a move's axes, a temperature, a flow) given twice or with no
+             number, since firmware differ on which copy counts and on what an empty
+             value means, and, on any firmware but Klipper, one with an E right
+             after a number (S95E1, S95.E1), which RepRapFirmware and Marlin before
+             1.1 read as an exponent (950); on Marlin, only an E followed by a
+             digit, or by a sign and a digit (S95E-1), counts. G20 needs --allow,
+             and Klipper rejects it in any case.
              Bed leveling may not save: on Marlin and other firmware, G29 with S,
              under any sub-code, is forbidden (Marlin's Unified Bed Leveling saves
              the mesh to EEPROM with it), and RepRapFirmware's G29, G29 S0, and
@@ -49,7 +68,16 @@ hand, and report it with the file):
              extrusion is positive. A command the script cannot read, such as a
              start macro, may change both: E moves that depend on them afterwards
              are unverified until the file states them again. So is an E move
-             before the units are known (G21, as for bounds)
+             before the units are known (G21, as for bounds). The flow is taken as
+             100%: an E move after an M221 S other than 100 is unverified until
+             M221 S100 for that extruder (T on Marlin, D on RepRapFirmware, or a bare
+             M221 on Klipper), since each firmware reads the value differently
+             (Marlin as a 16-bit whole number, RepRapFirmware from 1% up, ignoring
+             S below 1, Klipper as one factor that a tool change resets). A
+             whole-number flow that the printer profile's own G-code sets, passed
+             with --flow (95 in Prusa's MK3 start G-code), counts as 100.
+             Klipper stops the print on M221 S0 or less, which fails the command
+             check. A flow left by an earlier job or set inside a macro is not seen
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
@@ -60,8 +88,10 @@ a .gcode.3mf package, and its plate once decompressed may each hold at most --ma
 MiB (256 by default); a .gcode.3mf may list at most 10000 entries in a central
 directory of at most 1 MiB, checked before the package is opened; a line longer
 than 1 MiB is a read error; an arc longer than 10 m is reported as UNVERIFIED
-instead of being sampled; and island counting stops, as UNVERIFIED, after a fixed
-amount of work.
+instead of being sampled; arcs are checked against the limits from their extreme
+points, and sampled only when they extrude on a layer kept for island counting,
+with the samples counted in its work; and island counting stops, as UNVERIFIED,
+after a fixed amount of work.
 
 Standard library only. It reads the file and never sends anything to a printer.
 Exit code 0 when every check passes, 1 when any fails, 3 when none fails but some
@@ -141,7 +171,13 @@ LIMITS = {"M201", "M203", "M204", "M205", "SET_VELOCITY_LIMIT"}
 # read M118 that way; RepRapFirmware wants its text quoted), and those that take a T
 # word as a parameter rather than as a tool change, for finding a second command.
 TEXT_CMDS = {"M23", "M28", "M30", "M32", "M36", "M117"}
-T_PARAM_CMDS = {"M104", "M109", "M204", "M221", "M486", "M900"}
+# The parameters whose values the script reads, by command. Given twice, or with no
+# number, they read differently on each firmware (the first or the last copy; 0, an
+# error, or no change), so such a line is not read and fails the command check.
+VALUE_WORDS = dict.fromkeys(("G0", "G1", "G2", "G3"), "XYZEIJRP")
+VALUE_WORDS.update({"G92": "XYZE", "G10": "PSR", "M104": "STRI", "M109": "STRI", "M140": "SRI",
+                    "M190": "SRI", "M116": "P", "M221": "STD"})
+T_PARAM_CMDS = {"M104", "M109", "M204", "M205", "M221", "M486", "M900"}
 AUX_FEATURES = ("skirt", "brim", "wipe", "prime", "purge", "support", "custom")
 # A start macro parameter the user did not name is taken for a possible heater target
 # when its name looks like one and its value could heat something; chamber parameters
@@ -166,7 +202,10 @@ MAX_NAMES = 5000          # labeled objects kept per label style
 MAX_UNKNOWN = 64          # unknown command names kept
 INCH = 25.4               # mm per inch, for files in G20 units
 # Commands Klipper rejects with an error, which stops the print.
-KLIPPER_STOPS = {"G20": "Klipper has no inch mode: it rejects G20, which stops the print"}
+KLIPPER_STOPS = {
+    "G20": "Klipper has no inch mode: it rejects G20, which stops the print",
+    "M221 S0 or less": "Klipper stops the print on a flow of 0 or less",
+}
 LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
 KEPT_LAYERS = 11          # lowest layers kept for island counting
@@ -241,11 +280,14 @@ def parse_names(text):
     return [n.strip().upper() for n in text.split(",") if n.strip()]
 
 
-def flavor_family(name):
+def flavor_family(name, cura=False):
     """The firmware a slicer flavor is written for, or None for one the script does
-    not know (Cura's Griffin and its volumetric flavors among them)."""
+    not know (Cura's Griffin among them) or that writes E as filament volume. Cura
+    names RepRapFirmware ;FLAVOR:RepRap; PrusaSlicer's "reprap" is RepRap/Sprinter."""
     low = name.lower()
-    if "reprapfirmware" in low or "reprap (reprap)" in low:
+    if "volumetric" in low:
+        return None
+    if "reprapfirmware" in low or "reprap (reprap)" in low or (cura and low == "reprap"):
         return "rrf"
     if "klipper" in low:
         return "klipper"
@@ -274,6 +316,18 @@ def parse_macros(text):
                 "expected NAME[:NOZZLE_PARAM[:BED_PARAM]], such as START_PRINT:EXTRUDER_TEMP:BED_TEMP")
         parts += [""] * (3 - len(parts))
         out.append((parts[0], parts[1] or None, parts[2] or None))
+    return out
+
+
+def parse_flows(text):
+    """Comma-separated whole-number M221 flows from 1 to 32767, such as 95."""
+    out = []
+    for part in text.split(","):
+        part = part.strip()
+        # Marlin reads M221 S as a 16-bit number, so a larger flow wraps around.
+        if not re.fullmatch(r"[0-9]{1,5}", part) or not 1 <= int(part) <= 32767:
+            raise argparse.ArgumentTypeError("expected whole-number percentages from 1 to 32767, such as 95")
+        out.append(float(part))
     return out
 
 
@@ -474,11 +528,12 @@ def check(read, a):
         s = raw.strip()
         if s.startswith(";"):
             c = s[1:].strip()
-            m = re.match(r"(?:gcode_flavor = |FLAVOR:)(.+)$", c)
+            m = re.match(r"(gcode_flavor = |FLAVOR:)(.+)$", c)
             if m:
-                name = clip(m.group(1).strip())
+                name = clip(m.group(2).strip())
                 flavor = flavor or name
-                if dialect is not None and flavor_family(name) not in FLAVORS_FOR[dialect]:
+                family = flavor_family(name, m.group(1) == "FLAVOR:")
+                if "volumetric" in name.lower() or (dialect is not None and family not in FLAVORS_FOR[dialect]):
                     wrong_flavor.add((no, name))
             has_markers = has_markers or is_layer_marker(c)
 
@@ -506,6 +561,11 @@ def check(read, a):
     e_mode_why = ("FAIL", "no M82 or M83 before it")
     e_pos_why = ("FAIL", "absolute E with no G92 E before it to set where E starts")
     e_unset, e_unseen = Tally(), Tally()
+    # Flow (M221): the tools (or RepRapFirmware drives) the file has set to a flow other
+    # than 100%, each with where; Klipper's single factor is "all".
+    odd_flow, flow_cmds = {}, 0
+    normal_flows = {100.0} | {f for group in a.flow for f in group}
+    flow_unseen = Tally()                     # E moves after a flow the script does not follow
     stores = Tally()                          # RepRapFirmware G29 forms that save the height map
     active = 0
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
@@ -514,6 +574,7 @@ def check(read, a):
     home_events, home_fail, home_unknown = [], None, None
     prehome, last_prehome = Tally(), None
     heat_fail, heat_unverified = Tally(), Tally()
+    g11_fail = g11_unverified = False         # a G11 unretract is among those moves
     unresolved, oob = Tally(), Tally()
     lo = dict.fromkeys("XYZ", float("inf"))
     hi = dict.fromkeys("XYZ", float("-inf"))
@@ -594,14 +655,11 @@ def check(read, a):
         """Add extrusion to the island raster, keeping only the lowest layers and
         stopping once the work budget is spent."""
         nonlocal raster_work, raster_over
-        if raster_over:
+        if not raster_keeps(z):
             return
         if z not in layers:
             if len(layers) >= KEPT_LAYERS:
-                top = max(layers)
-                if z > top:
-                    return
-                del layers[top]
+                del layers[max(layers)]
             layers[z] = set()
         cells = layers[z]
         for x0, y0, x1, y1 in segments:
@@ -613,6 +671,25 @@ def check(read, a):
             for i in range(n + 1):
                 t = i / n
                 cells.add((int((x0 + (x1 - x0) * t) // CELL), int((y0 + (y1 - y0) * t) // CELL)))
+
+    def raster_keeps(z):
+        """Whether raster() would add extrusion at height z, without changing anything."""
+        return not raster_over and (z in layers or len(layers) < KEPT_LAYERS or z < max(layers))
+
+    def raster_arc(z, x0, y0, arc, x1, y1):
+        """Sample an extruding arc into the island raster. The samples count toward the
+        raster's work budget, and none are taken for a layer the raster would not keep,
+        so no number of arcs can make the check sample without end."""
+        nonlocal raster_work, raster_over
+        if not raster_keeps(z):
+            return
+        cx, cy, r, a0, sign, sweep = arc
+        raster_work += max(4, int(r * sweep)) + 1
+        if raster_work > RASTER_BUDGET:
+            raster_over = True
+            return
+        pts = [(x0, y0)] + arc_points(cx, cy, r, a0, sign, sweep, x1, y1)
+        raster(z, [(p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:])])
 
     def unreadable(key, no):
         """A macro or another command whose moves, heating, and modes the script cannot see."""
@@ -696,6 +773,20 @@ def check(read, a):
                     and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
                 note_unknown("array-valued heater targets", no)
                 continue
+            if cmd in VALUE_WORDS:
+                # Quoted text counts too: RepRapFirmware reads the first copy outside quotes.
+                given = [(k, v) for k, v in re.findall(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))?", rest.upper())
+                         if k in VALUE_WORDS[cmd]]
+                # RepRapFirmware skips an E right after a digit and reads 3.E2 as 300;
+                # Marlin before 1.1 reads 20E1 as 200 (strtod) but stops at 20E.5;
+                # Klipper splits parameters on letters.
+                exponent = r"\d\.?E[-+]?\d" if dialect == "marlin" else r"\d\.?E"
+                if dialect != "klipper" and re.search(exponent, rest.upper()):
+                    note_unknown("E right after a number (an exponent)", no)
+                    continue
+                if any(not v for _, v in given) or len(given) != len({k for k, _ in given}):
+                    note_unknown("a parameter twice or without a number", no)
+                    continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             if not all(math.isfinite(v) for v in words.values()):
                 note_unknown("number out of range", no)
@@ -707,21 +798,30 @@ def check(read, a):
             # letter anywhere in the line. So a forbidden command fails wherever it
             # stands, and a line holding a second command is rejected before any of
             # it is read.
-            if cmd not in TEXT_CMDS and not (cmd == "M118" and dialect in ("marlin", "klipper")):
-                scan = re.sub(r'"[^"]*"', "", rest.upper())
-                if cmd == "M486" and dialect != "rrf":
-                    scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
-                more = [c + re.sub(r"^0+(?=\d)", "", n)
-                        for c, n in re.findall(r"(?<![A-Z_])([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
-                        if c != "T" or cmd not in T_PARAM_CMDS]
-                for c in more:
-                    if base_code(c) in FORBIDDEN:
-                        forbidden.add((no, base_code(c)))
-                if more:
-                    if base_code(cmd) in FORBIDDEN:
-                        forbidden.add((no, base_code(cmd)))
-                    note_unknown("several commands on one line", no)
-                    continue
+            scan = re.sub(r'"[^"]*"', "", rest.upper())
+            if cmd in TEXT_CMDS or (cmd == "M118" and dialect in ("marlin", "klipper")):
+                # The rest of the line is text, except that RepRapFirmware runs what
+                # follows a quoted string, and Marlin before 1.1 ran a G command found
+                # anywhere in an M117 line, quoted or not.
+                if rrf and '"' in rest:
+                    pass
+                elif cmd == "M117" and dialect in ("marlin", None):
+                    scan = " ".join(re.findall(r"(?<![A-Z_])G\s*\d+(?:\.\d+)?(?![\d._])", rest.upper()))
+                else:
+                    scan = ""
+            elif cmd == "M486" and dialect != "rrf":
+                scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
+            more = [c + re.sub(r"^0+(?=\d)", "", n)
+                    for c, n in re.findall(r"(?<![A-Z_])([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
+                    if c != "T" or cmd not in T_PARAM_CMDS]
+            for c in more:
+                if base_code(c) in FORBIDDEN:
+                    forbidden.add((no, base_code(c)))
+            if more:
+                if base_code(cmd) in FORBIDDEN:
+                    forbidden.add((no, base_code(cmd)))
+                note_unknown("several commands on one line", no)
+                continue
         else:
             cmd = code.split()[0].upper()
             rest = code[len(cmd):]
@@ -794,6 +894,7 @@ def check(read, a):
         if key in macros:
             # Verified to home X, Y, and Z, and to wait for the nozzle at the temperature
             # its named parameter passes; nothing else in the call is taken on trust.
+            # A flow it sets (M221) is not seen, as the extrusion check says.
             nozzle_p, bed_p = macros[key]
             for ax in "XYZ":
                 homed[ax], pos[ax], offset[ax] = True, None, None
@@ -944,10 +1045,58 @@ def check(read, a):
                 note_temp("nozzle", words["R"])
                 if not nozzle_ok(words["R"]):
                     bad_temps.add((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
+        elif cmd == "G11":
+            # A firmware unretract feeds filament back, so it needs a ready nozzle as an
+            # extruding move does. The retract (G10) pulls it, as a negative E move does.
+            st = tools[active]
+            if st["ready"] is None:
+                heat_unverified.add((no, "G11 unretract: " + st["why"]))
+                g11_unverified = True
+            elif st["ready"] is False:
+                heat_fail.add((no, "G11 unretract: " + (st["why"] or "no nozzle wait (M109) before it")))
+                g11_fail = True
         elif cmd in ("M140", "M190"):
             v = words.get("S", words.get("R"))
             if v is not None:
                 set_bed(v, no, cmd)
+        elif cmd == "M221":
+            # Flow percentage. Only 100% (and --flow) is followed: Marlin reads S as a
+            # 16-bit whole number, RepRapFirmware ignores S below 1, and Klipper
+            # keeps one factor that a tool change resets, so any other flow leaves the
+            # E moves after it unverified. Marlin and RepRapFirmware report the flow
+            # when S is missing; Klipper resets it to 100%.
+            pct = words.get("S", 100.0 if e_rule == "klipper" else None)
+            if pct is None:
+                continue
+            flow_cmds += 1
+            if e_rule == "klipper" and pct <= 0:
+                forbidden.add((no, "M221 S0 or less"))
+                continue
+            # Marlin names the extruder with T and RepRapFirmware with D (otherwise the
+            # current tool); Klipper ignores both, and other firmware may read either.
+            if e_rule == "klipper":
+                letter = None
+            elif rrf:
+                letter = "D" if "D" in words else None
+            elif dialect == "marlin":
+                letter = "T" if "T" in words else None
+            else:
+                letter = "D" if "D" in words else "T" if "T" in words else None
+            if letter and not 0 <= words[letter] <= MAX_TOOL:
+                note_unknown("M221 with %s above %d" % (letter, MAX_TOOL), no)
+                continue
+            flow_key = "all" if e_rule == "klipper" else (letter or "T") + str(int(words[letter]) if letter else active)
+            if pct in normal_flows:
+                if e_rule == "klipper":
+                    odd_flow.clear()
+                elif not (dialect is None and letter):  # other firmware: which extruder it names is not known
+                    odd_flow.pop(flow_key, None)
+            else:
+                if dialect is None and letter:
+                    # On other firmware the extruder a lettered flow reaches is not known,
+                    # so no later S100 clears it.
+                    flow_key = "?" + flow_key
+                odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%" % (fmt(pct), no, fmt(pct))
         elif cmd == "M486":
             mm = re.match(r'\s*S\s*(-?\d{1,9})(?:\s+A\s*"?([^"]*)"?)?', rest, re.I)
             if mm:
@@ -995,7 +1144,7 @@ def check(read, a):
                     if not within(pos[ax], limit[ax]):
                         oob.add((no, "%s%s outside %s to %s" % (ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
                         outside = True
-            path = None
+            arc = None  # (cx, cy, r, a0, sign, sweep) of an arc in bounds, sampled only if it extrudes
             if cmd in ("G2", "G3"):
                 arcs += 1
                 ends = (x0, y0, pos["X"], pos["Y"])
@@ -1035,7 +1184,7 @@ def check(read, a):
                     elif not r * sweep <= MAX_ARC_MM:
                         reasons.append("arc longer than %d mm, not sampled" % MAX_ARC_MM)
                     elif on_bed(x0, y0):
-                        path = arc_points(cx, cy, r, a0, sign, sweep, pos["X"], pos["Y"])
+                        arc = (cx, cy, r, a0, sign, sweep)
             if reasons:
                 unresolved.add((no, "; ".join(reasons)))
             if pos["Z"] is not None:
@@ -1075,6 +1224,12 @@ def check(read, a):
             net_e += delta
             if delta <= EPS:
                 continue
+            if odd_flow:
+                flow_unseen.add((no, next(iter(odd_flow.values()))))
+            unset_axes = [ax for ax in "XYZ" if pos[ax] is None]
+            if unset_axes and not reasons and set(words) & set("XYZ"):
+                unresolved.add((no, "extrudes with %s unknown: no move has set %s since homing or a macro"
+                                % ("/".join(unset_axes), "it" if len(unset_axes) == 1 else "them")))
 
             extruding_moves += 1
             if first_extrude is None:
@@ -1100,23 +1255,23 @@ def check(read, a):
                 zr = round(z, 3)
                 if len(z_levels) < 100000:
                     z_levels.add(zr)
-                if path:
-                    pts = [(x0, y0)] + path
-                    raster(zr, [(p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:])])
+                if arc:
+                    raster_arc(zr, x0, y0, arc, pos["X"], pos["Y"])
                 elif not outside and on_bed(x0, y0) and on_bed(pos["X"], pos["Y"]):
                     raster(zr, [(x0, y0, pos["X"], pos["Y"])])
-            # Extrusion proves a labeled object only along an XY path. A move with X or Y
-            # words that the script cannot place is kept apart: it may be a real path.
+            # Extrusion proves a labeled object only along an XY path at 100% flow. A
+            # move with X or Y words that the script cannot place, or after a flow it does
+            # not follow, is kept apart: it may be a real path.
             placed = None not in (x0, y0, pos["X"], pos["Y"])
-            has_xy_path = placed and (path is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS)
+            has_xy_path = placed and (arc is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS)
             unplaced = not placed and ("X" in words or "Y" in words)
             for st in styles.values():
                 cur = st["current"]
                 if cur is None:
                     continue
-                if has_xy_path:
+                if has_xy_path and not odd_flow:
                     st["objects"][cur] += delta
-                elif unplaced:
+                elif unplaced or has_xy_path:
                     st["unplaced"][cur] = st["unplaced"].get(cur, 0.0) + delta
 
     results = []
@@ -1125,7 +1280,11 @@ def check(read, a):
         results.append((name, status, text))
 
     flavor_text = ""
-    if wrong_flavor:
+    if wrong_flavor and "volumetric" in wrong_flavor.first[1].lower():
+        flavor_text = ("the file names flavor %s (line %d), which writes E as filament volume, and the script "
+                       "reads E as length: slice it again with a flavor that is not volumetric"
+                       % (wrong_flavor.first[1], wrong_flavor.first[0]))
+    elif wrong_flavor:
         flavor_text = ("the file names flavor %s (line %d), which --firmware %s does not run: slice it again "
                        "with the printer's own flavor%s" % (wrong_flavor.first[1], wrong_flavor.first[0], a.firmware,
                                                             " (Klipper also takes Marlin's and Smoothieware's)"
@@ -1156,12 +1315,15 @@ def check(read, a):
         else:
             add("home", "PASS", "X, Y, and Z homed (%s) before the first extrusion at line %d" % (by, first_extrude))
 
+        def feeding(n, g11):
+            return plural(n, "extruding move") if not g11 else "%d %s" % (
+                n, "extruding move or unretract" if n == 1 else "extruding moves or unretracts")
         if heat_fail:
             add("heat", "FAIL", "%s without a ready nozzle; first at line %d: %s"
-                % (plural(heat_fail.count, "extruding move"), heat_fail.first[0], heat_fail.first[1]))
+                % (feeding(heat_fail.count, g11_fail), heat_fail.first[0], heat_fail.first[1]))
         elif heat_unverified:
             add("heat", "UNVERIFIED", "%s the script cannot check; first at line %d: %s"
-                % (plural(heat_unverified.count, "extruding move"), heat_unverified.first[0],
+                % (feeding(heat_unverified.count, g11_unverified), heat_unverified.first[0],
                    heat_unverified.first[1]))
         else:
             add("heat", "PASS", "every extruding move follows a nozzle wait at %s-%s C (first: %s at line %d, %s C)"
@@ -1234,7 +1396,12 @@ def check(read, a):
         add("extrusion", "UNVERIFIED", "%s whose length depends on the units, extrusion mode, or E position "
             "(first at line %d: %s); set them in the file before those moves (G21, G90, M82 or M83, G92 E0), "
             "or confirm by hand what the printer holds there" % (plural(e_unseen.count, "E move"),
-                                                           e_unseen.first[0], e_unseen.first[1]))
+                                                                 e_unseen.first[0], e_unseen.first[1]))
+    elif flow_unseen:
+        add("extrusion", "UNVERIFIED", "%s after a flow other than 100%% (first at line %d: %s), which the "
+            "script does not follow: set the flow with the slicer's extrusion multiplier instead, or check by "
+            "hand that the parts still get their material" % (plural(flow_unseen.count, "E move"),
+                                                              flow_unseen.first[0], flow_unseen.first[1]))
     elif ambiguous_e:
         add("extrusion", "UNVERIFIED", "%s read differently by Marlin, Klipper, and other firmware "
             "(first at line %d), and --firmware is other" % (plural(ambiguous_e.count, "E move"),
@@ -1254,16 +1421,18 @@ def check(read, a):
             printed = ["%s (%s mm)" % (show(k), fmt(v)) for k, v in st["objects"].items() if v > EPS]
             unsure = [str(show(k)) for k, v in st["objects"].items()
                       if v <= EPS and st["unplaced"].get(k, 0.0) > EPS]
-            empty = [str(show(k)) for k, v in st["objects"].items()
-                     if v <= EPS and st["unplaced"].get(k, 0.0) <= EPS]
-            if empty or len(printed) + len(unsure) != a.parts:
+            missing = [str(show(k)) for k, v in st["objects"].items()
+                       if v <= EPS and st["unplaced"].get(k, 0.0) <= EPS]
+            if missing or len(printed) + len(unsure) != a.parts:
                 status = "FAIL"
             elif unsure and status == "PASS":
                 status = "UNVERIFIED"
             texts.append("%s: %d with extrusion, %s%s%s" % (
                 STYLE_NAMES[style], len(printed), ", ".join(printed[:12]) or "none",
-                "; extruding only in moves the script cannot place: " + ", ".join(unsure[:12]) if unsure else "",
-                "; declared with no extrusion: " + ", ".join(empty[:12]) if empty else ""))
+                "; extruding only in moves the script cannot place%s: %s" % (
+                    " or after a flow it does not follow" if flow_unseen else "", ", ".join(unsure[:12]))
+                if unsure else "",
+                "; declared with no extrusion: " + ", ".join(missing[:12]) if missing else ""))
         add("parts", status, "%s (need %d)" % ("; ".join(texts), a.parts))
     elif raster_over:
         add("parts", "UNVERIFIED", "no object labels, and too much extrusion on the lowest layers to count "
@@ -1295,7 +1464,8 @@ def check(read, a):
         "profiles %s" % (", ".join("%s %s" % (k.replace("_", " "), info[k])
                                    for k in ("printer_profile", "print_profile", "filament_profile") if k in info)
                          or "not named in the file"),
-        "arcs (G2/G3) %d; machine limit commands (M201-M205, SET_VELOCITY_LIMIT) %d" % (arcs, limit_cmds),
+        "arcs (G2/G3) %d; machine limit commands (M201-M205, SET_VELOCITY_LIMIT) %d; flow commands (M221) %d"
+        % (arcs, limit_cmds, flow_cmds),
     ]
     return results, notes
 
@@ -1313,7 +1483,8 @@ def main(argv):
                     help="the printer's firmware, as the printer or its maker states it, never as the file "
                     "does: marlin (and firmware built on it, such as Prusa's), klipper, reprapfirmware, or "
                     "other (any other firmware, such as Bambu's: only the commands all three share are followed, "
-                    "with the meaning those three give them, and the file's flavor is not checked)")
+                    "with the meaning those three give them, and the file's flavor is not checked, except "
+                    "that a volumetric flavor fails)")
     ap.add_argument("--travel", type=parse_travel, help="the printer's stated XY travel when it is wider than "
                     "the bed, written --travel=X0:X1,Y0:Y1 (such as --travel=-2:222,-3:222)")
     ap.add_argument("--nozzle-standby", type=parse_range, help="lower nozzle targets the maker's profile uses "
@@ -1327,6 +1498,9 @@ def main(argv):
                     "waits for the nozzle at the temperature NOZZLE_PARAM passes (and sets the bed to "
                     "BED_PARAM), named exactly as the definition reads them, such as "
                     "START_PRINT:EXTRUDER_TEMP:BED_TEMP. Without NOZZLE_PARAM the heating is unverified")
+    ap.add_argument("--flow", type=parse_flows, action="append", default=[], metavar="PCT[,PCT]",
+                    help="whole-number M221 flows that the printer profile's own G-code sets, which count as "
+                    "100, such as 95 for Prusa's MK3 start G-code")
     ap.add_argument("--plate", type=int, help="plate number in a .gcode.3mf")
     ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
                     help="size budget in MiB for the file, or its plate once decompressed (default %d)" % MAX_MB)
