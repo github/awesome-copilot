@@ -744,11 +744,11 @@ def check(read, a):
                     info[key] = clip(m.group(1).strip())
             continue
 
-        # A ";" starts a comment unless it is inside a quoted string.
+        # Marlin may strip semicolon comments even inside quoted strings.
         end = s.find(";")
         if end < 0:
             end = len(s)
-        elif '"' in s[:end]:
+        elif dialect != "marlin" and '"' in s[:end]:
             quoted, end = False, len(s)
             for at, char in enumerate(s):
                 if char == '"':
@@ -814,7 +814,7 @@ def check(read, a):
             elif cmd == "M486" and dialect != "rrf":
                 scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
             more = [c + re.sub(r"^0+(?=\d)", "", n)
-                    for c, n in re.findall(r"(?<![A-Z_])([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
+                    for c, n in re.findall(r"([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
                     if c != "T" or cmd not in T_PARAM_CMDS]
             for c in more:
                 if base_code(c) in FORBIDDEN:
@@ -1224,7 +1224,7 @@ def check(read, a):
             if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
                 ambiguous_e.add(no)
             net_e += delta
-            if delta <= EPS:
+            if delta <= 0:
                 continue
             if odd_flow:
                 flow_unseen.add((no, next(iter(odd_flow.values()))))
