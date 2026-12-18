@@ -428,7 +428,7 @@
       "name": "awesome-copilot",
       "source": "plugins/awesome-copilot",
       "description": "Meta prompts that help you discover and generate curated GitHub Copilot agents, instructions, prompts, and skills.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "aws-cloud-development",
