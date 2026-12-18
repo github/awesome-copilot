@@ -16,16 +16,18 @@ hand, and report it with the file):
              change has undone
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
-             cannot be placed: the printer may still be in relative mode
+             cannot be placed: the printer may still be in relative mode. Nor can a
+             move before G21 outside Klipper (which has no inch mode): the printer
+             may still be in inches. G20, given with --allow, is followed as inches
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one the file's firmware runs (the script's Marlin,
              Klipper, and RepRapFirmware lists) or one given with --allow. A
-             forbidden command fails wherever it stands on a line; where a line can
-             run several commands (RepRapFirmware, or no flavor named), a line
-             holding more than one fails. In a Klipper file, a G or M command Klipper
+             forbidden command fails wherever it stands on a line, and a line
+             holding more than one command fails. G20 needs --allow, and Klipper
+             rejects it in any case. In a Klipper file, a G or M command Klipper
              lacks, and a tool change, run only as macros, so the script stops
              trusting homing, heat, and positions after them, as it does after
              RepRapFirmware's M98 and tool changes and Marlin's M810-M819
@@ -33,7 +35,8 @@ hand, and report it with the file):
              move after a G92 E that set the position it starts from, and net
              extrusion is positive. A command the script cannot read, such as a
              start macro, may change both: E moves that depend on them afterwards
-             are unverified until the file states them again
+             are unverified until the file states them again. So is an E move
+             before the units are known (G21, as for bounds)
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
@@ -104,7 +107,7 @@ NATIVE = {
         "M300", "M486", "M572"},
     None: COMMON,  # a file that names no flavor, or one the script does not know
 }
-KNOWN = set().union(*NATIVE.values()) | {"G2", "G3"}  # every command the script can follow
+KNOWN = set().union(*NATIVE.values()) | {"G2", "G3", "G20"}  # every command the script can follow
 # Machine limits change how the printer moves: they pass only with --allow, once they
 # match the printer's profile, even on the firmware that runs them.
 LIMITS = {"M201", "M203", "M204", "M205", "SET_VELOCITY_LIMIT"}
@@ -135,6 +138,10 @@ MAX_ARC_MM = 10000        # longest arc sampled, mm
 MAX_TOOL = 255            # highest tool number followed
 MAX_NAMES = 5000          # labeled objects kept per label style
 MAX_UNKNOWN = 64          # unknown command names kept
+INCH = 25.4               # mm per inch, for files in G20 units
+# Commands Klipper rejects with an error, which stops the print.
+KLIPPER_STOPS = {"G20": "Klipper has no inch mode: it rejects G20, which stops the print"}
+LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
 KEPT_LAYERS = 11          # lowest layers kept for island counting
 CELL = 1.0                # island raster cell, mm
@@ -435,6 +442,12 @@ def check(read, a):
     # XYZ positioning: True after G90, False after G91, None until the file sets it (the
     # printer may still hold the mode its last job left) and after a macro.
     abs_xyz, m83, marlin_rel = None, False, False
+    # Units: "mm" after G21, "inch" after G20, None until the file sets them (the printer
+    # may still hold its last job's units) and after a macro. Klipper has no inch mode.
+    units = "mm" if dialect == "klipper" else None
+    # Why the positioning mode and the units are unknown, for the moves that depend on them.
+    xyz_why = "no G90 or G91 before it, so it may be relative (start the file with G90)"
+    units_why = "no G21 before it, so it may be in inches (start the file with G21)"
     e_pos = {"marlin": 0.0, "klipper": 0.0, "m8x": 0.0}
     e_mode_cmd, net_e, ambiguous_e = None, 0.0, Tally()
     # Why the extrusion mode and the E position are not known, or None when they are:
@@ -551,9 +564,13 @@ def check(read, a):
 
     def unreadable(key, no):
         """A macro or another command whose moves, heating, and modes the script cannot see."""
-        nonlocal abs_xyz, e_mode_why, e_pos_why
+        nonlocal abs_xyz, units, xyz_why, units_why, e_mode_why, e_pos_why
         pos.update(dict.fromkeys("XYZ"))
         abs_xyz = None
+        xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (clip(key, 40), no)
+        if dialect != "klipper":
+            units = None
+            units_why = "after %s at line %d, which may switch to inches (state G21 after it)" % (clip(key, 40), no)
         for ax in "XYZ":
             homed[ax] = None
         if len(home_events) < 8:
@@ -595,14 +612,18 @@ def check(read, a):
                     info[key] = clip(m.group(1).strip())
             continue
 
-        quoted = False
-        end = len(s)
-        for at, char in enumerate(s):
-            if char == '"':
-                quoted = not quoted
-            elif char == ";" and not quoted:
-                end = at
-                break
+        # A ";" starts a comment unless it is inside a quoted string.
+        end = s.find(";")
+        if end < 0:
+            end = len(s)
+        elif '"' in s[:end]:
+            quoted, end = False, len(s)
+            for at, char in enumerate(s):
+                if char == '"':
+                    quoted = not quoted
+                elif char == ";" and not quoted:
+                    end = at
+                    break
         code = s[:end].strip()
         code = re.sub(r"^N\d+\s*", "", code, flags=re.I)
         code = re.sub(r"\*\d+$", "", code).strip()
@@ -631,8 +652,8 @@ def check(read, a):
             # Klipper read later letters as parameters of the first, but older
             # Marlin-based firmware (Prusa's for the MK3 among them) finds a command
             # letter anywhere in the line. So a forbidden command fails wherever it
-            # stands, and where a second command could run, the line is rejected
-            # before any of it is read.
+            # stands, and a line holding a second command is rejected before any of
+            # it is read.
             if cmd not in TEXT_CMDS and not (cmd == "M118" and dialect in ("marlin", "klipper")):
                 scan = re.sub(r'"[^"]*"', "", rest.upper())
                 if cmd == "M486" and dialect != "rrf":
@@ -691,6 +712,9 @@ def check(read, a):
         if key in FORBIDDEN or (m and base_code(cmd) in FORBIDDEN):
             forbidden.add((no, key if key in FORBIDDEN else base_code(cmd)))
             continue
+        if key in KLIPPER_STOPS and dialect == "klipper":
+            forbidden.add((no, key))
+            continue
         allowed = (key in native and key not in LIMITS) or key in allow or key in macros
         if not allowed:
             note_unknown(key, no)
@@ -708,6 +732,10 @@ def check(read, a):
             for ax in "XYZ":
                 homed[ax], pos[ax], offset[ax] = True, None, None
             abs_xyz = None
+            xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (key, no)
+            if dialect != "klipper":
+                units = None
+                units_why = "after %s at line %d, which may switch to inches (state G21 after it)" % (key, no)
             if len(home_events) < 8:
                 home_events.append((no, key))
             values = {}
@@ -765,9 +793,17 @@ def check(read, a):
             # runs a G or M command it lacks only as a gcode_macro, which can do anything.
             if dialect == "klipper":
                 unreadable(key, no)
+            elif key == "G20":
+                # The printer may switch to inches; the script was not told it may.
+                units, units_why = None, "after G20 at line %d, which was not allowed (--allow G20)" % no
             continue
 
-        if cmd == "G90":
+        if cmd in ("G0", "G1", "G2", "G3", "G92") and units == "inch":
+            words = {k: v * INCH if k in LENGTH_WORDS else v for k, v in words.items()}
+
+        if cmd in ("G20", "G21"):
+            units = "inch" if cmd == "G20" else "mm"
+        elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
             abs_xyz, marlin_rel = False, True
@@ -775,12 +811,15 @@ def check(read, a):
             m83 = marlin_rel = cmd == "M83"
             e_mode_cmd, e_mode_why = cmd, None
         elif cmd == "G92":
+            # Zero is zero in either unit; any other value needs the units known.
             for ax in "XYZ":
                 if ax in words:
-                    offset[ax] = pos[ax] - words[ax] if pos[ax] is not None else None
+                    known = pos[ax] is not None and (units is not None or words[ax] == 0)
+                    offset[ax] = pos[ax] - words[ax] if known else None
             if "E" in words:
                 e_pos = dict.fromkeys(e_pos, words["E"])
-                e_pos_why = None
+                e_pos_why = None if units is not None or words["E"] == 0 else (
+                    "UNVERIFIED", "G92 E at line %d set E while the units were not known" % no)
         elif cmd == "G28":
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
             for ax in axes:
@@ -848,7 +887,9 @@ def check(read, a):
             outside = False
             if abs_xyz is None and set(words) & set("XYZ"):
                 # Absolute and relative readings differ, so the move cannot be placed.
-                reasons.append("no G90 or G91 before it, so it may be relative (start the file with G90)")
+                reasons.append(xyz_why)
+            if units is None and set(words) & set("XYZ"):
+                reasons.append(units_why)
             for ax in "XYZ":
                 if ax not in words:
                     continue
@@ -859,7 +900,7 @@ def check(read, a):
                     reasons.append("%s is not homed" % ax)
                 elif homed[ax] is None:
                     reasons.append("%s may not be homed" % ax)
-                if abs_xyz is None:
+                if abs_xyz is None or units is None:
                     pos[ax] = None
                 elif abs_xyz:
                     pos[ax] = words[ax] + offset[ax] if offset[ax] is not None else None
@@ -933,11 +974,13 @@ def check(read, a):
             # settles the mode only once G90 or G91 has been set too.
             mode_why = e_mode_why
             if mode_why is None and e_rule == "klipper" and abs_xyz is None and not m83:
-                mode_why = ("UNVERIFIED", "no G90 or G91 before it; in Klipper a G91 makes E relative even after M82")
+                mode_why = ("UNVERIFIED", xyz_why + "; in Klipper a G91 makes E relative even after M82")
             if mode_why is not None:
                 why = None if e_pos_why is None and abs(start) <= EPS else mode_why
             else:
                 why = e_pos_why if not rel[e_rule or "marlin"] else None
+            if why is None and units is None and abs(delta) > EPS:
+                why = ("UNVERIFIED", units_why)
             if why is not None:
                 (e_unset if why[0] == "FAIL" else e_unseen).add((no, why[1]))
             if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
@@ -1056,7 +1099,8 @@ def check(read, a):
     if forbidden or unknown:
         parts = []
         if forbidden:
-            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN[c]) for n, c in forbidden.items))
+            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN.get(c) or KLIPPER_STOPS[c])
+                                   for n, c in forbidden.items))
         # Command names can be checked and allowed; the other entries describe lines
         # the script will not read at all, such as several commands on one line.
         named = [k for k in unknown if re.fullmatch(r"[A-Z0-9_]+(?:\.\d+)?", k) or k == "other commands"]
@@ -1085,8 +1129,8 @@ def check(read, a):
     elif net_e <= 0:
         add("extrusion", "FAIL", "%s set, but net extrusion is %s mm" % (e_mode_cmd, fmt(net_e)))
     elif e_unseen:
-        add("extrusion", "UNVERIFIED", "%s whose length depends on the extrusion mode or E position "
-            "(first at line %d: %s); set them in the file before those moves (G90, M82 or M83, G92 E0), "
+        add("extrusion", "UNVERIFIED", "%s whose length depends on the units, extrusion mode, or E position "
+            "(first at line %d: %s); set them in the file before those moves (G21, G90, M82 or M83, G92 E0), "
             "or confirm by hand what the printer holds there" % (plural(e_unseen.count, "E move"),
                                                            e_unseen.first[0], e_unseen.first[1]))
     elif ambiguous_e:
