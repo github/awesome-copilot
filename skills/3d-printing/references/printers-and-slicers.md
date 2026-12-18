@@ -177,7 +177,7 @@ python scripts/check-stl.py out/base.stl out/bolt.stl --max-size 220x220x250
 python scripts/check-stl.py out/base.stl --size 40x40x15.75
 ```
 
-`--size` compares one file with its designed size (within `--tol`, 0.1 mm by default), and `--shells N` accepts a part with N separate shells, such as a print-in-place assembly or a part with an enclosed cavity (the cavity counts as a shell). With several files it also prints the gap between them. For a 3MF, check the STL of each part.
+`--size` compares one file with its designed size (within `--tol`, 0.1 mm by default), and `--shells N` accepts a part with N separate shells, such as a print-in-place assembly or a part with an enclosed cavity (the cavity counts as a shell). With several files it also prints the gap between them. For a 3MF, check the STL of each part. Each file may be at most 256 MiB (`--max-mb N`) and hold at most 1,000,000 facets (`--max-facets N`; each facet takes up to about 2 KB of memory once loaded). Both limits are checked before the facets are loaded, and a file over either one is not checked: the script stops with a read error instead of filling memory. A coordinate that is not a finite number is also a read error.
 
 ## Bambu Printers and .gcode.3mf
 

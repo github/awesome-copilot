@@ -16,6 +16,14 @@ these checks, each PASS or FAIL:
   size       the size matches --size within --tol, when given
 
 With two or more files it also prints the gap between their bounding boxes.
+
+Limits: a file may be at most --max-mb MiB (256 by default) and hold at most
+--max-facets facets (1000000 by default; each takes up to about 2 KB of memory once
+loaded). Both are checked before the facets are loaded: a binary file by its size
+and its stated facet count, an ASCII file as it is read. A file over
+either limit, an ASCII line longer than 1 MiB, or a coordinate that is not a finite
+number is a read error.
+
 Standard library only. Exit code 0 when every file passes, 1 when any check fails,
 and 2 on a usage or read error.
 """
@@ -23,38 +31,120 @@ and 2 on a usage or read error.
 import argparse
 import collections
 import itertools
+import io
 import math
+import os
+import re
+import stat
 import struct
 import sys
 
-WINDING_BUDGET = 10000000  # facet evaluations for the shell nesting test
+WINDING_BUDGET = 10000000  # box tests and facet evaluations for the shell nesting test
+MAX_MB = 256               # default file size budget, MiB
+MAX_FACETS = 1000000       # default facet budget; up to about 2 KB of memory each once loaded
+MAX_LINE = 1 << 20         # longest ASCII line, bytes
+CHUNK = 50 * 8192          # bytes read at a time
+FACET = struct.Struct("<12fH")
+VERTEX = re.compile(r"^[^\S\n]*vertex(?=\s|$)(.*)$", re.I | re.M)  # the rest of each vertex line
+FIRST_WORD = re.compile(r"\S+")
+OVER_MB = "the file is over the %d MiB size budget; raise --max-mb if the file is genuine"
+NOT_STL = "not a binary STL (size does not match its facet count) and not ASCII STL"
+NOT_FINITE = "facet %d has a coordinate that is not a finite number (NaN or infinity)"
 
 
-def read_stl(path):
+def read_stl(path, max_bytes=MAX_MB << 20, max_facets=MAX_FACETS):
+    """Return the STL kind and its facets, each three (x, y, z) vertices. The size and
+    facet budgets are checked before the facets are loaded; going over either raises
+    ValueError."""
+    over_mb = OVER_MB % (max_bytes >> 20)
     with open(path, "rb") as fh:
-        data = fh.read()
-    if len(data) >= 84:
-        count = struct.unpack_from("<I", data, 80)[0]
-        if len(data) == 84 + 50 * count:
-            tris = []
-            for i in range(count):
-                v = struct.unpack_from("<12f", data, 84 + 50 * i)
-                tris.append((tuple(v[3:6]), tuple(v[6:9]), tuple(v[9:12])))
-            return "binary", tris
-    text = data.decode("ascii", errors="replace")
-    if not text.lstrip().lower().startswith("solid"):
-        raise ValueError("not a binary STL (size does not match its facet count) and not ASCII STL")
-    verts, tris = [], []
-    for line in text.splitlines():
-        parts = line.split()
-        if parts and parts[0].lower() == "vertex":
-            if len(parts) != 4:
+        st = os.fstat(fh.fileno())
+        if stat.S_ISREG(st.st_mode):
+            size = st.st_size
+            if size > max_bytes:
+                raise ValueError(over_mb)
+        else:  # a pipe or device states no size: read it, within the budget
+            data = fh.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError(over_mb)
+            fh, size = io.BytesIO(data), len(data)
+        head = fh.read(84)
+        if len(head) == 84:
+            count = struct.unpack_from("<I", head, 80)[0]
+            if size == 84 + 50 * count:
+                if count > max_facets:
+                    raise ValueError("the binary STL states %d facets, over the %d facet budget; raise "
+                                     "--max-facets if the mesh is genuine" % (count, max_facets))
+                return "binary", read_binary(fh, count)
+        return "ascii", read_ascii(fh, head, max_bytes, max_facets)
+
+
+def read_binary(fh, count):
+    tris = []
+    while len(tris) < count:
+        want = min(CHUNK, 50 * (count - len(tris)))
+        chunk = fh.read(want)
+        if len(chunk) != want:
+            raise ValueError("the file ended before its last facet (it changed while being read)")
+        for v in FACET.iter_unpack(chunk):
+            # Nine float32 values cannot overflow a float64 sum, so the sum is finite
+            # exactly when every coordinate is.
+            if not math.isfinite(sum(v[3:12])):
+                raise ValueError(NOT_FINITE % (len(tris) + 1))
+            tris.append((v[3:6], v[6:9], v[9:12]))
+    return tris
+
+
+def ascii_blocks(fh, head, max_bytes):
+    """Yield the text of the stream, head (already read) first, in blocks of whole lines
+    with every line break turned into LF, holding at most one chunk and one line at a
+    time. ASCII decoding maps byte for byte, so chunks can be decoded on their own."""
+    total, buf = len(head), head.decode("ascii", errors="replace")
+    while True:
+        chunk = fh.read(CHUNK)
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(OVER_MB % (max_bytes >> 20))
+        text = (buf + chunk.decode("ascii", errors="replace")).replace("\r\n", "\n").replace("\r", "\n")
+        cut = text.rfind("\n") + 1 if chunk else len(text)
+        block, buf = text[:cut], text[cut:]
+        # Only the first line of a block holds text carried over from earlier chunks;
+        # every later line lies inside this chunk, which is shorter than MAX_LINE.
+        first = block.find("\n")
+        if len(buf) > MAX_LINE or (first if first >= 0 else len(block)) > MAX_LINE:
+            raise ValueError("a line is longer than 1 MiB, so this is not ASCII STL")
+        yield block
+        if not chunk:
+            return
+
+
+def read_ascii(fh, head, max_bytes, max_facets):
+    verts, tris, started = [], [], False
+    for block in ascii_blocks(fh, head, max_bytes):
+        if not started:
+            first = FIRST_WORD.search(block)
+            if first is None:
+                continue
+            if not first.group().lower().startswith("solid"):
+                raise ValueError(NOT_STL)
+            started = True
+        for rest in VERTEX.findall(block):
+            parts = rest.split()
+            if len(parts) != 3:
                 raise ValueError("an ASCII STL vertex must have three coordinates")
-            verts.append(tuple(float(p) for p in parts[1:4]))
+            x, y, z = float(parts[0]), float(parts[1]), float(parts[2])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                raise ValueError(NOT_FINITE % (len(tris) + 1))
+            verts.append((x, y, z))
             if len(verts) == 3:
+                if len(tris) >= max_facets:
+                    raise ValueError("the ASCII STL holds more than %d facets, over the facet budget; raise "
+                                     "--max-facets if the mesh is genuine" % max_facets)
                 tris.append(tuple(verts))
                 verts = []
-    return "ascii", tris
+    if not started:
+        raise ValueError(NOT_STL)
+    return tris
 
 
 def key(p):
@@ -128,7 +218,9 @@ def solid_angle(p, a, b, c):
 
 def nesting(tris, shells):
     """For each shell, how many other shells enclose it, by the generalized winding
-    number of a point on its largest facet. None when the work budget runs out."""
+    number of a point on its largest facet. Each point is tested only against the
+    bounding boxes that can hold it, found through a grid, so shells far apart cost
+    little. None when the work budget runs out."""
     boxes, points = [], []
     for sh in shells:
         lo, hi = [float("inf")] * 3, [float("-inf")] * 3
@@ -146,20 +238,39 @@ def nesting(tris, shells):
                 best, point = area, tuple((a[i] + b[i] + c[i]) / 3.0 for i in range(3))
         boxes.append((lo, hi))
         points.append(point)
-    depths, work = [], 0
+    # Grid cells as large as the 90th-percentile box: at least nine boxes in ten
+    # then span at most two cells on each axis and are filed in at most eight cells.
+    # A larger box is tested against every point instead of being filed.
+    sizes = sorted(max(hi[k] - lo[k] for k in range(3)) for lo, hi in boxes)
+    cell = sizes[len(sizes) * 9 // 10] or sizes[-1] or 1.0
+    grid, big, work = {}, [], 0
+
+    def cell_of(v):
+        return int(math.floor(v / cell))
+
+    for j, (lo, hi) in enumerate(boxes):
+        span = [range(cell_of(lo[k]), cell_of(hi[k]) + 1) for k in range(3)]
+        if len(span[0]) * len(span[1]) * len(span[2]) > 8:
+            big.append(j)
+            continue
+        for c in itertools.product(*span):
+            grid.setdefault(c, []).append(j)
+    depths = []
     for i, p in enumerate(points):
         depth = 0
-        for j, other in enumerate(shells):
-            work += 1
-            if work > WINDING_BUDGET:
-                return None
+        candidates = big + grid.get(tuple(cell_of(p[k]) for k in range(3)), [])
+        work += 1 + len(candidates)
+        if work > WINDING_BUDGET:
+            return None
+        for j in candidates:
             lo, hi = boxes[j]
-            if i == j or not all(lo[k] <= p[k] <= hi[k] for k in range(3)):
+            if j == i or not all(lo[k] <= p[k] <= hi[k] for k in range(3)):
                 continue
-            work += len(other["facets"])
+            facets = shells[j]["facets"]
+            work += len(facets)
             if work > WINDING_BUDGET:
                 return None
-            winding = sum(solid_angle(p, *tris[f]) for f in other["facets"]) / (4 * math.pi)
+            winding = sum(solid_angle(p, *tris[f]) for f in facets) / (4 * math.pi)
             if abs(winding) > 0.5:
                 depth += 1
         depths.append(depth)
@@ -168,6 +279,12 @@ def nesting(tris, shells):
 
 def fmt(v):
     return "%.2f" % (v + 0.0)
+
+
+def positive_int(text):
+    if not re.fullmatch(r"\s*\d+\s*", text) or int(text) < 1:
+        raise argparse.ArgumentTypeError("expected a whole number of 1 or more")
+    return int(text)
 
 
 def parse_size(text, name):
@@ -192,13 +309,17 @@ def main(argv):
     ap.add_argument("--shells", type=int, default=1,
                     help="separate shells each file should hold, cavities included (default 1; a print-in-place "
                     "assembly holds one per part, and a part with an enclosed cavity holds one more)")
+    ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
+                    help="size budget for each file in MiB (default %d)" % MAX_MB)
+    ap.add_argument("--max-facets", type=positive_int, default=MAX_FACETS,
+                    help="facet budget for each file (default %d; up to about 2 KB of memory each)" % MAX_FACETS)
     a = ap.parse_args(argv)
 
     failed_any = False
     boxes = []
     for path in a.files:
         try:
-            kind, tris = read_stl(path)
+            kind, tris = read_stl(path, a.max_mb << 20, a.max_facets)
         except (OSError, ValueError, struct.error) as err:
             print("check-stl: %s: cannot read: %s" % (path, err))
             return 2
