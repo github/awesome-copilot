@@ -10,6 +10,7 @@ A print host is the software between the slicer and the printer. It stores G-cod
 - Over SSH, run only the commands that look (Host Computers: Folders and Services) and copy G-code into an upload folder under a file name that is not there yet (check with `ls`), never while the printer is printing; a copy over an existing name rewrites the file even while it prints. Never write to `~/printer_data/comms/` (`klippy.sock` and `klippy.serial` take G-code), never run `systemctl start`, `stop`, or `restart`, and do not print files that hold keys or passwords, such as OctoPrint's `config.yaml`, into the session.
 - Change configuration (`printer.cfg`, `moonraker.conf`, OctoPrint's `config.yaml`, a printer profile) or install software only when the user asks and has read the change; it changes how the machine moves and heats, and the user restarts the service afterwards.
 - An API key is a password. Read it from an environment variable or the user's secret store; never write one into a file, an example, a log, or a commit.
+- Send API calls only through an SSH tunnel or over HTTPS that checks the host's certificate (Protecting the Connection). Over plain `http://` across the network, anyone on it can read the key or change the G-code on its way. Never turn the certificate check off (`curl -k` or `--insecure`).
 - Keep a host on the local network. OctoPrint's maintainer advises against opening a router port to it; use a remote-access plugin or a VPN instead.
 
 ## Hosts
@@ -131,52 +132,71 @@ PrusaSlicer and OrcaSlicer upload from the app through a physical printer's host
 | PrusaSlicer 2.9.8 | PrusaLink, PrusaConnect, OctoPrint, Klipper (via Moonraker), Duet, FlashAir, AstroBox, Repetier, MKS |
 | OrcaSlicer 2.5.4 | PrusaLink, PrusaConnect, Octo/Klipper, Duet, UltiMaker, FlashAir, AstroBox, Repetier, MKS, ESP3D, CrealityPrint, Obico, Flashforge, SimplyPrint, Elegoo Link, 3DPrinterOS, Moonraker (Klipper) |
 
-PrusaSlicer's host settings (`host_type`, `print_host`, `printhost_apikey`) are app settings, not command-line options, and its command line has no upload action. After a command-line slice, upload with the host's HTTP API (next section). Moonraker's `[octoprint_compat]` section answers OctoPrint's upload call, for tools that only know OctoPrint, such as Cura with its OctoPrint plugin.
+PrusaSlicer's host settings (`host_type`, `print_host`, `printhost_apikey`) are app settings, not command-line options, and its command line has no upload action. After a command-line slice, upload with the host's HTTP API (Uploading From a Script). Moonraker's `[octoprint_compat]` section answers OctoPrint's upload call, for tools that only know OctoPrint, such as Cura with its OctoPrint plugin. A slicer's upload also carries the key, so point its host address at a tunnel or an HTTPS address too (next section).
+
+## Protecting the Connection
+
+Every API call carries the key, which controls the printer, and an upload carries the G-code. Over plain `http://` across the network, anyone on it can read the key or change the file on its way. Reach the API in one of these ways:
+
+- **An SSH tunnel**, for any host with SSH (OctoPi, MainsailOS, a KIAUH install). It forwards a port on this computer to the API on the host, inside an SSH connection that checks the host's key. It needs the SSH key from Reaching a Host, since an agent cannot type a password, and a host key the user has already accepted. Start it in the background or in a second terminal, and leave it running while the calls run:
+
+  ```bash
+  # OctoPrint; on OctoPi it listens on 127.0.0.1:5000 behind its proxy
+  ssh -N -o ExitOnForwardFailure=yes -L 15000:127.0.0.1:5000 <user>@<octoprint-host>
+  # Moonraker
+  ssh -N -o ExitOnForwardFailure=yes -L 17125:127.0.0.1:7125 <user>@<klipper-host>
+  ```
+
+  The calls then go to `http://127.0.0.1:15000` (OctoPrint) or `http://127.0.0.1:17125` (Moonraker), as in the commands below. Make one read-only call first to check the tunnel, and stop the `ssh` process when the calls are done. The local ports 15000 and 17125 are any free ports; `ExitOnForwardFailure` stops `ssh` when one is taken, so a call cannot reach something else on that port.
+- **HTTPS that checks the certificate**, when the host serves HTTPS with a certificate for its name that this computer trusts, or one the user gives you to pass with `--cacert <file>`. Use `https://<host>` in place of the tunnel address in the commands. OctoPi's `https://octopi.local` has a self-signed certificate that curl rejects, so use the tunnel there. Moonraker serves HTTPS itself on `ssl_port` (7130 by default) once `moonraker.cert` and `moonraker.key` are in the `certs` folder of its data path (`~/printer_data/certs/`).
+- **A host on this computer**, such as OctoPrint installed on Windows or macOS: call `http://127.0.0.1:5000`; nothing crosses the network.
 
 ## Uploading From a Script
 
-Only when the user asks, and only a file that passed the checks in `printers-and-slicers.md`. Ask the user for the host's address and keep the key in an environment variable. Both hosts default the start option to false; the commands set it to false anyway, so a changed default cannot start a print.
+Only when the user asks, and only a file that passed the checks in `printers-and-slicers.md`. Ask the user for the host's address, open the tunnel or use the HTTPS address (Protecting the Connection), and keep the key in an environment variable. Both hosts default the start option to false; the commands set it to false anyway, so a changed default cannot start a print.
 
-OctoPrint (`local` is OctoPrint's own upload folder). Upload to `local` only: `printer` (called `sdcard` before 2.0) is the printer's own storage, which OctoPrint writes through the printer's connection.
+OctoPrint (`local` is OctoPrint's own upload folder), through the tunnel. Upload to `local` only: `printer` (called `sdcard` before 2.0) is the printer's own storage, which OctoPrint writes through the printer's connection.
 
 ```bash
 printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
   curl --fail -H @- \
   -F "file=@out/plate.gcode" -F "select=false" -F "print=false" \
-  "http://<octoprint-host>/api/files/local"
+  "http://127.0.0.1:15000/api/files/local"
 ```
 
+- `-H @-` reads the header from standard input, which keeps the key out of the list of running processes.
 - The key is the user's own API key (OctoPrint's User Settings) or one issued through the Application Keys plugin's authorization workflow. `Authorization: Bearer <key>` also works. The global API key is deprecated and will be removed in OctoPrint 2.1.0.
 - With `X-OctoPrint-Api-Version: 2.0.0`, OctoPrint answers with its 2.0 data model; without the header it answers as before 2.0.
 
-Moonraker (Klipper):
+Moonraker (Klipper), through the tunnel:
 
 ```bash
 _sha=$(sha256sum out/plate.gcode | cut -d " " -f 1)
-curl --fail -H "X-Api-Key: $_MOONRAKER_API_KEY" \
+printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
+  curl --fail -H @- \
   -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$_sha" -F "print=false" \
-  "http://<klipper-host>:7125/server/files/upload"
+  "http://127.0.0.1:17125/server/files/upload"
 ```
 
 - With `checksum`, Moonraker compares the SHA-256 after the upload and answers 422 when they differ. A `path` field puts the file in a subfolder. On macOS, use `shasum -a 256` in place of `sha256sum`.
-- A client listed in `trusted_clients` under `[authorization]` in `moonraker.conf` needs no key, unless `force_logins: True` is set and a user exists; others send `X-Api-Key` or a login token as `Authorization: Bearer`.
+- A client listed in `trusted_clients` under `[authorization]` in `moonraker.conf` needs no key, unless `force_logins: True` is set and a user exists; others send `X-Api-Key` or a login token as `Authorization: Bearer`. Through a tunnel the client is `127.0.0.1`, which Moonraker trusts only when that list names it, so send the key.
 
-In PowerShell, call `curl.exe` (not the `curl` alias), read the keys from `$env:`, and end continued lines with a backtick:
+In PowerShell, call `curl.exe` (not the `curl` alias), pipe the header with the key from `$env:` into `-H '@-'`, and end continued lines with a backtick:
 
 ```powershell
-curl.exe --fail -H "X-Api-Key: $env:_OCTOPRINT_API_KEY" `
+"X-Api-Key: $env:_OCTOPRINT_API_KEY" | curl.exe --fail -H '@-' `
   -F "file=@out/plate.gcode" -F "select=false" -F "print=false" `
-  "http://<octoprint-host>/api/files/local"
+  "http://127.0.0.1:15000/api/files/local"
 
 $sha = (Get-FileHash out\plate.gcode -Algorithm SHA256).Hash.ToLower()
-curl.exe --fail -H "X-Api-Key: $env:_MOONRAKER_API_KEY" `
+"X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail -H '@-' `
   -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$sha" -F "print=false" `
-  "http://<klipper-host>:7125/server/files/upload"
+  "http://127.0.0.1:17125/server/files/upload"
 ```
 
 After the upload, compare the name and size the host reports with the local file: OctoPrint's `GET /api/files/local/<name>` (`size`), or the `item.size` in Moonraker's answer.
 
-The OctoPrint commands ran against OctoPrint 2.0.3 with no printer connected. The bash and PowerShell uploads answered 201 with `done` true, both key headers were accepted, and the size from `GET /api/files/local/<name>` matched the file. A file copied into `watched` moved to `uploads` at the same size. With no printer connected, `GET /api/printer` and a `select` command with `print` true both answered 409. OctoPrint also reports `effectivePrint` false whenever no printer is connected, so these runs do not test the start option; leaving it off rests on the form value and the documented default. The Moonraker commands come from Moonraker's documentation and were not run.
+The OctoPrint commands ran against OctoPrint 2.0.3 at `127.0.0.1:15000`, the address the tunnel gives, with no printer connected. The bash and PowerShell (Windows PowerShell 5.1) uploads answered 201 with `done` true with the key read from standard input, the key was also accepted as `Authorization: Bearer`, and the size from `GET /api/files/local/<name>` matched the file. A file copied into `watched` moved to `uploads` at the same size. With no printer connected, `GET /api/printer` and a `select` command with `print` true both answered 409. OctoPrint also reports `effectivePrint` false whenever no printer is connected, so these runs do not test the start option; leaving it off rests on the form value and the documented default. The `ssh` tunnel commands were checked with `ssh -G` (OpenSSH 9.5 for Windows) but not run against a host. The Moonraker commands come from Moonraker's documentation and were not run.
 
 Read-only calls, for status when the user asks:
 
@@ -216,16 +236,18 @@ Start a print only when every item holds. Otherwise leave the uploaded file on t
 4. **The printer is idle.** If it is busy, disconnected, or in error, stop and report; do not connect it.
    - OctoPrint: `GET /api/printer` answers 200 with `state.flags.operational` and `state.flags.ready` true, and `state.flags.printing`, `paused`, and `error` false. It answers 409 when no printer is connected.
    - Moonraker: `GET /printer/info` shows `state` `ready`. `GET /printer/objects/query?print_stats&idle_timeout&pause_resume` shows `print_stats.state` `standby`, `complete`, or `cancelled`, `idle_timeout.state` not `Printing` (Klipper is running commands), and `pause_resume.is_paused` false. When the host has a job queue, `GET /server/job_queue/status` shows no `queued_jobs`, or `queue_state` `paused`.
-5. **One start call.** Upload with the start option off and compare the size, then send the host's start call for the path it returned. Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
+5. **One start call.** Upload with the start option off and compare the size, then send the host's start call for the path it returned, through the same tunnel or HTTPS address (Protecting the Connection). Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
 
    ```bash
-   # OctoPrint
-   curl --fail -H "X-Api-Key: $_OCTOPRINT_API_KEY" -H "Content-Type: application/json" \
+   # OctoPrint, through the tunnel
+   printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
+     curl --fail -H @- -H "Content-Type: application/json" \
      -d '{"command": "select", "print": true}' \
-     "http://<octoprint-host>/api/files/local/<path>"
-   # Moonraker
-   curl --fail -X POST -H "X-Api-Key: $_MOONRAKER_API_KEY" \
-     "http://<klipper-host>:7125/printer/print/start?filename=<path>"
+     "http://127.0.0.1:15000/api/files/local/<path>"
+   # Moonraker, through the tunnel
+   printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
+     curl --fail -X POST -H @- \
+     "http://127.0.0.1:17125/printer/print/start?filename=<path>"
    ```
 
 6. **Report.** Read the state once more (OctoPrint `state.flags.printing` true; Moonraker `print_stats.state` `printing`). If it does not show printing, report what it shows and do not send the start call again. Then tell the user the file, the host, the slicer's time estimate, how to cancel in the host's web interface, and that someone should watch the first layer and stay within reach of the printer.
@@ -237,7 +259,7 @@ Read on 2026-12-17.
 - OctoPrint 2.0 (connectors, `printer` storage, thumbnails, `M73`, API versioning, Python 3.9, the `slice` advisory): <https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.0>, <https://github.com/OctoPrint/OctoPrint/releases/tag/2.0.3>, <https://docs.octoprint.org/en/main/api/files.html>, <https://docs.octoprint.org/en/main/api/general.html>, <https://docs.octoprint.org/en/main/api/job.html>, <https://docs.octoprint.org/en/main/api/printer.html>, <https://docs.octoprint.org/en/main/api/system.html>, <https://docs.octoprint.org/en/main/configuration/config_yaml.html>
 - OctoPrint remote access: <https://octoprint.org/blog/2018/09/03/safe-remote-access/>
 - OctoPrint plugins and image: <https://github.com/paukstelis/Octoprint-Cancelobject/releases/tag/0.6.4>, <https://github.com/OctoPrint/OctoPrint-MoonrakerConnector/releases/tag/0.1.2>, <https://github.com/OctoPrint/OctoPrint-BambuConnector/releases/tag/0.1.1>, <https://github.com/guysoft/OctoPi>, <https://github.com/guysoft/OctoPi/releases/tag/1.1.0>
-- Moonraker (upload, printer calls, job queue, machine and power calls, authorization, OctoPrint emulation, object processing, Klipper requirements): <https://github.com/Arksine/moonraker/tree/v0.11.0>, <https://moonraker.readthedocs.io/en/latest/external_api/file_manager/>, <https://moonraker.readthedocs.io/en/latest/external_api/printer/>, <https://moonraker.readthedocs.io/en/latest/external_api/job_queue/>, <https://moonraker.readthedocs.io/en/latest/external_api/machine/>, <https://moonraker.readthedocs.io/en/latest/external_api/devices/>, <https://moonraker.readthedocs.io/en/latest/external_api/integrations/>, <https://moonraker.readthedocs.io/en/latest/configuration/>, <https://moonraker.readthedocs.io/en/latest/installation/>
+- Moonraker (upload, printer calls, job queue, machine and power calls, authorization, HTTPS port and certificates, OctoPrint emulation, object processing, Klipper requirements): <https://github.com/Arksine/moonraker/tree/v0.11.0>, <https://moonraker.readthedocs.io/en/latest/external_api/file_manager/>, <https://moonraker.readthedocs.io/en/latest/external_api/printer/>, <https://moonraker.readthedocs.io/en/latest/external_api/job_queue/>, <https://moonraker.readthedocs.io/en/latest/external_api/machine/>, <https://moonraker.readthedocs.io/en/latest/external_api/devices/>, <https://moonraker.readthedocs.io/en/latest/external_api/integrations/>, <https://moonraker.readthedocs.io/en/latest/configuration/>, <https://moonraker.readthedocs.io/en/latest/installation/>
 - Klipper: <https://github.com/Klipper3d/klipper/tree/v0.14.0>, <https://www.klipper3d.org/Installation.html>, <https://www.klipper3d.org/Exclude_Object.html>, <https://github.com/Klipper3d/klipper/blob/master/docs/Config_Reference.md>, <https://github.com/Klipper3d/klipper/blob/master/docs/Slicers.md>, <https://github.com/Klipper3d/klipper/blob/master/docs/OctoPrint.md>
 - Mainsail and Fluidd: <https://github.com/mainsail-crew/mainsail/releases/tag/v2.19.0>, <https://github.com/fluidd-core/fluidd/releases/tag/v1.38.2>, <https://docs.mainsail.xyz/>, <https://github.com/mainsail-crew/mainsail-config>, <https://github.com/mainsail-crew/MainsailOS/releases/tag/3.0.2>, <https://docs.mainsail.xyz/mainsailos/getting-started/raspberry-pi/>, <https://docs.mainsail.xyz/mainsailos/getting-started/first-boot/>, <https://docs.fluidd.xyz/>, <https://github.com/fluidd-core/fluidd-config>, <https://github.com/dw-0/kiauh/tree/v6.3.4>
 - Other hosts: <https://github.com/Duet3D/DuetWebControl/releases/tag/v3.7.1>, <https://github.com/prusa3d/Prusa-Link/releases/tag/0.8.1>, <https://github.com/kliment/Printrun/releases/tag/printrun-2.2.0>

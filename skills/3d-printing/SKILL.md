@@ -24,9 +24,9 @@ Design parts that print, fit, and fasten, model them in the CAD program at hand,
 3. **Sizes.** Take fits, holes, and fastener sizes from the tables here and in the references. Keep standard values as published.
 4. **Model.** Use the user's CAD program (see Modeling Route by Program). Work in millimeters. Model each part as one closed solid.
 5. **Export.** Binary STL or 3MF in millimeters for printing; STEP for exchange with other CAD programs. STL has no units; 3MF stores units and can hold several placed parts.
-6. **Check the mesh.** Closed (every edge shared by exactly two faces), normals outward, one shell per part, the size as designed, inside the build volume.
+6. **Check the mesh** with `scripts/check-stl.py`: closed (every edge shared by exactly two faces), normals outward, one shell per part, the size as designed, inside the build volume.
 7. **Slice.** Run a slicer from its command line with the printer's profile. Several parts can share one plate and one G-code file.
-8. **Check the G-code** with the list in Slicing to G-code, then hand the file to the person with what was checked. When the user asks, upload it to their print host with the start option off, and start it only as Print Hosts allows.
+8. **Check the G-code** with `scripts/check-gcode.py`, which runs the list in Slicing to G-code, then hand the file to the person with its output. When the user asks, upload it to their print host with the start option off, and start it only as Print Hosts allows.
 
 Safety rules:
 
@@ -122,14 +122,20 @@ Slice from the command line with a profile for the printer and filament. The pro
 | CuraEngine 5 | `CuraEngine slice -j machine.def.json -l part.stl -o part.gcode`; the definition needs its whole `inherits` chain, and there is no auto-arrange, so place each model with `-s mesh_position_x=...` after its `-l` |
 | Simplify3D | No command line; the person slices in the app |
 
-Check every G-code file before handing it over:
+Check every G-code file before handing it over. `scripts/check-gcode.py` runs every check below and prints PASS, FAIL, or UNVERIFIED for each, with every limit taken from the printer and filament profile:
+
+```text
+python scripts/check-gcode.py plate.gcode --bed 220x220 --max-z 250 --nozzle 190-220 --bed-temp 50-70 --parts 2
+```
+
+Report its output with the file. A FAIL means the file must not be printed as it is. An UNVERIFIED item, such as a start macro the script cannot read, is checked by hand, and starting is left to the user. Pass `--allow` or `--start-macro` only for a command or macro checked against the printer's documentation; `references/printers-and-slicers.md` explains every option.
 
 - The file exists and is not empty. Verify that the target printer's homing sequence homes every required axis before printing moves: an unqualified `G28` homes all axes, while axis-specific `G28` commands home only the named axes. Allow pre-homing moves only when they are part of the printer maker's documented safe sequence.
 - An `M109` (wait for the nozzle) to the filament's temperature comes before the first extruding move.
 - On Klipper, inspect the target printer's active `START_PRINT` definition and any macros it calls. Verify that the supplied parameters match those definitions, that the required axes are homed and heater waits complete before extrusion, and that the call precedes extrusion. If the definitions cannot be verified, report homing/heating as unverified and leave starting to the user.
 - Resolve physical X, Y, and Z positions through both `G90` and `G91`, accounting for coordinate offsets introduced by `G92`. Check every move against the lower and upper limits of the printer's stated travel/build volume, using bed bounds where no wider travel is documented; report unresolved motion as unverified.
 - Validate hotend (`M104`, `M109`) and bed (`M140`, `M190`) targets in command order against the verified printer/filament profile and hardware limits, allowing 0 (off) and documented lower probing or standby targets. Before each extrusion, require the active nozzle's printing-range target and a completed nozzle wait not invalidated by a later shutdown or target/tool change that requires reheating; lower nozzle probing or standby targets are valid only during non-extruding phases.
-- No command that changes firmware settings or stops the machine: `M500`, `M502`, `M303`, `M92`, `M206`, `M428`, `M851`, `M997`, or `M112`.
+- No command that changes firmware settings or stops the machine: `M500`, `M502`, `M303`, `M92`, `M206`, `M428`, `M851`, `M211`, `M997`, `M112`, or Klipper's `SAVE_CONFIG`. Any other command not checked against the printer's documentation and its maker's profile fails too.
 - The extrusion mode is set (`M82` or `M83`), and the total extrusion is positive.
 - Every expected part has actual extrusion toolpaths. Use object labels (`; printing object`, `M486`, `;MESH:`, `EXCLUDE_OBJECT_DEFINE`) to identify distinct objects, then verify extruding moves within each object's labeled sections; declarations or repeated labels alone are not proof. Without usable labels, verify the expected parts' separate extrusion islands on layers just above the first where every part is still printing, excluding skirts, purge lines, and other auxiliary toolpaths.
 - No `G2` or `G3` arcs unless the firmware and any viewer handle them (PrusaSlicer `arc_fitting = disabled` is the default).
@@ -142,7 +148,7 @@ A print host (OctoPrint, or Klipper with Moonraker and Mainsail or Fluidd) store
 - Reach a host by its `.local` name (`octopi.local`, `mainsailos.local`) or the IP address from the router, in a browser or over SSH; the computer needs no cable to the printer. Keep hosts off the open internet.
 - Match the slicer to the host: flavor `klipper` with PrusaSlicer's label style `firmware` for Klipper (writes `EXCLUDE_OBJECT_DEFINE`; needs `[exclude_object]`), and label style `octoprint` for OctoPrint's Cancel Objects plugin on a Marlin printer.
 - OctoPrint 2.0 reaches printers through connectors (serial over USB, plus Moonraker and Bambu plugins), and calls the printer's own storage `printer`, not `sdcard`.
-- PrusaSlicer's command line cannot upload. Upload with the host's HTTP API (OctoPrint `POST /api/files/local`, Moonraker `POST /server/files/upload`, each with `print=false` and the key from an environment variable), or copy the file over SSH into the host's G-code folder (`~/printer_data/gcodes/` for Klipper, `~/.octoprint/watched/` for OctoPrint) under a new file name, never while the printer is printing.
+- PrusaSlicer's command line cannot upload. Upload with the host's HTTP API through an SSH tunnel or over HTTPS that checks the host's certificate, never plain `http://` across the network (OctoPrint `POST /api/files/local`, Moonraker `POST /server/files/upload`, each with `print=false` and the key from an environment variable), or copy the file over SSH into the host's G-code folder (`~/printer_data/gcodes/` for Klipper, `~/.octoprint/watched/` for OctoPrint) under a new file name, never while the printer is printing.
 - Reading status is safe (OctoPrint `GET /api/job`, Moonraker `GET /printer/objects/query?print_stats`). Start a print only as Starting a Print in `references/print-hosts.md` allows. Pause, resume, or cancel only when the user asks; never move, heat, send G-code, connect the printer, switch power, or restart the firmware or a service.
 
 ## From Prototype to Production
@@ -175,6 +181,13 @@ STL models of molded features as they appear in consumer products and electronic
 | [base-groove.stl](assets/base-groove.stl) | Open box with a groove in a thickened rim: 50 x 40 x 15; wall and floor 2.0; corner radii 3.0 outside, 1.0 inside; rim 3.6 wide with a 45-degree underside; groove 1.6 wide x 2.5 deep |
 | [hex-nut-pocket.stl](assets/hex-nut-pocket.stl) | M3 nut pocket over a clearance hole: block 16 x 16 x 8; pocket 6.1 across flats, 3.0 deep; hole 3.4 |
 | [print-in-place-hinge.stl](assets/print-in-place-hinge.stl) | Two leaves and a captive pin that print assembled; prints standing: knuckles 7.0 across; pin 3.0 in a 3.6 bore; 45-degree knuckle faces; leaves 25 x 2.0; 18.85 tall |
+
+## Scripts
+
+Python 3, standard library only. Each reads files and sends nothing to a printer; `--help` lists the options.
+
+- [check-gcode.py](scripts/check-gcode.py): the G-code checks in Slicing to G-code, for a G-code file or one plate of a `.gcode.3mf`.
+- [check-stl.py](scripts/check-stl.py): the mesh checks (closed, manifold, outward, one shell per part, size), for binary or ASCII STL.
 
 ## References
 

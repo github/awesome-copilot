@@ -136,17 +136,31 @@ G92 E0                              ; reset the extruder position
 
 ## Checking G-code Before Printing
 
-Check every file before handing it over, and report the results with the file. A script that reads the file line by line can do every check.
+Check every file before handing it over with the skill's `scripts/check-gcode.py` (Python 3, standard library only), and report its output with the file. It reads the file and sends nothing to a printer. Every limit comes from the printer and filament profile; none has a default:
+
+```text
+python scripts/check-gcode.py out/plate.gcode --bed 220x220 --max-z 250 --nozzle 190-220 --bed-temp 50-70 --parts 2
+```
+
+Each check prints PASS, FAIL, or UNVERIFIED. FAIL means the file must not be printed as it is. UNVERIFIED means the script could not decide, such as a start macro it cannot read or a move it cannot place: check that item by hand, report it, and leave starting to the user. The exit code is 0 when every check passes, 1 on a failure, and 3 when only unverified items remain. Options for printers that need them (`--help` lists them all):
+
+- `--travel=X0:X1,Y0:Y1` when the printer's stated travel is wider than its bed, such as a purge line at Y-2.
+- `--nozzle-standby LO-HI` for a lower nozzle target that the maker's profile uses while nothing extrudes, such as probing at 170 C.
+- `--allow CMD,...` for a command checked against the printer's documentation and its maker's profile, such as Prusa's `M862.3`, or `G2,G3` when the firmware and any viewer handle arcs.
+- `--start-macro NAME` once the macro's definition on the printer has been read and it homes X, Y, and Z and waits for the nozzle.
+- `--plate N` for one plate of a `.gcode.3mf`.
+
+The checks:
 
 - **The file exists and is not empty.** A slicer can exit without an error and write nothing.
-- **Homing first.** `G28` comes before the first move that extrudes.
-- **Heat before extruding.** An `M109` to a temperature inside the filament's range comes before the first move that extrudes. An `M104` alone does not wait.
-- **Start macros.** On Klipper the start G-code often calls `START_PRINT` with the temperatures as parameters instead of `G28` and `M109`. Then check that the macro runs before the first extrusion and that its `EXTRUDER_TEMP` and `BED_TEMP` values are inside the filament's range; the `M140 S0` and `M104 S0` before it only stop the slicer's own heating.
-- **On the bed.** Follow `G90`, `G91`, and `G92` to know where the head is. In absolute mode, every X and Y stays inside the bed or the printer's stated travel, and Z never exceeds the build height.
-- **Temperatures.** Every `M104` and `M109` value is 0 or inside the filament maker's nozzle range; every `M140` and `M190` value is 0 or inside the bed range.
+- **Homing first.** X, Y, and Z are homed before every move that extrudes. A `G28` with no axis letters homes all three; `G28 X Y` homes only those named; `M84` or `M18` turns the motors off and loses the homing. A move before homing is allowed only when the printer maker's start sequence makes it.
+- **Heat before extruding.** Every move that extrudes comes after an `M109` (or `M116`) to a temperature inside the filament's range, and no `M104 S0`, lower standby target, or tool change has undone that wait since. An `M104` alone does not wait; raising or lowering the target within the range keeps the wait.
+- **Start macros.** On Klipper the start G-code often calls `START_PRINT` with the temperatures as parameters instead of `G28` and `M109`. Read the macro's definition in `printer.cfg` and any macros it calls: it must home X, Y, and Z and wait for the heaters before the first extrusion, and its `EXTRUDER_TEMP` and `BED_TEMP` values must be inside the filament's range. The `M140 S0` and `M104 S0` before it only stop the slicer's own heating. Until the definition is read, homing and heating are unverified.
+- **On the bed.** Follow `G90`, `G91`, and `G92` to know where the head is. Every move, arcs along their whole path, stays inside the bed or the printer's stated travel, and Z stays between 0 and the build height. A move whose position cannot be known, such as a relative move from an unknown position, is unverified.
+- **Temperatures.** Every `M104` and `M109` value is 0, inside the filament maker's nozzle range, or a lower probing or standby target from the maker's profile; every `M140` and `M190` value is 0 or inside the bed range.
 - **No setting changes.** Reject commands that alter firmware settings or safety limits, including `M500` (save to EEPROM), `M502` (factory reset), `M303` (PID autotune), `M92` (steps per mm), `M206` and `M428` (home offsets), `M851` (probe offset), `M211` (software endstops), `M997` (firmware update), `M112` (emergency stop), or Klipper's `SAVE_CONFIG`. This list is not exhaustive: verify any other command against the target printer's documented behavior and verified profile; unresolved commands fail this check.
 - **Extrusion.** `M82` or `M83` states the extrusion mode, and the total extrusion is positive.
-- **Every part present.** Count the object labels (`; printing object`, `M486`, Cura's `;MESH:`, Klipper's `EXCLUDE_OBJECT_DEFINE`). Without labels, count separate islands of extrusion on the layers above the first; the skirt and purge line sit on or under the first layer.
+- **Every part present.** Each expected part has moves that extrude inside its own labeled section (`; printing object`, `M486`, Cura's `;MESH:`, Klipper's `EXCLUDE_OBJECT_START`); a label that only declares an object is no proof. Without labels, count separate islands of extrusion on the layers just above the first, leaving out skirts, brims, purge lines, wipe and prime towers, and supports.
 - **Report** the layer count, the print height, the highest move, the slicer and flavor, the slicer's time and filament estimates, any `G2` or `G3` arcs, and any `M201` to `M205` limits.
 
 ## STL and 3MF
@@ -155,11 +169,18 @@ Check every file before handing it over, and report the results with the file. A
 - **3MF** stores units (millimeters by default), several objects, their placement on the plate, and materials. Slicer settings inside a 3MF are vendor metadata, such as PrusaSlicer's `Metadata/Slic3r_PE.config`, so another slicer ignores them.
 - **STEP** keeps exact CAD surfaces for exchange between CAD programs; slicers mesh it on import.
 
-Check every mesh before slicing: every edge shared by exactly two facets with opposite directions (closed and consistently wound), a positive signed volume (normals outward), one shell per part, and the expected size.
+Check every mesh before slicing: every edge shared by exactly two facets with opposite directions (closed and consistently wound), a positive signed volume for every shell (normals outward), one shell per part, and the expected size. The skill's `scripts/check-stl.py` runs these checks on binary and ASCII STL:
+
+```text
+python scripts/check-stl.py out/base.stl out/bolt.stl --max-size 220x220x250
+python scripts/check-stl.py out/base.stl --size 40x40x15.75
+```
+
+`--size` compares one file with its designed size (within `--tol`, 0.1 mm by default), and `--shells N` accepts a print-in-place assembly made of N separate shells. With several files it also prints the gap between them. For a 3MF, check the STL of each part.
 
 ## Bambu Printers and .gcode.3mf
 
-Bambu printers print a `.gcode.3mf` file: a 3MF package that holds the G-code for each plate at `Metadata/plate_<n>.gcode`. Bambu Studio and OrcaSlicer write it. To check the G-code, read that entry from the package (it is a ZIP file) and run the same checks.
+Bambu printers print a `.gcode.3mf` file: a 3MF package that holds the G-code for each plate at `Metadata/plate_<n>.gcode`. Bambu Studio and OrcaSlicer write it. To check the G-code, read that entry from the package (it is a ZIP file) and run the same checks; `check-gcode.py` reads it from the package itself, with `--plate N` when there is more than one plate.
 
 ## Sources
 
