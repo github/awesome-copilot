@@ -326,6 +326,9 @@ def check(lines, a):
         if m:
             cmd = m.group(1).upper() + m.group(2)
             rest = code[m.end():]
+            if "(" in rest or ")" in rest:
+                unknown.setdefault("parenthesized syntax", [no, 0])[1] += 1
+                continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             params = {}
         else:
@@ -338,9 +341,12 @@ def check(lines, a):
             t = int(float(m.group(2)))
             if t != active:
                 active = t
-                if t not in tools:
-                    tools[t] = {"target": None, "ready": None,
-                                "why": "tool change to T%d at line %d: the script cannot tell whether it shares the nozzle" % (t, no)}
+                st = tools.setdefault(t, {"target": None, "ready": None, "why": ""})
+                st["ready"] = None
+                st["why"] = (
+                    "tool change to T%d at line %d: a new nozzle wait is needed "
+                    "because the tool may have cooled to standby" % (t, no)
+                )
             continue
 
         key = cmd
@@ -546,8 +552,12 @@ def check(lines, a):
                     layers[round(z, 3)].extend((p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:]))
                 elif None not in (x0, y0, pos["X"], pos["Y"]):
                     layers[round(z, 3)].append((x0, y0, pos["X"], pos["Y"]))
+            has_xy_path = (
+                None not in (x0, y0, pos["X"], pos["Y"])
+                and (path is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS)
+            )
             for st in styles.values():
-                if st["current"] is not None:
+                if st["current"] is not None and has_xy_path:
                     st["objects"][st["current"]] += delta
 
     results = []
@@ -662,7 +672,7 @@ def check(lines, a):
         if found == a.parts:
             add("parts", "PASS", text)
         elif found < a.parts:
-            add("parts", "FAIL", text + "; a part is missing or parts touch: turn on object labels")
+            add("parts", "UNVERIFIED", text + "; small parts or sub-cell gaps can hide islands: turn on object labels")
         else:
             add("parts", "UNVERIFIED", text + "; a part can print as several islands: turn on object labels")
 
