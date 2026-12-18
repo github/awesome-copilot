@@ -148,6 +148,9 @@ def nesting(tris, shells):
     for i, p in enumerate(points):
         depth = 0
         for j, other in enumerate(shells):
+            work += 1
+            if work > WINDING_BUDGET:
+                return None
             lo, hi = boxes[j]
             if i == j or not all(lo[k] <= p[k] <= hi[k] for k in range(3)):
                 continue

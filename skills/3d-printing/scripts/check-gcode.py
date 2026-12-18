@@ -73,6 +73,7 @@ KNOWN = {
 # Known only in a RepRapFirmware file: Marlin and Klipper do not wait on M116.
 RRF_KNOWN = {"M116"}
 LIMITS = {"M201", "M203", "M204", "M205", "SET_VELOCITY_LIMIT"}
+KNOWN -= LIMITS  # Motion-limit overrides require profile verification via --allow.
 AUX_FEATURES = ("skirt", "brim", "wipe", "prime", "purge", "support", "custom")
 NOZZLE_PARAMS = ("EXTRUDER", "HOTEND", "NOZZLE")
 STYLE_NAMES = {
@@ -283,9 +284,13 @@ def read_lines(opener, budget):
     total = 0
     with opener() as fh:
         while True:
-            chunk = fh.readline(MAX_LINE)
+            chunk = fh.readline(MAX_LINE + 1)
+            if len(chunk) > MAX_LINE:
+                raise ReadError("physical line exceeds the 1 MiB line limit")
             if not chunk:
                 return
+            if b"\r" in chunk.rstrip(b"\r\n"):
+                raise ReadError("embedded carriage return: use LF or CRLF command terminators")
             total += len(chunk)
             if total > budget:
                 raise ReadError("more than %d MiB once decompressed, over the size budget (--max-mb)" % (budget >> 20))
@@ -512,7 +517,10 @@ def check(read, a):
         if key in FORBIDDEN:
             forbidden.add((no, key))
             continue
-        allowed = key in KNOWN or (rrf and key in RRF_KNOWN) or key in allow or key in macros
+        allowed = (
+            (key in KNOWN and not ("klipper" in low and key == "G29"))
+            or (rrf and key in RRF_KNOWN) or key in allow or key in macros
+        )
         if not allowed:
             note_unknown(key, no)
         if key in LIMITS:
@@ -554,14 +562,12 @@ def check(read, a):
             elif key not in KNOWN:
                 # A macro or another command whose moves and heating the script cannot see.
                 pos.update(dict.fromkeys("XYZ"))
-                if not allowed:
-                    for ax in "XYZ":
-                        if homed[ax] is False:
-                            homed[ax] = None
-                    if len(home_events) < 8:
-                        home_events.append((no, clip(key, 40)))
-                    for st in tools.values():
-                        st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
+                for ax in "XYZ":
+                    homed[ax] = None
+                if len(home_events) < 8:
+                    home_events.append((no, clip(key, 40)))
+                for st in tools.values():
+                    st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
             continue
         if key != cmd and not allowed:
             continue  # a variant the script cannot follow, already reported
@@ -586,14 +592,14 @@ def check(read, a):
             if len(home_events) < 8:
                 home_events.append((no, "G28"))
         elif cmd in ("M84", "M18"):
-            letters = set(re.findall(r"[XYZE]", rest.upper()))
+            letters = set("XYZ") if e_rule == "klipper" else set(re.findall(r"[XYZE]", rest.upper()))
             if not letters and "S" in words:
                 continue  # sets the idle timeout
             for ax in (letters & set("XYZ")) if letters else "XYZ":
                 homed[ax], pos[ax] = False, None
         elif cmd in ("M104", "M109"):
             t = int(words["T"]) if "T" in words else active
-            v = words.get("S", words.get("R"))
+            v = words.get("S", 0.0) if e_rule == "klipper" else words.get("S", words.get("R"))
             if v is None:
                 if cmd == "M109":
                     wait_current(t, no, cmd)
@@ -875,7 +881,7 @@ def check(read, a):
                "2 to %d: %s) (need %d)" % (plural(found, "island"), len(counts) + 1,
                                            " ".join(str(c) for c in counts) or "none", a.parts)
         if found == a.parts:
-            add("parts", "PASS", text)
+            add("parts", "UNVERIFIED", text + "; island count alone cannot identify distinct parts: turn on object labels")
         elif found < a.parts:
             add("parts", "UNVERIFIED", text + "; small parts or sub-cell gaps can hide islands: turn on object labels")
         else:
