@@ -8,10 +8,13 @@ trackers/SDKs, cookies, permissions, headers (HTML without a CSP meta tag). Find
 a human verdict, not a verdict: compare them with what the README and privacy policy promise.
 
 Only hostnames are reported for URLs, never paths, query strings or credentials; a URL whose host
-cannot be read safely is listed as incomplete. Network code is reported by library name, not source text.
+cannot be read safely is listed as incomplete. A JS string joined with "+" to something other than a
+string literal, and ending inside its authority, is reported as a host built at run time. Network code is reported by library name, not source text.
 Symbolic links are not followed and pipes, sockets and devices are not read; both are listed as
 incomplete. Use --build-output when PATH is a built site, so folders named build/, out/, release/ etc.
-inside it are scanned too. Files that cannot be read or are larger than --max-mb are
+inside it are scanned too. In a source scan, bin/, obj/, target/, build/, out/ and release/ are skipped
+only where they are known build output, test folders are skipped, and each such folder is listed under
+"skipped" (it does not change the exit code). Files that cannot be read or are larger than --max-mb are
 listed as "incomplete" rather than silently skipped.
 
 Exit codes: 0 nothing found, 1 findings, 2 incomplete scan or bad target.
@@ -29,9 +32,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
-SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", "bin", "obj", "target", ".dart_tool",
-             "build", ".gradle", "Pods", ".next", ".astro", "out", "release", "coverage", ".pytest_cache",
-             "site-packages", "tests", "test", "__tests__"}
+# Dependency folders, virtual environments and caches: never the project's own shipped code, skipped quietly.
+QUIET_SKIP = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".dart_tool", ".gradle", "Pods", ".next",
+              ".astro", "coverage", ".pytest_cache", "site-packages"}
+TEST_DIRS = {"tests", "test", "__tests__"}
+DOTNET_PROJECT = {".csproj", ".fsproj", ".vbproj", ".sln"}
 TEXT_EXT = {".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".astro", ".vue", ".svelte",
             ".py", ".pyw", ".cs", ".dart", ".rs", ".json", ".xml", ".yaml", ".yml", ".toml", ".gradle", ".kts",
             ".csproj", ".txt", ".plist", ".webmanifest", ".php", ".svg"}
@@ -132,9 +137,36 @@ class MarkupScanner(HTMLParser):
 ALWAYS_SKIP = {"node_modules", ".git"}
 
 
-def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool = False):
+def skip_reason(d: Path) -> str | None:
+    """Why folder d is left out of a source scan: "" to skip it quietly, a reason to skip it and list it
+    under "skipped", or None to scan it. Names such as bin/ and release/ are skipped only where they are
+    known build output, so Rust src/bin/, a Node CLI's bin/ and Android src/release/ are scanned."""
+    name, parent = d.name, d.parent
+    if name in QUIET_SKIP or name.startswith("."):
+        return ""
+    if name in TEST_DIRS:
+        return "test folder (tests do not ship); rerun with --build-output to include it"
+    try:
+        if name in {"bin", "obj"} and any(p.suffix.lower() in DOTNET_PROJECT for p in parent.iterdir()):
+            return ".NET build output next to a project file; rerun with --build-output to include it"
+        if name == "target" and any((parent / n).is_file() for n in ("Cargo.toml", "pom.xml", "build.sbt")):
+            return "Rust or Maven build output; rerun with --build-output to include it"
+    except OSError:
+        return None
+    if name in {"build", "out", "release"} and parent.name != "src":
+        return "build output folder; scan the built app with --build-output if it ships"
+    return None
+
+
+def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool = False,
+          skipped: list[dict] | None = None):
     def rel(p: Path) -> str:
         return str(p.relative_to(root)) if root.is_dir() else p.name
+
+    def excluded(e: Path) -> str | None:
+        if build_output:
+            return "" if e.name in ALWAYS_SKIP else None
+        return skip_reason(e)
 
     if not root.is_dir() and not root.is_file():
         incomplete.append({"path": root.name, "reason": "not a regular file or directory, not read"})
@@ -146,7 +178,6 @@ def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool
         else:
             yield root
         return
-    skip = ALWAYS_SKIP if build_output else SKIP_DIRS
     stack = [root]
     while stack:
         d = stack.pop()
@@ -160,13 +191,15 @@ def files(root: Path, max_bytes: int, incomplete: list[dict], build_output: bool
                 if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
                     # Never follow links out of (or back into) the scanned tree, but say what was left out
                     # when it would otherwise have been scanned.
-                    if (e.name not in skip and not (e.name.startswith(".") and not build_output)
-                            and (e.suffix.lower() in TEXT_EXT or e.name in DEPENDENCY_FILES or e.is_dir())):
+                    if (e.suffix.lower() in TEXT_EXT or e.name in DEPENDENCY_FILES or e.is_dir()) and excluded(e) is None:
                         incomplete.append({"path": rel(e), "reason": "symbolic link or junction, not followed; scan its target separately"})
                     continue
                 if e.is_dir():
-                    if e.name not in skip and not (e.name.startswith(".") and not build_output):
+                    why = excluded(e)
+                    if why is None:
                         stack.append(e)
+                    elif why and skipped is not None:
+                        skipped.append({"path": rel(e), "reason": why})
                 elif e.suffix.lower() in TEXT_EXT or e.name in DEPENDENCY_FILES:
                     if e.name == "package-lock.json":
                         continue
@@ -223,10 +256,10 @@ def srcset_urls(value: str) -> list[str]:
 HEX = set("0123456789abcdefABCDEF")
 
 
-def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, bool]:
+def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, bool, int]:
     """Decode the CSS or JS literal that starts at text[pos] (just after its opening quote, if any).
 
-    Returns (value, closed). Escapes are decoded the way the language does (JS \\xHH, \\uHHHH, \\u{H..};
+    Returns (value, closed, end): end is the index of the character that stopped reading. Escapes are decoded the way the language does (JS \\xHH, \\uHHHH, \\u{H..};
     CSS \\H{1,6}), so a URL is read as the browser sees it. Reading stops at the closing quote, or for an
     unquoted CSS url() at ASCII whitespace or ")", or after MAX_LITERAL decoded characters (closed is False then).
     """
@@ -234,14 +267,14 @@ def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, boo
     i, n = pos, len(text)
     while i < n:
         if len(out) >= MAX_LITERAL:
-            return "".join(out), False
+            return "".join(out), False, i
         c = text[i]
         if quote and c == quote:
-            return "".join(out), True
+            return "".join(out), True, i
         if not quote and (c in ASCII_WS or c in ")\"'("):
-            return "".join(out), True
+            return "".join(out), True, i
         if quote != "`" and c in "\r\n":
-            return "".join(out), True  # unterminated string ends at the line break
+            return "".join(out), True, i  # unterminated string ends at the line break
         if c != "\\" or i + 1 >= n:
             out.append(c)
             i += 1
@@ -285,14 +318,33 @@ def decode_literal(text: str, pos: int, lang: str, quote: str) -> tuple[str, boo
         else:
             out.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}.get(nxt, nxt))
             i += 2
-    return "".join(out), True
+    return "".join(out), True, i
 
 
-def url_host(url: str, complete: bool = True) -> tuple[str, str | None]:
+CSS_WS = re.compile(f"[{ASCII_WS}]*")
+JS_JOIN = re.compile(r"\s*\+\s*([\"'`])")
+
+
+def literal_continues(text: str, end: int) -> bool:
+    """True when the JS string that closed at text[end] is followed by "+", so more text is joined onto it."""
+    return bool(re.match(r"\s*\+(?!\+)", text[end + 1:end + 200]))
+
+
+def bad_unquoted_css_url(text: str, end: int) -> bool:
+    """True when an unquoted CSS url() stopped at something other than ")" (after optional whitespace).
+
+    CSS makes that a bad URL, which the browser does not load: url(https://alice s3cr@cdn/x) is not a
+    request to "alice"."""
+    m = CSS_WS.match(text, end)
+    return m.end() >= len(text) or text[m.end()] != ")"
+
+
+def url_host(url: str, complete: bool = True, continued: bool = False) -> tuple[str, str | None]:
     """Hostname of url, if it is an http(s) or protocol-relative URL.
 
     url must be the whole decoded value (an attribute value, a decoded literal or one srcset URL);
-    complete is False when it was cut at MAX_LITERAL. The whole authority (up to "/", "\\", "?" or "#",
+    complete is False when it was cut at MAX_LITERAL; continued is True when it is a JS string joined to
+    more text with "+", so an authority that runs to its end is not known yet. The whole authority (up to "/", "\\", "?" or "#",
     as browsers read it) is taken before splitting at its last "@", so userinfo, even with spaces, commas
     or escaped characters in it, is never mistaken for the host. Returns ("host", name), ("dynamic", None)
     for a templated host, ("long", None) when the authority is over MAX_AUTHORITY characters or was cut,
@@ -313,7 +365,9 @@ def url_host(url: str, complete: bool = True) -> tuple[str, str | None]:
     hostport = url[start:end].rpartition("@")[2]
     if not hostport:
         return "none", None
-    if "{" in hostport:  # ${host} or {{ host }}
+    # "https://admin:" + token + "@api.example.com": the literal ends inside the userinfo, so what looks
+    # like its host may be a username or part of a token.
+    if "{" in hostport or (continued and end == len(url)):  # ${host} or {{ host }}
         return "dynamic", None
     try:
         parsed = urlparse("https://" + hostport)
@@ -349,9 +403,11 @@ def manifest_source_set(f: Path) -> str:
     return f.parent.name.lower()
 
 
-def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_output: bool = False) -> tuple[list[dict], list[dict]]:
+def scan(root: Path, allow: set[str], own: set[str], max_bytes: int,
+         build_output: bool = False) -> tuple[list[dict], list[dict], list[dict]]:
     out: list[dict] = []
     incomplete: list[dict] = []
+    skipped: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
     root_is_dir = root.is_dir()
 
@@ -365,8 +421,8 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
             seen.add(key)
             out.append({"category": cat, "file": name, "line": line, "detail": detail})
 
-    def check_url(f, line, label, url, complete=True):
-        kind, h = url_host(url, complete)
+    def check_url(f, line, label, url, complete=True, continued=False):
+        kind, h = url_host(url, complete, continued)
         if kind == "host":
             if h not in own and not any(h == a or h.endswith("." + a) for a in allow):
                 add("fetch", f, line, f"{label} -> {h}")  # hostname only: no userinfo, path, query or fragment
@@ -377,7 +433,7 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
         elif kind == "bad":
             incomplete.append({"path": f"{rel(f)}:{line}", "reason": f"{label}: URL host could not be read, check it by hand"})
 
-    for f in files(root, max_bytes, incomplete, build_output):
+    for f in files(root, max_bytes, incomplete, build_output, skipped):
         try:
             text = read_regular(f, max_bytes)
         except OSError as e:
@@ -400,8 +456,24 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
                     add("header", f, 1, "HTML page without a Content-Security-Policy meta tag")
             for name, lang, pat in TEXT_FETCH_PATTERNS:
                 for m in pat.finditer(text):
-                    value, closed = decode_literal(text, m.end(), lang, m.group(1))
-                    check_url(f, line_of(m.start()), name, value, closed)
+                    quote = m.group(1)
+                    value, closed, end = decode_literal(text, m.end(), lang, quote)
+                    if lang == "css" and not quote and closed and "url(" in m.group(0) and bad_unquoted_css_url(text, end):
+                        continue  # a bad URL: the browser loads nothing
+                    continued = False
+                    if lang == "js" and quote:
+                        # Join "a" + "b" + `c` as JS does; anything else after "+" makes the rest unknown.
+                        while closed and end < len(text) and text[end] == quote and len(value) < MAX_LITERAL:
+                            nxt = JS_JOIN.match(text, end + 1)
+                            if not nxt:
+                                continued = literal_continues(text, end)
+                                break
+                            quote = nxt.group(1)
+                            more, closed, end = decode_literal(text, nxt.end(), lang, quote)
+                            value += more
+                        if len(value) >= MAX_LITERAL:
+                            closed = False
+                    check_url(f, line_of(m.start()), name, value, closed, continued)
             m = ELECTRON_RISK.search(text)
             if m:
                 add("permission", f, line_of(m.start()), f"Electron: {m.group(0)}")
@@ -427,7 +499,8 @@ def scan(root: Path, allow: set[str], own: set[str], max_bytes: int, build_outpu
         if "capabilities" in f.parts and ext == ".json" and re.search(r"\"http:(default|allow)", text):
             add("permission", f, 1, "Tauri http capability enabled")
 
-    return out, incomplete
+    skipped.sort(key=lambda i: i["path"])
+    return out, incomplete, skipped
 
 
 def main() -> int:
@@ -447,10 +520,10 @@ def main() -> int:
     if not root.exists():
         print(f"error: {safe(args.path)} does not exist", file=sys.stderr)
         return 2
-    findings, incomplete = scan(root, set(args.allow), set(args.own), int(args.max_mb * 1_000_000), args.build_output)
+    findings, incomplete, skipped = scan(root, set(args.allow), set(args.own), int(args.max_mb * 1_000_000), args.build_output)
 
     if args.json:
-        print(json.dumps({"findings": findings, "incomplete": incomplete}, ensure_ascii=False, indent=2))
+        print(json.dumps({"findings": findings, "incomplete": incomplete, "skipped": skipped}, ensure_ascii=False, indent=2))
     else:
         order = ["tracker", "fetch", "network code", "dependency", "cookie", "permission", "header"]
         for cat in order:
@@ -465,6 +538,12 @@ def main() -> int:
             print(f"\n== incomplete ({len(incomplete)}): these were NOT scanned")
             for i in incomplete[:60]:
                 print(f"  {safe(i['path'])}  {safe(i['reason'])}")
+        if skipped:
+            print(f"\n== skipped folders ({len(skipped)}): not scanned; a claim that depends on them is unverified")
+            for i in skipped[:60]:
+                print(f"  {safe(i['path'])}  {safe(i['reason'])}")
+            if len(skipped) > 60:
+                print(f"  ... {len(skipped) - 60} more")
         if incomplete:
             summary = f"INCOMPLETE scan, {len(findings)} finding(s) so far; fix the paths above before trusting a clean result"
         elif findings:

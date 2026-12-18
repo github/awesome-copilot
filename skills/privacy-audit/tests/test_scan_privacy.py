@@ -97,6 +97,28 @@ class NoSecretsInOutput(unittest.TestCase):
         self.assertEqual(details(report, "fetch"), ["css url() -> cdn.example.com"])
         self.assert_no_secrets(report, text)
 
+    def test_space_in_unquoted_css_url_is_a_bad_url(self):
+        # CSS makes this a bad URL that the browser never loads, so "alice" must not be read as the host.
+        code, report, text = run({"a.css": "a { background: url(https://alice s3cr@cdn.example.com/x.png); }"})
+        self.assertEqual((code, report["findings"], report["incomplete"]), (0, [], []))
+        self.assert_no_secrets(report, text)
+
+    def test_js_literal_joined_to_a_literal(self):
+        _, report, text = run({"a.js": 'axios.get("https://alice-s3cr" + "@api.example.com/v1");\n'
+                                       'fetch("https://api.example.org" + \'/v1?token=abc\');'})
+        self.assertEqual(sorted(details(report, "fetch")), ["js request -> api.example.com", "js request -> api.example.org"])
+        self.assert_no_secrets(report, text)
+
+    def test_js_literal_joined_to_a_variable(self):
+        _, report, text = run({"a.js": 'fetch("https://alice:" + token + "@api.example.com");\n'
+                                       'axios.get("https://bob-s3cr" + rest);'})
+        self.assertEqual(details(report, "fetch"), ["js request -> host built at run time; check where it points"])
+        self.assert_no_secrets(report, text)
+
+    def test_js_literal_with_path_joined_to_a_variable_keeps_its_host(self):
+        _, report, _ = run({"a.js": 'fetch("https://api.example.com/v1/" + id);'})
+        self.assertEqual(details(report, "fetch"), ["js request -> api.example.com"])
+
     def test_escapes_in_js_and_css_literals(self):
         _, report, text = run({"a.js": r'fetch("https://alice\x40cdn.example.com/x"); fetch("\u002f\u002fapi.example.org/y");',
                                "a.css": r'a { background: url("https\3a //bob\40 img.example.net/x.png"); }'})
@@ -222,6 +244,23 @@ class Detection(unittest.TestCase):
         files = {"build/app.js": 'fetch("https://api.example.com/x");'}
         self.assertEqual(run(files)[0], 0)
         self.assertEqual(run(files, "--build-output")[0], 1)
+
+    def test_build_folder_names_in_source_are_scanned(self):
+        # Rust src/bin, a Node CLI's bin/ and Android's release source set are source, not build output.
+        _, report, _ = run({"src/bin/tool.rs": "fn main() { reqwest::get(u); }",
+                            "bin/cli.js": "const h = require('https');",
+                            "app/src/release/AndroidManifest.xml": '<uses-permission android:name="android.permission.INTERNET"/>'})
+        self.assertEqual(sorted(details(report, "network code")), ["https", "reqwest"])
+        self.assertEqual(details(report, "permission"), ["android.permission.INTERNET"])
+        self.assertEqual(report["skipped"], [])
+
+    def test_known_build_output_is_skipped_and_listed(self):
+        code, report, text = run({"App/App.csproj": "<Project/>", "App/bin/Debug/a.js": 'fetch("https://api.example.com/x");',
+                                  "Cargo.toml": "[package]", "target/debug/a.js": 'fetch("https://api.example.com/x");',
+                                  "tests/t.js": 'fetch("https://api.example.com/x");'})
+        self.assertEqual((code, report["findings"]), (0, []))
+        self.assertEqual([i["path"].replace("\\", "/") for i in report["skipped"]], ["App/bin", "target", "tests"])
+        self.assertIn("skipped folders (3)", text)
 
     def test_oversized_file_is_incomplete(self):
         code, report, _ = run({"big.js": "x" * 2_000_000}, "--max-mb", "1")
