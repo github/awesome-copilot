@@ -464,6 +464,8 @@ def open_gcode(path, plate, budget):
                 raise ReadError("%d plates (%s); choose one with --plate N"
                                 % (len(plates), clip(", ".join(plates))))
             name = plates[0] if plate is None else "Metadata/plate_%d.gcode" % plate
+            if plates.count(name) > 1:
+                raise ReadError("duplicate plate entry: %s" % name)
             if name not in plates:
                 raise ReadError("no %s; the package holds %s" % (name, clip(", ".join(plates))))
             if zf.getinfo(name).file_size > budget:
@@ -806,7 +808,7 @@ def check(read, a):
                 if rrf and '"' in rest:
                     pass
                 elif cmd == "M117" and dialect in ("marlin", None):
-                    scan = " ".join(re.findall(r"(?<![A-Z_])G\s*\d+(?:\.\d+)?(?![\d._])", rest.upper()))
+                    scan = " ".join(re.findall(r"G\s*\d+(?:\.\d+)?", rest.upper()))
                 else:
                     scan = ""
             elif cmd == "M486" and dialect != "rrf":
