@@ -144,7 +144,7 @@ Skills are self-contained folders in the `skills/` directory that include a `SKI
 Canvas extensions live in `extensions/<extension-id>/` as reusable source components. They are shipped only through plugin manifests in `plugins/`.
 
 1. **Create/update the extension source**: Add or update `extensions/<extension-id>/extension.mjs`
-2. **Register the extension plugin**: Add `plugins/<extension-id>/plugin.json`:
+2. **Register the extension**: Add `./extensions/<extension-id>` to the sorted `extensions.com.github.awesome-copilot.extensions` array in the parent plugin's `plugin.json`, or create `plugins/<extension-id>/plugin.json` for a standalone plugin:
    - Required: `name` (matching folder name), `description`, `version`
    - Optional: `author`, `keywords`
    - `extensions.com.github.copilot.logo` **must** be exactly `"assets/preview.png"`
@@ -152,7 +152,7 @@ Canvas extensions live in `extensions/<extension-id>/` as reusable source compon
    - Image Size (px): 1280 x 720
    - Center Focus (px): 600 x 600 (focal point at center of image)
    - Ratio: 16:9
-4. **Do not add `canvas.json`**: Extension website metadata is sourced from the matching plugin manifest
+4. **Do not add `canvas.json`**: When present, the matching plugin manifest supplies extension website metadata
 5. **Validate before submitting**: Run `npm run plugin:validate` to check compliance with conventions
 
 ### Adding Plugins
@@ -261,8 +261,8 @@ The public-submission policy builds on those rules and also requires `license` p
    Intake also checks the repository owner's type using the GitHub API. Organization-owned repositories receive `first party` for the `Microsoft`, `GitHub`, `Azure`, `dotnet`, `MicrosoftDocs`, or `microsoftgraph` organizations (case-insensitive), or `third party` for any other organization. User-owned repositories receive neither label. On the triage board, `first party` skips AI review and creates an `Accept` recommendation with `/approve`; this is only a triage recommendation. Submissions must still pass automated validation and quality gates, and a human maintainer must review and approve them before listing. Ownership labels are updated on each intake pass.
 3. **Automated quality gates** run after metadata validation:
    - Agent Plugins v1.0.0 manifest compliance, including a root `plugin.json` with the required schema and supported fields. When legacy manifests coexist, the root manifest is authoritative; legacy files do not override it or provide a fallback for an invalid root manifest. MCP servers must be declared in a valid `mcp.json` at the plugin root; a legacy `.mcp.json` without `mcp.json` fails this gate because Copilot does not load it.
-   - `vally lint` against the submitted plugin path/ref/sha, including Agent Skills spec compliance and valid file references for bundled skills
-   - install smoke test via Copilot CLI against an ephemeral marketplace entry generated from the submission
+   - Copilot CLI installation from a temporary marketplace entry. The installed plugin must expose at least one component: a skill at `skills/<name>/SKILL.md`, a server in root `mcp.json`, or an agent, command, rule, hook, LSP server, or extension under `com.github.copilot/` (see the [CLI plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#components)). The check inspects entry points without running plugin code. A manifest alone, top-level `<name>/SKILL.md` folders, and paths declared for other clients do not count.
+   - `vally lint` checks Agent Skills spec compliance and file references only for skills in immediate subdirectories of `skills/`, as required by [Agent Plugins v1.0.0](https://agent-plugins.org/specification#71-skills). Lint is skipped for plugins without these skills.
    - version matching against the source manifest, ref/SHA consistency when both locators are provided, and the required extension structure for plugins tagged `canvas`
 
    All applicable quality gates must pass. Spec compliance violations and lint failures are blocking errors, not warnings. Infrastructure errors keep the submission in `awaiting-review` until checks can complete or a maintainer explicitly overrides the blocker.

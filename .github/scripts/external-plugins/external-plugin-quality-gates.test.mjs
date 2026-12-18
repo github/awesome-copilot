@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import {
   formatQualityGateLog,
   inspectAgentPluginSpecCompliance,
+  inspectInstalledPlugin,
   runCanvasStructureGate,
   runRefShaConsistencyGate,
   runVallyLintGate,
@@ -17,6 +18,8 @@ import {
   aggregateResultStatus,
   runExternalPluginPrQualityGates,
 } from "./external-plugin-pr-quality-gates.mjs";
+import { applyQualityGateResult } from "./external-plugin-intake.mjs";
+import { AGENT_PLUGIN_MCP_SCHEMA_URL } from "../lib/agent-plugin-schema.mjs";
 
 const tempDirs = [];
 
@@ -50,22 +53,27 @@ function commitAll(repoDir, message) {
   return runGit(repoDir, "rev-parse", "HEAD");
 }
 
-function createPluginFixture() {
+function writePluginFile(root, file, content) {
+  const entry = path.join(root, file);
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, typeof content === "string" ? content : JSON.stringify(content));
+}
+
+function createPluginFixture(fields = {}) {
   const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), "external-plugin-lint-"));
   tempDirs.push(pluginRoot);
-  fs.writeFileSync(path.join(pluginRoot, "plugin.json"), JSON.stringify({
+  writePluginFile(pluginRoot, "plugin.json", {
     $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     name: "example-plugin",
     version: "1.0.0",
     description: "An example plugin for quality gate tests.",
-  }));
+    ...fields,
+  });
   return pluginRoot;
 }
 
-function writeSkillFixture(pluginRoot, { name = "example-skill", body = "Follow these instructions." } = {}) {
-  const skillRoot = path.join(pluginRoot, "skills", "example-skill");
-  fs.mkdirSync(skillRoot, { recursive: true });
-  fs.writeFileSync(path.join(skillRoot, "SKILL.md"), [
+function writeSkillFixture(pluginRoot, { name = "example-skill", body = "Follow these instructions.", directory = "skills" } = {}) {
+  writePluginFile(pluginRoot, path.join(directory, "example-skill", "SKILL.md"), [
     "---",
     `name: ${name}`,
     "description: 'An example skill for quality gate tests.'",
@@ -186,11 +194,100 @@ test("overall quality does not pass when every gate was skipped", () => {
   )), "not_run");
 });
 
-test("vally lint passes for compliant bundled skills", async () => {
+test("a valid manifest and flat Codex skills do not expose a Copilot component (#6903)", async () => {
+  const root = createPluginFixture({ extensions: { "com.openai": { interface: { displayName: "Example" } } } });
+  writePluginFile(root, ".codex-plugin/plugin.json", { skills: "./" });
+  writeSkillFixture(root, { directory: "." });
+
+  assert.equal(inspectAgentPluginSpecCompliance(root).status, "pass");
+  const smoke = inspectInstalledPlugin(root);
+  const lint = await runVallyLintGate(root);
+  assert.equal(smoke.status, "fail");
+  assert.match(smoke.output, /No loadable Copilot components/);
+  assert.match(smoke.output, /skills\/<name>\/SKILL\.md/);
+  assert.equal(lint.status, "not_run");
+  const quality = {
+    ...passingQualityResult,
+    smoke_status: smoke.status,
+    smoke_output: smoke.output,
+    vally_lint_status: lint.status,
+  };
+  quality.overall_status = toOverallStatus(quality);
+  assert.equal(quality.overall_status, "fail");
+  const result = aggregateResultStatus([{ quality }]);
+  assert.deepEqual(result, { overallStatus: "fail", failureClass: "submitter_fixes" });
+  const intake = applyQualityGateResult({
+    valid: true,
+    plugin: { name: "example-plugin", source: { repo: "example/plugin", ref: "v1.0.0" } },
+    warnings: [],
+  }, { ...quality, failure_class: result.failureClass });
+  assert.equal(intake.intakeState, "requires-submitter-fixes");
+  assert.ok(intake.commentBody.includes(smoke.output));
+});
+
+test("a bundled skill passes inspection and lint without linting unrelated or deeply nested skills", async () => {
   const pluginRoot = createPluginFixture();
   writeSkillFixture(pluginRoot);
+  for (const directory of ["unrelated", ".github/skills/example", "skills/group/nested"]) {
+    writePluginFile(pluginRoot, path.join(directory, "SKILL.md"), "Invalid skill without frontmatter.");
+  }
+  assert.equal(inspectInstalledPlugin(pluginRoot).status, "pass");
   const result = await runVallyLintGate(pluginRoot);
   assert.equal(result.status, "pass", result.output);
+});
+
+for (const [component, file, content] of [
+  ["MCP server", "mcp.json", { $schema: AGENT_PLUGIN_MCP_SCHEMA_URL, mcpServers: { demo: { type: "stdio", command: "demo" } } }],
+  ["agent", "com.github.copilot/agents/demo.agent.md", "---\ndescription: Review a change\n---\nReview the change."],
+  ["command", "com.github.copilot/commands/demo.md", "Explain the change."],
+  ["rule", "com.github.copilot/rules/demo.md", "Prefer named exports."],
+  ["hook", "com.github.copilot/hooks/hooks.json", { version: 1, hooks: { sessionStart: [{ type: "command", bash: "echo demo" }] } }],
+  ["LSP server", "com.github.copilot/lsp.json", { lspServers: { demo: { command: "demo", fileExtensions: { ".demo": "demo" } } } }],
+  ["extension", "com.github.copilot/extensions/demo/extension.mjs", "export default function activate() {}"],
+]) {
+  test(`non-skill plugin passes inspection and skips lint: ${component}`, async () => {
+    const root = createPluginFixture();
+    writePluginFile(root, file, content);
+    const smoke = inspectInstalledPlugin(root);
+    assert.equal(smoke.status, "pass", smoke.output);
+    assert.ok(smoke.output.includes(component));
+    const lint = await runVallyLintGate(root);
+    assert.equal(lint.status, "not_run");
+    assert.match(lint.output, /skipped/);
+    assert.equal(toOverallStatus({ ...passingQualityResult, vally_lint_status: lint.status }), "pass");
+  });
+}
+
+test("empty component directories, metadata and invalid configurations are not entry points", () => {
+  const root = createPluginFixture();
+  for (const [file, content] of [
+    ["SKILL.md", "Top-level skill"],
+    ["skills/group/nested/SKILL.md", "Nested skill"],
+    ["skills/example/SKILL.md/placeholder", "Wrong file type"],
+    ["agents/legacy.agent.md", "---\ndescription: Legacy agent\n---\nLegacy prompt"],
+    ["mcp.json", { $schema: AGENT_PLUGIN_MCP_SCHEMA_URL, mcpServers: {} }],
+    ["com.github.copilot/agents/README.md", "Not an agent"],
+    ["com.github.copilot/hooks/hooks.json", { version: 1, hooks: { sessionStart: [] } }],
+    ["com.github.copilot/lsp.json", { lspServers: { demo: {} } }],
+    ["com.github.copilot/extensions/demo/extension.json", {}],
+    ["com.github.copilot/extensions/extension.mjs", "export default {}"],
+  ]) {
+    writePluginFile(root, file, content);
+  }
+  assert.equal(inspectInstalledPlugin(root).status, "fail");
+  writePluginFile(root, "com.github.copilot/hooks/hooks.json", "{");
+  assert.match(inspectInstalledPlugin(root).output, /hooks\.json is not valid JSON/);
+});
+
+test("a subdirectory plugin cannot use its parent's skills through a directory link", async () => {
+  const parent = createPluginFixture();
+  writeSkillFixture(parent);
+  const root = path.join(parent, "subplugin");
+  fs.mkdirSync(root);
+  fs.copyFileSync(path.join(parent, "plugin.json"), path.join(root, "plugin.json"));
+  fs.symlinkSync(path.join(parent, "skills"), path.join(root, "skills"), "junction");
+  assert.equal(inspectInstalledPlugin(root).status, "fail");
+  assert.equal((await runVallyLintGate(root)).status, "not_run");
 });
 
 test("vally lint blocks Agent Skills spec violations", async () => {
@@ -199,6 +296,13 @@ test("vally lint blocks Agent Skills spec violations", async () => {
   const result = await runVallyLintGate(pluginRoot);
   assert.equal(result.status, "fail", result.output);
   assert.match(result.logOutput, /spec-compliance/);
+});
+
+test("an empty skill is still linted but cannot satisfy the install check", async () => {
+  const root = createPluginFixture();
+  writePluginFile(root, "skills/example/SKILL.md", "");
+  assert.equal(inspectInstalledPlugin(root).status, "fail");
+  assert.equal((await runVallyLintGate(root)).status, "fail");
 });
 
 test("vally lint uses root skills rather than legacy manifest skill targets", async () => {
@@ -227,9 +331,10 @@ test("vally lint blocks broken skill file references", async () => {
   assert.match(result.logOutput, /missing/);
 });
 
-test("vally lint allows plugins without skills", async () => {
-  const result = await runVallyLintGate(createPluginFixture());
-  assert.equal(result.status, "pass", result.output);
+test("a metadata-only install fails even though the manifest is valid", () => {
+  const root = createPluginFixture();
+  assert.equal(inspectAgentPluginSpecCompliance(root).status, "pass");
+  assert.equal(inspectInstalledPlugin(root).status, "fail");
 });
 
 test("formatQualityGateLog preserves full vally output for artifacts", () => {
