@@ -639,7 +639,7 @@
   },
   {
     "name": "azure-resiliency-agent",
-    "description": "Assess Azure architectures for resilience and high availability, inspect and configure zonal posture, Service Groups, goals, Usage Plans, Azure Backup, resilience drills, Recovery Plans, and recovery readiness, discover Azure applications, and generate or review Bicep, ARM JSON, and Terraform.",
+    "description": "Azure Resiliency Agent helps you understand Azure resiliency, assess application architectures, generate and review Bicep, ARM JSON, and Terraform, and inspect deployed zonal posture. It also supports application discovery, Service Groups, resiliency goals, Usage Plans, Azure Backup, resilience drills, and Recovery Plans.",
     "version": "0.1.2",
     "author": {
       "name": "Microsoft Azure",
