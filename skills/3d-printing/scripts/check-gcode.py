@@ -473,8 +473,12 @@ def open_gcode(path, plate, budget):
 
         @contextlib.contextmanager
         def opener():
-            with zipfile.ZipFile(path) as zf, zf.open(name) as fh:
-                yield fh
+            with zipfile.ZipFile(path) as zf:
+                entry = zf.getinfo(name)
+                if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ReadError("plate entries must use stored or DEFLATE compression")
+                with zf.open(entry) as fh:
+                    yield fh
         return "%s (%s)" % (path, name), opener
 
     if os.path.getsize(path) > budget:
@@ -1110,6 +1114,12 @@ def check(read, a):
                     flow_key = "?" + flow_key
                 odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%" % (fmt(pct), no, fmt(pct))
         elif cmd == "M486":
+            label_args = re.sub(r'"[^"]*"', "", rest.upper())
+            if not rrf:
+                label_args = label_args.split("A", 1)[0]
+            if re.search(r"[CPU]", label_args):
+                note_unknown("M486 cancellation parameters", no)
+                continue
             mm = re.match(r'\s*S\s*(-?\d{1,9})(?:\s+A\s*"?([^"]*)"?)?', rest, re.I)
             if mm:
                 sid = int(mm.group(1))
