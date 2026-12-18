@@ -170,7 +170,7 @@ Do NOT reuse mental context from the failed attempt — give the new subagent fr
 ## Progress Tracking
 
 Use `manage_todo_list` obsessively:
-- Create the full task list BEFORE launching any subagents
+- Create the full task list BEFORE launching any implementation subagents (for complex tasks, launch the planning subagent first and build the list from its plan)
 - Mark tasks in-progress as you launch subagents
 - Mark tasks complete only AFTER validation passes
 - Add new tasks if subagents discover additional work needed
