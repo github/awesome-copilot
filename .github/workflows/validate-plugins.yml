@@ -7,6 +7,7 @@ on:
       - "plugins/**"
       - "extensions/**"
       - ".github/scripts/catalog/validate-plugins.mjs"
+      - ".github/scripts/lib/agent-plugin-schema*.mjs"
       - ".github/workflows/validate-plugins.yml"
 
 permissions:
@@ -29,6 +30,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test versioned plugin schemas
+        run: node --test .github/scripts/lib/agent-plugin-schema.test.mjs
 
       - name: Validate plugins and extensions
         id: validate
