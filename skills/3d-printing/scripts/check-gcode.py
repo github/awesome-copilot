@@ -595,7 +595,15 @@ def check(read, a):
                     info[key] = clip(m.group(1).strip())
             continue
 
-        code = s.split(";", 1)[0].strip()
+        quoted = False
+        end = len(s)
+        for at, char in enumerate(s):
+            if char == '"':
+                quoted = not quoted
+            elif char == ";" and not quoted:
+                end = at
+                break
+        code = s[:end].strip()
         code = re.sub(r"^N\d+\s*", "", code, flags=re.I)
         code = re.sub(r"\*\d+$", "", code).strip()
         if not code:
@@ -609,6 +617,10 @@ def check(read, a):
                 continue
             if "{" in rest or "}" in rest:
                 note_unknown("expression-valued parameters", no)
+                continue
+            if (dialect == "rrf" and cmd in ("G10", "M104", "M109")
+                    and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
+                note_unknown("array-valued heater targets", no)
                 continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             if not all(math.isfinite(v) for v in words.values()):
@@ -631,7 +643,7 @@ def check(read, a):
                 for c in more:
                     if base_code(c) in FORBIDDEN:
                         forbidden.add((no, base_code(c)))
-                if more and dialect in ("rrf", None):
+                if more:
                     if base_code(cmd) in FORBIDDEN:
                         forbidden.add((no, base_code(cmd)))
                     note_unknown("several commands on one line", no)
