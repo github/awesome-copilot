@@ -36,10 +36,12 @@ Out of scope:
 
 | User need | Actor ID | What it checks | Price (pay per event) |
 |-----------|----------|----------------|------|
-| Is the company active, VAT-registered, inactive at ANAF, deregistered? Also "as of date X" | `nocturntools/ro-supplier-monitor` | ANAF taxpayer registry status; the base check for every CUI | $0.002 per company |
-| Is the company financially healthy? | `nocturntools/ro-supplier-financial-health` | Negative equity, losses, revenue drop, missing filings, from ANAF balance sheets | $0.005 per company |
-| Is the company in court or insolvency? | `nocturntools/ro-supplier-litigation` | portal.just.ro cases by company name: insolvency as debtor, active as defendant, fiscal, labour, criminal | $0.01 per company |
-| Was each invoice's supplier OK on the invoice date? | `nocturntools/ro-efactura-supplier-check` | SPV e-Factura ZIP / XML files, or a list of (CUI, date) pairs | $0.002 per invoice |
+| Is the company active, VAT-registered, inactive at ANAF, deregistered? Also "as of date X" | `nocturntools/ro-supplier-monitor` | ANAF taxpayer registry status; the base check for every CUI | $0.005 per company |
+| Is the company financially healthy? | `nocturntools/ro-supplier-financial-health` | Negative equity, losses, revenue drop, missing filings, from ANAF balance sheets | $0.02 per company |
+| Is the company in court or insolvency? | `nocturntools/ro-supplier-litigation` | portal.just.ro cases by company name: insolvency as debtor, active as defendant, fiscal, labour, criminal | $0.05 per company |
+| Was each invoice's supplier OK on the invoice date? | `nocturntools/ro-efactura-supplier-check` | SPV e-Factura ZIP / XML files, or a list of (CUI, date) pairs | $0.005 per invoice |
+
+Prices are the Apify Free-plan prices; paid Apify plans pay less (down to $0.0035 / $0.014 / $0.035 / $0.0035 on Business).
 
 Each run also has a small Actor start event. Prices are in USD; check the live price before a large run (see Troubleshooting).
 
@@ -55,7 +57,7 @@ Actor pages (input and output documentation): [ro-supplier-monitor](https://apif
      --user-agent awesome-copilot/romania-supplier-due-diligence 2>/dev/null
    ```
 
-3. **Confirm cost when the list is large.** Full check ≈ $0.017 per company (0.002 + 0.005 + 0.01). 1,000 companies ≈ $17. Tell the user the estimate before runs above ~$5.
+3. **Confirm cost when the list is large.** Full check ≈ $0.075 per company (0.005 + 0.02 + 0.05). 1,000 companies ≈ $75. Tell the user the estimate before runs above ~$5.
 4. **Run the Actors.** The three company checks are independent; run them in parallel.
 5. **Merge by `cui` and give one verdict per company** using the rules below, with the flags that caused it.
 
