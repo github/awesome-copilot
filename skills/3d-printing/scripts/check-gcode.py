@@ -20,17 +20,23 @@ hand, and report it with the file):
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one this script knows for the file's firmware flavor
              or one given with --allow
-  extrusion  M82 or M83 states the extrusion mode, and net extrusion is positive
+  extrusion  every E move comes after the M82 or M83 it depends on, an absolute E
+             move after a G92 E that set the position it starts from, and net
+             extrusion is positive. A command the script cannot read, such as a
+             start macro, may change both: E moves that depend on them afterwards
+             are unverified until the file states them again
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
              and supports do not count
 
 Limits, so that a damaged or hostile file cannot exhaust memory or time: the file,
-or its plate in a .gcode.3mf once decompressed, may hold at most --max-mb MiB (256 by
-default; more is a read error); a line longer than 1 MiB is read in pieces; an arc
-longer than 10 m is reported as UNVERIFIED instead of being sampled; and island
-counting stops, as UNVERIFIED, after a fixed amount of work.
+a .gcode.3mf package, and its plate once decompressed may each hold at most --max-mb
+MiB (256 by default); a .gcode.3mf may list at most 10000 entries in a central
+directory of at most 1 MiB, checked before the package is opened; a line longer
+than 1 MiB is a read error; an arc longer than 10 m is reported as UNVERIFIED
+instead of being sampled; and island counting stops, as UNVERIFIED, after a fixed
+amount of work.
 
 Standard library only. It reads the file and never sends anything to a printer.
 Exit code 0 when every check passes, 1 when any fails, 3 when none fails but some
@@ -43,6 +49,7 @@ import contextlib
 import math
 import os
 import re
+import struct
 import sys
 import zipfile
 import zlib
@@ -86,6 +93,8 @@ STYLE_NAMES = {
 EPS = 1e-3
 MAX_MB = 256              # default size budget, MiB
 MAX_LINE = 1 << 20        # longest line read at once, bytes
+MAX_ZIP_ENTRIES = 10000   # entries a .gcode.3mf may list
+MAX_ZIP_DIR = 1 << 20     # size of its central directory, bytes
 MAX_ARC_MM = 10000        # longest arc sampled, mm
 MAX_TOOL = 255            # highest tool number followed
 MAX_NAMES = 5000          # labeled objects kept per label style
@@ -239,12 +248,53 @@ def islands(cells, min_size=5.0):
     return sorted(sizes, reverse=True)
 
 
+def zip_directory(fh, size):
+    """Return the entry count and central-directory size a ZIP's end records claim.
+    They are found the way zipfile finds them (an end record with no comment last in
+    the file, else the last signature in the final 64 KiB, then any ZIP64 record its
+    locator points to), so both can be bounded before zipfile reads the directory.
+    Where two readings are possible, the larger counts are returned."""
+    tail_len = min(size, (1 << 16) + 22)
+    fh.seek(size - tail_len)
+    tail = fh.read(tail_len)
+    at = len(tail) - 22
+    if not (at >= 0 and tail[at:at + 4] == b"PK\x05\x06" and tail[-2:] == b"\0\0"):
+        at = tail.rfind(b"PK\x05\x06")
+        if at < 0 or at + 22 > len(tail):
+            raise ReadError("not a ZIP package: no end of central directory record")
+    entries, dir_size = struct.unpack_from("<HI", tail, at + 10)
+    end = size - len(tail) + at
+    if end >= 20:
+        fh.seek(end - 20)
+        locator = fh.read(20)
+        if locator[:4] == b"PK\x06\x07":
+            for where in {end - 20 - 56, struct.unpack_from("<Q", locator, 8)[0]}:
+                if 0 <= where <= size - 56:
+                    fh.seek(where)
+                    record = fh.read(56)
+                    if record[:4] == b"PK\x06\x06":
+                        on_disk, total, size64 = struct.unpack_from("<QQQ", record, 24)
+                        entries, dir_size = max(entries, on_disk, total), max(dir_size, size64)
+    return entries, dir_size
+
+
 def open_gcode(path, plate, budget):
     """Return a label and a function that opens the G-code as a binary stream. The size
     budget is checked here against the file size or the ZIP entry's stated size, and
-    again in read_lines() against the bytes actually read."""
+    again in read_lines() against the bytes actually read. A ZIP's directory is bounded
+    before zipfile loads it."""
     over = "%s is over the %d MiB size budget; raise --max-mb if the file is genuine"
     if zipfile.is_zipfile(path):
+        size = os.path.getsize(path)
+        if size > budget:
+            raise ReadError(over % ("the package", budget >> 20))
+        with open(path, "rb") as fh:
+            entries, dir_size = zip_directory(fh, size)
+        if entries > MAX_ZIP_ENTRIES or dir_size > MAX_ZIP_DIR:
+            raise ReadError("the package lists %d %s in a %d KiB directory, over the limit "
+                            "of %d entries and %d KiB for a .gcode.3mf"
+                            % (entries, "entry" if entries == 1 else "entries", dir_size >> 10,
+                               MAX_ZIP_ENTRIES, MAX_ZIP_DIR >> 10))
         with zipfile.ZipFile(path) as zf:
             plates = sorted((n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)),
                             key=lambda n: int(re.search(r"(\d+)\.gcode$", n).group(1)))
@@ -325,6 +375,11 @@ def check(read, a):
     abs_xyz, m83, marlin_rel = True, False, False
     e_pos = {"marlin": 0.0, "klipper": 0.0, "m8x": 0.0}
     e_mode_cmd, net_e, ambiguous_e = None, 0.0, Tally()
+    # Why the extrusion mode and the E position are not known, or None when they are:
+    # (status, reason). The file has to set both before an E move that depends on them.
+    e_mode_why = ("FAIL", "no M82 or M83 before it")
+    e_pos_why = ("FAIL", "absolute E with no G92 E before it to set where E starts")
+    e_unset, e_unseen = Tally(), Tally()
     active = 0
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
@@ -547,6 +602,8 @@ def check(read, a):
             if not nozzle_seen:
                 st = tools[active]
                 st["ready"], st["why"] = None, "%s at line %d has no nozzle temperature parameter" % (key, no)
+            e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which may change the "
+                                      "extrusion mode and E position" % (key, no))
             continue
 
         if not m:  # extended (Klipper) commands and macros
@@ -568,6 +625,9 @@ def check(read, a):
                     home_events.append((no, clip(key, 40)))
                 for st in tools.values():
                     st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
+                e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which this script cannot "
+                                          "read and may change the extrusion mode and E position"
+                                          % (clip(key, 40), no))
             continue
         if key != cmd and not allowed:
             continue  # a variant the script cannot follow, already reported
@@ -578,13 +638,14 @@ def check(read, a):
             abs_xyz, marlin_rel = False, True
         elif cmd in ("M82", "M83"):
             m83 = marlin_rel = cmd == "M83"
-            e_mode_cmd = cmd
+            e_mode_cmd, e_mode_why = cmd, None
         elif cmd == "G92":
             for ax in "XYZ":
                 if ax in words:
                     offset[ax] = pos[ax] - words[ax] if pos[ax] is not None else None
             if "E" in words:
                 e_pos = dict.fromkeys(e_pos, words["E"])
+                e_pos_why = None
         elif cmd == "G28":
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
             for ax in axes:
@@ -716,6 +777,7 @@ def check(read, a):
                 continue
             w = words["E"]
             rel = {"marlin": marlin_rel, "klipper": (not abs_xyz) or m83, "m8x": m83}
+            start = e_pos[e_rule or "marlin"]
             deltas = {}
             for r_ in rel:
                 deltas[r_] = w if rel[r_] else w - e_pos[r_]
@@ -724,6 +786,16 @@ def check(read, a):
             if not math.isfinite(delta):
                 note_unknown("E value out of range", no)
                 continue
+            # The move must not depend on state the file has not set by now; a later M82,
+            # M83, or G92 E does not make an earlier move right. With the mode unknown, the
+            # two readings agree only from a known E position of 0, such as a prime line
+            # right after G92 E0.
+            if e_mode_why is not None:
+                why = None if e_pos_why is None and abs(start) <= EPS else e_mode_why
+            else:
+                why = e_pos_why if not rel[e_rule or "marlin"] else None
+            if why is not None:
+                (e_unset if why[0] == "FAIL" else e_unseen).add((no, why[1]))
             if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
                 ambiguous_e.add(no)
             net_e += delta
@@ -843,8 +915,18 @@ def check(read, a):
 
     if e_mode_cmd is None:
         add("extrusion", "FAIL", "extrusion mode not stated (no M82 or M83)")
+    elif e_unset:
+        add("extrusion", "FAIL", "%s whose length depends on state the file has not set yet (first at "
+            "line %d: %s); the printer may still hold the mode and E position of its last job. Put M82 "
+            "or M83, then G92 E0, in the start G-code before the first E move"
+            % (plural(e_unset.count, "E move"), e_unset.first[0], e_unset.first[1]))
     elif net_e <= 0:
         add("extrusion", "FAIL", "%s set, but net extrusion is %s mm" % (e_mode_cmd, fmt(net_e)))
+    elif e_unseen:
+        add("extrusion", "UNVERIFIED", "%s whose length depends on the extrusion mode or E position "
+            "(first at line %d: %s); state M82 or M83 and G92 E0 again after that command, or read its "
+            "definition and confirm what it leaves set" % (plural(e_unseen.count, "E move"),
+                                                           e_unseen.first[0], e_unseen.first[1]))
     elif ambiguous_e:
         add("extrusion", "UNVERIFIED", "%s read differently by Marlin, Klipper, and other firmware "
             "(first at line %d); the file names flavor %s" % (plural(ambiguous_e.count, "E move"),
