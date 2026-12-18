@@ -1,0 +1,6 @@
+{"started_at_ms": 1767225600000, "hook_id": "resource-sampler", "outcome": "silent", "duration_ms": 120}
+{"started_at_ms": 1767225605000, "hook_id": "recovery-hook", "outcome": "wake", "duration_ms": 3400}
+{"started_at_ms": 1767225610000, "hook_id": "some-periodic-job", "outcome": "silent", "duration_ms": 850}
+{"started_at_ms": 1767225615000, "hook_id": "some-periodic-job", "outcome": "failed", "duration_ms": 0}
+{"started_at_ms": 1767225620000, "hook_id": "some-periodic-job", "outcome": "admission_failed", "duration_ms": 0}
+{"started_at_ms": 1767225625000, "hook_id": "some-periodic-job", "outcome": "wake_failed", "duration_ms": 0}
