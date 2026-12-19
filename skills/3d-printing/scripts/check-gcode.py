@@ -50,7 +50,11 @@ hand, and report it with the file):
              target off or outside --nozzle counts if the file set it last: the active
              tool's makes the tool unverified, its own makes it fail
   bounds     every move, arcs included, resolves to a position inside the bed (or
-             --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
+             --travel) and 0 to --max-z. --bed WxH puts the bed's origin at its
+             front-left corner; give X0:X1,Y0:Y1 for any other origin. G28 and
+             probing leave the head where the printer chose, so a move from there is
+             unverified unless --home-inside says that lies inside the limits. A
+             move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
              move before G21 outside Klipper (which has no inch mode): the printer
              may still be in inches. G20, given with --allow, is followed as inches.
@@ -84,10 +88,13 @@ hand, and report it with the file):
              file, is not seen
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
-             read only from the parameters --start-macro names
+             read only from the parameters --start-macro names, and any others it
+             may set are unverified until --macro-checked says its definition, and
+             every macro it calls, were read
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one --firmware runs (the script's Marlin, Klipper, and
-             RepRapFirmware lists) or one given with --allow. A forbidden command
+             RepRapFirmware lists) or one given with --allow. A start macro's own
+             commands are unverified until --macro-checked. A forbidden command
              fails wherever it stands on a line, and a line holding more than one
              command fails. That includes a command after the quoted text of M117
              and the other text commands on RepRapFirmware, which runs it, and a
@@ -412,10 +419,17 @@ def parse_range(text):
 
 
 def parse_bed(text):
+    """The bed's X and Y bounds: WxH for a bed whose origin is its front-left corner, or the
+    bounds themselves, X0:X1,Y0:Y1, for any other origin, such as a delta's center."""
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)\s*", text)
-    if not m:
-        raise argparse.ArgumentTypeError("expected XxY in mm, such as 220x220")
-    return float(m.group(1)), float(m.group(2))
+    if m:
+        return (0.0, float(m.group(1))), (0.0, float(m.group(2)))
+    try:
+        return parse_travel(text)
+    except argparse.ArgumentTypeError:
+        raise argparse.ArgumentTypeError("expected WxH in mm for a bed whose origin is its front-left corner, "
+                                         "such as 220x220, or its bounds X0:X1,Y0:Y1, such as "
+                                         "--bed=-110:110,-110:110 for a bed centered on the origin")
 
 
 def parse_travel(text):
@@ -743,11 +757,14 @@ def is_number(text, kind):
 
 def check(read, a):
     noz, bed_rng, standby = a.nozzle, a.bed_temp, a.nozzle_standby
-    xr, yr = a.travel if a.travel else ((0.0, a.bed[0]), (0.0, a.bed[1]))
+    xr, yr = a.travel if a.travel else a.bed
     limit = {"X": xr, "Y": yr, "Z": (0.0, a.max_z)}
     # --travel lets moves outside the objects, such as a purge line, leave the bed; the
     # extrusion of a labeled object must stay on the bed itself.
-    bed_xy = {"X": (0.0, a.bed[0]), "Y": (0.0, a.bed[1])}
+    bed_xy = {"X": a.bed[0], "Y": a.bed[1]}
+    # Axes whose position is unknown only because homing or probing left the head there: a
+    # point inside the printer's travel, which --home-inside says lies inside the limits.
+    home_left = set()
     allow = {n for group in a.allow for n in group}
     # name -> (nozzle parameter, bed parameter), each None when not given
     macros = {name: (nozzle_p, bed_p) for group in a.start_macro for name, nozzle_p, bed_p in group}
@@ -880,6 +897,7 @@ def check(read, a):
     z_print = float("-inf")
     temps = {"nozzle": set(), "bed": set()}
     bad_temps, temps_unverified, forbidden = Tally(), Tally(), Tally()
+    cmd_unseen = Tally()  # commands run where the script cannot see them, such as inside a start macro
     limit_why = {}  # why each out-of-range value fails, by its forbidden key
     unknown = collections.OrderedDict()
     limit_cmds = arcs = layer_markers = 0
@@ -1145,6 +1163,7 @@ def check(read, a):
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
         pos.update(dict.fromkeys("XYZ"))
         file_xy.update(dict.fromkeys("XY"))
+        home_left.clear()
         offsets_unknown(key, no, (
             "after %s at line %d, which the script cannot read (read them, and pass --plain-homing if they "
             "only home and probe)" % (key, no)) if key.endswith(FILE_RUNS) else None)
@@ -1472,6 +1491,7 @@ def check(read, a):
             for ax in "XYZ":
                 homed[ax], pos[ax] = True, None
             file_xy.update(dict.fromkeys("XY"))
+            home_left.clear()  # the macro may leave the head anywhere, not only where it homed
             offsets_unknown(key, no)
             abs_xyz, plane = None, None
             xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (key, no)
@@ -1524,6 +1544,13 @@ def check(read, a):
                                           "or bed parameter" % (key, clip(name, 40))))
             e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which may change the "
                                       "extrusion mode and E position" % (key, no))
+            if not a.macro_checked:
+                # --start-macro vouches for its homing and its waits; before or after them the
+                # macro, and every macro it calls, may set any target and run any command.
+                temps_unverified.add((no, "%s may set other heater targets than its waits (read its definition "
+                                      "and every macro it calls, then pass --macro-checked)" % key))
+                cmd_unseen.add((no, "%s may run commands the script cannot see (read its definition and every "
+                                "macro it calls, then pass --macro-checked)" % key))
             continue
 
         if m and (key == "M98" or (re.fullmatch(r"M81\d", key) and not rest.strip())
@@ -1542,6 +1569,7 @@ def check(read, a):
             if a.plain_homing:
                 pos.update(dict.fromkeys("XYZ"))  # the probe, or its files, move the head
                 file_xy.update(dict.fromkeys("XY"))
+                home_left.update("XYZ")
             else:
                 unreadable("%s (probe files)" % key, no)
             continue
@@ -1623,6 +1651,7 @@ def check(read, a):
                     if move and delta_ != 0:
                         if pos[ax] is None or delta_ is None:
                             pos[ax] = None
+                            home_left.discard(ax)
                             unresolved.add((no, "SET_GCODE_OFFSET MOVE=1 moves %s from an unknown position "
                                                 "or by an unknown amount" % ax))
                         else:
@@ -1654,6 +1683,7 @@ def check(read, a):
                     unresolved.add((no, "M290 babystepping moves axes in a way the script does not model"))
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
+                home_left.clear()
                 offsets_unknown(key, no, "after %s at line %d, which moves the coordinate system in a "
                                 "way the script does not follow (check the printer's offsets by hand)"
                                 % (clip(key, 40), no))
@@ -1661,12 +1691,14 @@ def check(read, a):
                 # Marlin runs a G29 sub-code as G29: probing leaves the head where it ended.
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
+                home_left.update("XYZ")
             elif m and (cmd.startswith("G") or base_code(key) == "M125"):
                 # Unmodeled G commands and M125 parking may move the head anywhere.
                 # Their paths are not checked, and the position is unknown after them.
                 unresolved.add((no, "%s moves the head in a way the script does not model" % clip(key, 40)))
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
+                home_left.clear()
                 if "E" in words:
                     e_pos_why = ("UNVERIFIED", "%s at line %d extrudes in a way the script does not model"
                                  % (clip(key, 40), no))
@@ -1685,6 +1717,7 @@ def check(read, a):
         elif cmd in ("G29", "G80"):
             pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
             file_xy.update(dict.fromkeys("XY"))
+            home_left.update("XYZ")
         elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
@@ -1714,6 +1747,7 @@ def check(read, a):
             unreadable("G28 (homing files)", no)
         elif cmd == "G28":
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
+            home_left.update(axes)
             for ax in axes:
                 homed[ax], pos[ax] = True, None
                 shift[ax], shift_why[ax] = 0.0, ""  # clears what G92 set; the kept offset stays
@@ -1728,6 +1762,7 @@ def check(read, a):
                 continue  # sets the idle timeout
             for ax in (letters & set("XYZ")) if letters else "XYZ":
                 homed[ax], pos[ax] = False, None
+                home_left.discard(ax)
                 if ax in file_xy:
                     file_xy[ax] = None
         elif cmd in ("M104", "M109", "M140", "M190") and dialect in ("marlin", None) and "I" in words:
@@ -1900,6 +1935,13 @@ def check(read, a):
             start_xyz = dict(pos)  # where the move starts: an extruding move lays filament from here
             fx0, fy0 = file_xy["X"], file_xy["Y"]
             reasons = []
+            from_home = [ax for ax in "XYZ" if start_xyz[ax] is None and ax in home_left]
+            if from_home and set(words) & set("XYZ") and not a.home_inside:
+                # Its path runs from wherever homing or probing left the head, which may lie
+                # outside the limits; inside them, a straight move to a point inside stays inside.
+                reasons.append("moves from where homing or probing left %s, which the script does not know (pass "
+                               "--home-inside once the printer's configuration shows it homes inside %s)"
+                               % ("/".join(from_home), "--travel" if a.travel else "the bed"))
             outside = False
             if abs_xyz is None and set(words) & set("XYZ"):
                 # Absolute and relative readings differ, so the move cannot be placed.
@@ -1921,6 +1963,7 @@ def check(read, a):
                                    else file_xy[ax] + words[ax] if file_xy[ax] is not None else None)
                 if abs_xyz is None or units is None:
                     pos[ax] = None
+                    home_left.discard(ax)
                 elif abs_xyz:
                     pos[ax] = words[ax] + offset[ax] if offset[ax] is not None else None
                     if offset[ax] is None and offset_why[ax] not in reasons:
@@ -1993,6 +2036,7 @@ def check(read, a):
                         arc = (cx, cy, r, a0, sign, sweep)
             if reasons:
                 unresolved.add((no, "; ".join(reasons)))
+            home_left.difference_update(ax for ax in "XYZ" if pos[ax] is not None)
             if pos["Z"] is not None:
                 hi["Z"] = max(hi["Z"], pos["Z"])
 
@@ -2109,9 +2153,9 @@ def check(read, a):
                     _, ax, v = off_bed
                     names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
                                     for st in styles.values() if st["current"] is not None}, key=str)
-                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s 0 to %s (--travel covers only "
+                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s %s to %s (--travel covers only "
                              "moves outside the objects, such as a purge line)"
-                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][1]))))
+                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1]))))
             for st in styles.values():
                 cur = st["current"]
                 if cur is None:
@@ -2244,6 +2288,10 @@ def check(read, a):
                          "G29 S1 instead, or pass --allow G29 once the printer's own start sequence is known to "
                          "probe and save" % ", ".join("line %d %s" % s for s in stores.items))
         add("commands", "FAIL", "; ".join(parts))
+    elif cmd_unseen:
+        add("commands", "UNVERIFIED", "no firmware-changing or stop commands in the file, but %s: %s"
+            % ("; ".join("line %d %s" % c for c in cmd_unseen.items[:3]),
+               "check those commands by hand" if cmd_unseen.count > 3 else "check them by hand"))
     else:
         add("commands", "PASS", "no firmware-changing or stop commands; every command is known or allowed")
 
@@ -2345,7 +2393,10 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="check-gcode.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="G-code file, or a .gcode.3mf")
-    ap.add_argument("--bed", type=parse_bed, required=True, help="bed size in mm, XxY, such as 220x220")
+    ap.add_argument("--bed", type=parse_bed, required=True,
+                    help="the bed in mm: WxH for a bed whose origin is its front-left corner, such as 220x220, "
+                    "or its bounds X0:X1,Y0:Y1 for any other origin, such as --bed=-110:110,-110:110 for one "
+                    "centered on the origin; take them from the printer's configuration")
     ap.add_argument("--max-z", type=positive_mm, required=True, help="build height in mm")
     ap.add_argument("--nozzle", type=parse_range, required=True, help="nozzle printing range in C, such as 190-220")
     ap.add_argument("--bed-temp", type=parse_range, required=True,
@@ -2355,6 +2406,14 @@ def main(argv):
                     help="the nozzle and bed are no hotter than the top of --nozzle and --bed-temp when the print "
                     "starts, as the printer's display or print host shows: a wait that only heats (M109 S, M190 S, "
                     "Klipper's waits) then counts")
+    ap.add_argument("--home-inside", action="store_true",
+                    help="G28 and probing leave the head inside the bed, or inside --travel when it is given, as "
+                    "the printer's configuration shows: a move from where they left it then stays inside the "
+                    "limits")
+    ap.add_argument("--macro-checked", action="store_true",
+                    help="every --start-macro's definition, and every macro it calls, was read: it sets no heater "
+                    "target outside --nozzle, --nozzle-standby, and --bed-temp, and runs no command that changes "
+                    "settings or stops the machine")
     ap.add_argument("--pid-waits", action="store_true",
                     help="on Klipper, printer.cfg's [extruder] and [heater_bed] sections use control: pid, so "
                     "M109, M190, and a start macro's waits also wait for a hotter heater to cool")
