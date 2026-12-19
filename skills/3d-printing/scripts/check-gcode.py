@@ -1746,7 +1746,9 @@ def check(read, a):
         elif cmd == "G28" and rrf and not a.plain_homing:
             unreadable("G28 (homing files)", no)
         elif cmd == "G28":
-            axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
+            axis_params = (set(re.findall(r"[A-Z_]+", rest.upper())) if dialect == "klipper"
+                           else set(rest.upper()))
+            axes = [ax for ax in "XYZ" if ax in axis_params] or list("XYZ")
             home_left.update(axes)
             for ax in axes:
                 homed[ax], pos[ax] = True, None
