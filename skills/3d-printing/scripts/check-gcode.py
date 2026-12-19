@@ -320,7 +320,7 @@ CODE = re.compile(r"([GMT])0*(\d+(?:\.\d+)?)", re.I)
 WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 # A parameter with one whole number, or none: what WHOLE.sub leaves behind is a value that
 # runs on past its number, such as F1200:0, X1,5, X1.2.3, or X1 2.
-WHOLE = re.compile(r"[A-Z]\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?![\d.]))?")
+WHOLE = re.compile(r"[A-Z]\s*(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?![\d.]))?")
 PARAM = re.compile(r'\b(\w+)=("[^"]*"|\S+)')
 INFO = (
     ("slicer", r"generated (?:by|with) (.+?)(?: on \d{4}-.*)?$"),
@@ -1345,10 +1345,13 @@ def check(read, a):
             # It may change any tool and leave any one active: only the nozzle it waits for,
             # the active one, is known.
             select(None, no, why="after %s at line %d" % (key, no))
+            over_default = "after %s at line %d" % (key, no)
+            bed["over"] = over_default
             for st in tools.values():
                 st["target"] = None
                 st["ready"] = None
                 st["why"] = "after %s at line %d, which may change this tool's temperature" % (key, no)
+                st["over"] = over_default
             values = {}
             for name, val in params.items():
                 try:
@@ -1489,6 +1492,9 @@ def check(read, a):
                                     ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
                 if "E" in params or "E_ADJUST" in params:
                     e_pos_why = ("UNVERIFIED", "SET_GCODE_OFFSET at line %d shifts the E position" % no)
+                    if move:
+                        e_unseen.add((no, "SET_GCODE_OFFSET MOVE with E may move the extruder; "
+                                          "its offset-driven motion is not checked"))
             continue
         if not follow:
             # Not run by this firmware, or a variant the script cannot follow. Klipper
