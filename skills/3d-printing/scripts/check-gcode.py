@@ -1777,6 +1777,8 @@ def check(read, a):
                     note_unknown("Klipper heater tool must be an integer", no)
                     continue
             t = int(words["T"]) if "T" in words else active
+            if rrf and cmd == "M109" and active is None and "T" in words:
+                unreadable("M109 implicit tool change", no)
             if dialect == "marlin" and ("B" in words or "F" in words):
                 note_unknown("Marlin autotemperature parameters", no)
             # (value, whether M109 also waits for a hotter nozzle to cool): M109 R does on Marlin
