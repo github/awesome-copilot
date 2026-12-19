@@ -1,6 +1,6 @@
 """Regression tests for scripts/check-gcode.py and scripts/check-stl.py.
 
-Run from the skill folder: python -m unittest discover -s tests
+Run from the skill folder: python -B -m unittest discover -s tests
 
 Each test writes a small file to a temporary folder and runs the checker as a user would,
 so the exit codes are tested along with the report: check-gcode.py exits 0 when every
@@ -185,6 +185,13 @@ class GcodeChecks(Base):
         code, out = self.gcheck(gcode(parts=((20, 20), (211.5, 100))), extra=["--travel=-2:222,-2:222"])
         self.assertEqual((code, status(out, "bounds")), (1, "FAIL"), out)
         self.assertIn("outside the bed X 0 to 220", out)
+
+    def test_object_support_outside_the_bed_within_travel_fails(self):
+        mid = ["; printing object part0", ";TYPE:Support material", "G1 X221 Y20 F3000",
+               "G1 X221 Y40 E0.5 F1200", ";TYPE:External perimeter", "; stop printing object part0"]
+        code, out = self.gcheck(gcode(mid=mid), extra=["--travel=-2:222,-2:222"])
+        self.assertEqual((code, status(out, "bounds")), (1, "FAIL"), out)
+        self.assertIn("object part0 extrudes at X221, outside the bed X 0 to 220", out)
 
     def test_purge_line_within_travel_passes(self):
         start = START + ["G1 X221 Y10 F3000", "G1 X221 Y100 E5 F1200"]
