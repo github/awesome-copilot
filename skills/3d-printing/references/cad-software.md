@@ -205,7 +205,7 @@ for tag, shp in (("base", s), ("bolt", b)):
 Mesh.export(parts, os.path.join(OUT, "plate.3mf"))  # one plate file holding both parts
 ```
 
-Run it with `_FC_OUT` set to the output folder (`set _FC_OUT=C:\Users\<user>\Documents\Prints` in CMD, `_FC_OUT=./out` in a POSIX shell). Because `freecadcmd` exits with 0 even after an error, check that the three files exist before slicing.
+Create a new, empty output folder for each run, then set `_FC_OUT` to it (`set "_FC_OUT=C:\Users\<user>\Documents\Prints\run-1"` in CMD, `export _FC_OUT=./out/run-1` in a POSIX shell) before running `freecadcmd fastener-test.py`. Because `freecadcmd` exits with 0 even after an error, inspect the complete output for exceptions and require `valid True`, `solids 1`, `closed True`, and `nonManifold False` for both parts, plus all three newly written files, before slicing.
 
 ## Blender
 

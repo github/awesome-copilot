@@ -683,6 +683,8 @@ def check(read, a):
 
     def flow_issue(t):
         for key, msg in odd_flow.items():
+            if dialect == "marlin" and key.startswith("tool ") and key != "tool %d" % t:
+                continue
             if t not in flow_cleared.get(key, ()):
                 return msg
         return None
@@ -963,6 +965,9 @@ def check(read, a):
             # stands, and a line holding a second command is rejected before any of
             # it is read.
             scan = re.sub(r'"[^"]*"', "", rest.upper())
+            if cmd == "M118" and dialect in ("marlin", None) and re.search(r"action\s*:", rest, re.I):
+                note_unknown("M118 host action", no)
+                continue
             if cmd in TEXT_CMDS or (cmd == "M118" and dialect in ("marlin", "klipper")):
                 # The rest of the line is text, except that RepRapFirmware runs what
                 # follows a quoted string, and Marlin before 1.1 ran a G command from a
@@ -991,6 +996,10 @@ def check(read, a):
             cmd = code.split()[0].upper()
             rest = code[len(cmd):]
             words = {}
+            if dialect == "klipper" and "'" in rest:
+                note_unknown("single-quoted extended parameters", no)
+                unreadable(cmd, no)
+                continue
             params = {k.upper(): v.strip('"') for k, v in PARAM.findall(rest)}
 
         if cmd.startswith("T") and m:
@@ -1308,9 +1317,9 @@ def check(read, a):
             v = words.get("S", words.get("R"))
             if v is not None:
                 set_bed(v, no, cmd)
-        elif cmd == "M220" and dialect == "klipper":
-            if words.get("S", 100.0) <= 0:
-                note_unknown("Klipper M220 S must be greater than zero", no)
+        elif cmd == "M220":
+            if "S" in words and words["S"] <= 0:
+                note_unknown("M220 S must be greater than zero", no)
         elif cmd == "M221":
             # Flow percentage. Only 100% (and --flow) is followed: Marlin reads S as a
             # 16-bit whole number, RepRapFirmware ignores S below 1, and Klipper
@@ -1378,6 +1387,9 @@ def check(read, a):
                 if mm and m486_last is not None and (m486_last in m486_names or len(m486_names) < MAX_NAMES):
                     m486_names[m486_last] = clip(mm.group(1).strip())
         elif cmd in ("G0", "G1", "G2", "G3"):
+            if dialect == "klipper" and "F" in words and words["F"] <= 0:
+                note_unknown("Klipper move F must be greater than zero", no)
+                continue
             x0, y0 = pos["X"], pos["Y"]
             fx0, fy0 = file_xy["X"], file_xy["Y"]
             reasons = []
@@ -1656,9 +1668,13 @@ def check(read, a):
         ranges = "%s-%s" % (fmt(noz[0]), fmt(noz[1]))
         if standby:
             ranges += ", standby %s-%s" % (fmt(standby[0]), fmt(standby[1]))
-        add("temps", "PASS", "nozzle %s (%s); bed %s (%s-%s)" % (
-            ", ".join(fmt(v) for v in sorted(temps["nozzle"])) or "none", ranges,
-            ", ".join(fmt(v) for v in sorted(temps["bed"])) or "none", fmt(bed_rng[0]), fmt(bed_rng[1])))
+        if not temps["bed"]:
+            add("temps", "UNVERIFIED", "no bed target is set in the file; verify the initial bed target "
+                "by hand or set it explicitly to 0 or a profile temperature")
+        else:
+            add("temps", "PASS", "nozzle %s (%s); bed %s (%s-%s)" % (
+                ", ".join(fmt(v) for v in sorted(temps["nozzle"])) or "none", ranges,
+                ", ".join(fmt(v) for v in sorted(temps["bed"])), fmt(bed_rng[0]), fmt(bed_rng[1])))
 
     if forbidden or unknown or stores:
         parts = []

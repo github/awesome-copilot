@@ -363,7 +363,8 @@ def main(argv):
             cavities = ""
         else:
             # An enclosed cavity (odd depth) faces into the void, so its volume is negative.
-            wrong = [sh for sh, d in zip(shells, depths) if (sh["volume"] > 0) != (d % 2 == 0)]
+            wrong = [sh for sh, d in zip(shells, depths)
+                     if not (sh["volume"] < 0 if d % 2 else sh["volume"] > 0)]
             n_cav = sum(1 for d in depths if d % 2)
             cavities = ", %d of them enclosed cavit%s" % (n_cav, "y" if n_cav == 1 else "ies") if n_cav else ""
             outward = (not wrong, "signed volume %s; %d of %d shells inside out" % (
