@@ -1225,8 +1225,8 @@ def check(read, a):
                 # them so. Klipper reads lines as Python does.
                 note_unknown("letters, digits, or spaces outside ASCII", no)
                 continue
+            if (dialect == "rrf" and cmd in ("G10", "M104", "M109")
                     and re.search(r"[SR]\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*:", rest, re.I)):
-                    and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
                 note_unknown("array-valued heater targets", no)
                 continue
             value_words = VALUE_WORDS.get(cmd, "")
