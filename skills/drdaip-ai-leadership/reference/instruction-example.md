@@ -7,7 +7,7 @@ All eleven items of item 24 ([`howto/self-contained-delegation.md`](howto/self-c
 ## English
 
 ### 1. Where the material is
-- **(2) The actual material.** The carry-over register at `<location>`, and the routine-check reports since the last meeting at `<location>`. Entries before `<YYYY-MM-DD>` use an older format without a "why unsettled" field; treat that field as missing, not empty. If any location cannot be opened, report which location was unreachable and which route you tried.
+- **(2) The actual material.** The carry-over register at `<location>`, the meeting records at `<location>` (every meeting since the oldest open carry-over was raised; needed to count meetings without a conclusion and to check deferral reasons), and the routine-check reports since the last meeting at `<location>`. Entries before `<YYYY-MM-DD>` use an older format without a "why unsettled" field; treat that field as missing, not empty. If any location cannot be opened, report which location was unreachable and which route you tried.
 
 ### 2. Settled decisions and the requester's intent
 - **(1) Purpose and context.** Tomorrow's daily meeting needs a one-page list of open carry-overs from routine checks, so each one can be concluded there (items 5, 6: [`howto/meetings-and-closing-gate.md`](howto/meetings-and-closing-gate.md)). This list is the meeting's first agenda input.
@@ -34,7 +34,7 @@ All eleven items of item 24 ([`howto/self-contained-delegation.md`](howto/self-c
 ## 日本語
 
 ### 1. 材料の所在
-- **（2）材料の実物**：持ち越しの台帳（`<所在>`）と、前回の会議以降の定例点検の報告（`<所在>`）。`<YYYY-MM-DD>` より前の行は旧い形式で「決めきれなかった理由」の欄が無い。その欄は空ではなく「欠落」として扱う。開けない所在があれば、届かなかった所在と試した経路を報告する。
+- **（2）材料の実物**：持ち越しの台帳（`<所在>`）、会議の記録（`<所在>`。未決の持ち越しのうち最も古いものが生じて以降の全ての会議の分。結論の無いまま経た会議の数と、持ち越しの理由を確かめるのに使う）、前回の会議以降の定例点検の報告（`<所在>`）。`<YYYY-MM-DD>` より前の行は旧い形式で「決めきれなかった理由」の欄が無い。その欄は空ではなく「欠落」として扱う。開けない所在があれば、届かなかった所在と試した経路を報告する。
 
 ### 2. 確定した決定と依頼者の意図
 - **（1）目的と文脈**：明日の毎日の会議で、定例点検からの未決の持ち越しを全て結論づけるため、その一覧を1枚で用意する（5・6、[`howto/meetings-and-closing-gate.md`](howto/meetings-and-closing-gate.md)）。この一覧は会議の最初の議題の材料になる。
