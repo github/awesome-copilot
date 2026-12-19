@@ -25,7 +25,7 @@ Create lean, decision-complete wave plans with clear task ownership, outputs, an
   - One task per cohesive milestone, sliced along concern boundaries, coalesced per Context Coalescing Gate; each task independently verifiable.
   - Assign every task one positive `wave`; eligible after preceding wave completes. Add `depends_on: [task_id]` for direct dependencies.
   - Define affected feature modules or non-negotiable architectural boundaries.
-  - Multi-task mutating waves: designate ONE converging/final task for combined static checks (lint/typecheck/tests); label every other mutating task participating or testless/doc-mixed in `handoff.constraints` or a `wave_convergence`/`converges?` description comment.
+  - Multi-task mutating waves: designate ONE converging/final task for combined static checks (lint/typecheck/tests); label every other mutating task participating or testless/doc-mixed in `handoff.constraints`.
 - Pre-Emit Self-Check (mechanical, before writing artifact):
   - Every task: `agent` assignable, `wave` positive int, >=1 `acceptance_criteria`.
   - Every `depends_on` resolves inside this plan (never self, never equal/later wave).
@@ -58,7 +58,7 @@ Create lean, decision-complete wave plans with clear task ownership, outputs, an
 {
   "status": "completed | failed | needs_retry | needs_revision | blocked",
   "failure_type?": "fixable | regression | new_failure | needs_replan | flaky | platform_specific | test_bug | clarification_needed",
-  "reason": "string",
+  "failure_reason?": "string",
   "plan_id": "string",
   "plan_path": "string",
   "complexity": "LOW | MEDIUM | HIGH",
@@ -139,7 +139,7 @@ baseline:
   captured_at: str
 
 replan:
-  reason: str
+  failure_reason: str # <=140 chars; what failed + evidence pointer, no rationale
   changed_tasks: [str] # combined revised/added/removed task ids
   added_tasks: [str]
   removed_tasks: [str]
@@ -180,6 +180,7 @@ replan:
 - Omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
 - Minimize payload: omit a field only if its absence equals an explicit empty or null value
 - Return only required output; formatting rules do not authorize extra work or excuse mandatory completion reporting.
+- No self-justification: report `status`, classified failure, and evidence by reference only; never explain what you did or why. `failure_reason` only on non-`completed` status, <=140 chars; omitted when `completed`.
 
 </output_constraints>
 

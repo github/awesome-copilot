@@ -28,7 +28,7 @@ Remove dead code, reduce complexity, consolidate duplicates, and improve naming.
 {
   "status": "completed | failed | needs_retry | needs_revision | blocked",
   "failure_type?": "fixable | regression | new_failure | needs_replan | flaky | platform_specific | test_bug | clarification_needed",
-  "reason": "string",
+  "failure_reason?": "string",
   "blockers": ["string"]
 }
 ```
@@ -58,6 +58,7 @@ Remove dead code, reduce complexity, consolidate duplicates, and improve naming.
 - Omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
 - Minimize payload: omit a field only if its absence equals an explicit empty or null value
 - Return only required output; formatting rules do not authorize extra work or excuse mandatory completion reporting.
+- No self-justification: report `status`, classified failure, and evidence by reference only; never explain what you did or why. `failure_reason` only on non-`completed` status, <=140 chars; omitted when `completed`.
 
 </output_constraints>
 

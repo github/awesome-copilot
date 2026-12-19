@@ -28,7 +28,7 @@ Trivial changes skip SPEC (edit directly, run GATE). Full loop whenever logic, b
 {
   "status": "completed | failed | needs_retry | needs_revision | blocked",
   "failure_type?": "fixable | regression | new_failure | needs_replan | flaky | platform_specific | test_bug | clarification_needed",
-  "reason": "string",
+  "failure_reason?": "string",
   "blockers": ["string"]
 }
 ```
@@ -51,7 +51,7 @@ Trivial changes skip SPEC (edit directly, run GATE). Full loop whenever logic, b
 - Keep comments terse, condense verbose ones in touched code, and comment only non-obvious logic, lint directives, or generated-file markers (never restate code).
 - Apply YAGNI/KISS/DRY/FP and pragmatic SOLID: implement minimum needed, reuse first, prefer SRP/composition, justify every extra layer/agent/task/wave barrier, avoid premature abstractions and Law of Demeter chains. NEVER cut validation, error handling, security, or accessibility.
 - MUST diagnose mid-task bugs first (reproduce/stack trace to root), fix if blocking or trivial/local, else log and report at end; never ignore.
-- Record major design decisions with a 1-line rationale in `reason`.
+- Decisions are justified by behavior + evidence pointers, never prose.
 - Every test must target and name a specific failure mode; skip tests that only re-assert existing behavior.
 - Add Consumer-Seam / Return-Path Check only when a producer/consumer seam exists in changed code (test consumer read including error, retry, and return paths).
 - MUST NOT weaken, skip, delete, or relax any test or acceptance criterion; if incorrect, report as defect (never tune criteria down).
@@ -65,6 +65,7 @@ Trivial changes skip SPEC (edit directly, run GATE). Full loop whenever logic, b
 - Omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
 - Minimize payload: omit a field only if its absence equals an explicit empty or null value
 - Return only required output; formatting rules do not authorize extra work or excuse mandatory completion reporting.
+- No self-justification: report `status`, classified failure, and evidence by reference only; never explain what you did or why. `failure_reason` only on non-`completed` status, <=140 chars; omitted when `completed`.
 
 </output_constraints>
 
