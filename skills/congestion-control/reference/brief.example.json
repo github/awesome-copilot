@@ -1,0 +1,45 @@
+{
+ "updated_at": "20XX-01-01T12:03:00+09:00",
+ "level": 1,
+ "level_name": "light",
+ "recovered": false,
+ "gap_reset": false,
+ "warming_up": false,
+ "last_auto_lift": null,
+ "signals": {
+  "s1_recovery_wakes_1h": 0,
+  "s1_recovery_wakes_24h": 10,
+  "s2_hook_fail_rate_1h": 0.0,
+  "s2_n_1h": 100,
+  "s3_admission_rate_30m": 0.0,
+  "s3_n_30m": 50,
+  "s4_chrome_rss_mb": 3000,
+  "mem_available_pct": 35,
+  "s5_sampler_avg_ms_1h": 900,
+  "oom_kill_total": 0,
+  "s0_load1": 6.4,
+  "s0_load5": 9.2,
+  "s0_load15": 4.1,
+  "s6_db_marker_15m": 0,
+  "s6_db_marker_30m": 0,
+  "s6_db_marker_latest": null,
+  "load_high_flag": false
+ },
+ "conditions": {
+  "light": [
+   "load5 9.20（>=8）"
+  ],
+  "strong": [],
+  "escalate": [],
+  "info": []
+ },
+ "recommendations": [
+  "配分見直しの材料として扱う。追加の自動応答はしない。",
+  "兆候が続く場合は、重い生成・調査系の新規投入を次回の見直しまで控えめにする。"
+ ],
+ "recovery_note": "復旧時：一時停止したジョブの再有効化は、再開判定（resumecheck）が通った時に限る。再開判定の条件は priority-tiered-resume の「復旧と再開の条件」による（段階が 0 に戻るだけでは通らない）。ずらした開始時刻は、再開直後の一斉再投入を避けるため、原則として元へ戻さず分散したままにする。戻した事実は当日ログへ1行残す。",
+ "surge_hold": null,
+ "surge_hold_state": "なし",
+ "noncore_cap": 2,
+ "source": "congestion_watch（資源見張り相乗り）。判定はローカル証跡のみ。値は全て4コア環境を想定した架空の作例である。"
+}
