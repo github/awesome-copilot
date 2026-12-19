@@ -64,7 +64,13 @@ hand, and report it with the file):
              move that starts or ends with X, Y, or Z unknown, since the filament
              goes down along its whole path: G28 and macros leave an axis unknown
              until a move sets it, and a move that sets it starts from wherever the
-             head was. An E-only move extrudes where the nozzle is. A firmware retract
+             head was. An E-only move extrudes where the nozzle is. A G command the
+             script does not model, allowed or not, such as Marlin's G5 spline or
+             G12 nozzle clean, may move the head anywhere: that line is unverified,
+             and the position is unknown after it. With --travel wider than the
+             bed, extrusion inside a labeled object must still stay on the bed;
+             only moves outside the objects, such as a purge line, may use the
+             wider travel. A firmware retract
              (G10, G11) may lift Z by a firmware setting the script does not read.
              G28 clears only the offset G92 set. Any macro, a --start-macro
              included, may set one that homing keeps, so moves after it stay
@@ -739,6 +745,9 @@ def check(read, a):
     noz, bed_rng, standby = a.nozzle, a.bed_temp, a.nozzle_standby
     xr, yr = a.travel if a.travel else ((0.0, a.bed[0]), (0.0, a.bed[1]))
     limit = {"X": xr, "Y": yr, "Z": (0.0, a.max_z)}
+    # --travel lets moves outside the objects, such as a purge line, leave the bed; the
+    # extrusion of a labeled object must stay on the bed itself.
+    bed_xy = {"X": (0.0, a.bed[0]), "Y": (0.0, a.bed[1])}
     allow = {n for group in a.allow for n in group}
     # name -> (nozzle parameter, bed parameter), each None when not given
     macros = {name: (nozzle_p, bed_p) for group in a.start_macro for name, nozzle_p, bed_p in group}
@@ -1035,6 +1044,7 @@ def check(read, a):
         if active is None:
             # The tool that was active may have been t, or another one.
             p = tools[None]
+            new = t not in tools  # never named before, so it may be the tool everything so far reached
             st = tools.setdefault(t, {"target": None, "ready": False, "why": "no nozzle wait for T%d before it" % t})
             own_later = st.get("at", 0) > p.get("at", 0)
             # Whichever target the file set last stands, as the active tool may be t. A later
@@ -1048,6 +1058,10 @@ def check(read, a):
                 st["ready"], st["why"] = None, (
                     "%s at line %d: the nozzle wait before it was for the active tool, which may not have been "
                     "T%d (wait again after selecting it)" % (name or "T%d" % t, no, t))
+            elif new and p["ready"] is None:
+                st["ready"], st["why"] = None, p["why"] or (
+                    "%s at line %d: the nozzle state before it was for the active tool, which may not have been "
+                    "T%d" % (name or "T%d" % t, no, t))
             owed[t] = max(owed.get(t, 0.0), owed.get(None, 0.0))
             if None in fw_retracted:
                 fw_retracted.add(t)
@@ -1637,6 +1651,20 @@ def check(read, a):
                 offsets_unknown(key, no, "after %s at line %d, which moves the coordinate system in a "
                                 "way the script does not follow (check the printer's offsets by hand)"
                                 % (clip(key, 40), no))
+            elif m and dialect == "marlin" and base_code(key) in ("G29", "G80"):
+                # Marlin runs a G29 sub-code as G29: probing leaves the head where it ended.
+                pos.update(dict.fromkeys("XYZ"))
+                file_xy.update(dict.fromkeys("XY"))
+            elif m and cmd.startswith("G"):
+                # A G command the script does not model, allowed or not, such as Marlin's G5
+                # spline, G12 nozzle clean, or G26 test pattern, may move the head anywhere and
+                # extrude: its path is not checked, and the position is unknown after it.
+                unresolved.add((no, "%s moves the head in a way the script does not model" % clip(key, 40)))
+                pos.update(dict.fromkeys("XYZ"))
+                file_xy.update(dict.fromkeys("XY"))
+                if "E" in words:
+                    e_pos_why = ("UNVERIFIED", "%s at line %d extrudes in a way the script does not model"
+                                 % (clip(key, 40), no))
             continue
 
         if cmd in ("G0", "G1", "G2", "G3", "G92") and units == "inch":
@@ -1902,6 +1930,7 @@ def check(read, a):
                         oob.add((no, "%s%s outside %s to %s" % (ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
                         outside = True
             arc = None  # (cx, cy, r, a0, sign, sweep) of an arc in bounds, sampled only if it extrudes
+            path_xy = []  # points the XY path reaches beyond its ends: an arc's extremes
             if cmd in ("G2", "G3"):
                 arcs += 1
                 if dialect == "klipper":
@@ -1935,6 +1964,7 @@ def check(read, a):
                         reasons.append("arc whose end is %s mm off its circle (radius %s at the start, %s at "
                                        "the end)" % (fmt(abs(r_end - r)), fmt(r), fmt(r_end)))
                     worst = None
+                    path_xy = list(extremes)
                     for px, py in extremes:
                         for ax, v in (("X", px), ("Y", py)):
                             lo[ax], hi[ax] = min(lo[ax], v), max(hi[ax], v)
@@ -2063,12 +2093,28 @@ def check(read, a):
             else:
                 has_xy_path = False
             unplaced = not placed and not in_file and ("X" in words or "Y" in words)
+            off_bed = None
+            if a.travel and placed and fresh > EPS and any(st["current"] is not None for st in styles.values()):
+                for px, py in [(x0, y0), (pos["X"], pos["Y"])] + path_xy:
+                    for ax, v in (("X", px), ("Y", py)):
+                        miss = max(bed_xy[ax][0] - v, v - bed_xy[ax][1])
+                        if miss > EPS and (off_bed is None or miss > off_bed[0]):
+                            off_bed = (miss, ax, v)
+                if off_bed:
+                    _, ax, v = off_bed
+                    names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
+                                    for st in styles.values() if st["current"] is not None}, key=str)
+                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s 0 to %s (--travel covers only "
+                             "moves outside the objects, such as a purge line)"
+                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][1]))))
             for st in styles.values():
                 cur = st["current"]
                 if cur is None:
                     continue
                 if fresh <= EPS:
                     continue
+                if off_bed:
+                    continue  # off the bed: no proof of a printed part
                 if has_xy_path and not flow_msg and active not in fw_retracted:
                     st["objects"][cur] += fresh
                 elif unplaced or has_xy_path:
@@ -2142,7 +2188,7 @@ def check(read, a):
     tail = "; %s more the script cannot place (first at line %d: %s)" % (
         plural(unresolved.count, "move"), unresolved.first[0], unresolved.first[1]) if unresolved else ""
     if oob:
-        add("bounds", "FAIL", "%s outside %s: %s%s" % (plural(oob.count, "move"), lim,
+        add("bounds", "FAIL", "%s out of bounds (limits %s): %s%s" % (plural(oob.count, "move"), lim,
                                                       "; ".join("line %d %s" % o for o in oob.items[:3]), tail))
     elif unresolved:
         add("bounds", "UNVERIFIED", "%s the script cannot place (first at line %d: %s); the rest stay inside %s"
