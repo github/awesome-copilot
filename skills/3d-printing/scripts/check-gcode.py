@@ -1127,6 +1127,8 @@ def check(read, a):
     def unreadable(key, no):
         """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
+        unresolved.add((no, "%s may move axes inside an unreadable macro" % clip(key, 40)))
+        temps_unverified.add((no, "%s may change heater targets inside an unreadable macro" % clip(key, 40)))
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
         pos.update(dict.fromkeys("XYZ"))
         file_xy.update(dict.fromkeys("XY"))
@@ -1158,8 +1160,8 @@ def check(read, a):
         line_count = no
         s = raw.strip()
         if (dialect != "klipper" and s and not s.startswith(";")
-                and any(ord(c) > 127 for c in raw[:len(raw) - len(raw.lstrip())])):
-            note_unknown("leading whitespace outside ASCII", no)
+                and any(c not in " \t" for c in raw[:len(raw) - len(raw.lstrip())])):
+            note_unknown("unsupported leading whitespace", no)
             continue
         if not s:
             continue
@@ -1561,8 +1563,10 @@ def check(read, a):
                 move = is_number(params.get("MOVE", "0"), int)
                 move = int(params.get("MOVE", "0")) != 0 if move else params.get("MOVE") not in ("0", "")
                 if dialect == "klipper" and (not is_number(params.get("MOVE", "0"), int)
-                                             or not all(is_number(params[k], float) for k in read)
-                                             or (move and not is_number(params.get("MOVE_SPEED", "1"), float))):
+                                             or not all(is_number(params[k], float) and math.isfinite(float(params[k])) for k in read)
+                                             or (move and (not is_number(params.get("MOVE_SPEED", "1"), float)
+                                                           or not math.isfinite(float(params.get("MOVE_SPEED", "1")))))):
+
                     forbidden.add((no, "a value that is not one number"))
                     continue
                 # Klipper reads MOVE_SPEED only for a move, with above=0., so it stops the
