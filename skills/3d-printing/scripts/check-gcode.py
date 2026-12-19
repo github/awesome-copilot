@@ -1103,10 +1103,14 @@ def check(read, a):
                     and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
                 note_unknown("array-valued heater targets", no)
                 continue
-            if cmd in VALUE_WORDS:
+            value_words = VALUE_WORDS.get(cmd, "")
+            if dialect == "klipper":
+                value_words += {"G0": "F", "G1": "F", "G2": "F", "G3": "F",
+                                "G4": "P", "M106": "S", "M204": "SPT", "M220": "S"}.get(cmd, "")
+            if value_words:
                 # Quoted text counts too: RepRapFirmware reads the first copy outside quotes.
                 given = [(k, v) for k, v in re.findall(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))?", rest.upper())
-                         if k in VALUE_WORDS[cmd]]
+                         if k in value_words]
                 # RepRapFirmware skips an E right after a digit and reads 3.E2 as 300;
                 # Marlin before 1.1 reads 20E1 as 200 (strtod) but stops at 20E.5;
                 # Klipper splits parameters on letters.
@@ -1156,9 +1160,11 @@ def check(read, a):
                     scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
                 else:
                     scan = ""
-            elif cmd == "M486" and dialect != "rrf":
                 scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
-            more = [c + re.sub(r"^0+(?=\d)", "", n)
+                if dialect in ("marlin", None):
+                    scan += " " + " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
+                scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
+                    for c, n in re.findall(r"([GMT])\s*\+?(\d+(?:\.\d+)?)(?![\d._])", scan)
                     for c, n in re.findall(r"([GMT])\s*(\d+(?:\.\d+)?)(?![\d._])", scan)
                     if c != "T" or cmd not in T_PARAM_CMDS]
             for c in more:
@@ -1229,7 +1235,7 @@ def check(read, a):
             # in a print file either. RepRapFirmware has no probe that does not save, so its
             # saving forms need --allow.
             if not rrf:
-                if "S" in re.sub(r'"[^"]*"', "", rest.upper()):
+                if "S" in rest.upper():
                     forbidden.add((no, "G29 S"))
                     continue
             elif words.get("S") not in RRF_G29_READS and "G29" not in allow:
@@ -1491,6 +1497,11 @@ def check(read, a):
         elif cmd in ("M104", "M109", "M140", "M190") and dialect in ("marlin", None) and "I" in words:
             note_unknown("unresolved heater preset", no)
         elif cmd in ("M104", "M109"):
+            if dialect == "klipper" and "T" in words:
+                raw_t = next(v for k, v in WORD.findall(rest.upper()) if k == "T")
+                if not is_number(raw_t, int):
+                    note_unknown("Klipper heater tool must be an integer", no)
+                    continue
             t = int(words["T"]) if "T" in words else active
             if dialect == "marlin" and ("B" in words or "F" in words):
                 note_unknown("Marlin autotemperature parameters", no)
@@ -1552,7 +1563,7 @@ def check(read, a):
                 heat_fail.add((no, "G11 unretract: " + (st["why"] or "no nozzle wait (M109) before it")))
                 g11_fail = True
         elif cmd in ("M140", "M190"):
-            v = words.get("S", words.get("R"))
+            v = words.get("S", 0.0) if dialect == "klipper" else words.get("S", words.get("R"))
             if v is not None:
                 set_bed(v, no, cmd)
         elif cmd == "M220":
