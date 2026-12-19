@@ -2,8 +2,20 @@
 """Check STL meshes before slicing.
 
 Reads binary and ASCII STL. STL has no units; sizes are in file units, which slicers
-read as millimeters. For each file it reports the facet count, size, volume, and
-these checks, each PASS or FAIL:
+read as millimeters. ASCII STL must be laid out as PrusaSlicer and Cura both read it:
+solid, then for each facet "facet normal" and three numbers, "outer loop", three
+"vertex" lines of three decimal numbers each, "endloop", and "endfacet", then
+endsolid. Each record takes a line of its own, its keyword in lowercase; blank lines,
+indents, and more than one solid pass, and lines end in LF or CRLF. PrusaSlicer
+counts facets by counting lines, so two records on a line, or lines that end in CR
+alone, would lose facets without a warning. It also counts lines of four or more
+spaces or tabs, indented solid or endsolid lines, and each further 99 characters of a
+long line; six or more of those make it refuse the file with an error, which the
+script does not predict. PrusaSlicer tells binary STL from ASCII by bytes 85 to 212
+alone: binary if any is above 127, ASCII if none is. So a character that is not ASCII
+there is a read error in an ASCII file, and so is a binary file with no byte above 127
+there (zero normals and round coordinates give that). For each file it reports the
+facet count, size, volume, and these checks, each PASS or FAIL:
 
   closed     every directed edge has its opposite (no holes, consistent winding)
   manifold   no edge is shared by more than two facets
@@ -26,7 +38,8 @@ Limits: a file may be at most --max-mb MiB (256 by default) and hold at most
 --max-facets facets (1000000 by default; each takes up to about 2 KB of memory once
 loaded). Both are checked before the facets are loaded: a binary file by its size
 and its stated facet count, an ASCII file as it is read. A file over
-either limit, an ASCII line longer than 1 MiB, or a coordinate that is not a finite
+either limit, an ASCII line longer than 1 MiB, an ASCII facet spread over more than
+1 MiB of lines, an ASCII record out of place, or a coordinate that is not a finite
 number is a read error. So is an ASCII coordinate beyond about 3.4e38, the largest a
 binary STL's 32-bit numbers hold, which a slicer reads as infinity.
 
@@ -52,13 +65,43 @@ MAX_FACETS = 1000000       # default facet budget; up to about 2 KB of memory ea
 MAX_LINE = 1 << 20         # longest ASCII line, bytes
 CHUNK = 50 * 8192          # bytes read at a time
 FACET = struct.Struct("<12fH")
-VERTEX = re.compile(r"^[^\S\n]*vertex(?=\s|$)(.*)$", re.I | re.M)  # the rest of each vertex line
 FIRST_WORD = re.compile(r"\S+")
+BLANK = re.compile(r"\s*")
+NONBLANK = re.compile(r"\S[^\n]*")             # a line, from its first character that is not a space
+LONE_CR = re.compile(r"\r[^\S\n]*\S")          # a CR that ends a line on its own
+# ASCII STL records, each on a line of its own: blank lines may come between them, and
+# spaces (or a CR) before and after each. A vertex holds three decimal numbers; a normal,
+# which slicers recompute, may also read nan or inf.
+_EOL = r"[^\S\n]*\n"
+_GAP = r"\s*"  # after a record's LF, any whitespace is blank lines and then an indent
+_DEC = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+_NRM = r"(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|(?i:[-+]?(?:nan|inf(?:inity)?)))"
+_VERTEX = "vertex" + (r"[^\S\n]+" + _DEC) * 3 + _EOL + _GAP
+FACET_TEXT = re.compile("facet normal" + (r"[^\S\n]+" + _NRM) * 3 + _EOL + _GAP + "outer loop" + _EOL + _GAP
+                        + _VERTEX * 3 + "endloop" + _EOL + _GAP + "endfacet" + _EOL)
+# PrusaSlicer and Cura both take the rest of a solid or endsolid line as its name.
+SOLID_LINE = re.compile(r"solid[^\n]*\n")
+ENDSOLID_LINE = re.compile(r"endsolid[^\n]*\n")
+RECORD = {  # each record as one stripped line, for explaining what went wrong
+    "solid": re.compile(r"solid.*"), "endsolid": re.compile(r"endsolid.*"),
+    "facet": re.compile(r"facet normal" + (r"\s+" + _NRM) * 3), "outer": re.compile(r"outer loop"),
+    "vertex": re.compile(r"vertex" + (r"\s+" + _DEC) * 3), "endloop": re.compile(r"endloop"),
+    "endfacet": re.compile(r"endfacet"),
+}
+EXPECTED = {"solid": "'solid'", "endsolid": "'endsolid'", "facet": "'facet normal' and three numbers",
+            "outer": "'outer loop'", "vertex": "'vertex' and three numbers", "endloop": "'endloop'",
+            "endfacet": "'endfacet'"}
 OVER_MB = "the file is over the %d MiB size budget; raise --max-mb if the file is genuine"
 NOT_STL = "not a binary STL (size does not match its facet count) and not ASCII STL"
 NOT_FINITE = ("facet %d has a coordinate that is not a finite number (NaN, infinity, or beyond the 3.4e38 "
               "an STL's 32-bit numbers hold)")
 FLOAT32_MAX = 3.4028234663852886e38
+PRUSA_BINARY = ("byte %d is above 127 (not ASCII), and PrusaSlicer reads any STL with such a byte among bytes "
+                "85 to 212 as binary STL, so it would misread this ASCII file; save it with ASCII characters only")
+PRUSA_ASCII = ("bytes 85 to 212 hold no byte above 127, and PrusaSlicer reads such a file as ASCII STL, so it "
+               "would not load this binary STL; export it again with facet normals")
+CR_ONLY = ("its lines end in a carriage return alone (CR, as on old Macs): PrusaSlicer and Cura split "
+           "lines only at LF, so they would read it wrongly or not at all; save it with LF or CRLF line ends")
 
 
 def read_stl(path, max_bytes=MAX_MB << 20, max_facets=MAX_FACETS):
@@ -95,6 +138,10 @@ def read_binary(fh, count):
         chunk = fh.read(want)
         if len(chunk) != want:
             raise ValueError("the file ended before its last facet (it changed while being read)")
+        # PrusaSlicer (admesh) tells binary from ASCII by bytes 85 to 212 alone: with none
+        # above 127 it reads the file as text. Zero normals and round coordinates do that.
+        if not tris and len(chunk) >= 128 and max(chunk[:128]) <= 127:
+            raise ValueError(PRUSA_ASCII)
         for v in FACET.iter_unpack(chunk):
             # Nine float32 values cannot overflow a float64 sum, so the sum is finite
             # exactly when every coordinate is.
@@ -105,16 +152,30 @@ def read_binary(fh, count):
 
 
 def ascii_blocks(fh, head, max_bytes):
-    """Yield the text of the stream, head (already read) first, in blocks of whole lines
-    with every line break turned into LF, holding at most one chunk and one line at a
-    time. ASCII decoding maps byte for byte, so chunks can be decoded on their own."""
+    """Yield (block, last): the text of the stream, head (already read) first, in blocks
+    of whole lines, holding at most one chunk and one line at a time. ASCII decoding maps
+    byte for byte, so chunks can be decoded on their own."""
     total, buf = len(head), head.decode("ascii", errors="replace")
+    # The first chunk starts at byte 85. A file that does not start with solid is no ASCII
+    # STL at all, which read_ascii reports instead.
+    lead = head.lstrip()
+    window = len(head) == 84 and (not lead or lead[:5].lower() == b"solid")
     while True:
         chunk = fh.read(CHUNK)
         total += len(chunk)
         if total > max_bytes:
             raise ValueError(OVER_MB % (max_bytes >> 20))
-        text = (buf + chunk.decode("ascii", errors="replace")).replace("\r\n", "\n").replace("\r", "\n")
+        text = buf + chunk.decode("ascii", errors="replace")
+        if "\0" in text:
+            raise ValueError(NOT_STL)  # a binary STL whose size does not match, or no STL at all
+        if window:
+            # PrusaSlicer (admesh) tells binary from ASCII by bytes 85 to 212 alone.
+            odd = next((i for i, b in enumerate(chunk[:128]) if b > 127), None)
+            if odd is not None:
+                raise ValueError(PRUSA_BINARY % (85 + odd))
+            window = False
+        if LONE_CR.search(text):
+            raise ValueError(CR_ONLY)
         cut = text.rfind("\n") + 1 if chunk else len(text)
         block, buf = text[:cut], text[cut:]
         # Only the first line of a block holds text carried over from earlier chunks;
@@ -122,42 +183,109 @@ def ascii_blocks(fh, head, max_bytes):
         first = block.find("\n")
         if len(buf) > MAX_LINE or (first if first >= 0 else len(block)) > MAX_LINE:
             raise ValueError("a line is longer than 1 MiB, so this is not ASCII STL")
-        yield block
+        yield block, not chunk
         if not chunk:
             return
 
 
+def diagnose(text, pos, inside, done, line):
+    """Say why the text at pos, which starts on the given line, is not the next ASCII STL
+    record, or return None when the records there are right but the text ends first."""
+    expect = ["facet", "outer", "vertex", "vertex", "vertex", "endloop", "endfacet"] if inside else ["solid"]
+    for step, m in zip(range(len(expect)), NONBLANK.finditer(text, pos)):  # blank lines skipped
+        line += text.count("\n", pos, m.start())
+        pos, found, want = m.start(), m.group().strip(), expect[step]
+        if RECORD[want].fullmatch(found):
+            continue
+        where = "line %d (facet %d)" % (line, done + 1) if inside else "line %d" % line
+        if inside and step == 0 and RECORD["endsolid"].fullmatch(found.lower()):
+            want = "endsolid"
+        shown_ = found if len(found) <= 60 else found[:57] + "..."
+        if RECORD[want].fullmatch(found.lower()):
+            return "%s: '%s' must be in lowercase, as PrusaSlicer reads it" % (where, shown_)
+        keyword = {"vertex": "vertex", "facet": "facet normal"}.get(want)
+        if keyword and found.lower().startswith(keyword):
+            numbers = found.split()[len(keyword.split()):]
+            if len(numbers) != 3:
+                return "%s: an ASCII STL %s, found '%s'" % (
+                    where, "vertex must have three coordinates" if want == "vertex"
+                    else "facet normal must have three numbers", shown_)
+            if want == "vertex":
+                try:
+                    if not all(abs(float(n)) <= FLOAT32_MAX for n in numbers):
+                        return NOT_FINITE % (done + 1)
+                except ValueError:
+                    pass
+                return "%s: '%s' does not give three decimal numbers" % (where, shown_)
+        return "%s: expected %s, found '%s'" % (
+            where, EXPECTED[want] + (" or 'endsolid'" if inside and step == 0 else ""), shown_)
+    return None
+
+
 def read_ascii(fh, head, max_bytes, max_facets):
-    verts, tris, started, nul = [], [], False, False
-    for block in ascii_blocks(fh, head, max_bytes):
-        nul = nul or "\0" in block
+    """Read ASCII STL as PrusaSlicer and Cura both can: each record on a line of its own,
+    in order, its keyword in lowercase, every facet inside a solid that endsolid closes."""
+    tris, solids, inside, started = [], 0, False, False
+    carry, line0 = "", 1  # text left from the last block, and the line it starts on
+    for block, last in ascii_blocks(fh, head, max_bytes):
         if not started:
             first = FIRST_WORD.search(block)
             if first is None:
+                line0 += block.count("\n")
                 continue
             if not first.group().lower().startswith("solid"):
                 raise ValueError(NOT_STL)
             started = True
-        for rest in VERTEX.findall(block):
-            parts = rest.split()
-            if len(parts) != 3:
-                raise ValueError("an ASCII STL vertex must have three coordinates")
-            x, y, z = float(parts[0]), float(parts[1]), float(parts[2])
-            # A slicer reads STL coordinates as 32-bit numbers, which end at FLOAT32_MAX.
-            # Each is compared on its own: a NaN fails every comparison.
-            if not (abs(x) <= FLOAT32_MAX and abs(y) <= FLOAT32_MAX and abs(z) <= FLOAT32_MAX):
-                raise ValueError(NOT_FINITE % (len(tris) + 1))
-            verts.append((x, y, z))
-            if len(verts) == 3:
-                if len(tris) >= max_facets:
-                    raise ValueError("the ASCII STL holds more than %d facets, over the facet budget; raise "
-                                     "--max-facets if the mesh is genuine" % max_facets)
-                tris.append(tuple(verts))
-                verts = []
-    if not started or (nul and not tris):
-        raise ValueError(NOT_STL)  # NUL bytes and no vertex: a binary STL with "solid" in its header
-    if verts:
-        raise ValueError("the ASCII STL ended with an incomplete facet")
+        text = carry + block
+        if last and not text.endswith("\n"):
+            text += "\n"
+        pos, end = 0, len(text)
+        while True:
+            pos = BLANK.match(text, pos).end()
+            if pos >= end:
+                carry = ""
+                break
+            if inside:
+                m = FACET_TEXT.match(text, pos)
+                if m:
+                    if len(tris) >= max_facets:
+                        raise ValueError("the ASCII STL holds more than %d facets, over the facet budget; raise "
+                                         "--max-facets if the mesh is genuine" % max_facets)
+                    v = [float(x) for x in m.groups()]
+                    # A slicer reads STL coordinates as 32-bit numbers, which end at FLOAT32_MAX.
+                    if not all(abs(x) <= FLOAT32_MAX for x in v):
+                        raise ValueError(NOT_FINITE % (len(tris) + 1))
+                    tris.append(((v[0], v[1], v[2]), (v[3], v[4], v[5]), (v[6], v[7], v[8])))
+                    pos = m.end()
+                    continue
+                m = ENDSOLID_LINE.match(text, pos)
+                if m:
+                    inside, pos = False, m.end()
+                    continue
+            else:
+                m = SOLID_LINE.match(text, pos)
+                if m:
+                    solids += 1
+                    if solids > max_facets:
+                        raise ValueError("the ASCII STL holds more than %d solids; raise --max-facets if the "
+                                         "mesh is genuine" % max_facets)
+                    inside, pos = True, m.end()
+                    continue
+            # Nothing fits here: a facet the end of this block cuts off, or an error.
+            line = line0 + text.count("\n", 0, pos)
+            why = diagnose(text, pos, inside, len(tris), line)
+            if why is None and not last and inside and end - pos <= MAX_LINE:
+                carry = text[pos:]
+                break
+            if why is None:
+                why = ("the ASCII STL ends inside facet %d" % (len(tris) + 1) if last else
+                       "line %d (facet %d): the facet runs on for more than 1 MiB" % (line, len(tris) + 1))
+            raise ValueError(why)
+        line0 += text.count("\n", 0, end - len(carry))
+    if not started:
+        raise ValueError(NOT_STL)
+    if inside:
+        raise ValueError("the ASCII STL ends without endsolid, after facet %d" % len(tris))
     return tris
 
 

@@ -187,7 +187,7 @@ STL models of molded features as they appear in consumer products and electronic
 Python 3, standard library only. Each reads files and sends nothing to a printer; `--help` lists the options.
 
 - [check-gcode.py](scripts/check-gcode.py): the G-code checks in Slicing to G-code, for a G-code file or one plate of a `.gcode.3mf`.
-- [check-stl.py](scripts/check-stl.py): the mesh checks (closed, manifold, outward, one shell per part, no zero-area facets, size), for binary or ASCII STL.
+- [check-stl.py](scripts/check-stl.py): the mesh checks (closed, manifold, outward, one shell per part, no zero-area facets, size), for binary or ASCII STL. An ASCII file must follow the STL layout line by line, as PrusaSlicer and Cura read it, or it is a read error.
 
 ## References
 

@@ -78,14 +78,21 @@ hand, and report it with the file):
              quoted or not, which Marlin before 1.1 ran. So does a parameter the script
              reads (a move's axes, a temperature, a flow) given twice or with no
              number, since firmware differ on which copy counts and on what an empty
-             value means, and, on any firmware but Klipper, one with an E right
+             value means, or with a value that is not one number (F1200:0, X1,5,
+             X1 2), which Klipper stops the print on (as it does in G4, M106, M204,
+             M220, and SET_GCODE_OFFSET) and Marlin reads only the leading digits
+             of (a colon list such as E0.1:0.2 gives RepRapFirmware one value for
+             each extruder, which the script does not follow either); and, on any
+             firmware but Klipper, one with an E right
              after a number (S95E1, S95.E1), which RepRapFirmware and Marlin before
              1.1 read as an exponent (950); on Marlin, only an E followed by a
              digit, or by a sign and a digit (S95E-1), counts. G20 needs --allow,
              and Klipper rejects it in any case. Klipper also rejects an arc after
              G91, an R arc, one with no offset in its plane, and an
              ACTIVATE_EXTRUDER that names no extruder (extruder, extruder1 to
-             extruder98), which stops the print, so those fail too. Outside
+             extruder98), a move with F of 0 or less, and a SET_GCODE_OFFSET
+             MOVE=1 whose MOVE_SPEED is not above 0, which stop the print, so
+             those fail too. Outside
              Klipper, a command with a letter, digit, or space outside ASCII fails
              too: the firmware reads
              bytes, where Python would take a long s for S or an Arabic-Indic digit
@@ -107,7 +114,8 @@ hand, and report it with the file):
              and for G32, M0, M1, M24, M25, M226, M600, and M701 to M703, which
              count as macros even with --allow. It runs a G or M command it lacks
              as the file of that name (such as M1234.g) if there is one, which the
-             script cannot see: allow such a command only after reading that file.
+             script cannot see, so such a command counts as a macro even with
+             --allow.
   extrusion  every E move comes after the M82 or M83 it depends on, an absolute E
              move after a G92 E that set the position it starts from, and net
              extrusion is positive. A command the script cannot read, such as a
@@ -120,9 +128,11 @@ hand, and report it with the file):
              or D puts the active tool's extruders back to 100%, so that tool's
              moves count again whichever drive an earlier D named; other tools'
              moves stay unverified, since which drives a tool uses is the printer's
-             setting. Each firmware reads the value differently
-             (Marlin as a 16-bit whole number, RepRapFirmware from 1% up, ignoring
-             S below 1, Klipper as one factor that a tool change resets). A
+             setting. Past 32 such flows, the rest are not told apart: they may
+             reach any tool, until an M221 S100 while that tool is active. Each
+             firmware reads the value differently (Marlin as a 16-bit whole
+             number, RepRapFirmware from 1% up, ignoring S below 1, Klipper as
+             one factor that a tool change resets). A
              whole-number flow that the printer profile's own G-code sets, passed
              with --flow (95 in Prusa's MK3 start G-code), counts as 100.
              Klipper stops the print on M221 S0 or less, which fails the command
@@ -251,6 +261,8 @@ VALUE_WORDS = dict.fromkeys(("G0", "G1", "G2", "G3"), "XYZEIJRP")
 VALUE_WORDS.update({"G92": "XYZE", "G10": "PSR", "M104": "STRI", "M109": "STRI", "M140": "SRI",
                     "M190": "SRI", "M116": "P", "M221": "STD"})
 T_PARAM_CMDS = {"M104", "M109", "M204", "M205", "M221", "M486", "M900"}
+# Klipper commands that read their parameters as numbers, beyond those the script reads.
+KLIPPER_NUMERIC = {"G4", "M106", "M204", "M220"}
 AUX_FEATURES = ("skirt", "brim", "wipe", "prime", "purge", "support", "custom")
 # A start macro parameter the user did not name is taken for a possible heater target
 # when its name looks like one and its value could heat something; chamber parameters
@@ -271,6 +283,7 @@ MAX_ZIP_ENTRIES = 10000   # entries a .gcode.3mf may list
 MAX_ZIP_DIR = 1 << 20     # size of its central directory, bytes
 MAX_ARC_MM = 10000        # longest arc sampled, mm
 MAX_TOOL = 255            # highest tool number followed
+MAX_FLOWS = 32            # flows (M221) told apart; more share one entry that reaches every tool
 MAX_NAMES = 5000          # labeled objects kept per label style
 MAX_UNKNOWN = 64          # unknown command names kept
 INCH = 25.4               # mm per inch, for files in G20 units
@@ -284,6 +297,8 @@ KLIPPER_STOPS = {
     "G2/G3 with no offset": "Klipper rejects an arc with no I, J, or K offset in its plane, which stops the print",
     "ACTIVATE_EXTRUDER with an unknown name": "Klipper names its extruders extruder, extruder1, extruder2, and "
                                               "so on, and rejects any other name, which stops the print",
+    "a value that is not one number": "Klipper reads a value up to the next letter (or, after NAME=, the next "
+                                      "space) and stops the print on one that is not a number, such as F1200:0",
 }
 LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
@@ -292,6 +307,9 @@ CELL = 1.0                # island raster cell, mm
 RASTER_BUDGET = 20000000  # raster steps before island counting stops
 CODE = re.compile(r"([GMT])0*(\d+(?:\.\d+)?)", re.I)
 WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
+# A parameter with one whole number, or none: what WHOLE.sub leaves behind is a value that
+# runs on past its number, such as F1200:0, X1,5, X1.2.3, or X1 2.
+WHOLE = re.compile(r"[A-Z]\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?![\d.]))?")
 PARAM = re.compile(r'\b(\w+)=("[^"]*"|\S+)')
 INFO = (
     ("slicer", r"generated (?:by|with) (.+?)(?: on \d{4}-.*)?$"),
@@ -642,6 +660,15 @@ def read_lines(opener, budget):
             yield chunk.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
+def is_number(text, kind):
+    """Whether Klipper's parser (float() or int()) reads text as a number."""
+    try:
+        kind(text)
+        return True
+    except ValueError:
+        return False
+
+
 def check(read, a):
     noz, bed_rng, standby = a.nozzle, a.bed_temp, a.nozzle_standby
     xr, yr = a.travel if a.travel else ((0.0, a.bed[0]), (0.0, a.bed[1]))
@@ -716,8 +743,16 @@ def check(read, a):
     # every drive that tool uses back to 100%, whichever drive an earlier M221 D named.
     # Which drives a tool uses is the printer's setting, so other tools stay unverified.
     flow_cleared = {}
+    # flow_issue's answer for each tool, until the flow state changes: without it every E
+    # move would scan every flow the file has set, up to one for each of 256 tools.
+    flow_memo = {}
 
     def flow_issue(t):
+        if t not in flow_memo:
+            flow_memo[t] = flow_scan(t)
+        return flow_memo[t]
+
+    def flow_scan(t):
         for key, msg in odd_flow.items():
             # Marlin keeps a flow for each extruder, so one known tool's flow does not reach
             # another's moves. A flow set while the active tool was unknown may reach any.
@@ -860,8 +895,21 @@ def check(read, a):
                 else:
                     fw_retracted.discard(None)
             tools.setdefault(None, {"target": None, "ready": None, "why": ""})
+            # Flows set for earlier unknown tools merge into one entry, so macros cannot grow
+            # the flow state. An M221 S100 adds its tool to every entry there is, so an older
+            # entry's set of tools cleared holds each newer one's: the entry with the fewest
+            # holds what all of them share, and its line still reaches every other tool.
+            earlier = [key for key in odd_flow if key.startswith("tool ?")]
+            if len(earlier) > 1 or (earlier and earlier[0] != "tool ?"):
+                keep = min(earlier, key=lambda key: len(flow_cleared.get(key, ())))
+                kept_msg, kept_set = odd_flow[keep], flow_cleared.get(keep, set())
+                for key in earlier:
+                    del odd_flow[key]
+                    flow_cleared.pop(key, None)
+                odd_flow["tool ?"], flow_cleared["tool ?"] = kept_msg, kept_set
             for cleared in flow_cleared.values():  # an M221 S100 reached the tool that was active
                 cleared.discard(None)
+            flow_memo.clear()
             active, active_since = None, no
             return
         if active is None:
@@ -1071,6 +1119,16 @@ def check(read, a):
                     continue
             if rrf and '"' in rest and (cmd in VALUE_WORDS or cmd == "G28"):
                 note_unknown("quoted parameters in numeric or homing command", no)
+                continue
+            if ((cmd in VALUE_WORDS or (dialect == "klipper" and cmd in KLIPPER_NUMERIC))
+                    and WHOLE.sub("", rest.upper()).strip()):
+                # Klipper reads a value up to the next letter and stops the print on one that is
+                # not a number; Marlin reads its leading digits (strtof), so X1,5 moves to 1.
+                # Either way the line does not say what it seems to.
+                if dialect == "klipper":
+                    forbidden.add((no, "a value that is not one number"))
+                else:
+                    note_unknown("a value that is not one number", no)
                 continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             if not all(math.isfinite(v) for v in words.values()):
@@ -1286,6 +1344,7 @@ def check(read, a):
                         e_pos = dict.fromkeys(e_pos, 0.0)
                         e_pos_why = None
                         odd_flow.clear()
+                        flow_memo.clear()
                     elif e_pos_why is None and e_pos["klipper"] != 0:
                         e_pos_why = ("UNVERIFIED", "ACTIVATE_EXTRUDER at line %d starts E at 0 only if it changes "
                                      "the extruder (state G92 E0 after it)" % no)
@@ -1295,8 +1354,23 @@ def check(read, a):
                     tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no, at=no)
             elif key == "SET_GCODE_OFFSET":
                 # Klipper adds the change to the position offset at once and keeps the new
-                # value through homing; MOVE=1 also moves the head by the change.
-                move = params.get("MOVE", "0") not in ("0", "")
+                # value through homing; MOVE=1 also moves the head by the change. It reads
+                # each value with float() (MOVE with int()) and stops the print on one that
+                # fails; X_ADJUST is read only when X is not given.
+                read = [ax if ax in params else ax + "_ADJUST" for ax in "XYZE"
+                        if ax in params or ax + "_ADJUST" in params]
+                move = is_number(params.get("MOVE", "0"), int)
+                move = int(params.get("MOVE", "0")) != 0 if move else params.get("MOVE") not in ("0", "")
+                if dialect == "klipper" and (not is_number(params.get("MOVE", "0"), int)
+                                             or not all(is_number(params[k], float) for k in read)
+                                             or (move and not is_number(params.get("MOVE_SPEED", "1"), float))):
+                    forbidden.add((no, "a value that is not one number"))
+                    continue
+                # Klipper reads MOVE_SPEED only for a move, with above=0., so it stops the
+                # print on 0 or less; nan passes that test and leaves no usable speed.
+                if dialect == "klipper" and move and not float(params.get("MOVE_SPEED", "1")) > 0:
+                    note_unknown("Klipper MOVE_SPEED must be above zero", no)
+                    continue
                 for ax in "XYZ":
                     got = params.get(ax, params.get(ax + "_ADJUST"))
                     if got is None:
@@ -1485,6 +1559,7 @@ def check(read, a):
             if "S" in words and words["S"] <= 0:
                 note_unknown("M220 S must be greater than zero", no)
         elif cmd == "M221":
+            flow_memo.clear()
             # Flow percentage. Only 100% (and --flow) is followed: Marlin reads S as a
             # 16-bit whole number, RepRapFirmware ignores S below 1, and Klipper
             # keeps one factor that a tool change resets, so any other flow leaves the
@@ -1530,6 +1605,11 @@ def check(read, a):
                     # so no later S100 clears it.
                     flow_key = "?" + flow_key
                 whose = " for the active tool, whichever it is" if flow_key.startswith("tool ?") else ""
+                if flow_key not in odd_flow and len(odd_flow) >= MAX_FLOWS:
+                    # Past MAX_FLOWS, one entry stands for the rest and may reach any tool,
+                    # so no E move scans more than MAX_FLOWS + 1 of them.
+                    flow_key = "any"
+                    whose = ", one of more than %d flows the script does not tell apart" % MAX_FLOWS
                 odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%%s" % (fmt(pct), no, fmt(pct), whose)
                 flow_cleared[flow_key] = set()
         elif cmd == "M486":
