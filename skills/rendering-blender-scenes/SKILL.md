@@ -81,15 +81,33 @@ agent never spends more than the cap the user approved.
      3. `POST` to `/{upload_id}/complete` with
         `{"sha256": "<hex>", "parts": [{"part_number": 1, "etag": "..."}, ...]}`
         listing every part in order. The server checks the full-file SHA-256.
-        If any step fails, `DELETE /{upload_id}` and start again.
+
+     Every multipart `POST`, `PUT` and `DELETE` must return HTTP 2xx before you
+     continue, so call `curl` with `-f` (`-fsS`). Each part's 2xx response is
+     JSON with an `etag` field; a missing or empty `etag` is a failure too. On
+     any failure, `DELETE /{upload_id}` and start again from step 1.
 
    ```bash
-   # Over 50 MiB: upload part n (repeat for every part)
-   split -b "$PART_SIZE_BYTES" -a 4 scene.blend part_
-   curl -sS -X PUT -H "Authorization: Bearer $BLENDERAPI_API_KEY" \
-     --data-binary @part_aaaa \
-     "https://blenderapi.com/v1/projects/$PROJECT_ID/uploads/multipart/$UPLOAD_ID/parts/1"
+   # Over 50 MiB: PROJECT_ID, UPLOAD_ID and PART_SIZE_BYTES come from step 1
+   BASE="https://blenderapi.com/v1/projects/$PROJECT_ID/uploads/multipart/$UPLOAD_ID"
+   PARTS_DIR="$(mktemp -d)"
+   split -b "$PART_SIZE_BYTES" -a 4 scene.blend "$PARTS_DIR/p_"
+   rm -f part_*.json   # drop responses left over from an earlier attempt
+   ok=1; n=1
+   for f in "$PARTS_DIR"/p_*; do
+     # -f makes curl exit non-zero on HTTP 4xx/5xx
+     curl -fsS -X PUT -H "Authorization: Bearer $BLENDERAPI_API_KEY" \
+       --data-binary "@$f" -o "part_$n.json" "$BASE/parts/$n" || { ok=0; break; }
+     n=$((n + 1))
+   done
+   rm -rf "$PARTS_DIR"
+   if [ "$ok" -ne 1 ]; then
+     curl -fsS -X DELETE -H "Authorization: Bearer $BLENDERAPI_API_KEY" "$BASE"
+     echo "Part $n failed; upload aborted. Start again from step 1." >&2
+   fi
    ```
+
+   Read the `etag` from each `part_<n>.json` for the `complete` call.
 
    With either path, the scene is now stored under its hash. Later steps find
    it through `input_manifest_hash`, so no scene URL is needed.
@@ -101,11 +119,18 @@ agent never spends more than the cap the user approved.
    is `fast` (now) or `batch` (24 h, 40% off).
 4. **Preflight.** Call `blenderapi_preflight` with the spec. Check that
    `input_ready` is `true` and fix every reported problem before going further.
-5. **Quote.** Call `blenderapi_estimate`. Show the user the quote and the cap in
-   dollars and wait for a yes. Quotes expire after 15 minutes.
+5. **Quote.** Call `blenderapi_estimate`. Show the user the estimate and the
+   maximum charge (`max_charge.cents` in the response) as exact dollar
+   amounts, and wait for an explicit yes to that maximum. The approved amount
+   is the spend ceiling for this render. The server rejects a cap below the
+   quote's `max_charge`, so if the user wants a lower ceiling, reduce frames,
+   samples or resolution and quote again. Quotes expire after 15 minutes.
 6. **Render.** Call `blenderapi_render` with `confirm: true`, the `quote_id`,
-   `budget_cap` (`{"currency": "USD", "cents": N}`), the same spec, and an
-   `idempotency_key`. Generate the key (for example a UUID) once per logical
+   `budget_cap` (`{"currency": "USD", "cents": N}`) where `N` is exactly the
+   cent amount the user approved, the same spec, and an `idempotency_key`.
+   Never send a larger cap. If you quote again for any reason and the new
+   `max_charge` differs from the approved amount, show it and get a fresh yes
+   before rendering. Generate the key (for example a UUID) once per logical
    render and reuse it unchanged on every retry after a timeout or transient
    error. A new key makes a separate, billable request.
 7. **Poll and verify.** Poll `blenderapi_render_status` until the run settles,
@@ -134,7 +159,8 @@ Report the run ID, the settled charge, and the output path to the user.
 - **Hash mismatch on upload**: the file was saved after hashing. Hash the exact
   bytes you upload.
 - **Expired quote**: more than 15 minutes passed. Estimate again; do not reuse
-  an old `quote_id`.
+  an old `quote_id`. If the new `max_charge` changed, get the user's approval
+  again.
 - **Python-driven scenes render wrong**: scripts and Python drivers do not run
   on the render workers. Bake drivers and simulations before uploading.
 - **Cost surprise on long ranges**: cost scales with pixels x samples x frames.
