@@ -75,7 +75,15 @@ case "${1:-status}" in
     mkdir -p "$(dirname "$FLAG")"
     TMP="$FLAG.tmp.$$"
     trap 'rm -f "$TMP"' EXIT
-    { tzdate --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
+    # 書き込みと改名を分け、どちらかが失敗したら成功を表示する前に終える
+    # （&& の中では set -e が止めないため）。1行目の時刻は記録用なので
+    # （判定は更新時刻と初回観測時刻で行う）、その失敗だけでは止めない。
+    if ! { tzdate --iso-8601=seconds; printf '%s\n' "${2:-理由の記載なし}"; } > "$TMP" || [ ! -s "$TMP" ]; then
+      echo "SURGE_HOLD の一時ファイルへ書き込めなかったため、フラグは置いていない: $TMP" >&2; exit 1
+    fi
+    if ! mv "$TMP" "$FLAG"; then
+      echo "SURGE_HOLD を置けなかった（改名に失敗）: $FLAG" >&2; exit 1
+    fi
     echo "SURGE_HOLD を置いた（自動解除の対象）: $FLAG"
     ;;
   on-manual)
@@ -90,7 +98,15 @@ case "${1:-status}" in
     mkdir -p "$(dirname "$FLAG")"
     TMP="$FLAG.tmp.$$"
     trap 'rm -f "$TMP"' EXIT
-    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
+    # 書き込みと改名を分ける（on と同じ）。手動の印の行が一時ファイルに
+    # 入ったことを確かめてから置く（印が欠けると自動解除の対象に落ちるため）。
+    if ! { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}" && printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" \
+        || ! grep -q "release: manual until" "$TMP"; then
+      echo "手動ホールドの一時ファイルへ書き込めなかったため、ホールドは置いていない: $TMP" >&2; exit 1
+    fi
+    if ! mv "$TMP" "$FLAG"; then
+      echo "手動ホールドを置けなかった（改名に失敗）: $FLAG" >&2; exit 1
+    fi
     echo "SURGE_HOLD を手動ホールドとして置いた（最長は GATE_MANUAL_HOLD_MAX_SEC・既定2時間で打ち切り）: $FLAG"
     ;;
   off)

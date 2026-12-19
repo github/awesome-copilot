@@ -112,8 +112,8 @@
 #   追い越すのを防ぐ。ただし待ち列への自動登録は --tier 指定時のみ行う）。
 #   remote の待ちは remote 同士でのみ数え（GATE_REMOTE_CAP 設定時のみ
 #   効く）、箱の中の仕事を塞がない。拒否された --tier つき acquire は
-#   待ち列へ自動で登録され（待ちの同一性は --qkey、省略時は --key）、
-#   許可された --tier つき acquire は自分の待ち登録を自動で解除する。待ちの失効は
+#   待ち列へ自動で登録され（待ちの同一性は --qkey〔省略時は --key〕と区分の組。同じ待ちのキーで区分の違う待ちは別の要求として数え、上位区分の待ちを下位区分の登録で上書きしない）、
+#   許可された --tier つき acquire は自分の区分の待ち登録だけを自動で解除する。待ちの失効は
 #   --deadline（締めの時刻）優先、無ければ既定の TTL
 #   （QUEUE_DEFAULT_TTL_MIN、既定30分）であり、締めを過ぎた待ちが
 #   下位を塞ぎ続けることはない。待機するプロセスの PID を専用の
@@ -178,6 +178,7 @@
 #       あるが、これは安全側を譲る判断であり、--ignore-hold（自動解除の判定）の
 #       時だけ有効とする。キューの解禁判定には効かせない。救済を使う場合は、
 #       メモリの対処（常駐ブラウザの上限処置など）と対で使うこと。
+#       MemAvailable が読めない時は救済の対象にせず不合格とする（読めない計測は実測の低さではない）。
 #       --ignore-hold を付けると停止フラグの存在自体は理由に数えない
 #       （自動解除の判定用。手動ホールドの有無は manual_hold で返す）。
 #       終了コード 0=再開可 / 3=まだ。
@@ -669,7 +670,10 @@ def higher_wait(tier, exclude_qkey=None, remote=False):
         return 0, None
     hits = [e for e in prune_queue()
             if isinstance(e.get("tier"), int) and e["tier"] < tier
-            and e.get("key") != exclude_qkey
+            # 除くのは、この要求自身の待ち（同じ待ちのキーで、同じ区分）だけ。
+            # 同じ待ちのキーでも区分の違う項目は別の要求の待ちであり、数える
+            # （作業キーを共有した下位区分が、上位区分の待ちを飛ばさないため）。
+            and not (e.get("key") == exclude_qkey and e.get("tier") == tier)
             and (e.get("load_class") == "remote") == remote]
     if not hits:
         return 0, None
@@ -677,11 +681,25 @@ def higher_wait(tier, exclude_qkey=None, remote=False):
 
 
 def enqueue_wait(qkey, tier, deadline=None, ttl_min=None, pid=None, load_class=None):
-    """待ち列へ登録する（同じキーは上書きで更新）。失効は deadline 優先。"""
+    """待ち列へ登録する（同じキーは上書きで更新。ただし上位区分の生きている待ちは格下げしない）。失効は deadline 優先。"""
     os.makedirs(QUEUE_DIR, exist_ok=True)
     with _file_lock(os.path.join(QUEUE_DIR, ".lock")):
         _remove_legacy(QUEUE_DIR, qkey)
         at = now_local()
+        # 同じ待ちのキーに、より上位（番号の小さい）区分の生きている待ちが
+        # あれば上書きしない。下位区分の登録で、別の要求の上位区分の待ちを
+        # 格下げしないためである（待ちの同一性は、待ちのキーと区分の組で見る）。
+        cur_path = os.path.join(QUEUE_DIR, _queue_fname(qkey))
+        try:
+            with open(cur_path, encoding="utf-8") as f:
+                cur = json.load(f)
+            if (isinstance(cur.get("tier"), int) and cur["tier"] < tier
+                    and _parse_ts(cur["expires_at"]) > at):
+                log_gate({"action": "enqueue", "key": qkey, "tier": tier,
+                          "reason": f"同じ待ちのキーに第{cur['tier']}区分の待ちがあるため上書きしない"})
+                return dict(cur, kept_existing=True)
+        except Exception:
+            pass
         if deadline:
             try:
                 exp = _parse_ts(deadline)
@@ -705,16 +723,26 @@ def enqueue_wait(qkey, tier, deadline=None, ttl_min=None, pid=None, load_class=N
         return ent
 
 
-def dequeue_wait(qkey):
+def dequeue_wait(qkey, tier=None):
+    """待ち列から qkey の待ちを外す。tier を渡した時は、その区分の待ちだけを
+    外す（許可された acquire が、同じ待ちのキーで並ぶ別の区分の要求、とくに
+    上位区分の待ちを消さないため）。tier が無い時（dequeue コマンド）は、
+    区分を問わず外す。"""
     with _file_lock(os.path.join(QUEUE_DIR, ".lock")):
         path = os.path.join(QUEUE_DIR, _queue_fname(qkey))
         existed = os.path.exists(path)
+        if existed and tier is not None:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    existed = json.load(f).get("tier") == tier
+            except Exception:
+                existed = False
         if existed:
             try:
                 os.remove(path)
             except OSError:
                 existed = False
-        if _remove_legacy(QUEUE_DIR, qkey):
+        if tier is None and _remove_legacy(QUEUE_DIR, qkey):
             existed = True
         return existed
 
@@ -1138,7 +1166,7 @@ def cmd_acquire(args):
             if pid_inferred:
                 out["pid_inferred"] = True
             if not eff_core and args.tier is not None:
-                out["dequeued"] = dequeue_wait(qkey)
+                out["dequeued"] = dequeue_wait(qkey, tier=args.tier)
         elif (not eff_core and args.tier is not None
               and not extra.get("unregistered_governance_claim")
               and not extra.get("governance")):
@@ -1404,9 +1432,13 @@ def resume_check(ignore_hold=False, window_min=0):
     cur5 = _current_load5()
     if cur5 is None or cur5 >= RESUME_LOAD5_MAX:
         reasons.append(f"現在の load5 が {cur5}（>={RESUME_LOAD5_MAX} または不明）")
-    # MemAvailable は現在の実測で見る
+    # MemAvailable は現在の実測で見る。読めない計測は「低い」の実測ではない
+    # ので、メモリだけの救済の対象にせず、免除できない理由にする（計測が
+    # 読めない回は閉じる側。見張りの host_sensors_missing と同じ扱い）。
     cur_pct = _current_mem_pct()
-    if cur_pct is None or cur_pct < RESUME_MEM_MIN_PCT:
+    if cur_pct is None:
+        reasons.append(f"現在の MemAvailable が読めない（下限 {RESUME_MEM_MIN_PCT}% 以上かを確かめられない）")
+    elif cur_pct < RESUME_MEM_MIN_PCT:
         mem_reasons.append(f"現在の MemAvailable が {cur_pct}%（<{RESUME_MEM_MIN_PCT}%）")
     info = {"entries_in_window": 0 if point_in_time else len(win),
             "window_min": 0 if point_in_time else window_min,

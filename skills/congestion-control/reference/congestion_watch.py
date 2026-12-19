@@ -216,6 +216,8 @@ SAMPLER_HOOK_ID = os.environ.get("SAMPLER_HOOK_ID", "resource-sampler")
 
 BUCKET_SEC = 600           # 10分バケット
 KEEP_BUCKETS = 150         # 25時間分
+INGEST_READ_BYTES = 1 << 20        # 取り込みで一度に読む塊（1 MiB）
+INGEST_MAX_RECORD_BYTES = 1 << 20  # 改行の来ない部分をこれ以上は持たない。超えた行は数えずに捨てる
 
 # ---- 閾値（いずれも調整可能な既定値。較正の考え方は reference/howto/early-detection-and-levels.md） ----
 TH = {
@@ -266,6 +268,18 @@ def bucket_key(ts_ms):
 
 def empty_bucket():
     return {"n": 0, "fail": 0, "adm": 0, "rec": 0, "rg_dur_sum": 0, "rg_dur_n": 0}
+
+
+def _finite_num(v):
+    """JSON の値が、float として有限に扱える数かを返す。bool、有限でない
+    値（1e309＝inf、NaN）と、float へ変換できない巨大な整数（math.isfinite
+    が OverflowError を上げる）を退ける。"""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 def load_state():
@@ -345,6 +359,36 @@ def _tail_mark(f, end):
     return hashlib.sha256(f.read(end - start)).hexdigest()[:16]
 
 
+def _count_records(st, chunk):
+    """改行で終わる塊の各レコードをバケットへ数える。"""
+    for raw in chunk.splitlines():
+        try:
+            rec = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ms = rec.get("started_at_ms")
+        # 有限でない値（1e309＝inf、NaN）と float にできない巨大な整数は
+        # バケットの鍵にできない。例外で見張りの回ごと落とさず、その行だけ飛ばす。
+        if not _finite_num(ms):
+            continue
+        bk = st["buckets"].setdefault(str(bucket_key(ms)), empty_bucket())
+        bk["n"] += 1
+        outcome = rec.get("outcome")
+        if outcome in ("failed", "wake_failed"):
+            bk["fail"] += 1
+        elif outcome == "admission_failed":
+            bk["adm"] += 1
+        if rec.get("hook_id") == RECOVERY_HOOK_ID and outcome == "wake":
+            bk["rec"] += 1
+        if rec.get("hook_id") == SAMPLER_HOOK_ID:
+            dur = rec.get("duration_ms")
+            if _finite_num(dur):
+                bk["rg_dur_sum"] += dur
+                bk["rg_dur_n"] += 1
+
+
 def ingest(st):
     """フックログの増分をバケットへ集計する。初回はオフセットを EOF に置く。
     オフセットはファイル名ごとに持ち、ファイルの同一性（st_dev・st_ino）と
@@ -387,50 +431,55 @@ def ingest(st):
                 marks[name] = _tail_mark(f, off)
                 continue
             f.seek(off)
-            data = f.read()
-            nl = data.rfind(b"\n")
-            if nl < 0:
-                st["offsets"][name] = off
-                marks[name] = _tail_mark(f, off)
-                continue
-            chunk = data[: nl + 1]
-            st["offsets"][name] = off + len(chunk)
-            marks[name] = _tail_mark(f, off + len(chunk))
-        for raw in chunk.splitlines():
-            try:
-                rec = json.loads(raw)
-            except Exception:
-                continue
-            if not isinstance(rec, dict):
-                continue
-            ms = rec.get("started_at_ms")
-            # 有限でない値（1e309＝inf、NaN）はバケットの鍵にできない。
-            # 例外で見張りの回ごと落とさず、その行だけ飛ばす。
-            if (not isinstance(ms, (int, float)) or isinstance(ms, bool)
-                    or not math.isfinite(ms)):
-                continue
-            bk = st["buckets"].setdefault(str(bucket_key(ms)), empty_bucket())
-            bk["n"] += 1
-            outcome = rec.get("outcome")
-            if outcome in ("failed", "wake_failed"):
-                bk["fail"] += 1
-            elif outcome == "admission_failed":
-                bk["adm"] += 1
-            if rec.get("hook_id") == RECOVERY_HOOK_ID and outcome == "wake":
-                bk["rec"] += 1
-            if rec.get("hook_id") == SAMPLER_HOOK_ID:
-                dur = rec.get("duration_ms")
-                if (isinstance(dur, (int, float)) and not isinstance(dur, bool)
-                        and math.isfinite(dur)):
-                    bk["rg_dur_sum"] += dur
-                    bk["rg_dur_n"] += 1
+            pos = off         # 完全なレコードの直後まで進めた位置（保存するカーソル）
+            pending = b""     # pos から始まる、まだ改行の来ていない部分
+            skipping = False  # 上限を超えた行を、次の改行まで読み捨てている
+            dropped = 0
+            while True:
+                buf = f.read(INGEST_READ_BYTES)
+                if not buf:
+                    break
+                if skipping:
+                    i = buf.find(b"\n")
+                    if i < 0:
+                        continue
+                    # 捨てた行の終わり。カーソルはその直後へ進める
+                    pos = f.tell() - len(buf) + i + 1
+                    buf = buf[i + 1:]
+                    skipping = False
+                    dropped += 1
+                data = pending + buf
+                nl = data.rfind(b"\n")
+                if nl >= 0:
+                    _count_records(st, data[: nl + 1])
+                    pos += nl + 1
+                    pending = data[nl + 1:]
+                else:
+                    pending = data
+                if len(pending) > INGEST_MAX_RECORD_BYTES:
+                    # 1行が上限を超えた。持たずに捨て、次の改行まで読み捨てる。
+                    # カーソルは完全なレコードの位置に留める。
+                    pending = b""
+                    skipping = True
+            st["offsets"][name] = pos
+            marks[name] = _tail_mark(f, pos)
+            if dropped or skipping:
+                print(f"警告: {name} で上限（{INGEST_MAX_RECORD_BYTES} バイト）を超える行を"
+                      f"{dropped} 件捨てた"
+                      + ("。末尾に改行の来ていない長すぎる行があり、改行が来た回に捨てる"
+                         if skipping else ""),
+                      file=sys.stderr)
     if first:
         st["initialized"] = True
         if not st.get("initialized_at"):
             st["initialized_at"] = now_jst().isoformat(timespec="seconds")
-    cutoff = bucket_key(now_jst().timestamp() * 1000) - KEEP_BUCKETS
+    now_bk = bucket_key(now_jst().timestamp() * 1000)
+    cutoff = now_bk - KEEP_BUCKETS
+    # 保持するのは保持窓の中のバケットだけ。現在より先のバケット（時計の
+    # 進んだ記録・壊れたタイムスタンプ）は窓の集計に入らず溜まり続けるため
+    # 消す。時計の小さなずれは許すため、現在の次のバケットまでは残す。
     for k in list(st["buckets"].keys()):
-        if int(k) < cutoff:
+        if int(k) < cutoff or int(k) > now_bk + 1:
             del st["buckets"][k]
     # 既に存在しない古いログファイルのオフセット・同一性・指紋を掃除する（無制限蓄積の防止）
     if os.path.isdir(LOG_DIR):
@@ -672,7 +721,16 @@ def evaluate(st, at_dt, chrome_mb, mem_pct, oom_now, s0=None, s6=None, load_flag
 
     s3_rate = (w30["adm"] / w30["n"]) if w30["n"] >= TH["s3_min_n"] else None
     s2_rate = (w1h["fail"] / w1h["n"]) if w1h["n"] >= TH["s2_min_n"] else None
-    s5_avg = (w1h["rg_dur_sum"] / w1h["rg_dur_n"]) if w1h["rg_dur_n"] >= 5 else None
+    # S5 は参考信号（段階を上げない）。個々の値が有限でも、合計が溢れて
+    # 有限でない平均になれば利用不可（None）として扱い、丸めで落とさない。
+    s5_avg = None
+    if w1h["rg_dur_n"] >= 5:
+        try:
+            s5_avg = w1h["rg_dur_sum"] / w1h["rg_dur_n"]
+        except (OverflowError, ZeroDivisionError):
+            s5_avg = None
+        if s5_avg is not None and not math.isfinite(s5_avg):
+            s5_avg = None
 
     signals = {
         "s1_recovery_wakes_1h": w1h["rec"],
@@ -969,8 +1027,7 @@ def main():
                         bk["rec"] += 1
                     if rec.get("hook_id") == SAMPLER_HOOK_ID:
                         dur = rec.get("duration_ms")
-                        if (isinstance(dur, (int, float)) and not isinstance(dur, bool)
-                                and math.isfinite(dur)):
+                        if _finite_num(dur):
                             bk["rg_dur_sum"] += dur
                             bk["rg_dur_n"] += 1
         result = evaluate(st, at_dt, None, None, None)

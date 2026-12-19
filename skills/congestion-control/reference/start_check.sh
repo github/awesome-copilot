@@ -65,7 +65,7 @@
 #   GATE_MANUAL_HOLD_MAX_SEC 手動ホールドの打ち切り（秒。ゲートと同じ値を渡すこと。既定7200）
 #   GATE_HOLD_STATE         ゲートのホールド状態ファイル（既定：状態フォルダの
 #                           surge_hold_auto.json。ゲートと同じ値を渡すこと）。
-#                           手動ホールドの初回観測時刻をゲートと共有する
+#                           手動ホールドの初回観測時刻をゲートと共有する（ゲートがまだ記録していなければ、ゲートと同じロックの中で記録する）
 #   START_CHECK_MAX_LEVEL   開始を許す最大の level（既定 1。--heavy の時は
 #                           この値によらず 0 になる）
 #   START_CHECK_HEAVY_LOAD1_MAX
@@ -195,7 +195,7 @@ if [ "$_hold_rc" -eq 0 ]; then
   # 通す（この後の level 判定には従う）。区分が渡されなければ従来どおり
   # 見送る。判定に失敗したら見送る（fail-closed）。
   HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" "$HEAVY" "$HOLD_STATE_PATH" 2>/dev/null <<'PYEOF'
-import hashlib, json, os, re, sys
+import fcntl, hashlib, json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -215,7 +215,6 @@ hold_state = sys.argv[5]
 try:
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    mtime = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
 except Exception:
     print("SKIP 停止フラグ（SURGE_HOLD）あり（読み取り失敗）"); sys.exit(0)
 m = re.search(r"release:\s*manual\s+until\s+(\S+)", text)
@@ -241,25 +240,73 @@ if m:
             until = None
     # until の時刻が読めない印（日付だけの値を明示的に含む）は、ゲートの
     # manual_hold_until と同じく、打ち切りまで手動として扱う。
-    # 設置時刻は、ゲートが HOLD_STATE に本文の指紋ごとに記録した初回観測
-    # 時刻（ゲートの hold_installed_at と同じ指紋）と、ファイルの mtime の
-    # 遅い方を採る。古い mtime が残っていても、ゲートより先に手動扱いを
-    # 外さない（fail-closed）。ゲートがまだ観測していない本文は、ゲートが
-    # 次に観測した時刻から数えるため、現在時刻を設置時刻とみなす。
+    # 設置時刻は、ゲートの hold_installed_at と同じ記録（HOLD_STATE の
+    # manual_first_seen。本文の指紋ごとの初回観測時刻）だけを使う。記録が
+    # 無ければ、ゲートと同じロック（HOLD_STATE + ".lock"、0600）の中で現在
+    # 時刻を初回観測として書き込み、以後はその時刻を使う（ゲートとどちらが
+    # 先に観測しても、同じ1つの時刻になる）。ファイルの mtime は置き方で
+    # 動くので使わない。同じ本文の書き直しでも、開始時チェックだけが動く
+    # 環境でも、打ち切りは延びない。ロックが取れない・書けない時に限り、
+    # 現在時刻を設置時刻とみなす（閉じる側）。
     fp = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    now_l = datetime.now(_tz())
     first_seen = None
+    lock_fd = None
     try:
-        with open(hold_state, encoding="utf-8") as f:
-            seen = json.load(f).get("manual_first_seen")
-        if isinstance(seen, dict) and seen.get(fp):
-            first_seen = datetime.fromisoformat(seen[fp])
-            if first_seen.tzinfo is None:
-                first_seen = first_seen.replace(tzinfo=_tz())
-    except Exception:
-        first_seen = None
-    if first_seen is None:
-        first_seen = datetime.now(timezone.utc)
-    cap_at = max(first_seen, mtime) + timedelta(seconds=cap_sec)
+        os.makedirs(os.path.dirname(hold_state) or ".", exist_ok=True)
+        lock_fd = os.open(hold_state + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            os.fchmod(lock_fd, 0o600)
+        except OSError:
+            if os.fstat(lock_fd).st_mode & 0o077:
+                raise
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    except OSError:
+        if lock_fd is not None:
+            os.close(lock_fd)
+        lock_fd = None
+    try:
+        try:
+            with open(hold_state, encoding="utf-8") as f:
+                hs = json.load(f)
+            if not isinstance(hs, dict):
+                hs = None
+        except FileNotFoundError:
+            hs = {}
+        except Exception:
+            hs = None  # 読めない・壊れた状態ファイルは上書きしない
+        seen = hs.get("manual_first_seen") if hs is not None else None
+        if not isinstance(seen, dict):
+            seen = {}
+        if seen.get(fp):
+            try:
+                first_seen = datetime.fromisoformat(seen[fp])
+                if first_seen.tzinfo is None:
+                    first_seen = first_seen.replace(tzinfo=_tz())
+            except ValueError:
+                first_seen = None
+        if first_seen is None:
+            first_seen = now_l
+            if hs is not None and lock_fd is not None:
+                seen[fp] = now_l.isoformat(timespec="seconds")
+                if len(seen) > 8:
+                    for k in list(seen.keys())[:-8]:
+                        del seen[k]
+                hs["manual_first_seen"] = seen
+                tmp = hold_state + ".tmp.%d" % os.getpid()
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(hs, f, ensure_ascii=False)
+                    os.replace(tmp, hold_state)
+                except OSError:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+    cap_at = first_seen + timedelta(seconds=cap_sec)
     eff = min(until, cap_at) if until is not None else cap_at
     if eff > datetime.now(timezone.utc):
         print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
