@@ -18,7 +18,7 @@ Takes Romanian fiscal codes (CUI / CIF) and returns one risk verdict per company
 
 - "Check CUI 14399840 before we sign: is it active at ANAF, how do its last balance sheets look, is it in court?"
 - "Here are our 40 suppliers' CUIs. Flag anything risky and tell me why, one line per company."
-- "These are last month's invoices from SPV (ZIP links). Was every supplier active and VAT-registered on the invoice date?"
+- "These are last month's invoices from SPV. Was every supplier active and VAT-registered on the invoice date?"
 
 Out of scope:
 
@@ -50,7 +50,7 @@ Actor pages (input and output documentation): [ro-supplier-monitor](https://apif
 ## Workflow
 
 1. **Collect CUIs.** Accept `RO14399840`, `14399840`, with spaces or dashes. Each Actor validates the control digit and returns `INVALID_CUI` / `INVALID_INPUT` rows instead of failing, so pass the list as-is. If the user gave company names only, ask for CUIs: these Actors look up by CUI.
-2. **Pick the depth.** Quick check = ANAF status only. Full due diligence = all three company Actors. Invoices = the e-Factura Actor. Fetch the live input schema before building input if anything below looks out of date:
+2. **Pick the depth.** Quick check = ANAF status only. Full due diligence = all three company Actors. Invoices = the e-Factura Actor (see "Invoices: Keep the Files Local"). Fetch the live input schema before building input if anything below looks out of date:
 
    ```bash
    apify actors info "nocturntools/ro-supplier-monitor" --input --json \
@@ -59,7 +59,7 @@ Actor pages (input and output documentation): [ro-supplier-monitor](https://apif
 
 3. **Confirm cost when the list is large.** Full check ≈ $0.075 per company (0.005 + 0.02 + 0.05). 1,000 companies ≈ $75. Tell the user the estimate before runs above ~$5.
 4. **Run the Actors.** The three company checks are independent; run them in parallel.
-5. **Merge by `cui` and give one verdict per company** using the rules below, with the flags that caused it.
+5. **Merge by company and give one verdict per company** using the rules below, with the flags that caused it. The company key is `cui` on the three company Actors and `supplierCui` on e-Factura rows (normalize both: drop `RO`, spaces and dashes). Group all invoice rows of one supplier under that company, so its verdict covers the flags of every invoice.
 
 ## Usage Examples (Apify CLI)
 
@@ -93,7 +93,7 @@ apify actors call "nocturntools/ro-supplier-litigation" \
   2>/dev/null
 ```
 
-Invoices, as (CUI, date) pairs when the user has no SPV files:
+Invoices, as the four fields extracted locally (see below):
 
 ```bash
 apify actors call "nocturntools/ro-efactura-supplier-check" \
@@ -103,7 +103,11 @@ apify actors call "nocturntools/ro-efactura-supplier-check" \
   2>/dev/null
 ```
 
-With SPV files instead, pass public `http(s)` links to the downloaded ZIP or XML files in `invoiceFiles`. Without real files, the empty-input run returns a demo on synthetic invoices at no per-invoice charge.
+### Invoices: Keep the Files Local
+
+SPV invoices can contain confidential data: buyer details, line items, prices and payment details. By default, read the SPV ZIP / XML files locally and pass only `supplierCui`, `invoiceDate`, `invoiceNumber` and `hasVat` per invoice in `invoices`, as above. In the UBL XML these are the supplier's `cbc:CompanyID` (under `cac:AccountingSupplierParty`, in `cac:PartyTaxScheme` first, else `cac:PartyLegalEntity`), `cbc:IssueDate`, `cbc:ID`, and whether any `cac:TaxSubtotal/cbc:TaxAmount` is non-zero.
+
+Use `invoiceFiles` only if the user explicitly agrees to send the full files to Apify, and then only with short-lived signed `https` URLs (never `http`, never a publicly published file). Without real files, the empty-input run returns a demo on synthetic invoices at no per-invoice charge.
 
 Fetch results:
 
@@ -125,11 +129,12 @@ One dataset row per company (per invoice for e-Factura). Every row has `cui` (`s
 
 ## Verdict Rules (one line per company)
 
-- **HIGH:** `NOT_FOUND` at ANAF (no such company), `INACTIVE`, deregistered, `VAT_CANCELLED` for a supplier that invoices with VAT, `INSOLVENCY_AS_DEBTOR`, `NEGATIVE_EQUITY`, or any e-Factura flag about the invoice date.
+- **HIGH:** `NOT_FOUND` at ANAF (no such company), `INACTIVE`, deregistered, `VAT_CANCELLED` for a supplier that invoices with VAT, `INSOLVENCY_AS_DEBTOR`, `NEGATIVE_EQUITY`, or one of the adverse e-Factura flags on any of the supplier's invoices: `SUPPLIER_INACTIVE_AT_INVOICE_DATE`, `VAT_ON_INVOICE_BUT_SUPPLIER_NOT_VAT_REGISTERED`, `SUPPLIER_DEREGISTERED_AT_INVOICE_DATE`.
 - **MEDIUM:** `NO_STATEMENTS` (company never filed a balance sheet), `VAT_CANCELLED` for a supplier that does not charge VAT, `LOSS_STREAK`, `REVENUE_DROP`, `EQUITY_BELOW_HALF_CAPITAL`, `NO_RECENT_STATEMENT`, `ACTIVE_AS_DEFENDANT`, `FISCAL_DISPUTE`, `CRIMINAL_CASE_AS_DEFENDANT`.
 - **LOW:** all checks `OK` (or `NO_CASES` for court cases) and none of the above.
 - **Natural-person entities (PFA / II / IF):** balance-sheet and court checks return `SKIPPED_NATURAL_PERSON`; give the verdict from ANAF status alone and say so.
-- **INCOMPLETE:** any check returned `SOURCE_ERROR` / `ERROR` or timed out. Never report LOW for a company whose check did not complete; say which source failed and offer a re-run.
+- **INCOMPLETE:** any check returned `SOURCE_ERROR` / `ERROR` or timed out, or the input was rejected (`INVALID_CUI` / `INVALID_INPUT`). Never report LOW for a company whose check did not complete; say which source failed and offer a re-run, or name the bad input (CUI, date) and ask the user to correct it.
+- **Information, not a risk:** `SUPPLIER_CASH_ACCOUNTING_VAT` on e-Factura (and `cashAccountingVat: true` on ro-supplier-monitor) means the supplier applies cash-basis VAT: the buyer can deduct the VAT only once the invoice is paid. Report it separately; it does not raise the verdict.
 
 Court flags (`ACTIVE_AS_DEFENDANT` aside) count every case in the search window, closed ones included, and `CRIMINAL_CASE_AS_DEFENDANT` also covers a party with civil liability (*parte responsabilă civilmente*). Before quoting one, check `cases[].active` and `roleOfCompany` and say whether the case is still open. For a large company the case list can be hundreds of rows: read counts and flags first, then only the cases behind a flag.
 
@@ -149,7 +154,7 @@ Route the same way as with the CLI: ANAF status comes from `ro-supplier-monitor`
 
 ## Troubleshooting
 
-- **`SOURCE_ERROR` on many rows:** ANAF or portal.just.ro was down or slow. Wait a few minutes and re-run only those CUIs; mark the rest INCOMPLETE meanwhile.
+- **`SOURCE_ERROR` on many rows:** ANAF or portal.just.ro was down or slow. Keep the verdicts of the companies whose checks completed; mark only the CUIs whose source failed INCOMPLETE, wait a few minutes and re-run just those.
 - **`NO_CASES` for a company you know is in court:** court search runs by company name; a recent rename can hide older cases. Check `searchedName` and tell the user.
 - **Financial check says `NO_RECENT_STATEMENT` in spring:** balance sheets for the previous year are published around June; treat this as MEDIUM only after the filing deadline.
 - **Live price before a big run:**
