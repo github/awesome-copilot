@@ -37,14 +37,15 @@ hand, and report it with the file):
              Klipper's waits under bang-bang control, wait only while heating and
              leave it unverified. --cold-start says the printer starts no hotter
              than the ranges, which covers the last job but not a target above the
-             range or a macro. The wait is for the active tool: the file is taken
-             to start with tool 0 active, and the script follows T on Marlin and
-             RepRapFirmware and Klipper's ACTIVATE_EXTRUDER (a change starts E at 0
-             and puts the flow back to 100%). After a macro, a Klipper tool change
-             included, which tool is active is unknown: a wait that names no tool still
-             counts (M109 R, or M116 after a target that names none), a wait for a named
-             tool counts once that tool is selected, and a tool selected after a wait
-             that named none is unverified until it is waited for. A named tool turned
+             range or a macro. The wait is for the active tool. The script follows
+             T on Marlin and RepRapFirmware and Klipper's ACTIVATE_EXTRUDER (a
+             change starts E at 0 and puts the flow back to 100%), but which tool
+             is active is unknown at the start of the file and after a macro, a
+             Klipper tool change included. Until the file selects one, a wait that
+             names no tool still counts (M109 R, or M116 after a target that names
+             none), a wait for a named tool counts once that tool is selected
+             (M109 T0, then T0), and a tool selected after a wait that named none
+             is unverified until it is waited for. A named tool turned
              off or set outside --nozzle meanwhile makes a wait for the active tool
              unverified, as the active tool may be that tool. On selecting a tool, a
              target off or outside --nozzle counts if the file set it last: the active
@@ -72,9 +73,9 @@ hand, and report it with the file):
              script does not model, allowed or not, such as Marlin's G5 spline or
              G12 nozzle clean, may move the head anywhere: that line is unverified,
              and the position is unknown after it. With --travel wider than the
-             bed, extrusion inside a labeled object must still stay on the bed;
-             only moves outside the objects, such as a purge line, may use the
-             wider travel. A firmware retract
+             bed, extrusion inside a labeled object, supports and brims included,
+             must still stay on the bed; only moves outside the objects, such as a
+             purge line, may use the wider travel. A firmware retract
              (G10, G11) may lift Z by a firmware setting the script does not read.
              G28 clears only the offset G92 set. Any macro, a --start-macro
              included, may set one that homing keeps, so moves after it stay
@@ -2113,6 +2114,24 @@ def check(read, a):
             else:
                 heat_unverified.add((no, st["why"] if st["ready"] is None else bed["why"]))
 
+            # Extrusion inside a labeled object must land on the bed whatever its feature,
+            # supports and brims included: --travel covers only moves outside the objects.
+            placed = None not in (x0, y0, pos["X"], pos["Y"])
+            off_bed = None
+            if a.travel and placed and fresh > EPS and any(st["current"] is not None for st in styles.values()):
+                for px, py in [(x0, y0), (pos["X"], pos["Y"])] + path_xy:
+                    for ax, v in (("X", px), ("Y", py)):
+                        miss = max(bed_xy[ax][0] - v, v - bed_xy[ax][1])
+                        if miss > EPS and (off_bed is None or miss > off_bed[0]):
+                            off_bed = (miss, ax, v)
+                if off_bed:
+                    _, ax, v = off_bed
+                    names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
+                                    for st in styles.values() if st["current"] is not None}, key=str)
+                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s %s to %s (--travel covers only "
+                             "moves outside the objects, such as a purge line)"
+                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1]))))
+
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
             z = pos["Z"]
@@ -2134,7 +2153,6 @@ def check(read, a):
             # what goes beyond refilling a retraction. A move with X or Y words that the
             # script cannot place, after a flow it does not follow, or while a firmware
             # retract of unknown length is pending, is kept apart: it may be a real path.
-            placed = None not in (x0, y0, pos["X"], pos["Y"])
             in_file = None not in (fx0, fy0, file_xy["X"], file_xy["Y"])
             if placed:
                 has_xy_path = arc is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS
@@ -2144,20 +2162,6 @@ def check(read, a):
             else:
                 has_xy_path = False
             unplaced = not placed and not in_file and ("X" in words or "Y" in words)
-            off_bed = None
-            if a.travel and placed and fresh > EPS and any(st["current"] is not None for st in styles.values()):
-                for px, py in [(x0, y0), (pos["X"], pos["Y"])] + path_xy:
-                    for ax, v in (("X", px), ("Y", py)):
-                        miss = max(bed_xy[ax][0] - v, v - bed_xy[ax][1])
-                        if miss > EPS and (off_bed is None or miss > off_bed[0]):
-                            off_bed = (miss, ax, v)
-                if off_bed:
-                    _, ax, v = off_bed
-                    names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
-                                    for st in styles.values() if st["current"] is not None}, key=str)
-                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s %s to %s (--travel covers only "
-                             "moves outside the objects, such as a purge line)"
-                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1]))))
             for st in styles.values():
                 cur = st["current"]
                 if cur is None:
