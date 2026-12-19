@@ -1275,6 +1275,8 @@ def check(read, a):
             # stands, and a line holding a second command is rejected before any of
             # it is read.
             scan = re.sub(r'"[^"]*"', "", rest.upper())
+            if dialect in ("marlin", None):
+                scan += " " + " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
             if cmd == "M118" and dialect in ("marlin", None) and re.search(r"action\s*:", rest, re.I):
                 note_unknown("M118 host action", no)
                 continue
@@ -1782,8 +1784,9 @@ def check(read, a):
             if v is not None:
                 set_bed(v, no, cmd, cmd == "M190", both)
         elif cmd == "M220":
-            if "S" in words and words["S"] <= 0:
-                note_unknown("M220 S must be greater than zero", no)
+            if "S" in words and (words["S"] <= 0 or
+                                 (dialect == "marlin" and not 1 <= int(words["S"]) <= 32767)):
+                note_unknown("M220 S outside supported positive range", no)
         elif cmd == "M221":
             flow_memo.clear()
             # Flow percentage. Only 100% (and --flow) is followed: Marlin reads S as a
