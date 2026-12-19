@@ -36,8 +36,15 @@ hand, and report it with the file):
              macros leave an axis unknown until a move sets it. The start of a move,
              and an E-only move, are where the nozzle already is. A firmware retract
              (G10, G11) may lift Z by a firmware setting the script does not read.
-             After a --start-macro, moves stay unverified until a G28, since the
-             macro may set a coordinate offset
+             G28 clears only the offset G92 set. Any macro, a --start-macro
+             included, may set one that homing keeps, so moves after it stay
+             unverified: on Klipper until a SET_GCODE_OFFSET with X, Y, and Z
+             values and a G28 after the macro, and on other firmware to the end
+             of the file. A command that moves the coordinate system has the same
+             effect: M290, G53 to G59.3, M218, RepRapFirmware's G10 with L, X, Y,
+             or Z, or, with --firmware other, G29.1. The printer is taken to start the
+             file with no offset: one left from an earlier print, such as a
+             babystep, is not seen
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
@@ -88,7 +95,11 @@ hand, and report it with the file):
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
-             and supports do not count
+             and supports do not count. Nor does extrusion that only refills a
+             retraction in the file: it is no proof that a part prints. Extrusion
+             between a firmware retract (G10) and its G11 leaves the part
+             unverified, since the firmware sets the length. Retractions inside a
+             macro are not seen
 
 Limits, so that a damaged or hostile file cannot exhaust memory or time: the file,
 a .gcode.3mf package, and its plate once decompressed may each hold at most --max-mb
@@ -108,6 +119,7 @@ are unverified, and 2 on a usage or read error.
 import argparse
 import collections
 import contextlib
+import hashlib
 import io
 import math
 import os
@@ -155,12 +167,19 @@ NATIVE = {
         "M204", "M205", "M300", "M420", "M486", "M900"},
     "klipper": COMMON | {
         "M204", "EXCLUDE_OBJECT_DEFINE", "EXCLUDE_OBJECT_START", "EXCLUDE_OBJECT_END",
-        "SET_PRINT_STATS_INFO", "SET_PRESSURE_ADVANCE", "SET_VELOCITY_LIMIT", "TURN_OFF_HEATERS"},
+        "SET_PRINT_STATS_INFO", "SET_PRESSURE_ADVANCE", "SET_VELOCITY_LIMIT", "TURN_OFF_HEATERS",
+        "SET_GCODE_OFFSET"},
     "rrf": COMMON | {
         "G10", "G11", "G17", "G29", "M17", "M116", "M118", "M201", "M203", "M204", "M205",
         "M300", "M486", "M572"},
     None: COMMON,  # --firmware other: a firmware the script has no list for
 }
+# Commands that move the coordinate system: babystepping (M290), workplaces (G53 to
+# G59.3), and hotend offsets (M218); RepRapFirmware's G10 with L, X, Y, or Z; and with
+# --firmware other, Bambu's Z trim (G29.1).
+# The script does not model them, so after one, passed with --allow or not, the offset
+# is unknown.
+SHIFTS_COORDINATES = {"M290", "G53", "G54", "G55", "G56", "G57", "G58", "G59", "M218"}
 KNOWN = set().union(*NATIVE.values()) | {"G2", "G3", "G18", "G19", "G20"}  # every command the script can follow
 # G and M commands that Klipper's own config sections add: [gcode_arcs] (with G2 and G3),
 # [firmware_retraction], and [respond]. Klipper runs any other G or M command it lacks
@@ -370,6 +389,12 @@ def shown(text):
 def clip(text, n=200):
     text = shown(text)
     return text if len(text) <= n else text[:n - 3] + "..."
+
+
+def label_key(name):
+    """The key a labeled object is counted under: its shown name, shortened, and a digest
+    of the full name, so two labels never merge because their shown names match."""
+    return clip(name), hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
 def plural(n, word):
@@ -589,8 +614,19 @@ def check(read, a):
 
     homed = dict.fromkeys("XYZ", False)       # True, False, or None (unknown after a macro)
     pos = dict.fromkeys("XYZ", None)          # physical position, None until known
-    offset = dict.fromkeys("XYZ", 0.0)        # physical minus logical (G92), None when unknown
-    offset_why = dict.fromkeys("XYZ", "")     # why an offset is unknown
+    # X and Y in the file's own coordinates. Only the parts check uses them: an unknown
+    # offset moves a whole path without changing whether it is a path.
+    file_xy = dict.fromkeys("XY")
+    # Physical minus logical position, in two parts, each None when unknown. G92 sets
+    # the shift, and G28 clears it. Homing keeps the other part: Klipper's
+    # SET_GCODE_OFFSET, and the home, tool, and workplace offsets of other firmware.
+    # The file is taken to start with neither; a macro or tool change may set either.
+    shift = dict.fromkeys("XYZ", 0.0)
+    shift_why = dict.fromkeys("XYZ", "")
+    kept = dict.fromkeys("XYZ", 0.0)
+    kept_why = dict.fromkeys("XYZ", "")
+    offset = dict.fromkeys("XYZ", 0.0)        # their sum, None when either is unknown
+    offset_why = dict.fromkeys("XYZ", "")     # why it is unknown
     # XYZ positioning: True after G90, False after G91, None until the file sets it (the
     # printer may still hold the mode its last job left) and after a macro.
     abs_xyz, m83, marlin_rel = None, False, False
@@ -615,6 +651,11 @@ def check(read, a):
     # Flow (M221): the tools (or RepRapFirmware drives) the file has set to a flow other
     # than 100%, each with where; Klipper's single factor is "all".
     odd_flow, flow_cmds = {}, 0
+    # Filament each extruder owes from retraction: a later positive E move first refills
+    # it, and only what goes beyond counts as fresh extrusion for objects and islands.
+    # A firmware retract (G10) owes a length the script does not know, until G11.
+    owed, fw_retracted = {}, set()
+    unrastered = 0  # extruding moves the island count could not place on the bed
     normal_flows = {100.0} | {f for group in a.flow for f in group}
     flow_unseen = Tally()                     # E moves after a flow the script does not follow
     stores = Tally()                          # RepRapFirmware G29 forms that save the height map
@@ -651,7 +692,7 @@ def check(read, a):
         nonlocal names_over
         st = styles.setdefault(style, {"current": None, "objects": collections.OrderedDict(), "unplaced": {}})
         if name is not None:
-            name = clip(name) if isinstance(name, str) else name
+            name = label_key(name) if isinstance(name, str) else name
             if name not in st["objects"]:
                 if len(st["objects"]) >= MAX_NAMES:
                     names_over = True
@@ -742,10 +783,31 @@ def check(read, a):
         pts = [(x0, y0)] + arc_points(cx, cy, r, a0, sign, sweep, x1, y1)
         raster(z, [(p[0], p[1], q[0], q[1]) for p, q in zip(pts, pts[1:])])
 
+    def settle(ax):
+        if shift[ax] is None or kept[ax] is None:
+            offset[ax] = None
+            offset_why[ax] = shift_why[ax] if shift[ax] is None else kept_why[ax]
+        else:
+            offset[ax], offset_why[ax] = shift[ax] + kept[ax], ""
+
+    def offsets_unknown(key, no, why=None):
+        """A macro or tool change may set an offset that homing keeps."""
+        why = why or ("after %s at line %d, which may set an offset that homing keeps (only a "
+               "SET_GCODE_OFFSET with X, Y, and Z values and a G28, both after it, make the "
+               "offset known again)" if dialect == "klipper" else
+               "after %s at line %d, which may set a home, tool, or workplace offset that "
+               "homing keeps (check the printer's offsets by hand)") % (clip(key, 40), no)
+        for ax in "XYZ":
+            shift[ax] = kept[ax] = None
+            shift_why[ax] = kept_why[ax] = why
+            settle(ax)
+
     def unreadable(key, no):
         """A macro or another command whose moves, heating, and modes the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why
         pos.update(dict.fromkeys("XYZ"))
+        file_xy.update(dict.fromkeys("XY"))
+        offsets_unknown(key, no)
         abs_xyz, plane = None, None
         xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (clip(key, 40), no)
         plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (clip(key, 40), no)
@@ -962,8 +1024,9 @@ def check(read, a):
             # A flow it sets (M221) is not seen, as the extrusion check says.
             nozzle_p, bed_p = macros[key]
             for ax in "XYZ":
-                homed[ax], pos[ax], offset[ax] = True, None, None
-                offset_why[ax] = "after %s at line %d, which may set a coordinate offset (G28 after it clears it)" % (key, no)
+                homed[ax], pos[ax] = True, None
+            file_xy.update(dict.fromkeys("XY"))
+            offsets_unknown(key, no)
             abs_xyz, plane = None, None
             xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (key, no)
             plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (key, no)
@@ -1023,6 +1086,48 @@ def check(read, a):
             elif key == "TURN_OFF_HEATERS":
                 for t in tools:
                     tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no)
+            elif key == "SET_GCODE_OFFSET":
+                # Klipper adds the change to the position offset at once and keeps the new
+                # value through homing; MOVE=1 also moves the head by the change.
+                move = params.get("MOVE", "0") not in ("0", "")
+                for ax in "XYZ":
+                    got = params.get(ax, params.get(ax + "_ADJUST"))
+                    if got is None:
+                        continue
+                    try:
+                        v = float(got)
+                    except ValueError:
+                        v = float("nan")
+                    if not math.isfinite(v):
+                        new = delta_ = None
+                    elif ax in params:
+                        new = v
+                        delta_ = v - kept[ax] if kept[ax] is not None else None
+                    else:
+                        new = kept[ax] + v if kept[ax] is not None else None
+                        delta_ = v
+                    if new is not None:
+                        kept[ax], kept_why[ax] = new, ""
+                    elif kept[ax] is not None:
+                        kept[ax] = None
+                        kept_why[ax] = ("SET_GCODE_OFFSET at line %d set %s to a value the script "
+                                        "cannot read" % (no, ax))
+                    settle(ax)  # the G92 shift stays as it was
+                    if ax in file_xy and not move and delta_ != 0:
+                        file_xy[ax] = file_xy[ax] - delta_ if None not in (file_xy[ax], delta_) else None
+                    if move and delta_ != 0:
+                        if pos[ax] is None or delta_ is None:
+                            pos[ax] = None
+                            unresolved.add((no, "SET_GCODE_OFFSET MOVE=1 moves %s from an unknown position "
+                                                "or by an unknown amount" % ax))
+                        else:
+                            pos[ax] += delta_
+                            lo[ax], hi[ax] = min(lo[ax], pos[ax]), max(hi[ax], pos[ax])
+                            if not within(pos[ax], limit[ax]):
+                                oob.add((no, "%s%s outside %s to %s" % (
+                                    ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
+                if "E" in params or "E_ADJUST" in params:
+                    e_pos_why = ("UNVERIFIED", "SET_GCODE_OFFSET at line %d shifts the E position" % no)
             continue
         if not follow:
             # Not run by this firmware, or a variant the script cannot follow. Klipper
@@ -1034,6 +1139,14 @@ def check(read, a):
                 units, units_why = None, "after G20 at line %d, which was not allowed (--allow G20)" % no
             elif key in ("G18", "G19"):
                 plane, plane_why = None, "after %s at line %d, which was not allowed (--allow %s)" % (key, no, key)
+            elif (base_code(key) in SHIFTS_COORDINATES or (key == "G29.1" and dialect is None)
+                  or (rrf and cmd == "G10" and set(words) & set("LXYZ"))):
+                # RepRapFirmware's G10 with L sets a workplace, and with X, Y, or Z a tool offset.
+                pos.update(dict.fromkeys("XYZ"))
+                file_xy.update(dict.fromkeys("XY"))
+                offsets_unknown(key, no, "after %s at line %d, which moves the coordinate system in a "
+                                "way the script does not follow (check the printer's offsets by hand)"
+                                % (clip(key, 40), no))
             continue
 
         if cmd in ("G0", "G1", "G2", "G3", "G92") and units == "inch":
@@ -1046,6 +1159,7 @@ def check(read, a):
             plane_why = "arc in the %s plane (%s at line %d), which the script does not trace" % (plane, cmd, no)
         elif cmd in ("G29", "G80"):
             pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
+            file_xy.update(dict.fromkeys("XY"))
         elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
@@ -1058,8 +1172,15 @@ def check(read, a):
             for ax in "XYZ":
                 if ax in words:
                     known = pos[ax] is not None and (units is not None or words[ax] == 0)
-                    offset[ax] = pos[ax] - words[ax] if known else None
-                    offset_why[ax] = "G92 set %s at an unknown position" % ax
+                    if known and kept[ax] is not None:
+                        shift[ax], shift_why[ax] = pos[ax] - words[ax] - kept[ax], ""
+                    else:
+                        shift[ax] = None
+                        shift_why[ax] = ("G92 set %s at an unknown position" % ax if not known
+                                         else kept_why[ax])
+                    settle(ax)
+                    if ax in file_xy:
+                        file_xy[ax] = words[ax] if units is not None or words[ax] == 0 else None
             if "E" in words:
                 e_pos = dict.fromkeys(e_pos, words["E"])
                 e_pos_why = None if units is not None or words["E"] == 0 else (
@@ -1067,7 +1188,11 @@ def check(read, a):
         elif cmd == "G28":
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
             for ax in axes:
-                homed[ax], pos[ax], offset[ax] = True, None, 0.0
+                homed[ax], pos[ax] = True, None
+                shift[ax], shift_why[ax] = 0.0, ""  # clears what G92 set; the kept offset stays
+                settle(ax)
+                if ax in file_xy:
+                    file_xy[ax] = None
             if len(home_events) < 8:
                 home_events.append((no, "G28"))
         elif cmd in ("M84", "M18"):
@@ -1076,6 +1201,8 @@ def check(read, a):
                 continue  # sets the idle timeout
             for ax in (letters & set("XYZ")) if letters else "XYZ":
                 homed[ax], pos[ax] = False, None
+                if ax in file_xy:
+                    file_xy[ax] = None
         elif cmd in ("M104", "M109", "M140", "M190") and dialect in ("marlin", None) and "I" in words:
             note_unknown("unresolved heater preset", no)
         elif cmd in ("M104", "M109"):
@@ -1126,8 +1253,10 @@ def check(read, a):
                     bad_temps.add((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
         elif cmd == "G10":
             unresolved.add((no, "G10 firmware retract: configured Z lift is not known"))
+            fw_retracted.add(active)
         elif cmd == "G11":
             unresolved.add((no, "G11 firmware unretract: configured Z lift is not known"))
+            fw_retracted.discard(active)
             # A firmware unretract feeds filament back, so it needs a ready nozzle as an
             # extruding move does. The retract (G10) pulls it, as a negative E move does.
             st = tools[active]
@@ -1200,6 +1329,7 @@ def check(read, a):
                     m486_names[m486_last] = clip(mm.group(1).strip())
         elif cmd in ("G0", "G1", "G2", "G3"):
             x0, y0 = pos["X"], pos["Y"]
+            fx0, fy0 = file_xy["X"], file_xy["Y"]
             reasons = []
             outside = False
             if abs_xyz is None and set(words) & set("XYZ"):
@@ -1217,11 +1347,14 @@ def check(read, a):
                     reasons.append("%s is not homed" % ax)
                 elif homed[ax] is None:
                     reasons.append("%s may not be homed" % ax)
+                if ax in file_xy:
+                    file_xy[ax] = (None if abs_xyz is None or units is None else words[ax] if abs_xyz
+                                   else file_xy[ax] + words[ax] if file_xy[ax] is not None else None)
                 if abs_xyz is None or units is None:
                     pos[ax] = None
                 elif abs_xyz:
                     pos[ax] = words[ax] + offset[ax] if offset[ax] is not None else None
-                    if offset[ax] is None:
+                    if offset[ax] is None and offset_why[ax] not in reasons:
                         reasons.append(offset_why[ax])
                 elif pos[ax] is not None:
                     pos[ax] += words[ax]
@@ -1310,6 +1443,9 @@ def check(read, a):
             if e_rule is None and max(deltas.values()) - min(deltas.values()) > EPS:
                 ambiguous_e.add(no)
             net_e += delta
+            debt = owed.get(active, 0.0)
+            owed[active] = max(0.0, debt - delta)
+            fresh = max(0.0, delta - debt)
             if delta <= 0:
                 continue
             if odd_flow:
@@ -1338,29 +1474,44 @@ def check(read, a):
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
             z = pos["Z"]
+            if fresh > EPS and ("X" in words or "Y" in words) and (
+                    z is None or None in (x0, y0, pos["X"], pos["Y"])):
+                unrastered += 1
             if z is not None:
                 z_print = max(z_print, z)
                 zr = round(z, 3)
                 if len(z_levels) < 100000:
                     z_levels.add(zr)
-                if arc:
+                if fresh <= EPS or active in fw_retracted:
+                    pass  # refills a retraction: no proof of an island
+                elif arc:
                     raster_arc(zr, x0, y0, arc, pos["X"], pos["Y"])
                 elif not outside and on_bed(x0, y0) and on_bed(pos["X"], pos["Y"]):
                     raster(zr, [(x0, y0, pos["X"], pos["Y"])])
-            # Extrusion proves a labeled object only along an XY path at 100% flow. A
-            # move with X or Y words that the script cannot place, or after a flow it does
-            # not follow, is kept apart: it may be a real path.
+            # Extrusion proves a labeled object only along an XY path at 100% flow, and only
+            # what goes beyond refilling a retraction. A move with X or Y words that the
+            # script cannot place, after a flow it does not follow, or while a firmware
+            # retract of unknown length is pending, is kept apart: it may be a real path.
             placed = None not in (x0, y0, pos["X"], pos["Y"])
-            has_xy_path = placed and (arc is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS)
-            unplaced = not placed and ("X" in words or "Y" in words)
+            in_file = None not in (fx0, fy0, file_xy["X"], file_xy["Y"])
+            if placed:
+                has_xy_path = arc is not None or math.hypot(pos["X"] - x0, pos["Y"] - y0) > EPS
+            elif in_file:
+                has_xy_path = (math.hypot(file_xy["X"] - fx0, file_xy["Y"] - fy0) > EPS or (
+                    cmd in ("G2", "G3") and plane == "XY" and bool(words.get("I") or words.get("J"))))
+            else:
+                has_xy_path = False
+            unplaced = not placed and not in_file and ("X" in words or "Y" in words)
             for st in styles.values():
                 cur = st["current"]
                 if cur is None:
                     continue
-                if has_xy_path and not odd_flow:
-                    st["objects"][cur] += delta
+                if fresh <= EPS:
+                    continue
+                if has_xy_path and not odd_flow and active not in fw_retracted:
+                    st["objects"][cur] += fresh
                 elif unplaced or has_xy_path:
-                    st["unplaced"][cur] = st["unplaced"].get(cur, 0.0) + delta
+                    st["unplaced"][cur] = st["unplaced"].get(cur, 0.0) + fresh
 
     results = []
 
@@ -1504,8 +1655,12 @@ def check(read, a):
     elif labeled:
         status, texts = "PASS", []
         for style, st in labeled:
+            shared = collections.Counter(k[0] for k in st["objects"] if isinstance(k, tuple))
+
             def show(k):
-                return m486_names.get(k, "object %d" % k) if style == "m486" else k
+                if style == "m486":
+                    return m486_names.get(k, "object %d" % k)
+                return k[0] if shared[k[0]] == 1 else "%s [%s]" % (k[0], k[1][:12])
             printed = ["%s (%s mm)" % (show(k), fmt(v)) for k, v in st["objects"].items() if v > EPS]
             unsure = [str(show(k)) for k, v in st["objects"].items()
                       if v <= EPS and st["unplaced"].get(k, 0.0) > EPS]
@@ -1536,6 +1691,9 @@ def check(read, a):
                                            " ".join(str(c) for c in counts) or "none", a.parts)
         if found == a.parts:
             add("parts", "UNVERIFIED", text + "; island count alone cannot identify distinct parts: turn on object labels")
+        elif found < a.parts and unrastered:
+            add("parts", "UNVERIFIED", text + "; %s could not be placed on the bed (see bounds), so islands "
+                "may be missing: turn on object labels" % plural(unrastered, "extruding move"))
         elif found < a.parts:
             add("parts", "UNVERIFIED", text + "; small parts or sub-cell gaps can hide islands: turn on object labels")
         else:
