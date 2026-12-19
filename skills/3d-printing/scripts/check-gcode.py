@@ -913,6 +913,9 @@ def check(read, a):
                 if any(not v for _, v in given) or len(given) != len({k for k, _ in given}):
                     note_unknown("a parameter twice or without a number", no)
                     continue
+            if rrf and '"' in rest and (cmd in VALUE_WORDS or cmd == "G28"):
+                note_unknown("quoted parameters in numeric or homing command", no)
+                continue
             words = {k: float(v) for k, v in WORD.findall(rest.upper())}
             if not all(math.isfinite(v) for v in words.values()):
                 note_unknown("number out of range", no)
@@ -1270,6 +1273,9 @@ def check(read, a):
             v = words.get("S", words.get("R"))
             if v is not None:
                 set_bed(v, no, cmd)
+        elif cmd == "M220" and dialect == "klipper":
+            if words.get("S", 100.0) <= 0:
+                note_unknown("Klipper M220 S must be greater than zero", no)
         elif cmd == "M221":
             # Flow percentage. Only 100% (and --flow) is followed: Marlin reads S as a
             # 16-bit whole number, RepRapFirmware ignores S below 1, and Klipper
@@ -1451,7 +1457,7 @@ def check(read, a):
             if odd_flow:
                 flow_unseen.add((no, next(iter(odd_flow.values()))))
             unset_axes = [ax for ax in "XYZ" if pos[ax] is None]
-            if unset_axes and not reasons and set(words) & set("XYZ"):
+            if unset_axes and not reasons and (cmd in ("G2", "G3") or set(words) & set("XYZ")):
                 unresolved.add((no, "extrudes with %s unknown: no move has set %s since homing or a macro"
                                 % ("/".join(unset_axes), "it" if len(unset_axes) == 1 else "them")))
 
