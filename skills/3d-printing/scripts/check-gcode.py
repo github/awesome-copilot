@@ -552,6 +552,8 @@ def read_lines(opener, budget):
             total += len(chunk)
             if total > budget:
                 raise ReadError("more than %d MiB once decompressed, over the size budget (--max-mb)" % (budget >> 20))
+            if b"\x00" in chunk:
+                raise ReadError("embedded NUL byte in G-code")
             yield chunk.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
@@ -763,6 +765,10 @@ def check(read, a):
     for no, raw in enumerate(read(), 1):
         line_count = no
         s = raw.strip()
+        if (dialect != "klipper" and s and not s.startswith(";")
+                and any(ord(c) > 127 for c in raw[:len(raw) - len(raw.lstrip())])):
+            note_unknown("leading whitespace outside ASCII", no)
+            continue
         if not s:
             continue
         if s.startswith(";"):
