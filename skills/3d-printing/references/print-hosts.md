@@ -144,6 +144,8 @@ Every API call carries the key, which controls the printer, and an upload carrie
   # OctoPrint; on OctoPi it listens on 127.0.0.1:5000 behind its proxy
   ssh -N -o ExitOnForwardFailure=yes -L 15000:127.0.0.1:5000 <user>@<octoprint-host>
   # Moonraker
+  # On a shared computer, open this tunnel only if Moonraker requires authenticated
+  # loopback requests (force_logins: True with a configured user); sending a key alone is not enough.
   ssh -N -o ExitOnForwardFailure=yes -L 17125:127.0.0.1:7125 <user>@<klipper-host>
   ```
 
@@ -237,7 +239,7 @@ Start a print only when every item holds. Otherwise leave the uploaded file on t
 4. **The printer is idle.** If it is busy, disconnected, or in error, stop and report; do not connect it.
    - OctoPrint: `GET /api/printer` answers 200 with `state.flags.operational` and `state.flags.ready` true, and `state.flags.printing`, `paused`, and `error` false. It answers 409 when no printer is connected.
    - Moonraker: `GET /printer/info` shows `state` `ready`. `GET /printer/objects/query?print_stats&idle_timeout&pause_resume` shows `print_stats.state` `standby`, `complete`, or `cancelled`, `idle_timeout.state` not `Printing` (Klipper is running commands), and `pause_resume.is_paused` false. When the host has a job queue, `GET /server/job_queue/status` shows no `queued_jobs`, or `queue_state` `paused`.
-5. **One start call.** Upload with the start option off and compare the size, then send the host's start call for the path it returned, through the same tunnel or HTTPS address (Protecting the Connection). Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
+5. **One start call.** Upload with the start option off and compare the size. If the host can rewrite the file, such as through Moonraker's object processing or a plugin, leave starting to the user unless the exact stored content has been retrieved through an explicitly permitted read-only call and rechecked. Otherwise send the host's start call for the path it returned, through the same tunnel or HTTPS address (Protecting the Connection). Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
 
    ```bash
    # OctoPrint, through the tunnel

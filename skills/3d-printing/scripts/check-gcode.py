@@ -282,7 +282,7 @@ TEXT_CMDS = {"M23", "M28", "M30", "M32", "M36", "M117"}
 # error, or no change), so such a line is not read and fails the command check.
 VALUE_WORDS = dict.fromkeys(("G0", "G1", "G2", "G3"), "XYZEIJRP")
 VALUE_WORDS.update({"G92": "XYZE", "G10": "PSR", "M104": "STRI", "M109": "STRI", "M140": "SRI",
-                    "M190": "SRI", "M116": "P", "M221": "STD"})
+                    "M190": "SRI", "M116": "P", "M221": "STD", "G4": "PS", "M220": "S"})
 T_PARAM_CMDS = {"M104", "M109", "M204", "M205", "M221", "M486", "M900"}
 # Klipper commands that read their parameters as numbers, beyond those the script reads.
 KLIPPER_NUMERIC = {"G4", "M73", "M106", "M204", "M220"}
@@ -840,12 +840,10 @@ def check(read, a):
     normal_flows = {100.0} | {f for group in a.flow for f in group}
     flow_unseen = Tally()                     # E moves after a flow the script does not follow
     stores = Tally()                          # RepRapFirmware G29 forms that save the height map
-    # The active tool, or None while its number is unknown after a macro. tools[None] is
-    # that tool, whichever it is: a wait that names no tool (M109 S, M116) reaches it. The
-    # file is taken to start with tool 0 active, as it starts with no offset: a tool left
-    # active by the printer's last job is not seen.
-    active, active_since, active_why = 0, 0, ""
-    tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
+    # The active tool, or None until the file selects it or after a macro.
+    # tools[None] represents whichever tool is active; a wait without T reaches it.
+    active, active_since, active_why = None, 0, "at the start of the file"
+    tools = {None: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
     # Why each heater may be hotter than the top of its range, or "": from the printer's last
     # job (unless --cold-start), after a target above the range, or after a macro. A wait that
@@ -1292,7 +1290,8 @@ def check(read, a):
                 else:
                     scan = ""
             elif cmd == "M486":
-                scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
+                if not rrf:
+                    scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
                 if dialect in ("marlin", None):
                     scan += " " + " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
             more = [c + n
