@@ -88,26 +88,46 @@ agent never spends more than the cap the user approved.
      any failure, `DELETE /{upload_id}` and start again from step 1.
 
    ```bash
-   # Over 50 MiB: PROJECT_ID, UPLOAD_ID and PART_SIZE_BYTES come from step 1
+   # Over 50 MiB. Needs curl and jq. PROJECT_ID, UPLOAD_ID and PART_SIZE_BYTES
+   # come from step 1; SHA256 is the hex digest from above.
+   (
    BASE="https://blenderapi.com/v1/projects/$PROJECT_ID/uploads/multipart/$UPLOAD_ID"
-   PARTS_DIR="$(mktemp -d)"
-   split -b "$PART_SIZE_BYTES" -a 4 scene.blend "$PARTS_DIR/p_"
-   rm -f part_*.json   # drop responses left over from an earlier attempt
+   AUTH="Authorization: Bearer $BLENDERAPI_API_KEY"
+   work_dir="$(mktemp -d)" || exit 1
+   mkdir -p "$work_dir/chunks" "$work_dir/responses"
+   split -b "$PART_SIZE_BYTES" -a 4 scene.blend "$work_dir/chunks/part_"
    ok=1; n=1
-   for f in "$PARTS_DIR"/p_*; do
-     # -f makes curl exit non-zero on HTTP 4xx/5xx
-     curl -fsS -X PUT -H "Authorization: Bearer $BLENDERAPI_API_KEY" \
-       --data-binary "@$f" -o "part_$n.json" "$BASE/parts/$n" || { ok=0; break; }
+   for f in "$work_dir"/chunks/part_*; do
+     resp="$work_dir/responses/part_$n.json"
+     # -f makes curl exit non-zero on HTTP 4xx/5xx; an empty etag also fails
+     curl -fsS -X PUT -H "$AUTH" --data-binary "@$f" -o "$resp" "$BASE/parts/$n" &&
+       [ -n "$(jq -r '.etag // empty' "$resp")" ] || { ok=0; break; }
      n=$((n + 1))
    done
-   rm -rf "$PARTS_DIR"
-   if [ "$ok" -ne 1 ]; then
-     curl -fsS -X DELETE -H "Authorization: Bearer $BLENDERAPI_API_KEY" "$BASE"
-     echo "Part $n failed; upload aborted. Start again from step 1." >&2
+   if [ "$ok" -eq 1 ]; then
+     i=1
+     while [ "$i" -lt "$n" ]; do
+       cat "$work_dir/responses/part_$i.json"; i=$((i + 1))
+     done |
+       jq -s --arg sha "$SHA256" \
+         '{sha256: $sha, parts: [to_entries[] | {part_number: (.key + 1), etag: .value.etag}]}' |
+       curl -fsS -X POST -H "$AUTH" -H "Content-Type: application/json" \
+         --data-binary @- "$BASE/complete" || ok=0
    fi
+   if [ "$ok" -ne 1 ]; then
+     curl -fsS -X DELETE -H "$AUTH" "$BASE"
+     echo "Multipart upload failed; aborted. Start again from step 1." >&2
+   fi
+   rm -rf "$work_dir"
+   [ "$ok" -eq 1 ]
+   )
    ```
 
-   Read the `etag` from each `part_<n>.json` for the `complete` call.
+   The script keeps each part's response in
+   `$work_dir/responses/part_<n>.json` inside a fresh temporary directory,
+   builds the `complete` body from those `etag` values in part order, and
+   removes only that directory when it finishes or aborts. It never writes or
+   deletes files in the current directory, and it exits non-zero on failure.
 
    With either path, the scene is now stored under its hash. Later steps find
    it through `input_manifest_hash`, so no scene URL is needed.
