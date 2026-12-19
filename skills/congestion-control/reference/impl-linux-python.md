@@ -168,17 +168,24 @@ fi
 
 ## 6. クイックスタート（動作確認、5分程度）
 
-Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。ここでは `CONGESTION_STATE_DIR` を使い捨てのフォルダへ向けており、既定の状態フォルダ（`$XDG_STATE_HOME/congestion-control`、未設定時は `~/.local/state/congestion-control`）や実運用の状態・リポジトリ内には一切書き込まない。
+Linux 専用（見張りが `/proc` を読む）で、Python 3.11 以上と GNU の `date` が要る。本スキル（`congestion-control`）のフォルダ直下で実行する。ここではサブシェルの中で、経路を上書きする環境変数（`GATE_SURGE_HOLD`・`GATE_STOP_SWITCH`・`GATE_LOG` など）と `WATCH_DRY_RUN` を先に消し、`CONGESTION_STATE_DIR` を使い捨てのフォルダへ向けており、既定の状態フォルダ（`$XDG_STATE_HOME/congestion-control`、未設定時は `~/.local/state/congestion-control`）や実運用の状態・リポジトリ内には一切書き込まない。
 
 ```sh
-export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
-mkdir -p "$CONGESTION_STATE_DIR"
-python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
-python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
-sh reference/surge_hold.sh on "smoke test"
-python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
-sh reference/surge_hold.sh off
-bash reference/start_check.sh --key smoke; echo "exit=$?"
+(
+  # 継いだ経路の上書きとドライランを消し、実運用の状態に触れないようにする
+  unset BRIEF_DIR MARKER_DB_PATH GATE_SURGE_HOLD GATE_STOP_SWITCH GATE_SLOTS_DIR \
+    GATE_QUEUE_DIR GATE_GOVERNANCE_DIR GATE_HOLD_STATE GATE_EVENT_LOG GATE_LOG \
+    GATE_CORE_KEYS CONGESTION_GATE_SCRIPT CONGESTION_LIFT_NOTICE \
+    START_CHECK_BRIEF START_CHECK_GATE WATCH_DRY_RUN
+  export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
+  mkdir -p "$CONGESTION_STATE_DIR"
+  python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
+  python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
+  sh reference/surge_hold.sh on "smoke test"
+  python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
+  sh reference/surge_hold.sh off
+  bash reference/start_check.sh --key smoke; echo "exit=$?"
+)
 ```
 
 アイドルのホストでの期待値：ブリーフは level 0 で「温まり中」と出る（見張りの段階が意味を持つまで、最長の集計窓〔参照実装では約1時間〕分のログが要る）。最初の `check` は終了コード 0 になる。停止フラグを置いた状態では、第3区分の `check` が終了コード 3 になり、理由が JSON に出る。`start_check.sh` は終了コード 0 になる。負荷の高いホストでは、level 1 以上が出ても誤りではない。この手順で確かめられるのは部品のつながりだけであり、実際の導入は影運用（[`howto/rollout-calibration-and-lifecycle.md`](howto/rollout-calibration-and-lifecycle.md)）から始める。
@@ -203,7 +210,7 @@ bash reference/start_check.sh --key smoke; echo "exit=$?"
 | `GATE_SLOTS_DIR` | ゲート | 状態フォルダの `gate_slots` | スロットの置き場の上書き |
 | `GATE_QUEUE_DIR` | ゲート | 状態フォルダの `gate_queue` | 待ち列の置き場の上書き |
 | `GATE_GOVERNANCE_DIR` | ゲート | 状態フォルダの `gate_governance` | 統治系の登録先の上書き |
-| `GATE_HOLD_STATE` | ゲート | 状態フォルダの `surge_hold_auto.json` | ホールド状態（自動解除の履歴・手動ホールドの初回観測時刻）の置き場の上書き |
+| `GATE_HOLD_STATE` | ゲート・開始時チェック（start_check.sh） | 状態フォルダの `surge_hold_auto.json` | ホールド状態（自動解除の履歴・手動ホールドの初回観測時刻）の置き場の上書き |
 | `GATE_EVENT_LOG` | ゲート | 状態フォルダの `gate_events.jsonl` | イベントログ（自動解除の記録）の置き場の上書き |
 | `GATE_LOG` | ゲート | 状態フォルダの `concurrency_gate.log` | ゲート判定ログの置き場の上書き |
 | `GATE_CORE_KEYS` | ゲート | 状態フォルダの `core_keys.txt` | 核リストの置き場の上書き |

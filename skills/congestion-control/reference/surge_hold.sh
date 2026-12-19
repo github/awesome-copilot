@@ -8,7 +8,9 @@
 #                                           （設置から最長で打ち切り。最長は
 #                                           GATE_MANUAL_HOLD_MAX_SEC、既定
 #                                           2時間）まで自動解除されず、非核
-#                                           は全て止まる
+#                                           は全て止まる。既に手動ホールドが
+#                                           ある時は置き換えない（終了時刻・
+#                                           理由を変える時は先に off）
 #   surge_hold.sh off                       フラグを消す（手作業の解除）
 #   surge_hold.sh status                    有無と中身を表示
 # 形式： 1行目に置いた時刻、2行目以降に理由。手動ホールドは理由の中に
@@ -45,8 +47,26 @@ _default_state_dir() {
 }
 STATE_DIR="${CONGESTION_STATE_DIR:-$(_default_state_dir)}"
 FLAG="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
+# 書き換え（on・on-manual・off）は、ゲートの autolift と同じロック
+# （$FLAG.lock、flock）の中で行う。確認と書き込みの間に、別の書き手
+# （自動解除・別の on／on-manual）が割り込まないようにするためである。
+# ロックファイルは所有者だけが読み書きできる形（0600）で作り、既存の
+# ものも 0600 へ締める（他の利用者が開いてロックを握り続け、書き換えを
+# 止める経路を塞ぐ。ゲートの _open_lock_fd と同じ扱い）。flock(1) が
+# 無い・締められない・開けない環境では、ロック無しで続ける（ゲートの
+# _file_lock と同じ扱い）。ロックはこの台本の終了時に外れる。
+_lock() {
+  mkdir -p "$(dirname "$FLAG")"
+  command -v flock >/dev/null 2>&1 || return 0
+  ( umask 077; : >> "$FLAG.lock" ) 2>/dev/null || return 0
+  chmod 600 "$FLAG.lock" 2>/dev/null || return 0
+  if { command exec 9>>"$FLAG.lock"; } 2>/dev/null; then
+    flock 9 || true
+  fi
+}
 case "${1:-status}" in
   on)
+    _lock
     # 既存の手動ホールドを、自動解除の対象へ無警告で格下げしない。手動
     # ホールドを置き換えたい時は、先に off で消してから置くこと。
     if [ -f "$FLAG" ] && grep -q "release: manual until" "$FLAG"; then
@@ -59,21 +79,22 @@ case "${1:-status}" in
     echo "SURGE_HOLD を置いた（自動解除の対象）: $FLAG"
     ;;
   on-manual)
+    _lock
+    # 既に手動ホールドがある時は置き換えない。ゲートは本文そのものでホールドを
+    # 識別して初回観測を数えるため、終了時刻や理由を書き換えると別のホールド
+    # として数え直され、最長の打ち切りが延びる。変えたい時は、先に off で
+    # 消してから置くこと（打ち切りは置き直した時点から数え直す）。
+    if [ -f "$FLAG" ] && grep -q "release: manual until" "$FLAG"; then
+      echo "既存の手動ホールドがあるため置き換えない。終了時刻・理由を変える時は、先に off で解除してから置き直すこと: $FLAG" >&2; exit 1
+    fi
     mkdir -p "$(dirname "$FLAG")"
     TMP="$FLAG.tmp.$$"
     trap 'rm -f "$TMP"' EXIT
-    # 既に手動ホールドがある時は、1行目（置いた時刻）を既存のままにする。
-    # ゲートは本文そのものでホールドを識別して初回観測を数えるため、1行目
-    # を書き直すと別のホールドとして数え直され、打ち切りが延びてしまう。
-    # 打ち切りを延ばしたい時は、先に off で消してから置き直すこと。
-    FIRST="$(tzdate --iso-8601=seconds)"
-    if [ -f "$FLAG" ] && grep -q "release: manual until" "$FLAG"; then
-      FIRST="$(head -n 1 "$FLAG")"
-    fi
-    { printf '%s\n' "$FIRST"; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
+    { tzdate --iso-8601=seconds; printf 'release: manual until %s\n' "${2:?手動ホールドの終了時刻（ISO）が必要}"; printf '%s\n' "${3:-理由の記載なし}"; } > "$TMP" && mv "$TMP" "$FLAG"
     echo "SURGE_HOLD を手動ホールドとして置いた（最長は GATE_MANUAL_HOLD_MAX_SEC・既定2時間で打ち切り）: $FLAG"
     ;;
   off)
+    _lock
     rm -f "$FLAG"
     echo "SURGE_HOLD を解除した（再開の可否は concurrency_gate.py resumecheck で判定すること）"
     ;;

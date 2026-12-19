@@ -11,6 +11,7 @@
 #
 # 判定（先に当たったものが理由になる）：
 #   1. 停止スイッチ（GLOBAL_STOP）がある → 見送り
+#      停止スイッチ・停止フラグの有無を確かめられない時も見送る（fail-closed）
 #      停止フラグ（SURGE_HOLD）がある → 原則として見送り。ただし区分
 #      （START_CHECK_TIER）が渡された時は、同時実行ゲートの通し分けと
 #      同じ扱いにする：手動ホールド（release: manual until …）が有効な
@@ -19,7 +20,8 @@
 #      それ以外の自動ホールドでは第1区分と、締め（START_CHECK_DEADLINE）
 #      まで2時間以内の第2区分だけを通す（この後の level 判定には従う）。
 #      区分が無ければ見送り。
-#   2. ブリーフが無い・読めない・level が無い・updated_at が無い・鮮度切れ
+#   2. ブリーフが無い・読めない・level が無い・level が 0〜3 の外・
+#      必須のホスト計測が欠けている・updated_at が無い・未来・鮮度切れ
 #      → 見送り（fail-closed。見張りが止まった時に古い level を信じない）
 #   3. level が開始を許す最大（既定1、--heavy の時は0）を超える → 見送り
 #   3b. --heavy の時は、ブリーフの load1（signals.s0_load1）が上限
@@ -61,6 +63,9 @@
 #   GATE_SURGE_HOLD         停止フラグのパス（既定：状態フォルダの SURGE_HOLD）
 #   GATE_STOP_SWITCH        停止スイッチのパス（既定：状態フォルダの GLOBAL_STOP）
 #   GATE_MANUAL_HOLD_MAX_SEC 手動ホールドの打ち切り（秒。ゲートと同じ値を渡すこと。既定7200）
+#   GATE_HOLD_STATE         ゲートのホールド状態ファイル（既定：状態フォルダの
+#                           surge_hold_auto.json。ゲートと同じ値を渡すこと）。
+#                           手動ホールドの初回観測時刻をゲートと共有する
 #   START_CHECK_MAX_LEVEL   開始を許す最大の level（既定 1。--heavy の時は
 #                           この値によらず 0 になる）
 #   START_CHECK_HEAVY_LOAD1_MAX
@@ -121,6 +126,7 @@ STATE_DIR="${CONGESTION_STATE_DIR:-$(_default_state_dir)}"
 BRIEF="${START_CHECK_BRIEF:-${BRIEF_DIR:-$STATE_DIR}/congestion_brief.json}"
 HOLD="${GATE_SURGE_HOLD:-$STATE_DIR/SURGE_HOLD}"
 STOP="${GATE_STOP_SWITCH:-$STATE_DIR/GLOBAL_STOP}"
+HOLD_STATE_PATH="${GATE_HOLD_STATE:-$STATE_DIR/surge_hold_auto.json}"
 MAX_LEVEL="${START_CHECK_MAX_LEVEL:-1}"
 # --heavy の時は level 0 だけを許す（環境変数より引数を優先する）
 if [ "$HEAVY" -eq 1 ]; then MAX_LEVEL=0; fi
@@ -154,9 +160,33 @@ skip() {
   exit 3
 }
 
+# 経路の有無を3値で返す：0=在る／1=無い（不在を確かめた）／その他=確かめられない
+# （ゲートの _stop_switch_on・read_hold と同じく、FileNotFoundError だけを
+# 「無い」とする。Python を起動できない時も「確かめられない」になる）
+path_state() {
+  "$PY" -c 'import os, sys
+try:
+    os.stat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(1)
+except OSError:
+    sys.exit(2)
+sys.exit(0)' "$1" 2>/dev/null
+}
+
 # 1. 停止スイッチ・停止フラグ（取り消しはローカルのフラグで先に効かせる）
-[ -e "$STOP" ] && skip "停止スイッチ（GLOBAL_STOP）あり"
-if [ -e "$HOLD" ]; then
+path_state "$STOP"; _stop_rc=$?
+case "$_stop_rc" in
+  1) : ;;
+  0) skip "停止スイッチ（GLOBAL_STOP）あり" ;;
+  *) skip "停止スイッチ（GLOBAL_STOP）の有無を確かめられない（fail-closed）" ;;
+esac
+path_state "$HOLD"; _hold_rc=$?
+case "$_hold_rc" in
+  0|1) : ;;
+  *) skip "停止フラグ（SURGE_HOLD）の有無を確かめられない（fail-closed）" ;;
+esac
+if [ "$_hold_rc" -eq 0 ]; then
   # 停止フラグの通し分け（区分が渡された時だけ。同時実行ゲートの
   # evaluate_gate と同じ扱いに揃える）：手動ホールド（release: manual
   # until …）が有効な間は見送り、--heavy が付いた重いジョブも自動ホールドの
@@ -164,8 +194,8 @@ if [ -e "$HOLD" ]; then
   # それ以外の自動ホールドは、第1区分と、締めまで2時間以内の第2区分だけを
   # 通す（この後の level 判定には従う）。区分が渡されなければ従来どおり
   # 見送る。判定に失敗したら見送る（fail-closed）。
-  HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" "$HEAVY" 2>/dev/null <<'PYEOF'
-import os, re, sys
+  HOLD_VERDICT="$("$PY" - "$HOLD" "${START_CHECK_TIER:-}" "${START_CHECK_DEADLINE:-}" "$HEAVY" "$HOLD_STATE_PATH" 2>/dev/null <<'PYEOF'
+import hashlib, json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -181,6 +211,7 @@ def _tz():
             pass
     return datetime.now().astimezone().tzinfo
 path, tier, deadline, heavy = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+hold_state = sys.argv[5]
 try:
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -209,10 +240,26 @@ if m:
         except ValueError:
             until = None
     # until の時刻が読めない印（日付だけの値を明示的に含む）は、ゲートの
-    # manual_hold_until と同じく、打ち切りまで手動として扱う（手動の印
-    # があるものを自動扱いへ落とさない）。参照実装では mtime を設置時刻
-    # の近似として使う（厳密な初回観測時刻の管理はゲート側）。
-    cap_at = mtime + timedelta(seconds=cap_sec)
+    # manual_hold_until と同じく、打ち切りまで手動として扱う。
+    # 設置時刻は、ゲートが HOLD_STATE に本文の指紋ごとに記録した初回観測
+    # 時刻（ゲートの hold_installed_at と同じ指紋）と、ファイルの mtime の
+    # 遅い方を採る。古い mtime が残っていても、ゲートより先に手動扱いを
+    # 外さない（fail-closed）。ゲートがまだ観測していない本文は、ゲートが
+    # 次に観測した時刻から数えるため、現在時刻を設置時刻とみなす。
+    fp = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    first_seen = None
+    try:
+        with open(hold_state, encoding="utf-8") as f:
+            seen = json.load(f).get("manual_first_seen")
+        if isinstance(seen, dict) and seen.get(fp):
+            first_seen = datetime.fromisoformat(seen[fp])
+            if first_seen.tzinfo is None:
+                first_seen = first_seen.replace(tzinfo=_tz())
+    except Exception:
+        first_seen = None
+    if first_seen is None:
+        first_seen = datetime.now(timezone.utc)
+    cap_at = max(first_seen, mtime) + timedelta(seconds=cap_sec)
     eff = min(until, cap_at) if until is not None else cap_at
     if eff > datetime.now(timezone.utc):
         print("SKIP 停止フラグ（SURGE_HOLD・手動ホールド）あり"); sys.exit(0)
@@ -268,6 +315,10 @@ except Exception:
 lv, upd = b.get("level"), b.get("updated_at")
 if not isinstance(lv, int) or isinstance(lv, bool):
     print("SKIP ブリーフに level が無い"); sys.exit(0)
+if lv not in (0, 1, 2, 3):
+    print("SKIP ブリーフの level %d が定義の範囲（0〜3）の外" % lv); sys.exit(0)
+if b.get("host_sensors_missing"):
+    print("SKIP 見張りが必須のホスト計測を読めていない（%s）" % b.get("host_sensors_missing")); sys.exit(0)
 try:
     t = datetime.fromisoformat(upd)
     if t.tzinfo is None:
@@ -276,6 +327,8 @@ try:
     age = (datetime.now(timezone.utc) - t).total_seconds()
 except Exception:
     print("SKIP ブリーフの updated_at が無い・読めない"); sys.exit(0)
+if age < -60:
+    print("SKIP ブリーフの updated_at が未来（%d秒先、時計の後退の疑い）" % int(-age)); sys.exit(0)
 if age > stale:
     print("SKIP ブリーフが鮮度切れ（更新から%d秒、見張り停止の疑い）" % int(age)); sys.exit(0)
 if lv > max_level:

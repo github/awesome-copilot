@@ -131,7 +131,9 @@ import argparse
 import contextlib
 import fcntl
 import glob
+import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -287,7 +289,16 @@ def _watch_lock():
     fd = None
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
-        fd = os.open(os.path.join(STATE_DIR, ".watch.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+        # 所有者だけが読み書きできる形で開き、既存のものも締める（他の
+        # 利用者がロックを握り続けて見張り全体を止める経路を塞ぐ）。締め
+        # られず他者の権限が残る時は OSError とし、下の except で従来どおり
+        # ロック無しで続ける。
+        fd = os.open(os.path.join(STATE_DIR, ".watch.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            if os.fstat(fd).st_mode & 0o077:
+                raise
         fcntl.flock(fd, fcntl.LOCK_EX)
     except OSError:
         if fd is not None:
@@ -326,40 +337,77 @@ def save_state(st):
     _atomic_write(STATE_FILE, json.dumps(st, ensure_ascii=False))
 
 
+def _tail_mark(f, end):
+    """end の直前（最大64バイト）の指紋。同じ inode のまま切り詰められて
+    再び伸びたファイルを見分けるため、読み終えた位置の直前を記録する。"""
+    start = max(0, end - 64)
+    f.seek(start)
+    return hashlib.sha256(f.read(end - start)).hexdigest()[:16]
+
+
 def ingest(st):
-    """フックログの増分をバケットへ集計する。初回はオフセットを EOF に置く。"""
+    """フックログの増分をバケットへ集計する。初回はオフセットを EOF に置く。
+    オフセットはファイル名ごとに持ち、ファイルの同一性（st_dev・st_ino）と
+    読み終えた位置の直前の指紋も併せて持つ。同じ名前への置き換えと、同じ
+    ファイルの切り詰め後の再成長を見分けたら、先頭から読み直す。"""
     first = not st.get("initialized")
+    ids = st.setdefault("file_ids", {})
+    marks = st.setdefault("file_marks", {})
     paths = sorted(glob.glob(os.path.join(LOG_DIR, "*.jsonl")))
     present = {os.path.basename(p) for p in paths}
     for path in paths:
         name = os.path.basename(path)
         try:
-            size = os.path.getsize(path)
+            f = open(path, "rb")
         except OSError:
             continue
-        if first:
-            st["offsets"][name] = size
-            continue
-        off = int(st["offsets"].get(name, 0))
-        if off > size:
-            off = 0
-        if off == size:
-            continue
-        with open(path, "rb") as f:
+        with f:
+            try:
+                fst = os.fstat(f.fileno())
+            except OSError:
+                continue
+            size = fst.st_size
+            ident = [fst.st_dev, fst.st_ino]
+            if first:
+                st["offsets"][name] = size
+                ids[name] = ident
+                marks[name] = _tail_mark(f, size)
+                continue
+            off = int(st["offsets"].get(name, 0))
+            prev = ids.get(name)
+            if prev is not None and list(prev) != ident:
+                off = 0  # 同じ名前に別のファイルが置かれた
+            elif off > size:
+                off = 0  # 切り詰められた
+            elif off > 0 and name in marks and _tail_mark(f, off) != marks[name]:
+                off = 0  # 切り詰められた後、元の位置以上まで再び伸びた
+            ids[name] = ident
+            if off == size:
+                st["offsets"][name] = off
+                marks[name] = _tail_mark(f, off)
+                continue
             f.seek(off)
             data = f.read()
-        nl = data.rfind(b"\n")
-        if nl < 0:
-            continue
-        chunk = data[: nl + 1]
-        st["offsets"][name] = off + len(chunk)
+            nl = data.rfind(b"\n")
+            if nl < 0:
+                st["offsets"][name] = off
+                marks[name] = _tail_mark(f, off)
+                continue
+            chunk = data[: nl + 1]
+            st["offsets"][name] = off + len(chunk)
+            marks[name] = _tail_mark(f, off + len(chunk))
         for raw in chunk.splitlines():
             try:
                 rec = json.loads(raw)
             except Exception:
                 continue
+            if not isinstance(rec, dict):
+                continue
             ms = rec.get("started_at_ms")
-            if not isinstance(ms, (int, float)):
+            # 有限でない値（1e309＝inf、NaN）はバケットの鍵にできない。
+            # 例外で見張りの回ごと落とさず、その行だけ飛ばす。
+            if (not isinstance(ms, (int, float)) or isinstance(ms, bool)
+                    or not math.isfinite(ms)):
                 continue
             bk = st["buckets"].setdefault(str(bucket_key(ms)), empty_bucket())
             bk["n"] += 1
@@ -372,7 +420,8 @@ def ingest(st):
                 bk["rec"] += 1
             if rec.get("hook_id") == SAMPLER_HOOK_ID:
                 dur = rec.get("duration_ms")
-                if isinstance(dur, (int, float)):
+                if (isinstance(dur, (int, float)) and not isinstance(dur, bool)
+                        and math.isfinite(dur)):
                     bk["rg_dur_sum"] += dur
                     bk["rg_dur_n"] += 1
     if first:
@@ -383,11 +432,12 @@ def ingest(st):
     for k in list(st["buckets"].keys()):
         if int(k) < cutoff:
             del st["buckets"][k]
-    # 既に存在しない古いログファイルのオフセットを掃除する（無制限蓄積の防止）
+    # 既に存在しない古いログファイルのオフセット・同一性・指紋を掃除する（無制限蓄積の防止）
     if os.path.isdir(LOG_DIR):
-        for name in list(st["offsets"].keys()):
-            if name not in present:
-                del st["offsets"][name]
+        for d in (st["offsets"], ids, marks):
+            for name in list(d.keys()):
+                if name not in present:
+                    del d[name]
 
 
 def window_stats(st, end_dt, span_sec):
@@ -572,7 +622,10 @@ def s0_context(st, at_dt, loads):
     streak = int(st.get("s0_strong_streak") or 0)
     high_since = st.get("s0_high_since")
     if l5 is None:
-        return None, {"s0_strong_streak": streak, "s0_high_since": high_since}
+        # 標本が欠けた回は持続の数えを途切れさせる。欠けを挟んだ前後を
+        # 「連続」と数えず、確かめられなかった区間を持続へ算入しない
+        # （前回から間隔が空いた時の gap_reset と同じ扱い）。
+        return None, {"s0_strong_streak": 0, "s0_high_since": None}
     streak = streak + 1 if l5 >= TH["s0_strong"] else 0
     esc_ok = False
     if l5 >= TH["s0_escalate"]:
@@ -774,7 +827,8 @@ def surge_hold_label(text, auto_lift):
 
 
 def write_brief(result, level, at_dt, recovered=False, warming_up=False,
-                last_auto_lift=None, auto_lift=None, gap_reset=False):
+                last_auto_lift=None, auto_lift=None, gap_reset=False,
+                sensors_missing=None):
     os.makedirs(BRIEF_DIR, exist_ok=True)
     brief = {
         "updated_at": at_dt.isoformat(timespec="seconds"),
@@ -796,6 +850,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
         "surge_hold": surge_hold_info(),
         "surge_hold_state": surge_hold_label(surge_hold_info(), auto_lift),
         "noncore_cap": CAPS.get(level),
+        "host_sensors_missing": list(sensors_missing or []),
         "source": "congestion_watch（資源見張り相乗り）。判定はローカル証跡のみ。",
     }
     _atomic_write(BRIEF_JSON, json.dumps(brief, ensure_ascii=False, indent=1))
@@ -804,6 +859,7 @@ def write_brief(result, level, at_dt, recovered=False, warming_up=False,
              "",
              f"- 更新: {brief['updated_at']}（{at_dt.strftime('%Z')}）",
              f"- 段階: {level} ({LEVEL_NAMES[level]})" + ("／復旧" if recovered else "") + ("／前回から間隔が空いたため持続条件を数え直した" if gap_reset else "") + ("／温まり中（短期の集計窓は約1時間で埋まるが、S1 の24時間窓が埋まるには24時間かかる。それまで段階を根拠に投入を増やさない）" if warming_up else ""),
+             *([f"- 必須のホスト計測が読めない: {', '.join(sensors_missing)}（読み手は段階不明として扱う）"] if sensors_missing else []),
              "",
              "## 信号値",
              f"- 復旧イベント（wake）: 1h {result['signals']['s1_recovery_wakes_1h']}回 / 24h {result['signals']['s1_recovery_wakes_24h']}回",
@@ -897,6 +953,8 @@ def main():
                         rec = json.loads(raw)
                     except Exception:
                         continue
+                    if not isinstance(rec, dict):
+                        continue
                     ms = rec.get("started_at_ms")
                     if not isinstance(ms, (int, float)) or not (start_ms <= ms <= end_ms):
                         continue
@@ -911,7 +969,8 @@ def main():
                         bk["rec"] += 1
                     if rec.get("hook_id") == SAMPLER_HOOK_ID:
                         dur = rec.get("duration_ms")
-                        if isinstance(dur, (int, float)):
+                        if (isinstance(dur, (int, float)) and not isinstance(dur, bool)
+                                and math.isfinite(dur)):
                             bk["rg_dur_sum"] += dur
                             bk["rg_dur_n"] += 1
         result = evaluate(st, at_dt, None, None, None)
@@ -984,6 +1043,14 @@ def _run_normal(now_fn):
                       s0=s0_ctx, s6=s6, load_flag=load_flag)
 
     st.update(s0_new)
+    # 必須のホスト計測（load5・MemAvailable）が読めない回は、段階 0 を
+    # 健全として公開しない。欠けた計測の名前を状態とブリーフへ載せ、
+    # 読み手（ゲート・開始時チェック）はこれを段階不明として拒否する
+    # （fail-closed）。欠けている間は段階を下げる数えも進めない。
+    sensors_missing = [name for name, v in (
+        ("load5", None if s0_ctx is None else s0_ctx.get("load5")),
+        ("mem_available_pct", mem_pct)) if v is None]
+    st["host_sensors_missing"] = sensors_missing
 
     # ---- ヒステリシス付きの段階遷移 ----
     raw_prev_level = st.get("level")
@@ -1024,7 +1091,7 @@ def _run_normal(now_fn):
         st["level_since"] = at_dt.isoformat(timespec="seconds")
         st["clean_streak"] = 0
         st["strong_streak_clean"] = 0
-    elif raw < level and not (level == 3 and raw >= 2):
+    elif raw < level and not sensors_missing and not (level == 3 and raw >= 2):
         if level >= 2:
             st["strong_streak_clean"] = int(st.get("strong_streak_clean") or 0) + 1
             if st["strong_streak_clean"] >= 3:
@@ -1125,7 +1192,7 @@ def _run_normal(now_fn):
             warming = False
     write_brief(result, level, at_dt, recovered=recovered, warming_up=warming,
                 last_auto_lift=st.get("last_auto_lift"), auto_lift=auto_lift,
-                gap_reset=gap_reset)
+                gap_reset=gap_reset, sensors_missing=sensors_missing)
     return 0
 
 

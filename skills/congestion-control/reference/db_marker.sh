@@ -43,7 +43,12 @@ update_marker() {
   printf '%s %s %s\n' "$TS" "$SRC" "$MEMO" >> "$MARKER"
   awk -v c="$CUTOFF" '$1 >= c' "$MARKER" > "$TMP" && mv "$TMP" "$MARKER"
 }
-if command -v flock >/dev/null 2>&1; then
+# ロックファイルは所有者だけが読み書きできる形（0600）で作り、既存の
+# ものも締める（他の利用者がロックを握り続けて追記を止める経路を塞ぐ）。
+# 締められない時はロック無しで追記する（flock が無い時と同じ扱い）。
+if command -v flock >/dev/null 2>&1 \
+   && ( umask 077; : >> "$LOCK" ) 2>/dev/null \
+   && chmod 600 "$LOCK" 2>/dev/null; then
   (
     flock -x 9
     update_marker

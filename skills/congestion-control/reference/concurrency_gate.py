@@ -41,6 +41,8 @@
 #        ホールド（日付だけの値を含む）は、判定ログへ1行残し、
 #        打ち切り（初回観測＋最長）まで手動として扱う（手動の印が
 #        あるものを自動扱いへ落とさない）。
+#        有無を確かめられない・本文が読めない SURGE_HOLD は、手動ホールド
+#        として扱い、最長の打ち切りを当てない（確かめられるまで止める）。
 #      - それ以外のホールドは自動解除の対象であり、保持中は次だけを
 #        「追加で」止める。段階の上限そのものは、ホールドの有無に
 #        かかわらず常に効く（ホールドがある時だけ上限が外れると、
@@ -264,6 +266,8 @@ STATE_DIR = os.environ.get("CONGESTION_STATE_DIR") or OPS
 CONGESTION_STATE = os.path.join(STATE_DIR, "congestion_state.json")
 CONGESTION_LOG = os.path.join(STATE_DIR, "congestion.log")
 SURGE_HOLD = os.environ.get("GATE_SURGE_HOLD", os.path.join(STATE_DIR, "SURGE_HOLD"))
+# SURGE_HOLD を書き換える側（surge_hold.sh・autolift）が共有する flock
+HOLD_LOCK = SURGE_HOLD + ".lock"
 STOP_SWITCH = os.environ.get("GATE_STOP_SWITCH", os.path.join(STATE_DIR, "GLOBAL_STOP"))
 
 
@@ -370,6 +374,24 @@ def _parse_ts(s):
     return dt
 
 
+def _open_lock_fd(lock_path):
+    """ロックファイルを所有者だけが読み書きできる形で開く。新規作成は
+    0o600 とし、既存のファイルも fchmod で 0o600 へ締める（他の利用者が
+    読み取り専用で開いて flock を握り続け、取得と解放を止める経路を
+    塞ぐ）。締められず、かつ所有者以外の権限が残る時は OSError を上げる。"""
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            if os.fstat(fd).st_mode & 0o077:
+                raise
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextlib.contextmanager
 def _file_lock(lock_path):
     """ファイル単位の排他ロック（flock）。ロックが取れない環境では
@@ -377,7 +399,7 @@ def _file_lock(lock_path):
     fd = None
     try:
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        fd = _open_lock_fd(lock_path)
         fcntl.flock(fd, fcntl.LOCK_EX)
     except OSError:
         if fd is not None:
@@ -452,6 +474,9 @@ def congestion_level():
         return None, f"状態の updated_at が未来（{int(-age)} 秒先。時計の後退の疑い）のため段階不明として扱う"
     if age > STATE_STALE_SEC:
         return None, f"状態が鮮度切れ（更新から {int(age)} 秒、見張り停止の疑い）"
+    missing = st.get("host_sensors_missing")
+    if missing:
+        return None, f"見張りが必須のホスト計測を読めていない（{missing}）"
     return level, "ok"
 
 
@@ -538,7 +563,7 @@ def prune_slots():
 def slot_lock():
     """acquire の直列化（数え直し→書き込みを1つの臨界区間にする）。"""
     os.makedirs(SLOTS_DIR, exist_ok=True)
-    fd = os.open(os.path.join(SLOTS_DIR, ".lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    fd = _open_lock_fd(os.path.join(SLOTS_DIR, ".lock"))
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
 
@@ -582,45 +607,48 @@ def _gov_fname(key):
 
 
 def prune_queue():
-    """失効した待ちを除き、生きている待ち列の一覧を返す。"""
+    """失効した待ちを除き、生きている待ち列の一覧を返す。読みと消去は
+    enqueue_wait・dequeue_wait と同じロックの中で行う（消す直前に同じ名前へ
+    書き込まれた新しい待ちを消さないため）。"""
     live = []
     if not os.path.isdir(QUEUE_DIR):
         return live
-    for name in sorted(os.listdir(QUEUE_DIR)):
-        if not name.endswith(".json"):
-            continue
-        path = os.path.join(QUEUE_DIR, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                ent = json.load(f)
-            pid = ent.get("pid")
-            if pid:
-                try:
-                    pid_int = int(pid)
-                except (TypeError, ValueError):
-                    pid_int = 0
-                if pid_int > 0 and not _pid_alive(pid_int):
-                    # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
-                    os.remove(path)
-                    log_gate({"action": "sweep_queue", "key": ent.get("key"),
-                              "reason": "待ちの PID が死んでいる"})
-                    continue
-            exp = _parse_ts(ent["expires_at"])
-            if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
-                live.append(ent)
+    with _file_lock(os.path.join(QUEUE_DIR, ".lock")):
+        for name in sorted(os.listdir(QUEUE_DIR)):
+            if not name.endswith(".json"):
                 continue
-            # 消す直前に読み直し、expires_at が変わっていたら（同じ名前へ
-            # 新しい待ちが書き込まれていたら）消さない。読み直せない時も消さない。
+            path = os.path.join(QUEUE_DIR, name)
             try:
                 with open(path, encoding="utf-8") as f:
-                    ent2 = json.load(f)
-                if ent2.get("expires_at") != ent.get("expires_at"):
+                    ent = json.load(f)
+                pid = ent.get("pid")
+                if pid:
+                    try:
+                        pid_int = int(pid)
+                    except (TypeError, ValueError):
+                        pid_int = 0
+                    if pid_int > 0 and not _pid_alive(pid_int):
+                        # 依頼したプロセスが死んだ待ちは、TTL を待たずに失効
+                        os.remove(path)
+                        log_gate({"action": "sweep_queue", "key": ent.get("key"),
+                                  "reason": "待ちの PID が死んでいる"})
+                        continue
+                exp = _parse_ts(ent["expires_at"])
+                if exp > now_local() and int(ent.get("tier") or 0) in (1, 2, 3):
+                    live.append(ent)
                     continue
+                # 消す直前に読み直し、expires_at が変わっていたら（同じ名前へ
+                # 新しい待ちが書き込まれていたら）消さない。読み直せない時も消さない。
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        ent2 = json.load(f)
+                    if ent2.get("expires_at") != ent.get("expires_at"):
+                        continue
+                except Exception:
+                    continue
+                os.remove(path)
             except Exception:
                 continue
-            os.remove(path)
-        except Exception:
-            continue
     return live
 
 
@@ -693,6 +721,10 @@ def dequeue_wait(qkey):
 
 # ------------------------------------------------------- ホールドと統治系
 
+# read_hold が「有無・本文を確かめられない」時に合成する本文の印。
+# この印のあるホールドには最長の打ち切りを当てない（確かめられるまで止める）。
+_UNVERIFIED_HOLD_MARK = "gate_unverified_hold: yes"
+
 def read_hold():
     """SURGE_HOLD の (有無, 本文, mtime) を返す。ファイルが在るのに本文が
     読めない場合は「ホールド無し」にせず、手動ホールドとして扱う本文を
@@ -725,6 +757,7 @@ def read_hold():
         # manual_unparseable_warned も消さない。
         text = ("release: manual until 9999-12-31T23:59:59+00:00\n"
                 f"stat_error: errno={e.errno}\n"
+                f"{_UNVERIFIED_HOLD_MARK}\n"
                 "状態を確認できないため、手動ホールドとして扱う（fail-closed）")
         return True, text, now_local()
     at = datetime.fromtimestamp(st.st_mtime, TZ)
@@ -736,6 +769,7 @@ def read_hold():
         # 読めないホールドが、過去の初回観測時刻を引き継がないようにする。
         text = ("release: manual until 9999-12-31T23:59:59+00:00\n"
                 f"file: ino={st.st_ino} mtime_ns={st.st_mtime_ns}\n"
+                f"{_UNVERIFIED_HOLD_MARK}\n"
                 "本文が読めないため、手動ホールドとして扱う（fail-closed）")
     return True, text, at
 
@@ -775,7 +809,7 @@ def _hold_state_lock():
     fd = None
     try:
         os.makedirs(os.path.dirname(HOLD_STATE), exist_ok=True)
-        fd = os.open(HOLD_STATE + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
+        fd = _open_lock_fd(HOLD_STATE + ".lock")
         fcntl.flock(fd, fcntl.LOCK_EX)
     except OSError:
         if fd is not None:
@@ -866,6 +900,11 @@ def manual_hold_until(text, installed_at):
     m = _MANUAL_RE.search(text or "")
     if not m:
         return None
+    if _UNVERIFIED_HOLD_MARK in (text or "").splitlines():
+        # 有無・本文を確かめられないホールド（read_hold の合成本文）には
+        # 最長の打ち切りを当てない。確かめられるようになるまで手動
+        # ホールドとして止め続ける（fail-closed）。
+        return _parse_ts("9999-12-31T23:59:59+00:00")
     cap = installed_at + timedelta(seconds=MANUAL_HOLD_MAX_SEC)
     token = m.group(1)
     if "T" not in token:
@@ -895,26 +934,32 @@ def _deadline_within(deadline, sec):
     return 0 < rem <= sec
 
 
-def governance_registered(key, qkey=None):
-    """統治系の登録先に生きている登録があるかを返す。対象キーは key と
-    qkey のどちらか（acquire では qkey が待ちの同一性）。失効した登録
-    は読みのついでに除く。"""
-    targets = {k for k in (key, qkey) if k}
-    if not targets or not os.path.isdir(GOV_DIR):
+def governance_registered(key):
+    """統治系の登録先に、作業キー key そのものの生きている登録があるかを
+    返す。待ちのキー（qkey）は呼び出し側が自由に渡せる値のため照合に
+    使わない（未登録の作業キーが、登録済みのキーを qkey として借りて
+    免除を得る経路を塞ぐ）。統治系は待ち列に入らないため、qkey で照合
+    する用途は無い。読みと失効した登録の消去は、登録・解除（cmd_govern・
+    cmd_ungovern）と同じロックの中で行う（消す直前に更新された登録を
+    消さないため）。"""
+    if not key or not os.path.isdir(GOV_DIR):
         return False
-    for name in os.listdir(GOV_DIR):
-        path = os.path.join(GOV_DIR, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                ent = json.load(f)
-            exp = _parse_ts(ent["expires_at"])
-            if exp <= now_local():
-                os.remove(path)
+    with _file_lock(os.path.join(GOV_DIR, ".lock")):
+        for name in os.listdir(GOV_DIR):
+            if not name.endswith(".json"):
+                continue  # .lock や一時ファイルは登録ではない
+            path = os.path.join(GOV_DIR, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    ent = json.load(f)
+                exp = _parse_ts(ent["expires_at"])
+                if exp <= now_local():
+                    os.remove(path)
+                    continue
+                if ent.get("key") == key:
+                    return True
+            except Exception:
                 continue
-            if ent.get("key") in targets:
-                return True
-        except Exception:
-            continue
     return False
 
 
@@ -966,7 +1011,7 @@ def evaluate_gate(core=False, key="", tier=None, qkey=None, load_class=None,
     manual_active = manual_until is not None and manual_until > now_local()
     extra["manual_hold"] = bool(manual_active)
     if governance:
-        if not governance_registered(key, qkey):
+        if not governance_registered(key):
             extra["unregistered_governance_claim"] = True
             return (False,
                     "未登録の統治系の申告（登録が無い）ため拒否",
@@ -1494,15 +1539,38 @@ def cmd_autolift(args):
     dest = SURGE_HOLD + at.strftime(".lifted_%y%m%d_%H%M_auto")
     if os.path.exists(dest):
         dest = SURGE_HOLD + at.strftime(".lifted_%y%m%d_%H%M%S_auto")
-    try:
-        os.rename(SURGE_HOLD, dest)
-    except OSError as e:
-        out["reason"] = f"改名に失敗した: {e}"
+    # 読み直し・照合・改名を、ホールドを書き換える側（surge_hold.sh の
+    # on・on-manual・off）と同じロックの中で行う。判定に使った本文と
+    # 改名直前の本文が違えば（手動ホールド等へ置き換わっていれば）改名
+    # しない。ロックを守る書き手の置き換えを改名で動かすことが無くなり、
+    # 戻すまでの間にホールドが無く見える隙間も生じない。
+    replaced = False
+    rename_err = None
+    with _file_lock(HOLD_LOCK):
+        try:
+            with open(SURGE_HOLD, encoding="utf-8") as f:
+                current = f.read()
+        except OSError:
+            current = None
+        if current is None or _hold_fingerprint(current) != _hold_fingerprint(hold_text):
+            replaced = True
+        else:
+            try:
+                os.rename(SURGE_HOLD, dest)
+            except OSError as e:
+                rename_err = e
+    if replaced:
+        out["reason"] = "判定中にホールドが置き換わった（または読み直せない）ため解除しない"
         log_gate(out)
         print(json.dumps(out, ensure_ascii=False))
         return 0
-    # 判定から改名までの間にホールドが置き換わっていたら（手動ホールド等）、
-    # 別物を改名して消さないよう、中身を確かめて戻す。
+    if rename_err is not None:
+        out["reason"] = f"改名に失敗した: {rename_err}"
+        log_gate(out)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    # ロックを通らずに直接書き換えられた場合の保険として、改名した中身を
+    # 確かめ、判定した本文と違えば戻す。
     try:
         with open(dest, encoding="utf-8") as f:
             moved = f.read()
