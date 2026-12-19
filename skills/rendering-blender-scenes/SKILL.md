@@ -175,24 +175,45 @@ agent never spends more than the cap the user approved.
 7. **Poll and verify.** Poll `blenderapi_render_status` until the run settles,
    then call `blenderapi_render_result`. Download the signed `download_url` to
    a new file named for the run: `render-<run_id>.png` for a single frame or
-   `render-<run_id>.zip` for a frame range. If that file already exists, ask
-   the user before replacing it. Compare the SHA-256 of that saved file with
-   `output_sha256` in the result.
+   `render-<run_id>.zip` for a frame range. If anything already exists at
+   that path, ask the user before replacing it. Compare the SHA-256 of that
+   saved file with `output_sha256` in the result.
 
 ## Final check
 
 ```bash
 # RUN_ID and DOWNLOAD_URL come from blenderapi_render_result.
+(
+case "$RUN_ID" in
+  '' | *[!A-Za-z0-9_-]*) echo "Unexpected run_id: $RUN_ID" >&2; exit 1 ;;
+esac
 OUTPUT_FILE="render-$RUN_ID.png"   # "render-$RUN_ID.zip" for a frame range
-if [ -e "$OUTPUT_FILE" ]; then
+set -C
+if [ -e "$OUTPUT_FILE" ] || [ -L "$OUTPUT_FILE" ] ||
+   ! { exec 3>"$OUTPUT_FILE"; } 2>/dev/null || [ ! -f /dev/fd/3 ]; then
   echo "$OUTPUT_FILE already exists; ask the user before replacing it." >&2
-else
-  curl -fsS -o "$OUTPUT_FILE" "$DOWNLOAD_URL" &&
-    shasum -a 256 "$OUTPUT_FILE"   # must equal output_sha256
+  exit 1
 fi
+code="$(curl -sS -o /dev/fd/3 -w '%{http_code}' "$DOWNLOAD_URL")" || code=000
+exec 3>&-
+case "$code" in
+  2??) shasum -a 256 "$OUTPUT_FILE" ;;   # must equal output_sha256
+  *) rm -f -- "$OUTPUT_FILE"
+     echo "Download failed (HTTP $code); removed $OUTPUT_FILE." >&2
+     exit 1 ;;
+esac
+)
 ```
 
-On Linux, `sha256sum` prints the same digest.
+The `-e` and `-L` tests stop early if anything, including a dangling symlink,
+is already at that path. `set -C` (noclobber) then makes the open itself fail
+on an existing regular file or a dangling symlink, so a file or link swapped
+in after the tests is not overwritten, and the `-f` test rejects anything
+else the open accepted, such as a device. `curl` writes through the open
+descriptor `/dev/fd/3` and never resolves `$OUTPUT_FILE` again. The snippet
+accepts only a `2xx` status, and it deletes the file only after creating it
+itself, so a refused path is never touched. On Linux, `sha256sum` prints the
+same digest.
 
 Report the run ID, the settled charge, and the output path to the user.
 
