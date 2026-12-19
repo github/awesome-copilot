@@ -67,7 +67,9 @@ agent never spends more than the cap the user approved.
      `sha256`, then `PUT` the file to the returned `upload_url`. If the
      response has `already_uploaded: true`, the scene is already stored.
    - **Over 50 MiB (up to 5 GiB):** use the multipart REST API with the header
-     `Authorization: Bearer $BLENDERAPI_API_KEY`. Take `project_id` from
+     `Authorization: Bearer $BLENDERAPI_API_KEY`, passed to `curl` from a
+     private header file so the key never appears in process arguments. Take
+     `project_id` from
      `blenderapi_describe`. All paths start with
      `https://blenderapi.com/v1/projects/{project_id}/uploads/multipart`.
      1. `POST` to that path with
@@ -82,26 +84,35 @@ agent never spends more than the cap the user approved.
         `{"sha256": "<hex>", "parts": [{"part_number": 1, "etag": "..."}, ...]}`
         listing every part in order. The server checks the full-file SHA-256.
 
-     Every multipart `POST`, `PUT` and `DELETE` must return HTTP 2xx before you
-     continue, so call `curl` with `-f` (`-fsS`). Each part's 2xx response is
-     JSON with an `etag` field; a missing or empty `etag` is a failure too. On
-     any failure, `DELETE /{upload_id}` and start again from step 1.
+     Every part `PUT` and the `complete` `POST` must return HTTP 2xx before
+     you continue. Read the status with `curl -w '%{http_code}'` and treat any
+     other code as a failure, including 3xx redirects (do not pass `-L`). Each
+     part's 2xx response is JSON with an `etag` field; a missing or empty
+     `etag` is a failure too. On any failure, `DELETE /{upload_id}` and start
+     again from step 1.
 
    ```bash
    # Over 50 MiB. Needs curl and jq. PROJECT_ID, UPLOAD_ID and PART_SIZE_BYTES
    # come from step 1; SHA256 is the hex digest from above.
    (
+   umask 077
+   [ -n "$BLENDERAPI_API_KEY" ] || { echo "Set BLENDERAPI_API_KEY first." >&2; exit 1; }
    BASE="https://blenderapi.com/v1/projects/$PROJECT_ID/uploads/multipart/$UPLOAD_ID"
-   AUTH="Authorization: Bearer $BLENDERAPI_API_KEY"
    work_dir="$(mktemp -d)" || exit 1
+   chmod 700 "$work_dir"
+   trap 'rm -rf "$work_dir"; exit 1' HUP INT TERM
+   # printf is a shell builtin, so the key stays out of process arguments
+   printf 'Authorization: Bearer %s\n' "$BLENDERAPI_API_KEY" > "$work_dir/auth.hdr"
+   AUTH="@$work_dir/auth.hdr"
    mkdir -p "$work_dir/chunks" "$work_dir/responses"
    split -b "$PART_SIZE_BYTES" -a 4 scene.blend "$work_dir/chunks/part_"
    ok=1; n=1
    for f in "$work_dir"/chunks/part_*; do
      resp="$work_dir/responses/part_$n.json"
-     # -f makes curl exit non-zero on HTTP 4xx/5xx; an empty etag also fails
-     curl -fsS -X PUT -H "$AUTH" --data-binary "@$f" -o "$resp" "$BASE/parts/$n" &&
-       [ -n "$(jq -r '.etag // empty' "$resp")" ] || { ok=0; break; }
+     code="$(curl -sS -X PUT -H "$AUTH" --data-binary "@$f" -o "$resp" \
+       -w '%{http_code}' "$BASE/parts/$n")" || code=000
+     case "$code" in 2??) ;; *) ok=0; break ;; esac
+     [ -n "$(jq -r '.etag // empty' "$resp")" ] || { ok=0; break; }
      n=$((n + 1))
    done
    if [ "$ok" -eq 1 ]; then
@@ -110,12 +121,17 @@ agent never spends more than the cap the user approved.
        cat "$work_dir/responses/part_$i.json"; i=$((i + 1))
      done |
        jq -s --arg sha "$SHA256" \
-         '{sha256: $sha, parts: [to_entries[] | {part_number: (.key + 1), etag: .value.etag}]}' |
-       curl -fsS -X POST -H "$AUTH" -H "Content-Type: application/json" \
-         --data-binary @- "$BASE/complete" || ok=0
+         '{sha256: $sha, parts: [to_entries[] | {part_number: (.key + 1), etag: .value.etag}]}' \
+         > "$work_dir/complete.json" || ok=0
+   fi
+   if [ "$ok" -eq 1 ]; then
+     code="$(curl -sS -X POST -H "$AUTH" -H "Content-Type: application/json" \
+       --data-binary "@$work_dir/complete.json" -o "$work_dir/complete.out" \
+       -w '%{http_code}' "$BASE/complete")" || code=000
+     case "$code" in 2??) ;; *) ok=0 ;; esac
    fi
    if [ "$ok" -ne 1 ]; then
-     curl -fsS -X DELETE -H "$AUTH" "$BASE"
+     curl -sS -o /dev/null -X DELETE -H "$AUTH" "$BASE"
      echo "Multipart upload failed; aborted. Start again from step 1." >&2
    fi
    rm -rf "$work_dir"
@@ -123,11 +139,14 @@ agent never spends more than the cap the user approved.
    )
    ```
 
-   The script keeps each part's response in
-   `$work_dir/responses/part_<n>.json` inside a fresh temporary directory,
-   builds the `complete` body from those `etag` values in part order, and
-   removes only that directory when it finishes or aborts. It never writes or
-   deletes files in the current directory, and it exits non-zero on failure.
+   The script writes the `Authorization` header to `$work_dir/auth.hdr`
+   (mode `0600` inside a mode `0700` temporary directory) and passes it to
+   every `curl` call with `-H @file`, so the key never shows up in `ps`. It
+   keeps each part's response in `$work_dir/responses/part_<n>.json`, builds
+   the `complete` body from those `etag` values in part order, and removes the
+   whole directory, header file included, when it finishes, aborts or is
+   interrupted. It never writes or deletes files in the current directory,
+   and it exits non-zero on failure.
 
    With either path, the scene is now stored under its hash. Later steps find
    it through `input_manifest_hash`, so no scene URL is needed.
@@ -154,18 +173,23 @@ agent never spends more than the cap the user approved.
    render and reuse it unchanged on every retry after a timeout or transient
    error. A new key makes a separate, billable request.
 7. **Poll and verify.** Poll `blenderapi_render_status` until the run settles,
-   then call `blenderapi_render_result`. Download the signed URL to
-   `output.png` for a single frame or `output.zip` for a frame range, and
-   compare its SHA-256 with `output_sha256` in the result.
+   then call `blenderapi_render_result`. Download the signed `download_url` to
+   a new file named for the run: `render-<run_id>.png` for a single frame or
+   `render-<run_id>.zip` for a frame range. If that file already exists, ask
+   the user before replacing it. Compare the SHA-256 of that saved file with
+   `output_sha256` in the result.
 
 ## Final check
 
 ```bash
-# Single frame (PNG)
-shasum -a 256 output.png   # must equal output_sha256 from blenderapi_render_result
-
-# Frame range (ZIP)
-shasum -a 256 output.zip   # must equal output_sha256 from blenderapi_render_result
+# RUN_ID and DOWNLOAD_URL come from blenderapi_render_result.
+OUTPUT_FILE="render-$RUN_ID.png"   # "render-$RUN_ID.zip" for a frame range
+if [ -e "$OUTPUT_FILE" ]; then
+  echo "$OUTPUT_FILE already exists; ask the user before replacing it." >&2
+else
+  curl -fsS -o "$OUTPUT_FILE" "$DOWNLOAD_URL" &&
+    shasum -a 256 "$OUTPUT_FILE"   # must equal output_sha256
+fi
 ```
 
 On Linux, `sha256sum` prints the same digest.
