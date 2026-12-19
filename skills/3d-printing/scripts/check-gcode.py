@@ -61,9 +61,10 @@ hand, and report it with the file):
              Arcs are traced only in the XY plane: after G17, or from the start on
              RepRapFirmware, which starts every file there. Any other arc is
              unverified, such as one after a macro, G18, or G19. So is an extruding
-             move that names an axis and ends with X, Y, or Z unknown: G28 and
-             macros leave an axis unknown until a move sets it. The start of a move,
-             and an E-only move, are where the nozzle already is. A firmware retract
+             move that starts or ends with X, Y, or Z unknown, since the filament
+             goes down along its whole path: G28 and macros leave an axis unknown
+             until a move sets it, and a move that sets it starts from wherever the
+             head was. An E-only move extrudes where the nozzle is. A firmware retract
              (G10, G11) may lift Z by a firmware setting the script does not read.
              G28 clears only the offset G92 set. Any macro, a --start-macro
              included, may set one that homing keeps, so moves after it stay
@@ -1861,6 +1862,7 @@ def check(read, a):
                 note_unknown("Klipper move F must be greater than zero", no)
                 continue
             x0, y0 = pos["X"], pos["Y"]
+            start_xyz = dict(pos)  # where the move starts: an extruding move lays filament from here
             fx0, fy0 = file_xy["X"], file_xy["Y"]
             reasons = []
             outside = False
@@ -1997,10 +1999,18 @@ def check(read, a):
             flow_msg = flow_issue(active)
             if flow_msg:
                 flow_unseen.add((no, flow_msg))
+            # The filament goes down along the whole path, so both ends must be known. G28 and
+            # macros leave an axis unknown until a move sets it: an extruding move that sets it
+            # still starts from wherever homing or the macro left the head.
             unset_axes = [ax for ax in "XYZ" if pos[ax] is None]
+            unset_start = [ax for ax in "XYZ" if start_xyz[ax] is None and ax not in unset_axes]
             if unset_axes and not reasons:
                 unresolved.add((no, "extrudes with %s unknown: no move has set %s since homing or a macro"
                                 % ("/".join(unset_axes), "it" if len(unset_axes) == 1 else "them")))
+            elif unset_start and not reasons:
+                unresolved.add((no, "extrudes from an unknown %s: no move set %s since homing or a macro, so the "
+                                "path starts wherever the head was (travel to the start without extruding first)"
+                                % ("/".join(unset_start), "it" if len(unset_start) == 1 else "them")))
 
             extruding_moves += 1
             if first_extrude is None:
