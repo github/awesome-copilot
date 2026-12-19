@@ -1339,7 +1339,7 @@ def check(read, a):
         if not follow:
             # Not run by this firmware, or a variant the script cannot follow. Klipper
             # runs a G or M command it lacks only as a gcode_macro, which can do anything.
-            if dialect == "klipper":
+            if dialect == "klipper" or (rrf and m and cmd not in native):
                 unreadable(key, no)
             elif key == "G20":
                 # The printer may switch to inches; the script was not told it may.
@@ -1693,7 +1693,7 @@ def check(read, a):
             if flow_msg:
                 flow_unseen.add((no, flow_msg))
             unset_axes = [ax for ax in "XYZ" if pos[ax] is None]
-            if unset_axes and not reasons and (cmd in ("G2", "G3") or set(words) & set("XYZ")):
+            if unset_axes and not reasons:
                 unresolved.add((no, "extrudes with %s unknown: no move has set %s since homing or a macro"
                                 % ("/".join(unset_axes), "it" if len(unset_axes) == 1 else "them")))
 
