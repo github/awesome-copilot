@@ -38,6 +38,7 @@ import re
 import stat
 import struct
 import sys
+import traceback
 
 WINDING_BUDGET = 10000000  # box tests and facet evaluations for the shell nesting test
 MAX_MB = 256               # default file size budget, MiB
@@ -119,8 +120,9 @@ def ascii_blocks(fh, head, max_bytes):
 
 
 def read_ascii(fh, head, max_bytes, max_facets):
-    verts, tris, started = [], [], False
+    verts, tris, started, nul = [], [], False, False
     for block in ascii_blocks(fh, head, max_bytes):
+        nul = nul or "\0" in block
         if not started:
             first = FIRST_WORD.search(block)
             if first is None:
@@ -142,8 +144,8 @@ def read_ascii(fh, head, max_bytes, max_facets):
                                      "--max-facets if the mesh is genuine" % max_facets)
                 tris.append(tuple(verts))
                 verts = []
-    if not started:
-        raise ValueError(NOT_STL)
+    if not started or (nul and not tris):
+        raise ValueError(NOT_STL)  # NUL bytes and no vertex: a binary STL with "solid" in its header
     if verts:
         raise ValueError("the ASCII STL ended with an incomplete facet")
     return tris
@@ -226,7 +228,7 @@ def nesting(tris, shells):
     boxes, points = [], []
     for sh in shells:
         lo, hi = [float("inf")] * 3, [float("-inf")] * 3
-        best, point = -1.0, None
+        best, point = -1.0, tris[sh["facets"][0]][0]
         for f in sh["facets"]:
             a, b, c = tris[f]
             for p in (a, b, c):
@@ -234,10 +236,10 @@ def nesting(tris, shells):
                     lo[i], hi[i] = min(lo[i], p[i]), max(hi[i], p[i])
             u = [b[i] - a[i] for i in range(3)]
             v = [c[i] - a[i] for i in range(3)]
-            area = math.sqrt((u[1] * v[2] - u[2] * v[1]) ** 2 + (u[2] * v[0] - u[0] * v[2]) ** 2
-                             + (u[0] * v[1] - u[1] * v[0]) ** 2)
+            n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            area = n[0] * n[0] + n[1] * n[1] + n[2] * n[2]  # squared: * overflows to inf where ** raises
             if area > best:
-                best, point = area, tuple((a[i] + b[i] + c[i]) / 3.0 for i in range(3))
+                best, point = area, tuple(a[i] / 3.0 + b[i] / 3.0 + c[i] / 3.0 for i in range(3))
         boxes.append((lo, hi))
         points.append(point)
     # Grid cells as large as the 90th-percentile box: at least nine boxes in ten
@@ -245,6 +247,9 @@ def nesting(tris, shells):
     # A larger box is tested against every point instead of being filed.
     sizes = sorted(max(hi[k] - lo[k] for k in range(3)) for lo, hi in boxes)
     cell = sizes[len(sizes) * 9 // 10] or sizes[-1] or 1.0
+    # No smaller than 2**-40 of the largest coordinate, so that a cell index stays a finite
+    # number and a box spans a countable number of cells, however tiny most boxes are.
+    cell = max(cell, max(max(abs(x) for x in lo + hi) for lo, hi in boxes) * 2.0 ** -40)
     grid, big, work = {}, [], 0
 
     def cell_of(v):
@@ -293,10 +298,28 @@ def parse_size(text, name):
     vals = text.lower().split("x")
     try:
         if len(vals) == 3:
-            return [float(v) for v in vals]
+            sizes = [float(v) for v in vals]
+            if all(math.isfinite(v) and v > 0 for v in sizes):
+                return sizes
     except ValueError:
         pass
     raise argparse.ArgumentTypeError("%s must look like 220x220x250" % name)
+
+
+def tolerance(text):
+    try:
+        v = float(text)
+    except ValueError:
+        v = float("nan")
+    if not (math.isfinite(v) and v >= 0):
+        raise argparse.ArgumentTypeError("expected a tolerance in mm of 0 or more, such as 0.1")
+    return v
+
+
+def shown(text):
+    """The text with control, format, and other unprintable characters escaped,
+    so a file name or error cannot rewrite the report on a terminal."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
 
 
 def main(argv):
@@ -307,8 +330,8 @@ def main(argv):
                     help="build volume XxYxZ in mm, such as 220x220x250")
     ap.add_argument("--size", type=lambda t: parse_size(t, "--size"),
                     help="designed size XxYxZ in mm; give one file per run")
-    ap.add_argument("--tol", type=float, default=0.1, help="tolerance for --size in mm (default 0.1)")
-    ap.add_argument("--shells", type=int, default=1,
+    ap.add_argument("--tol", type=tolerance, default=0.1, help="tolerance for --size in mm (default 0.1)")
+    ap.add_argument("--shells", type=positive_int, default=1,
                     help="separate shells each file should hold, cavities included (default 1; a print-in-place "
                     "assembly holds one per part, and a part with an enclosed cavity holds one more)")
     ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
@@ -320,18 +343,19 @@ def main(argv):
     failed_any = False
     boxes = []
     for path in a.files:
+        label = shown(path)
         try:
             kind, tris = read_stl(path, a.max_mb << 20, a.max_facets)
         except (OSError, ValueError, struct.error) as err:
-            print("check-stl: %s: cannot read: %s" % (path, err))
+            print("check-stl: %s: cannot read: %s" % (label, shown(str(err))))
             return 2
         if not tris:
-            print("FAIL %s: no facets" % path)
+            print("FAIL %s: no facets" % label)
             failed_any = True
             continue
         r = analyse(tris)
         size = [r["hi"][i] - r["lo"][i] for i in range(3)]
-        boxes.append((path, r["lo"], r["hi"]))
+        boxes.append((label, r["lo"], r["hi"]))
         shells = r["shells"]
         depths = nesting(tris, shells) if len(shells) > 1 else [0]
         if depths is None:
@@ -361,7 +385,7 @@ def main(argv):
                 fmt(size[0]), fmt(size[1]), fmt(size[2]), "x".join("%g" % v for v in a.size), "%g" % a.tol)))
         failed = [c for c in checks if not c[1]]
         failed_any = failed_any or bool(failed)
-        print("%s %s (%s STL)" % ("PASS" if not failed else "FAIL", path, kind))
+        print("%s %s (%s STL)" % ("PASS" if not failed else "FAIL", label, kind))
         print("  facets %d, size %s x %s x %s, volume %s, degenerate facets %d" % (
             r["facets"], fmt(size[0]), fmt(size[1]), fmt(size[2]), fmt(abs(r["volume"])), r["degenerate"]))
         print("  min %s, %s, %s  max %s, %s, %s" % tuple(fmt(v) for v in r["lo"] + r["hi"]))
@@ -379,4 +403,13 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    # A name the console cannot encode prints as an escape instead of stopping the script.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as err:  # a crash is no verdict: exit 2 (cannot check), never 1 (FAIL)
+        traceback.print_exc()
+        print("check-stl: cannot check: internal error: %s" % shown(repr(err))[:200])
+        sys.exit(2)

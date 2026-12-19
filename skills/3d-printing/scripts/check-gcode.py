@@ -35,7 +35,9 @@ hand, and report it with the file):
              move that names an axis and ends with X, Y, or Z unknown: G28 and
              macros leave an axis unknown until a move sets it. The start of a move,
              and an E-only move, are where the nozzle already is. A firmware retract
-             (G10, G11) may lift Z by a firmware setting the script does not read
+             (G10, G11) may lift Z by a firmware setting the script does not read.
+             After a --start-macro, moves stay unverified until a G28, since the
+             macro may set a coordinate offset
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
@@ -44,25 +46,30 @@ hand, and report it with the file):
              RepRapFirmware lists) or one given with --allow. A forbidden command
              fails wherever it stands on a line, and a line holding more than one
              command fails. That includes a command after the quoted text of M117
-             and the other text commands on RepRapFirmware, which runs it, and a G
-             command with a number in M117 text on Marlin and other firmware, quoted
-             or not, which Marlin before 1.1 ran. So does a parameter the script
+             and the other text commands on RepRapFirmware, which runs it, and a
+             capital G with a number in M117 or M118 text on Marlin and other firmware,
+             quoted or not, which Marlin before 1.1 ran. So does a parameter the script
              reads (a move's axes, a temperature, a flow) given twice or with no
              number, since firmware differ on which copy counts and on what an empty
              value means, and, on any firmware but Klipper, one with an E right
              after a number (S95E1, S95.E1), which RepRapFirmware and Marlin before
              1.1 read as an exponent (950); on Marlin, only an E followed by a
              digit, or by a sign and a digit (S95E-1), counts. G20 needs --allow,
-             and Klipper rejects it in any case.
+             and Klipper rejects it in any case. Outside Klipper, a command with a
+             letter, digit, or space outside ASCII fails too: the firmware reads
+             bytes, where Python would take a long s for S or an Arabic-Indic digit
+             for a number.
+             M486 with C, P, or U, which cancels or restores an object, fails too.
              Bed leveling may not save: on Marlin and other firmware, G29 with S,
              under any sub-code, is forbidden (Marlin's Unified Bed Leveling saves
              the mesh to EEPROM with it), and RepRapFirmware's G29, G29 S0, and
-             G29 S3, which save the height map to the SD card, need --allow G29. In a Klipper file, a G or M command Klipper
-             lacks, and a tool change, run only as macros, even with --allow (except
-             G2, G3, G10, G11, G17-G19, and M118, which Klipper's own config sections
-             add), so the script stops trusting homing, heat, and positions after
-             them, as it does after RepRapFirmware's M98, its G29 with no S (mesh.g),
-             and its tool changes, and after Marlin's M810-M819
+             G29 S3, which save the height map to the SD card, need --allow G29. In
+             a Klipper file, a G or M command Klipper lacks, and a tool change, run
+             only as macros, even with --allow (except G2, G3, G10, G11, G17-G19,
+             and M118, which Klipper's own config sections add), so the script stops
+             trusting homing, heat, and positions after them, as it does after
+             RepRapFirmware's M98, its G29 with no S (mesh.g), and its tool changes,
+             and after Marlin's M810-M819.
   extrusion  every E move comes after the M82 or M83 it depends on, an absolute E
              move after a G92 E that set the position it starts from, and net
              extrusion is positive. A command the script cannot read, such as a
@@ -101,11 +108,14 @@ are unverified, and 2 on a usage or read error.
 import argparse
 import collections
 import contextlib
+import io
 import math
 import os
 import re
+import stat
 import struct
 import sys
+import traceback
 import zipfile
 import zlib
 
@@ -331,6 +341,16 @@ def parse_flows(text):
     return out
 
 
+def positive_mm(text):
+    try:
+        v = float(text)
+    except ValueError:
+        v = float("nan")
+    if not (math.isfinite(v) and v > 0):
+        raise argparse.ArgumentTypeError("expected a size in mm above 0, such as 250")
+    return v
+
+
 def positive_int(text):
     if not re.fullmatch(r"\s*\d+\s*", text) or int(text) < 1:
         raise argparse.ArgumentTypeError("expected a whole number of 1 or more")
@@ -341,8 +361,14 @@ def fmt(v):
     return ("%.2f" % (v + 0.0)).rstrip("0").rstrip(".")
 
 
+def shown(text):
+    """The text with control, format, and other unprintable characters escaped,
+    so a file name or error cannot rewrite the report on a terminal."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+
+
 def clip(text, n=200):
-    text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+    text = shown(text)
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
@@ -456,11 +482,11 @@ def open_gcode(path, plate, budget):
                             % (entries, "entry" if entries == 1 else "entries", dir_size >> 10,
                                MAX_ZIP_ENTRIES, MAX_ZIP_DIR >> 10))
         with zipfile.ZipFile(path) as zf:
-            plates = sorted((n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)),
-                            key=lambda n: int(re.search(r"(\d+)\.gcode$", n).group(1)))
+            plates = sorted((n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_[0-9]{1,9}\.gcode", n)),
+                            key=lambda n: int(re.search(r"([0-9]+)\.gcode$", n).group(1)))
             if not plates:
                 raise ReadError("a 3MF package with no Metadata/plate_<n>.gcode; slice it to .gcode.3mf first")
-            if plate is None and len(plates) > 1:
+            if plate is None and len(set(plates)) > 1:
                 raise ReadError("%d plates (%s); choose one with --plate N"
                                 % (len(plates), clip(", ".join(plates))))
             name = plates[0] if plate is None else "Metadata/plate_%d.gcode" % plate
@@ -481,14 +507,28 @@ def open_gcode(path, plate, budget):
                     yield fh
         return "%s (%s)" % (path, name), opener
 
-    if os.path.getsize(path) > budget:
-        raise ReadError(over % ("the file", budget >> 20))
     with open(path, "rb") as fh:
-        if fh.read(4) == b"GCDE":
-            raise ReadError("binary G-code (.bgcode); export plain G-code (PrusaSlicer binary_gcode = 0) to check it")
+        info = os.fstat(fh.fileno())
+        if stat.S_ISREG(info.st_mode):
+            data = None
+            if info.st_size > budget:
+                raise ReadError(over % ("the file", budget >> 20))
+            head = fh.read(4)
+        else:
+            # A pipe or device states no size and can be read only once, and the check reads
+            # the file twice: keep it, within the budget.
+            data = fh.read(budget + 1)
+            if len(data) > budget:
+                raise ReadError(over % ("the input", budget >> 20))
+            head = data[:4]
+    if head == b"GCDE":
+        raise ReadError("binary G-code (.bgcode); export plain G-code (PrusaSlicer binary_gcode = 0) to check it")
 
     @contextlib.contextmanager
     def opener():
+        if data is not None:
+            yield io.BytesIO(data)
+            return
         with open(path, "rb") as fh:
             yield fh
     return path, opener
@@ -505,6 +545,8 @@ def read_lines(opener, budget):
                 raise ReadError("physical line exceeds the 1 MiB line limit")
             if not chunk:
                 return
+            if total == 0 and chunk.startswith(b"\xef\xbb\xbf") and chunk[3:].lstrip(b" \t")[:1] in (b";", b"\r", b"\n", b""):
+                chunk = chunk[3:]  # a byte order mark before a comment: firmware ignores that line either way
             if b"\r" in chunk.rstrip(b"\r\n"):
                 raise ReadError("embedded carriage return: use LF or CRLF command terminators")
             total += len(chunk)
@@ -546,6 +588,7 @@ def check(read, a):
     homed = dict.fromkeys("XYZ", False)       # True, False, or None (unknown after a macro)
     pos = dict.fromkeys("XYZ", None)          # physical position, None until known
     offset = dict.fromkeys("XYZ", 0.0)        # physical minus logical (G92), None when unknown
+    offset_why = dict.fromkeys("XYZ", "")     # why an offset is unknown
     # XYZ positioning: True after G90, False after G91, None until the file sets it (the
     # printer may still hold the mode its last job left) and after a macro.
     abs_xyz, m83, marlin_rel = None, False, False
@@ -775,6 +818,15 @@ def check(read, a):
             if "{" in rest or "}" in rest:
                 note_unknown("expression-valued parameters", no)
                 continue
+            if (dialect != "klipper" and cmd not in TEXT_CMDS and cmd not in ("M118", "M486")
+                    and re.search(r"[^\x00-\x7f]", rest)
+                    and any(c > "\x7f" and (c.isdecimal() or c.isspace() or re.search("[A-Z]", c.upper()))
+                            for c in rest)):
+                # Marlin and RepRapFirmware read bytes: a long s is no S to them, nor an
+                # Arabic-Indic digit a number, though Python's upper(), float(), and \s read
+                # them so. Klipper reads lines as Python does.
+                note_unknown("letters, digits, or spaces outside ASCII", no)
+                continue
             if (dialect == "rrf" and cmd in ("G10", "M104", "M109")
                     and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
                 note_unknown("array-valued heater targets", no)
@@ -807,12 +859,13 @@ def check(read, a):
             scan = re.sub(r'"[^"]*"', "", rest.upper())
             if cmd in TEXT_CMDS or (cmd == "M118" and dialect in ("marlin", "klipper")):
                 # The rest of the line is text, except that RepRapFirmware runs what
-                # follows a quoted string, and Marlin before 1.1 ran a G command found
-                # anywhere in an M117 line, quoted or not.
+                # follows a quoted string, and Marlin before 1.1 ran a G command from a
+                # capital G anywhere in a line (strchr, which tells case), M117 and M118
+                # text included, quoted or not.
                 if rrf and '"' in rest:
                     pass
-                elif cmd == "M117" and dialect in ("marlin", None):
-                    scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest.upper()))
+                elif cmd in ("M117", "M118") and dialect in ("marlin", None):
+                    scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
                 else:
                     scan = ""
             elif cmd == "M486" and dialect != "rrf":
@@ -904,6 +957,7 @@ def check(read, a):
             nozzle_p, bed_p = macros[key]
             for ax in "XYZ":
                 homed[ax], pos[ax], offset[ax] = True, None, None
+                offset_why[ax] = "after %s at line %d, which may set a coordinate offset (G28 after it clears it)" % (key, no)
             abs_xyz, plane = None, None
             xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (key, no)
             plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (key, no)
@@ -999,6 +1053,7 @@ def check(read, a):
                 if ax in words:
                     known = pos[ax] is not None and (units is not None or words[ax] == 0)
                     offset[ax] = pos[ax] - words[ax] if known else None
+                    offset_why[ax] = "G92 set %s at an unknown position" % ax
             if "E" in words:
                 e_pos = dict.fromkeys(e_pos, words["E"])
                 e_pos_why = None if units is not None or words["E"] == 0 else (
@@ -1021,18 +1076,21 @@ def check(read, a):
             t = int(words["T"]) if "T" in words else active
             if dialect == "marlin" and ("B" in words or "F" in words):
                 note_unknown("Marlin autotemperature parameters", no)
-            if rrf and cmd == "M104":
-                if "R" in words:
-                    note_temp("nozzle", words["R"])
-                    if not nozzle_ok(words["R"]):
-                        bad_temps.add((no, cmd, "standby %s C is outside the allowed ranges" % fmt(words["R"])))
-                v = words.get("S")
+            if e_rule == "klipper":
+                targets = [words.get("S", 0.0)]
+            elif dialect == "marlin":
+                targets = [words[k] for k in "SR" if k in words][:1]  # Marlin reads S before R
             else:
-                v = words.get("S", 0.0) if e_rule == "klipper" else words.get("S", words.get("R"))
-            if v is None:
-                if cmd == "M109":
-                    wait_current(t, no, cmd)
-            else:
+                # RepRapFirmware takes R before S as the new target: on M109 always, and on M104
+                # up to 3.5 (3.6 ignores M104 R). Other firmware may do either. Follow both, R last.
+                targets = [words[k] for k in "SR" if k in words]
+            if not targets and cmd == "M109":
+                # With no S or R, Marlin 2 and RepRapFirmware set nothing and do not wait (Marlin
+                # 1.0 waited for the current target), so a bare M109 is no wait.
+                st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
+                if st["ready"] is False:
+                    st["why"] = "M109 at line %d gives no S or R, which Marlin 2 and RepRapFirmware do not wait on" % no
+            for v in targets:
                 set_nozzle(t, v, cmd == "M109", no, cmd)
         elif cmd == "M116":
             # RepRapFirmware: no selector waits for every heater; P waits for one tool's
@@ -1041,7 +1099,7 @@ def check(read, a):
             p = re.search(r"P\s*([\d:]+)", sel)
             h = re.search(r"H\s*[\d:]+", sel)
             if p and ":" not in p.group(1):
-                wait_current(int(p.group(1)), no, "M116 P" + p.group(1))
+                wait_current(int(words["P"]), no, "M116 P%d" % int(words["P"]))
             if h or (p and ":" in p.group(1)):
                 for st in tools.values():
                     if st["ready"] is not True:
@@ -1050,8 +1108,10 @@ def check(read, a):
             elif not p and not re.search(r"C", sel):
                 for t in list(tools):
                     wait_current(t, no, cmd)
-        elif cmd == "G10" and rrf and "P" in words:
-            t = int(words["P"])
+        elif cmd == "G10" and rrf and set(words) & set("PSR"):
+            # With P, S, or R, RepRapFirmware's G10 sets temperatures: those of tool P, else of
+            # the current tool (GetSpecifiedOrCurrentTool). Only a bare G10 retracts.
+            t = int(words["P"]) if "P" in words else active
             if "S" in words:
                 set_nozzle(t, words["S"], False, no, "G10")
             if "R" in words:
@@ -1156,7 +1216,7 @@ def check(read, a):
                 elif abs_xyz:
                     pos[ax] = words[ax] + offset[ax] if offset[ax] is not None else None
                     if offset[ax] is None:
-                        reasons.append("G92 set %s at an unknown position" % ax)
+                        reasons.append(offset_why[ax])
                 elif pos[ax] is not None:
                     pos[ax] += words[ax]
                 else:
@@ -1497,10 +1557,10 @@ def main(argv):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="G-code file, or a .gcode.3mf")
     ap.add_argument("--bed", type=parse_bed, required=True, help="bed size in mm, XxY, such as 220x220")
-    ap.add_argument("--max-z", type=float, required=True, help="build height in mm")
+    ap.add_argument("--max-z", type=positive_mm, required=True, help="build height in mm")
     ap.add_argument("--nozzle", type=parse_range, required=True, help="nozzle printing range in C, such as 190-220")
     ap.add_argument("--bed-temp", type=parse_range, required=True, help="bed range in C, such as 50-70")
-    ap.add_argument("--parts", type=int, required=True, help="number of parts the file should print")
+    ap.add_argument("--parts", type=positive_int, required=True, help="number of parts the file should print")
     ap.add_argument("--firmware", type=str.lower, choices=list(FIRMWARES), required=True,
                     help="the printer's firmware, as the printer or its maker states it, never as the file "
                     "does: marlin (and firmware built on it, such as Prusa's), klipper, reprapfirmware, or "
@@ -1532,11 +1592,12 @@ def main(argv):
     try:
         label, opener = open_gcode(a.file, a.plate, budget)
         results, notes = check(lambda: read_lines(opener, budget), a)
-    except (OSError, ReadError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as err:
-        print("check-gcode: cannot check %s: %s" % (a.file, err))
+    # zipfile raises UnicodeDecodeError, a ValueError, for a name flagged UTF-8 that is not.
+    except (OSError, ReadError, EOFError, RuntimeError, ValueError, zipfile.BadZipFile, zlib.error) as err:
+        print("check-gcode: cannot check %s: %s" % (shown(a.file), shown(str(err))))
         return 2
 
-    print("check-gcode: %s" % label)
+    print("check-gcode: %s" % shown(label))
     for name, status, text in results:
         print("%-10s %-9s %s" % (status, name, text))
     for note in notes:
@@ -1556,4 +1617,13 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    # A name the console cannot encode prints as an escape instead of stopping the script.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as err:  # a crash is no verdict: exit 2 (cannot check), never 1 (FAIL)
+        traceback.print_exc()
+        print("check-gcode: cannot check: internal error: %s" % clip(repr(err)))
+        sys.exit(2)
