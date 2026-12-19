@@ -1429,7 +1429,8 @@ def check(read, a):
                          "with the heaters on" if dialect == "marlin" else "a negative wait, which the script "
                          "cannot read")
         if bad_value:
-            limit_why[bad_value[0]] = bad_value[1]
+            if forbidden.count < KEEP:
+                limit_why[bad_value[0]] = bad_value[1]
             forbidden.add((no, bad_value[0]))
             continue
         allowed = (key in native and key not in LIMITS) or key in allow or key in macros
