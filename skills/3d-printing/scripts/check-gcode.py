@@ -1223,12 +1223,16 @@ def check(read, a):
             continue
         m = CODE.match(code)
         if m:
-            cmd = m.group(1).upper() + m.group(2)
+            if dialect == "marlin" and m.group(1) != m.group(1).upper():
+                note_unknown("lowercase command letter", no)
+                continue
+            number = m.group(0)[1:] if dialect == "klipper" else m.group(2)
+            cmd = m.group(1).upper() + number
             rest = code[m.end():]
-            if "(" in rest or ")" in rest:
+            if cmd not in TEXT_CMDS and cmd != "M118" and ("(" in rest or ")" in rest):
                 note_unknown("parenthesized syntax", no)
                 continue
-            if "{" in rest or "}" in rest:
+            if cmd not in TEXT_CMDS and cmd != "M118" and ("{" in rest or "}" in rest):
                 note_unknown("expression-valued parameters", no)
                 continue
             if (dialect != "klipper" and cmd not in TEXT_CMDS and cmd not in ("M118", "M486")
@@ -1646,6 +1650,8 @@ def check(read, a):
             elif (base_code(key) in SHIFTS_COORDINATES or (key == "G29.1" and dialect is None)
                   or (rrf and cmd == "G10" and set(words) & set("LXYZ"))):
                 # RepRapFirmware's G10 with L sets a workplace, and with X, Y, or Z a tool offset.
+                if base_code(key) == "M290":
+                    unresolved.add((no, "M290 babystepping moves axes in a way the script does not model"))
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
                 offsets_unknown(key, no, "after %s at line %d, which moves the coordinate system in a "
@@ -1655,10 +1661,9 @@ def check(read, a):
                 # Marlin runs a G29 sub-code as G29: probing leaves the head where it ended.
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
-            elif m and cmd.startswith("G"):
-                # A G command the script does not model, allowed or not, such as Marlin's G5
-                # spline, G12 nozzle clean, or G26 test pattern, may move the head anywhere and
-                # extrude: its path is not checked, and the position is unknown after it.
+            elif m and (cmd.startswith("G") or base_code(key) == "M125"):
+                # Unmodeled G commands and M125 parking may move the head anywhere.
+                # Their paths are not checked, and the position is unknown after them.
                 unresolved.add((no, "%s moves the head in a way the script does not model" % clip(key, 40)))
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))

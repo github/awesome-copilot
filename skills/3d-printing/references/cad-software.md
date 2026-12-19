@@ -203,6 +203,14 @@ for tag, shp in (("base", s), ("bolt", b)):
     obj.Mesh = m
     parts.append(obj)
 Mesh.export(parts, os.path.join(OUT, "plate.3mf"))  # one plate file holding both parts
+for filename in ("base.stl", "bolt.stl", "plate.3mf"):
+    path = os.path.join(OUT, filename)
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        raise RuntimeError(filename + ": export is missing or empty")
+with open(os.path.join(OUT, "done.txt"), "w", encoding="ascii") as marker:
+    marker.write("ok\n")
+# Before slicing, require the new, non-empty exports and done.txt containing ok
+# in this run's fresh output directory; exit code 0 alone is not proof of success.
 ```
 
 Create a new, empty output folder for each run, then set `_FC_OUT` to it (`set "_FC_OUT=C:\Users\<user>\Documents\Prints\run-1"` in CMD, `export _FC_OUT=./out/run-1` in a POSIX shell) before running `freecadcmd fastener-test.py`. Because `freecadcmd` exits with 0 even after an error, inspect the complete output for exceptions and require `valid True`, `solids 1`, `closed True`, and `nonManifold False` for both parts, plus all three newly written files, before slicing.

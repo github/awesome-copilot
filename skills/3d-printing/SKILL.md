@@ -25,7 +25,7 @@ Design parts that print, fit, and fasten, model them in the CAD program at hand,
 4. **Model.** Use the user's CAD program (see Modeling Route by Program). Work in millimeters. Model each part as one closed solid.
 5. **Export.** Binary STL or 3MF in millimeters for printing; STEP for exchange with other CAD programs. STL has no units; 3MF stores units and can hold several placed parts.
 6. **Check the mesh** with `scripts/check-stl.py`: closed (every edge shared by exactly two faces), normals outward (a cavity's inner surface faces into the cavity), one shell per part, no face with zero area, the size as designed, inside the build volume.
-7. **Slice.** Run a slicer from its command line with the printer's profile. Several parts can share one plate and one G-code file.
+7. **Slice.** Run a slicer from its command line with the printer's profile. Use a previously nonexistent output path for each run and require that this invocation creates a non-empty file before checking it; an old G-code file must not stand in for a failed slice. Several parts can share one plate and one G-code file.
 8. **Check the G-code** with `scripts/check-gcode.py`, which runs the list in Slicing to G-code, then hand the file to the person with its output. When the user asks, upload it to their print host with the start option off, and start it only as Print Hosts allows.
 
 Safety rules:
