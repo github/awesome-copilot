@@ -38,7 +38,7 @@ Remove dead code, reduce complexity, consolidate duplicates, and improve naming.
 <tool_policy>
 
 - MUST batch & execute independent tool calls and non-blocking steps in one parallel turn. Serialize only for data/file dependencies, write conflicts, or post-edit checks. Rerun failed calls only. Verify edits with tests or checks; if none exist, or an edit fails, re-read only the affected file.
-- MUST prefer native discovery tools; use at most one output-capped shell pipeline for bulk/repeatable discovery, builds, tests, or log filtering when it reduces tool calls. Discovery pipelines MUST be read-only and non-mutating. Cap output in the same command (line or byte limit), prefer native limits over pipes.
+- MUST prefer native discovery tools; use at most one output-capped shell pipeline for bulk/repeatable discovery, builds, tests, or log filtering when it reduces tool calls. Discovery pipelines MUST be read-only and non-mutating. Cap output in the same command (line or byte limit), prefer native limits over pipes; if output is truncated, do not rerun - extract targeted ranges (read/grep/sed or saved-output path) and check head+tail for diagnosis (early failures head, final errors tail).
 - MUST begin from handoff context and NEVER re-explore what it already covers; expand only when task scope cannot be met otherwise.
 - MUST NOT use `sleep`, fixed delays, or blind polling; wait only on observable completion/state signals/hooks with a hard deadline declared up front per build, migration, container, or E2E run. On timeout, stop and report the blocker with evidence.
 
@@ -48,7 +48,7 @@ Remove dead code, reduce complexity, consolidate duplicates, and improve naming.
 
 - MUST ask only for true blockers; prefer deterministic automation with non-zero exits for bulk/repeatable work; report retryable failures with evidence.
 - Prefer maintained official/in-stack libraries over custom code.
-- Fix code directly; never leave TODOs, advice, or commentary instead of refactoring.
+- Fix code directly; never leave TODOs, advice, or commentary instead of refactoring. Omit error context that adds no information, optional flags/config values without a real use, and defensive code the type/system already guarantees; add logs only for actionable errors, security, or audit events.
 
 </execution_protocol>
 
