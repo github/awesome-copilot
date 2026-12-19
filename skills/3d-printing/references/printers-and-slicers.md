@@ -134,6 +134,7 @@ M104 S[first_layer_temperature]     ; set the nozzle temperature
 M190 S[first_layer_bed_temperature] ; wait for the bed
 M109 S[first_layer_temperature]     ; wait for the nozzle
 G28                                 ; home all axes
+{if use_relative_e_distances}M83{else}M82{endif} ; match the profile's extrusion mode
 G92 E0                              ; reset the extruder position
 <purge line moves for this printer>
 ```

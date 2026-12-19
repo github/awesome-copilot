@@ -1225,7 +1225,7 @@ def check(read, a):
                 # them so. Klipper reads lines as Python does.
                 note_unknown("letters, digits, or spaces outside ASCII", no)
                 continue
-            if (dialect == "rrf" and cmd in ("G10", "M104", "M109")
+                    and re.search(r"[SR]\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*:", rest, re.I)):
                     and re.search(r"[SR]\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*:", rest, re.I)):
                 note_unknown("array-valued heater targets", no)
                 continue
@@ -1403,17 +1403,21 @@ def check(read, a):
                     break
         elif dialect == "klipper" and key == "EXCLUDE_OBJECT_START" and "NAME" not in params:
             bad_value = ("EXCLUDE_OBJECT_START with no NAME", "Klipper requires NAME and stops the print without it")
-        elif dialect == "klipper" and key == "EXCLUDE_OBJECT_DEFINE" and params.get("NAME") and not params.get("RESET"):
-            # Klipper reads CENTER and POLYGON with json.loads; a value it cannot read raises an
-            # internal error, not a command error, and that shuts the printer down.
-            for name, wrap in (("CENTER", "[%s]"), ("POLYGON", "%s")):
-                try:
-                    if name in params:
-                        json.loads(wrap % params[name])
-                except ValueError:
-                    bad_value = ("EXCLUDE_OBJECT_DEFINE %s=%s" % (name, clip(params[name], 20)),
-                                 "Klipper reads %s as JSON, and one it cannot read shuts the printer down" % name)
-                    break
+        elif dialect == "klipper" and key == "EXCLUDE_OBJECT_DEFINE":
+            reset = params.get("RESET", "0")
+            if not is_number(reset, int):
+                bad_value = ("EXCLUDE_OBJECT_DEFINE RESET=%s" % clip(reset, 20),
+                             "Klipper requires RESET to be a whole number")
+            elif int(reset) == 0 and params.get("NAME"):
+                # Klipper parses geometry only when the command is not resetting objects.
+                for name, wrap in (("CENTER", "[%s]"), ("POLYGON", "%s")):
+                    try:
+                        if name in params:
+                            json.loads(wrap % params[name])
+                    except ValueError:
+                        bad_value = ("EXCLUDE_OBJECT_DEFINE %s=%s" % (name, clip(params[name], 20)),
+                                     "Klipper reads %s as JSON, and one it cannot read shuts the printer down" % name)
+                        break
         elif key == "G4" and any(words.get(k, 0) < 0 for k in "PS"):
             # Marlin reads P as an unsigned number (0 - 1 is 4294967295 ms) and turns a negative S
             # into one: a dwell of weeks with the heaters on. What other firmware does is unknown.
