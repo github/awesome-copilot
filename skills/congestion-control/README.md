@@ -150,19 +150,26 @@ Keep the folder name unchanged (`congestion-control`, matching the `name` field 
 
 ## Quick start (Linux reference implementation, about five minutes) ／ クイックスタート（Linux 参照実装、5 分程度）
 
-Linux only (`/proc`), `git`, Python 3.11+, GNU `date` (skip the first two lines if you already cloned the repository). This quick start overrides `CONGESTION_STATE_DIR` to a throwaway folder so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
+Linux only (`/proc`), `git`, Python 3.11+, GNU `date` (skip the first two lines if you already cloned the repository). This quick start runs in a subshell that first clears inherited path overrides (GATE_SURGE_HOLD, GATE_STOP_SWITCH, GATE_LOG and the like) and WATCH_DRY_RUN, then points CONGESTION_STATE_DIR at a throwaway folder, so nothing touches your default state directory (`$XDG_STATE_HOME/congestion-control` or `~/.local/state/congestion-control`), real state, or the repository. Full rollout instructions and shadow-mode guidance are in [reference/impl-linux-python.md](reference/impl-linux-python.md) and [reference/howto/rollout-calibration-and-lifecycle.md](reference/howto/rollout-calibration-and-lifecycle.md).
 
 ```sh
 git clone https://github.com/m15079hn/congestion-control.git
 cd congestion-control
-export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
-mkdir -p "$CONGESTION_STATE_DIR"
-python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
-python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
-sh reference/surge_hold.sh on "smoke test"
-python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
-sh reference/surge_hold.sh off
-bash reference/start_check.sh --key smoke; echo "exit=$?"
+(
+  # Clear inherited path overrides (and dry-run) so this test cannot touch real state
+  unset BRIEF_DIR MARKER_DB_PATH GATE_SURGE_HOLD GATE_STOP_SWITCH GATE_SLOTS_DIR \
+    GATE_QUEUE_DIR GATE_GOVERNANCE_DIR GATE_HOLD_STATE GATE_EVENT_LOG GATE_LOG \
+    GATE_CORE_KEYS CONGESTION_GATE_SCRIPT CONGESTION_LIFT_NOTICE \
+    START_CHECK_BRIEF START_CHECK_GATE WATCH_DRY_RUN
+  export CONGESTION_STATE_DIR="$(mktemp -d)/state" HOOK_LOG_DIR="$(mktemp -d)"
+  mkdir -p "$CONGESTION_STATE_DIR"
+  python3 reference/congestion_watch.py && cat "$CONGESTION_STATE_DIR/congestion_brief.md"
+  python3 reference/concurrency_gate.py check --key smoke; echo "exit=$?"
+  sh reference/surge_hold.sh on "smoke test"
+  python3 reference/concurrency_gate.py check --key smoke --tier 3; echo "exit=$?"
+  sh reference/surge_hold.sh off
+  bash reference/start_check.sh --key smoke; echo "exit=$?"
+)
 ```
 
 ## Companion skill: drdaip-ai-leadership ／ 姉妹スキル：drdaip-ai-leadership

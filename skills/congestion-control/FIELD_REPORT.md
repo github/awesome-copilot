@@ -1,8 +1,8 @@
 # Field report and episode record (congestion-control)
 
-This document was split out of README.md so that the skill documents stay general. It records one day of live operation in the environment this skill came from, the request we make of agent platforms, and the timeline of the month around the incident. As in BACKTEST.md, dates, clock times and environment-specific values are withheld, counts and durations are rounded, and days are given relative to the incident day replayed in the backtest (Day A).
+This document was split out of README.md so that the skill documents stay general. It records one day of live operation in the environment this skill came from, the request we make of agent platforms, and the timeline of the month around the incident. As in BACKTEST.md, dates, clock times and environment-specific values are withheld, counts and durations are rounded, and days are given relative to the incident day replayed in the backtest (Day A). It is a record, not an operating procedure: nothing in it needs to be followed to use the skill, and every actionable step lives in the how-to units under reference/howto/.
 
-本文書は、スキルの文書を一般的な形に保つため、README.md から分けたものである。本スキルが生まれた環境での運用の1日、エージェント基盤への要請、事故の前後1か月の経緯を記録する。BACKTEST.md と同じく、日付・時計の時刻・環境の固有値は伏せ、件数と所要は概数に丸め、日付はバックテストで再生した事故当日（Day A）からの相対で示す。
+本文書は、スキルの文書を一般的な形に保つため、README.md から分けたものである。本スキルが生まれた環境での運用の1日、エージェント基盤への要請、事故の前後1か月の経緯を記録する。BACKTEST.md と同じく、日付・時計の時刻・環境の固有値は伏せ、件数と所要は概数に丸め、日付はバックテストで再生した事故当日（Day A）からの相対で示す。本文書は記録であり、操作の手順ではない。スキルを使うために従うべきことは含まず、手順は全て `reference/howto/` の各 how-to 単位にある。
 
 ## Field report: one day of live operation, and a request to agent platforms
 
