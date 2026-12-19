@@ -102,7 +102,17 @@ hand, and report it with the file):
              ACTIVATE_EXTRUDER that names no extruder (extruder, extruder1 to
              extruder98), a move with F of 0 or less, and a SET_GCODE_OFFSET
              MOVE=1 whose MOVE_SPEED is not above 0, which stop the print, so
-             those fail too. Outside
+             those fail too. So does any value outside the limits Klipper's
+             source sets on the commands the script accepts (G4 P below 0, M106 S
+             below 0, M204 and M220 S of 0 or less, SET_VELOCITY_LIMIT,
+             SET_PRESSURE_ADVANCE ADVANCE below 0 or SMOOTH_TIME above 0.2, and
+             SET_PRINT_STATS_INFO layers that are not whole numbers from 0), or one
+             that is not a finite number; an extended command with a word that has
+             no = or an unclosed quote, which Klipper calls malformed;
+             EXCLUDE_OBJECT_START with no NAME; and EXCLUDE_OBJECT_DEFINE with a
+             CENTER or POLYGON that is not JSON, which shuts Klipper down. A
+             negative G4 fails on any firmware: Marlin reads G4 P-1 as about 49
+             days with the heaters on. Outside
              Klipper, a command with a letter, digit, or space outside ASCII fails
              too: the firmware reads
              bytes, where Python would take a long s for S or an Arabic-Indic digit
@@ -176,9 +186,11 @@ import collections
 import contextlib
 import hashlib
 import io
+import json
 import math
 import os
 import re
+import shlex
 import stat
 import struct
 import sys
@@ -272,7 +284,30 @@ VALUE_WORDS.update({"G92": "XYZE", "G10": "PSR", "M104": "STRI", "M109": "STRI",
                     "M190": "SRI", "M116": "P", "M221": "STD"})
 T_PARAM_CMDS = {"M104", "M109", "M204", "M205", "M221", "M486", "M900"}
 # Klipper commands that read their parameters as numbers, beyond those the script reads.
-KLIPPER_NUMERIC = {"G4", "M106", "M204", "M220"}
+KLIPPER_NUMERIC = {"G4", "M73", "M106", "M204", "M220"}
+# The limits Klipper's source sets on the parameters of the commands the script accepts:
+# gcmd.get_float or get_int with minval, maxval, above, or below. Klipper stops the print
+# on a value outside them, or on one its parser (float or int) cannot read. Each limit is
+# (parser, minval, maxval, above, below). M204 reads P and T only when S is not given;
+# ACCEL_TO_DECEL is gone from current Klipper, which ignores it, but older Klipper stops on
+# a value of 0 or less. M221 S, SET_GCODE_OFFSET, and heater targets are checked elsewhere.
+KLIPPER_LIMITS = {
+    "G4": {"P": (float, 0, None, None, None)},
+    "M73": {"P": (float, None, None, None, None)},
+    "M104": {"T": (int, 0, None, None, None)},
+    "M109": {"T": (int, 0, None, None, None)},
+    "M106": {"S": (float, 0, None, None, None)},
+    "M204": {k: (float, None, None, 0, None) for k in "SPT"},
+    "M220": {"S": (float, None, None, 0, None)},
+    "SET_VELOCITY_LIMIT": {"VELOCITY": (float, None, None, 0, None), "ACCEL": (float, None, None, 0, None),
+                           "SQUARE_CORNER_VELOCITY": (float, 0, None, None, None),
+                           "MINIMUM_CRUISE_RATIO": (float, 0, None, None, 1),
+                           "ACCEL_TO_DECEL": (float, None, None, 0, None)},
+    "SET_PRESSURE_ADVANCE": {"ADVANCE": (float, 0, None, None, None),
+                             "SMOOTH_TIME": (float, 0, 0.2, None, None)},
+    "SET_PRINT_STATS_INFO": {"TOTAL_LAYER": (int, 0, None, None, None),
+                             "CURRENT_LAYER": (int, 0, None, None, None)},
+}
 AUX_FEATURES = ("skirt", "brim", "wipe", "prime", "purge", "support", "custom")
 # A start macro parameter the user did not name is taken for a possible heater target
 # when its name looks like one and its value could heat something; chamber parameters
@@ -310,6 +345,9 @@ KLIPPER_STOPS = {
                                               "so on, and rejects any other name, which stops the print",
     "a value that is not one number": "Klipper reads a value up to the next letter (or, after NAME=, the next "
                                       "space) and stops the print on one that is not a number, such as F1200:0",
+    "a malformed extended command": "Klipper reads an extended command's parameters as NAME=VALUE, split as a "
+                                    "shell would split them, and stops the print on a word with no = or on an "
+                                    "unclosed quote",
 }
 LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
@@ -671,6 +709,22 @@ def read_lines(opener, budget):
             yield chunk.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
+def limit_error(limit, text):
+    """What Klipper says of one parameter value, or None when it accepts it."""
+    kind, lo, hi, above, below = limit
+    try:
+        v = kind(text)
+    except ValueError:
+        return "is not %s" % ("a whole number" if kind is int else "a number")
+    if not math.isfinite(v):
+        return "is not a finite number"  # nan passes Klipper's tests, but no command means it
+    for bound, bad, how in ((lo, lambda b: v < b, "must have minimum of"), (hi, lambda b: v > b, "must have maximum of"),
+                            (above, lambda b: v <= b, "must be above"), (below, lambda b: v >= b, "must be below")):
+        if bound is not None and bad(bound):
+            return "%s %s" % (how, fmt(bound))
+    return None
+
+
 def is_number(text, kind):
     """Whether Klipper's parser (float() or int()) reads text as a number."""
     try:
@@ -818,6 +872,7 @@ def check(read, a):
     z_print = float("-inf")
     temps = {"nozzle": set(), "bed": set()}
     bad_temps, temps_unverified, forbidden = Tally(), Tally(), Tally()
+    limit_why = {}  # why each out-of-range value fails, by its forbidden key
     unknown = collections.OrderedDict()
     limit_cmds = arcs = layer_markers = 0
     styles = collections.OrderedDict()
@@ -890,12 +945,14 @@ def check(read, a):
                 p["ready"], p["why"] = None, (
                     "%s at line %d set T%d to %s C, and the active tool, unknown %s, may be T%d (wait with "
                     "%s after it)" % (cmd, no, t, fmt(v), active_why, t, wait_both))
+        st.pop("heat_only", None)
         if v == 0:
             st["ready"], st["why"] = False, "the nozzle was turned off (%s S0 at line %d)" % (cmd, no)
         elif not within(v, noz):
             st["ready"], st["why"] = False, "the nozzle target is %s C (%s at line %d), not a printing temperature" % (fmt(v), cmd, no)
         elif wait and st["over"]:
-            st["ready"], st["why"] = None, heat_only(cmd, no, "nozzle", noz[1], st["over"])
+            # A wait that only heats: the nozzle reached the target, but may be above it.
+            st["ready"], st["why"], st["heat_only"] = None, heat_only(cmd, no, "nozzle", noz[1], st["over"]), no
         elif wait:
             st["ready"], st["why"] = True, ""
             first_wait = first_wait or (no, cmd, v)
@@ -987,7 +1044,7 @@ def check(read, a):
                 st["ready"], st["why"] = None, (
                     "%s at line %d: the file set the active tool to %s C before selecting T%d, and that tool "
                     "may have been T%d" % (name or "T%d" % t, no, fmt(p["target"]), t, t))
-            elif st["ready"] is not True and p["ready"] is True and not (
+            elif st["ready"] is not True and (p["ready"] is True or (p["ready"] is None and p.get("heat_only"))) and not (
                     st["ready"] is False and st["target"] is not None and not within(st["target"], noz) and own_later):
                 st["ready"], st["why"] = None, (
                     "%s at line %d: the nozzle wait before it was for the active tool, which may not have been "
@@ -1090,6 +1147,7 @@ def check(read, a):
         for st in tools.values():
             st["target"] = None
             st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
+            st.pop("heat_only", None)
             st["over"] = over_default
         bed.update(target=None, ready=None, over=over_default,
                    why="after %s at line %d, which this script cannot read" % (clip(key, 40), no))
@@ -1174,7 +1232,7 @@ def check(read, a):
             value_words = VALUE_WORDS.get(cmd, "")
             if dialect == "klipper":
                 value_words += {"G0": "F", "G1": "F", "G2": "F", "G3": "F",
-                                "G4": "P", "M106": "S", "M204": "SPT", "M220": "S"}.get(cmd, "")
+                                "G4": "P", "M73": "P", "M106": "S", "M204": "SPT", "M220": "S"}.get(cmd, "")
             if value_words:
                 # Quoted text counts too: RepRapFirmware reads the first copy outside quotes.
                 given = [(k, v) for k, v in re.findall(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))?", rest.upper())
@@ -1251,7 +1309,19 @@ def check(read, a):
                 note_unknown("single-quoted extended parameters", no)
                 unreadable(cmd, no)
                 continue
-            params = {k.upper(): v.strip('"') for k, v in PARAM.findall(rest)}
+            if dialect == "klipper":
+                # Klipper splits an extended command's parameters as a shell would (shlex,
+                # with # and ; starting a comment) and stops the print on a word with no =
+                # or an unclosed quote. Any extended command, a macro included.
+                lex = shlex.shlex(rest, posix=True)
+                lex.whitespace_split, lex.commenters = True, "#;"
+                try:
+                    params = {k.upper(): v for k, v in (word.split("=", 1) for word in lex)}
+                except ValueError:
+                    forbidden.add((no, "a malformed extended command"))
+                    continue
+            else:
+                params = {k.upper(): v.strip('"') for k, v in PARAM.findall(rest)}
 
         if cmd.startswith("T") and m:
             if dialect == "klipper" and cmd not in allow:
@@ -1295,7 +1365,7 @@ def check(read, a):
                 key = "ACTIVATE_EXTRUDER with an unknown name"
         tool_word = "T" if cmd in ("M104", "M109") else "P" if cmd in ("M116", "G10") else None
         if tool_word in words and not 0 <= words[tool_word] <= MAX_TOOL:
-            key = "%s with a tool above %d" % (cmd, MAX_TOOL)
+            key = "%s with a tool outside 0 to %d" % (cmd, MAX_TOOL)
         if m and base_code(cmd) == "G29" and dialect != "klipper":
             # Bed leveling that writes to the printer's storage. Marlin's Unified Bed Leveling
             # saves the mesh to EEPROM with S, whatever its value, as M500 would, and Marlin
@@ -1313,6 +1383,48 @@ def check(read, a):
             continue
         if key in KLIPPER_STOPS and dialect == "klipper":
             forbidden.add((no, key))
+            continue
+        bad_value = None
+        if dialect == "klipper" and key in KLIPPER_LIMITS:
+            limits = KLIPPER_LIMITS[key]
+            if m:  # the raw value up to the next letter; WHOLE has checked that each is a number
+                given = {k: v for k, v in WORD.findall(rest.upper())}
+                sep = ""
+            else:
+                given, sep = params, "="
+            if key == "M204" and "S" in given:
+                given = {"S": given["S"]}
+            for name in sorted(set(given) & set(limits)):
+                why = limit_error(limits[name], given[name])
+                if why and not (m and why == "is not a whole number"):  # M104 and M109 report their own
+                    bad_value = ("%s %s%s%s" % (key, name, sep, clip(given[name], 20)),
+                                 "Klipper stops the print: %s %s" % (name, why) if why != "is not a finite number"
+                                 else "%s %s; Klipper's limits let it through, but no command means it" % (name, why))
+                    break
+        elif dialect == "klipper" and key == "EXCLUDE_OBJECT_START" and "NAME" not in params:
+            bad_value = ("EXCLUDE_OBJECT_START with no NAME", "Klipper requires NAME and stops the print without it")
+        elif dialect == "klipper" and key == "EXCLUDE_OBJECT_DEFINE" and params.get("NAME") and not params.get("RESET"):
+            # Klipper reads CENTER and POLYGON with json.loads; a value it cannot read raises an
+            # internal error, not a command error, and that shuts the printer down.
+            for name, wrap in (("CENTER", "[%s]"), ("POLYGON", "%s")):
+                try:
+                    if name in params:
+                        json.loads(wrap % params[name])
+                except ValueError:
+                    bad_value = ("EXCLUDE_OBJECT_DEFINE %s=%s" % (name, clip(params[name], 20)),
+                                 "Klipper reads %s as JSON, and one it cannot read shuts the printer down" % name)
+                    break
+        elif key == "G4" and any(words.get(k, 0) < 0 for k in "PS"):
+            # Marlin reads P as an unsigned number (0 - 1 is 4294967295 ms) and turns a negative S
+            # into one: a dwell of weeks with the heaters on. What other firmware does is unknown.
+            k = "P" if words.get("P", 0) < 0 else "S"
+            bad_value = ("G4 %s%s" % (k, fmt(words[k])),
+                         "Marlin reads a negative wait as a huge unsigned one, so G4 P-1 waits about 49 days "
+                         "with the heaters on" if dialect == "marlin" else "a negative wait, which the script "
+                         "cannot read")
+        if bad_value:
+            limit_why[bad_value[0]] = bad_value[1]
+            forbidden.add((no, bad_value[0]))
             continue
         allowed = (key in native and key not in LIMITS) or key in allow or key in macros
         if not allowed:
@@ -2039,7 +2151,7 @@ def check(read, a):
     if forbidden or unknown or stores:
         parts = []
         if forbidden:
-            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN.get(c) or KLIPPER_STOPS[c])
+            parts.append("; ".join("line %d %s (%s)" % (n, c, FORBIDDEN.get(c) or KLIPPER_STOPS.get(c) or limit_why[c])
                                    for n, c in forbidden.items))
         # Command names can be checked and allowed; the other entries describe lines
         # the script will not read at all, such as several commands on one line.
