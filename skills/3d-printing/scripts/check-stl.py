@@ -12,6 +12,11 @@ these checks, each PASS or FAIL:
              other shell) a negative one; a part held inside a cavity is positive again
   shells     the number of separate shells, cavities included, is --shells (default
              1: one part per file)
+  facets     no facet has zero area: two of its corners the same point, or all three
+             on one line. A corner closer to the line through the other two than
+             0.00001 file units, or a millionth of the facet's largest coordinate
+             when that is more, counts as on it, so that rounding in the file does
+             not hide such a facet
   fits       the size fits inside --max-size, when given
   size       the size matches --size within --tol, when given
 
@@ -22,7 +27,8 @@ Limits: a file may be at most --max-mb MiB (256 by default) and hold at most
 loaded). Both are checked before the facets are loaded: a binary file by its size
 and its stated facet count, an ASCII file as it is read. A file over
 either limit, an ASCII line longer than 1 MiB, or a coordinate that is not a finite
-number is a read error.
+number is a read error. So is an ASCII coordinate beyond about 3.4e38, the largest a
+binary STL's 32-bit numbers hold, which a slicer reads as infinity.
 
 Standard library only. Exit code 0 when every file passes, 1 when any check fails,
 and 2 on a usage or read error.
@@ -50,7 +56,9 @@ VERTEX = re.compile(r"^[^\S\n]*vertex(?=\s|$)(.*)$", re.I | re.M)  # the rest of
 FIRST_WORD = re.compile(r"\S+")
 OVER_MB = "the file is over the %d MiB size budget; raise --max-mb if the file is genuine"
 NOT_STL = "not a binary STL (size does not match its facet count) and not ASCII STL"
-NOT_FINITE = "facet %d has a coordinate that is not a finite number (NaN or infinity)"
+NOT_FINITE = ("facet %d has a coordinate that is not a finite number (NaN, infinity, or beyond the 3.4e38 "
+              "an STL's 32-bit numbers hold)")
+FLOAT32_MAX = 3.4028234663852886e38
 
 
 def read_stl(path, max_bytes=MAX_MB << 20, max_facets=MAX_FACETS):
@@ -135,7 +143,9 @@ def read_ascii(fh, head, max_bytes, max_facets):
             if len(parts) != 3:
                 raise ValueError("an ASCII STL vertex must have three coordinates")
             x, y, z = float(parts[0]), float(parts[1]), float(parts[2])
-            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            # A slicer reads STL coordinates as 32-bit numbers, which end at FLOAT32_MAX.
+            # Each is compared on its own: a NaN fails every comparison.
+            if not (abs(x) <= FLOAT32_MAX and abs(y) <= FLOAT32_MAX and abs(z) <= FLOAT32_MAX):
                 raise ValueError(NOT_FINITE % (len(tris) + 1))
             verts.append((x, y, z))
             if len(verts) == 3:
@@ -153,6 +163,26 @@ def read_ascii(fh, head, max_bytes, max_facets):
 
 def key(p):
     return (round(p[0], 5), round(p[1], 5), round(p[2], 5))
+
+
+def zero_area(a, b, c):
+    """Whether facet abc has no area: some corner lies within the tolerance of the line
+    through the other two. Measured on edges scaled to at most 1, so that squaring them
+    cannot overflow; the coordinates are at most FLOAT32_MAX, so the edges are finite."""
+    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    s = max(abs(x) for x in u + v)
+    if s == 0.0:
+        return True
+    u = (u[0] / s, u[1] / s, u[2] / s)
+    v = (v[0] / s, v[1] / s, v[2] / s)
+    w = (v[0] - u[0], v[1] - u[1], v[2] - u[2])
+    nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+    longest = max(u[0] * u[0] + u[1] * u[1] + u[2] * u[2], v[0] * v[0] + v[1] * v[1] + v[2] * v[2],
+                  w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
+    # The smallest height of the facet is twice its area over its longest edge.
+    tol = max(1e-5, 1e-6 * max(abs(x) for x in a + b + c)) / s
+    return nx * nx + ny * ny + nz * nz <= tol * tol * longest
 
 
 def analyse(tris):
@@ -173,7 +203,7 @@ def analyse(tris):
     hi = [float("-inf")] * 3
     for n, (a, b, c) in enumerate(tris):
         ka, kb, kc = key(a), key(b), key(c)
-        if ka == kb or kb == kc or ka == kc:
+        if ka == kb or kb == kc or ka == kc or zero_area(a, b, c):
             degenerate += 1
         for u, w in ((ka, kb), (kb, kc), (kc, ka)):
             directed[(u, w)] += 1
@@ -375,6 +405,8 @@ def main(argv):
             ("outward",) + outward,
             ("shells", len(shells) == a.shells, "%d shell%s%s (expected %d)"
              % (len(shells), "" if len(shells) == 1 else "s", cavities, a.shells)),
+            ("facets", r["degenerate"] == 0, "%d with zero area (two corners the same point, or all three on "
+             "one line)" % r["degenerate"]),
         ]
         if a.max_size:
             fits = all(size[i] <= a.max_size[i] + 1e-6 for i in range(3))
@@ -387,8 +419,8 @@ def main(argv):
         failed = [c for c in checks if not c[1]]
         failed_any = failed_any or bool(failed)
         print("%s %s (%s STL)" % ("PASS" if not failed else "FAIL", label, kind))
-        print("  facets %d, size %s x %s x %s, volume %s, degenerate facets %d" % (
-            r["facets"], fmt(size[0]), fmt(size[1]), fmt(size[2]), fmt(abs(r["volume"])), r["degenerate"]))
+        print("  facets %d, size %s x %s x %s, volume %s" % (
+            r["facets"], fmt(size[0]), fmt(size[1]), fmt(size[2]), fmt(abs(r["volume"]))))
         print("  min %s, %s, %s  max %s, %s, %s" % tuple(fmt(v) for v in r["lo"] + r["hi"]))
         for name, ok, text in checks:
             print("  %s %-8s %s" % ("PASS" if ok else "FAIL", name, text))

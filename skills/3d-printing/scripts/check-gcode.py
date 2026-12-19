@@ -17,13 +17,28 @@ hand, and report it with the file):
              gcode_flavor = reprap is RepRap/Sprinter, whose G-code Marlin reads. A
              volumetric flavor, whose E values are filament volume, fails on any
              --firmware
-  home       X, Y, and Z are homed before every extruding move
+  home       X, Y, and Z are homed before every extruding move. Klipper's G28, and
+             every command the script follows, is taken to be Klipper's own: a
+             [homing_override] section, or a gcode_macro with rename_existing, makes
+             it a macro the script cannot see
   heat       every extruding move runs at a nozzle target inside --nozzle, after a
              wait (M109, M116 in a RepRapFirmware file, or a --start-macro with its
              nozzle parameter named) that no later shutdown, standby target, or tool
              change has undone; so does a firmware unretract (G11). Marlin's M109 S
              waits only while the nozzle heats (M109 R also waits for it to cool), so
-             a nozzle left hotter by an earlier job is not seen
+             a nozzle left hotter by an earlier job is not seen. The wait is for the
+             active tool: the file is taken to start with tool 0 active, and the
+             script follows T on Marlin and RepRapFirmware and Klipper's
+             ACTIVATE_EXTRUDER (a change starts E at 0 and puts the flow back to
+             100%). After a macro, a Klipper tool change included, which tool is
+             active is unknown: a wait that names no tool still counts (M109 S, or
+             M116 after a target that names none), a wait for a named tool counts
+             once that tool is selected, and a tool selected after a wait that
+             named none is unverified until it is waited for. A named tool turned
+             off or set outside --nozzle meanwhile makes a wait for the active
+             tool unverified, as the active tool may be that tool. On selecting a
+             tool, a target off or outside --nozzle counts if the file set it last:
+             the active tool's makes the tool unverified, its own makes it fail
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
@@ -48,7 +63,8 @@ hand, and report it with the file):
              effect: M290, G53 to G59.3, M218, RepRapFirmware's G10 with L, X, Y,
              or Z, or, with --firmware other, G29.1. The printer is taken to start the
              file with no offset: one left from an earlier print, such as a
-             babystep, is not seen
+             babystep, or set by RepRapFirmware's start.g, which runs before the
+             file, is not seen
   temps      every nozzle target is 0 or inside --nozzle or --nozzle-standby; every
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names
@@ -67,9 +83,11 @@ hand, and report it with the file):
              1.1 read as an exponent (950); on Marlin, only an E followed by a
              digit, or by a sign and a digit (S95E-1), counts. G20 needs --allow,
              and Klipper rejects it in any case. Klipper also rejects an arc after
-             G91, an R arc, and one with no offset in its plane, which stops the
-             print, so those fail too. Outside Klipper, a command with a
-             letter, digit, or space outside ASCII fails too: the firmware reads
+             G91, an R arc, one with no offset in its plane, and an
+             ACTIVATE_EXTRUDER that names no extruder (extruder, extruder1 to
+             extruder98), which stops the print, so those fail too. Outside
+             Klipper, a command with a letter, digit, or space outside ASCII fails
+             too: the firmware reads
              bytes, where Python would take a long s for S or an Arabic-Indic digit
              for a number.
              M486 with C, P, or U, which cancels or restores an object, fails too.
@@ -82,7 +100,14 @@ hand, and report it with the file):
              and M118, which Klipper's own config sections add), so the script stops
              trusting homing, heat, and positions after them, as it does after
              RepRapFirmware's M98, its G29 with no S (mesh.g), and its tool changes,
-             and after Marlin's M810-M819.
+             and after Marlin's M810-M819. RepRapFirmware also runs files on the
+             printer for G28 (its homing files) and for probing (G29 S0, G30,
+             M401, M402: deployprobe.g and retractprobe.g), which count as macros
+             unless --plain-homing says they were read and only home and probe,
+             and for G32, M0, M1, M24, M25, M226, M600, and M701 to M703, which
+             count as macros even with --allow. It runs a G or M command it lacks
+             as the file of that name (such as M1234.g) if there is one, which the
+             script cannot see: allow such a command only after reading that file.
   extrusion  every E move comes after the M82 or M83 it depends on, an absolute E
              move after a G92 E that set the position it starts from, and net
              extrusion is positive. A command the script cannot read, such as a
@@ -178,7 +203,7 @@ NATIVE = {
     "klipper": COMMON | {
         "M204", "EXCLUDE_OBJECT_DEFINE", "EXCLUDE_OBJECT_START", "EXCLUDE_OBJECT_END",
         "SET_PRINT_STATS_INFO", "SET_PRESSURE_ADVANCE", "SET_VELOCITY_LIMIT", "TURN_OFF_HEATERS",
-        "SET_GCODE_OFFSET"},
+        "SET_GCODE_OFFSET", "ACTIVATE_EXTRUDER"},
     "rrf": COMMON | {
         "G10", "G11", "G17", "G29", "M17", "M116", "M118", "M201", "M203", "M204", "M205",
         "M300", "M486", "M572"},
@@ -199,6 +224,15 @@ KLIPPER_MODULES = {"G10", "G11", "G17", "G18", "G19", "M118"}
 # Marlin flavor works well with it, and so does Smoothieware's; Cura has no Klipper flavor.
 FIRMWARES = {"marlin": "marlin", "klipper": "klipper", "reprapfirmware": "rrf", "other": None}
 FLAVORS_FOR = {"marlin": {"marlin"}, "klipper": {"klipper", "marlin", "smoothie"}, "rrf": {"rrf"}}
+# RepRapFirmware runs a file on the printer for each of these, which may do anything.
+# G28 runs its homing files (homeall.g, or homex.g, homey.g, and homez.g), and probing
+# (G30, M401, M402, and G29 S0) runs the probe's deployprobe.g and retractprobe.g; with
+# --plain-homing those were read and only home and probe. The rest run the files named.
+RRF_FILES = {"G32": "bed.g", "M0": "stop.g", "M1": "sleep.g", "M24": "resume.g", "M25": "pause.g",
+             "M226": "pause.g", "M600": "filament-change.g or pause.g", "M701": "load.g",
+             "M702": "unload.g", "M703": "the filament's config.g"}
+RRF_PROBES = {"G30", "M401", "M402"}
+FILE_RUNS = ("(homing files)", "(probe files)")
 # RepRapFirmware's G29 S values that only load or clear a height map. S0 probes and saves
 # the map to the SD card, S3 saves it to a named file, and G29 with no S runs mesh.g, or
 # acts as S0 when there is none.
@@ -248,6 +282,8 @@ KLIPPER_STOPS = {
     "G2/G3 in relative mode": "Klipper rejects an arc after G91, which stops the print",
     "G2/G3 with R": "Klipper has no R arcs: it rejects them, which stops the print",
     "G2/G3 with no offset": "Klipper rejects an arc with no I, J, or K offset in its plane, which stops the print",
+    "ACTIVATE_EXTRUDER with an unknown name": "Klipper names its extruders extruder, extruder1, extruder2, and "
+                                              "so on, and rejects any other name, which stops the print",
 }
 LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
@@ -683,11 +719,18 @@ def check(read, a):
 
     def flow_issue(t):
         for key, msg in odd_flow.items():
-            if dialect == "marlin" and key.startswith("tool ") and key != "tool %d" % t:
+            # Marlin keeps a flow for each extruder, so one known tool's flow does not reach
+            # another's moves. A flow set while the active tool was unknown may reach any.
+            if (dialect == "marlin" and t is not None and key.startswith("tool ")
+                    and not key.startswith("tool ?") and key != "tool %d" % t):
                 continue
             if t not in flow_cleared.get(key, ()):
                 return msg
         return None
+
+    def tool_key(t):
+        """The flow key of tool t, or of the active tool while its number is unknown."""
+        return "tool %d" % t if t is not None else "tool ?%d" % active_since
     # Filament each extruder owes from retraction: a later positive E move first refills
     # it, and only what goes beyond counts as fresh extrusion for objects and islands.
     # A firmware retract (G10) owes a length the script does not know, until G11.
@@ -696,7 +739,11 @@ def check(read, a):
     normal_flows = {100.0} | {f for group in a.flow for f in group}
     flow_unseen = Tally()                     # E moves after a flow the script does not follow
     stores = Tally()                          # RepRapFirmware G29 forms that save the height map
-    active = 0
+    # The active tool, or None while its number is unknown after a macro. tools[None] is
+    # that tool, whichever it is: a wait that names no tool (M109 S, M116) reaches it. The
+    # file is taken to start with tool 0 active, as it starts with no offset: a tool left
+    # active by the printer's last job is not seen.
+    active, active_since, active_why = 0, 0, ""
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
     first_extrude, extruding_moves, line_count = None, 0, 0
@@ -754,7 +801,16 @@ def check(read, a):
         if not nozzle_ok(v):
             bad_temps.add((no, cmd, "nozzle %s C is outside %s-%s" % (fmt(v), fmt(noz[0]), fmt(noz[1]))))
         st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
-        st["target"] = v
+        st["target"], st["at"] = v, no
+        if t is not None and active is None:
+            p = tools[None]
+            if wait and within(v, noz):
+                named_wait(t, no, cmd)
+            elif not within(v, noz) and p["ready"] is True:
+                # The active tool may be t, so a target that is off or out of range may reach it.
+                p["ready"], p["why"] = None, (
+                    "%s at line %d set T%d to %s C, and the active tool, unknown %s, may be T%d (wait with "
+                    "M109 S after it)" % (cmd, no, t, fmt(v), active_why, t))
         if v == 0:
             st["ready"], st["why"] = False, "the nozzle was turned off (%s S0 at line %d)" % (cmd, no)
         elif not within(v, noz):
@@ -771,11 +827,71 @@ def check(read, a):
         if st["target"] is not None and within(st["target"], noz):
             st["ready"], st["why"] = True, ""
             first_wait = first_wait or (no, cmd, st["target"])
+            if t is not None and active is None:
+                named_wait(t, no, cmd)
+
+    def named_wait(t, no, cmd):
+        """A wait for tool t while the active tool is unknown: it reaches the active tool only
+        if that is t."""
+        p = tools[None]
+        if p["ready"] is not True:
+            how = ("ACTIVATE_EXTRUDER EXTRUDER=extruder%s" % (t or "") if dialect == "klipper" else "T%d" % t)
+            p["ready"], p["why"] = None, (
+                "%s at line %d waited for T%d, but which tool is active is unknown %s (select it with %s after "
+                "the wait, or wait with M109 S)" % (cmd, no, t, active_why, how))
 
     def set_bed(v, no, cmd):
         note_temp("bed", v)
         if v != 0 and not within(v, bed_rng):
             bad_temps.add((no, cmd, "bed %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
+
+    def select(t, no, standby=True, why="", name=None):
+        """Make tool t the active one, or, with None, an active tool whose number the script
+        does not know. A known change to another tool needs a new wait (standby) unless the
+        firmware leaves the heaters alone, as Klipper's ACTIVATE_EXTRUDER does."""
+        nonlocal active, active_since, active_why
+        if t is None:
+            active_why = why
+            if active is not None:
+                # The tool that was active may still be: its retraction carries over.
+                owed[None] = owed.get(active, 0.0)
+                if active in fw_retracted:
+                    fw_retracted.add(None)
+                else:
+                    fw_retracted.discard(None)
+            tools.setdefault(None, {"target": None, "ready": None, "why": ""})
+            for cleared in flow_cleared.values():  # an M221 S100 reached the tool that was active
+                cleared.discard(None)
+            active, active_since = None, no
+            return
+        if active is None:
+            # The tool that was active may have been t, or another one.
+            p = tools[None]
+            st = tools.setdefault(t, {"target": None, "ready": False, "why": "no nozzle wait for T%d before it" % t})
+            own_later = st.get("at", 0) > p.get("at", 0)
+            # Whichever target the file set last stands, as the active tool may be t. A later
+            # printing temperature for the active tool leaves t ready either way.
+            if st["ready"] is True and p["target"] is not None and not within(p["target"], noz) and not own_later:
+                st["ready"], st["why"] = None, (
+                    "%s at line %d: the file set the active tool to %s C before selecting T%d, and that tool "
+                    "may have been T%d" % (name or "T%d" % t, no, fmt(p["target"]), t, t))
+            elif st["ready"] is not True and p["ready"] is True and not (
+                    st["ready"] is False and st["target"] is not None and not within(st["target"], noz) and own_later):
+                st["ready"], st["why"] = None, (
+                    "%s at line %d: the nozzle wait before it was for the active tool, which may not have been "
+                    "T%d (wait again after selecting it)" % (name or "T%d" % t, no, t))
+            owed[t] = max(owed.get(t, 0.0), owed.get(None, 0.0))
+            if None in fw_retracted:
+                fw_retracted.add(t)
+        elif t != active:
+            if standby:
+                st = tools.setdefault(t, {"target": None, "ready": None, "why": ""})
+                st["ready"] = None
+                st["why"] = ("tool change to T%d at line %d: a new nozzle wait is needed because the tool may "
+                             "have cooled to standby" % (t, no))
+            else:
+                tools.setdefault(t, {"target": None, "ready": False, "why": "no nozzle wait for T%d before it" % t})
+        active = t
 
     def on_bed(x, y):
         return None not in (x, y) and within(x, limit["X"]) and within(y, limit["Y"])
@@ -840,11 +956,14 @@ def check(read, a):
             settle(ax)
 
     def unreadable(key, no):
-        """A macro or another command whose moves, heating, and modes the script cannot see."""
+        """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why
+        select(None, no, why="after %s at line %d" % (clip(key, 40), no))
         pos.update(dict.fromkeys("XYZ"))
         file_xy.update(dict.fromkeys("XY"))
-        offsets_unknown(key, no)
+        offsets_unknown(key, no, (
+            "after %s at line %d, which the script cannot read (read them, and pass --plain-homing if they "
+            "only home and probe)" % (key, no)) if key.endswith(FILE_RUNS) else None)
         abs_xyz, plane = None, None
         xyz_why = "after %s at line %d, which may leave relative positioning (state G90 after it)" % (clip(key, 40), no)
         plane_why = "after %s at line %d, which may change the arc plane (state G17 after it)" % (clip(key, 40), no)
@@ -1010,18 +1129,22 @@ def check(read, a):
                 note_unknown("T above %d" % MAX_TOOL, no)
                 continue
             t = int(t)
-            if t != active or dialect == "klipper":
-                active = t
-                st = tools.setdefault(t, {"target": None, "ready": None, "why": ""})
-                st["ready"] = None
-                st["why"] = (
-                    "tool change to T%d at line %d: a new nozzle wait is needed "
-                    "because the tool may have cooled to standby" % (t, no)
-                )
-                # Klipper changes tools only through a macro; RepRapFirmware runs the
-                # tool's tfree, tpre, and tpost macros unless P0 says to run none.
-                if dialect == "klipper" or (dialect == "rrf" and words.get("P", 1.0) != 0):
+            if dialect == "klipper":
+                # Klipper changes tools only through a macro, which may activate any extruder.
+                unreadable("T%d" % t, no)
+            elif rrf and words.get("P", 1.0) != 0:
+                # RepRapFirmware selects the tool itself, running its tfree, tpre, and tpost
+                # files around the change unless P0 says to run none.
+                if t != active:
+                    prev = active
+                    tools.setdefault(t, {"target": None, "ready": False, "why": ""})
                     unreadable("T%d" % t, no)
+                    if prev is not None:  # each extruder keeps its own retraction
+                        owed.pop(None, None)
+                        fw_retracted.discard(None)
+                select(t, no)
+            else:
+                select(t, no)
             continue
 
         key = cmd
@@ -1033,6 +1156,11 @@ def check(read, a):
                 key = "G10 with " + ",".join(sorted(extra))
         if cmd == "G92" and not set(words) & set("XYZE"):
             key = "G92 with no axes"
+        if not m and cmd == "ACTIVATE_EXTRUDER" and dialect == "klipper":
+            # Klipper's extruders are extruder and extruder1 to extruder98, matched exactly.
+            mm = re.fullmatch(r"extruder([1-9]\d?)?", params.get("EXTRUDER", ""))
+            if not mm or mm.group(1) == "99":
+                key = "ACTIVATE_EXTRUDER with an unknown name"
         tool_word = "T" if cmd in ("M104", "M109") else "P" if cmd in ("M116", "G10") else None
         if tool_word in words and not 0 <= words[tool_word] <= MAX_TOOL:
             key = "%s with a tool above %d" % (cmd, MAX_TOOL)
@@ -1082,6 +1210,13 @@ def check(read, a):
                 units_why = "after %s at line %d, which may switch to inches (state G21 after it)" % (key, no)
             if len(home_events) < 8:
                 home_events.append((no, key))
+            # It may change any tool and leave any one active: only the nozzle it waits for,
+            # the active one, is known.
+            select(None, no, why="after %s at line %d" % (key, no))
+            for st in tools.values():
+                st["target"] = None
+                st["ready"] = None
+                st["why"] = "after %s at line %d, which may change this tool's temperature" % (key, no)
             values = {}
             for name, val in params.items():
                 try:
@@ -1120,6 +1255,17 @@ def check(read, a):
             # cannot see what they do.
             unreadable(key, no)
             continue
+        if m and rrf and base_code(key) in RRF_FILES:
+            # RepRapFirmware runs a file on the printer for these, allowed or not.
+            unreadable("%s (%s)" % (key, RRF_FILES[base_code(key)]), no)
+            continue
+        if m and rrf and base_code(key) in RRF_PROBES:
+            if a.plain_homing:
+                pos.update(dict.fromkeys("XYZ"))  # the probe, or its files, move the head
+                file_xy.update(dict.fromkeys("XY"))
+            else:
+                unreadable("%s (probe files)" % key, no)
+            continue
 
         if not m:  # extended (Klipper) commands and macros
             if not follow:
@@ -1130,9 +1276,23 @@ def check(read, a):
                 section("klipper", params["NAME"])
             elif key == "EXCLUDE_OBJECT_END":
                 section("klipper", None)
+            elif key == "ACTIVATE_EXTRUDER":
+                # Klipper changes nothing when the extruder is already active. A change
+                # leaves the heaters alone, starts E at 0, and puts the flow back to 100%
+                # (gcode_move's _handle_activate_extruder).
+                t = int(params["EXTRUDER"][len("extruder"):] or 0)
+                if t != active:
+                    if active is not None:
+                        e_pos = dict.fromkeys(e_pos, 0.0)
+                        e_pos_why = None
+                        odd_flow.clear()
+                    elif e_pos_why is None and e_pos["klipper"] != 0:
+                        e_pos_why = ("UNVERIFIED", "ACTIVATE_EXTRUDER at line %d starts E at 0 only if it changes "
+                                     "the extruder (state G92 E0 after it)" % no)
+                    select(t, no, standby=False, name="ACTIVATE_EXTRUDER")
             elif key == "TURN_OFF_HEATERS":
                 for t in tools:
-                    tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no)
+                    tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no, at=no)
             elif key == "SET_GCODE_OFFSET":
                 # Klipper adds the change to the position offset at once and keeps the new
                 # value through homing; MOVE=1 also moves the head by the change.
@@ -1204,6 +1364,8 @@ def check(read, a):
         elif cmd in ("G17", "G18", "G19"):
             plane = {"G17": "XY", "G18": "ZX", "G19": "YZ"}[cmd]
             plane_why = "arc in the %s plane (%s at line %d), which the script does not trace" % (plane, cmd, no)
+        elif cmd == "G29" and rrf and words.get("S") == 0 and not a.plain_homing:
+            unreadable("G29 S0 (probe files)", no)
         elif cmd in ("G29", "G80"):
             pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
             file_xy.update(dict.fromkeys("XY"))
@@ -1232,6 +1394,8 @@ def check(read, a):
                 e_pos = dict.fromkeys(e_pos, words["E"])
                 e_pos_why = None if units is not None or words["E"] == 0 else (
                     "UNVERIFIED", "G92 E at line %d set E while the units were not known" % no)
+        elif cmd == "G28" and rrf and not a.plain_homing:
+            unreadable("G28 (homing files)", no)
         elif cmd == "G28":
             axes = [ax for ax in "XYZ" if re.search(ax, rest.upper())] or list("XYZ")
             for ax in axes:
@@ -1349,7 +1513,7 @@ def check(read, a):
             # Keys: "all" on Klipper; "tool N" for tool N's extruders, which Marlin's T
             # names too; and the drive a RepRapFirmware D names, which need not be tool N's.
             flow_key = ("all" if e_rule == "klipper"
-                        else "tool %d" % (int(words["T"]) if letter == "T" and dialect == "marlin" else active)
+                        else tool_key(int(words["T"]) if letter == "T" and dialect == "marlin" else active)
                         if not letter or dialect == "marlin" else letter + str(int(words[letter])))
             if pct in normal_flows:
                 if e_rule == "klipper":
@@ -1357,7 +1521,7 @@ def check(read, a):
                 elif not (dialect is None and letter):  # other firmware: which extruder it names is not known
                     odd_flow.pop(flow_key, None)
                     flow_cleared.pop(flow_key, None)
-                    if dialect is not None and flow_key == "tool %d" % active:
+                    if dialect is not None and flow_key == tool_key(active):
                         for key in odd_flow:
                             flow_cleared.setdefault(key, set()).add(active)
             else:
@@ -1365,7 +1529,8 @@ def check(read, a):
                     # On other firmware the extruder a lettered flow reaches is not known,
                     # so no later S100 clears it.
                     flow_key = "?" + flow_key
-                odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%" % (fmt(pct), no, fmt(pct))
+                whose = " for the active tool, whichever it is" if flow_key.startswith("tool ?") else ""
+                odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%%s" % (fmt(pct), no, fmt(pct), whose)
                 flow_cleared[flow_key] = set()
         elif cmd == "M486":
             label_args = re.sub(r'"[^"]*"', "", rest.upper())
@@ -1621,10 +1786,15 @@ def check(read, a):
                 % (", ".join(home_fail[1]), home_fail[0], by))
         elif home_unknown:
             macro = list(dict.fromkeys(name for n, name in home_events if n < home_unknown and name != "G28"))
-            add("home", "UNVERIFIED", "homing before line %d depends on %s, which the script cannot read: home "
-                "with G28 after it, or, if it is the start macro and its definition on the printer homes X, Y, "
-                "and Z and waits for the nozzle, pass --start-macro %s:NOZZLE_PARAM[:BED_PARAM]"
-                % (home_unknown, ", ".join(macro) or "a macro", macro[0] if macro else "NAME"))
+            if any(name.endswith(FILE_RUNS) for name in macro):
+                advice = ("read the printer's homing and probe files, and pass --plain-homing if they only home "
+                          "and probe")
+            else:
+                advice = ("home with G28 after it, or, if it is the start macro and its definition on the printer "
+                          "homes X, Y, and Z and waits for the nozzle, pass --start-macro %s:NOZZLE_PARAM[:BED_PARAM]"
+                          % (macro[0] if macro else "NAME"))
+            add("home", "UNVERIFIED", "homing before line %d depends on %s, which the script cannot read: %s"
+                % (home_unknown, ", ".join(macro) or "a macro", advice))
         elif prehome:
             add("home", "UNVERIFIED", "%s before homing (first at line %d); allowed only when the printer "
                 "maker's start sequence makes them" % (plural(prehome.count, "move"), prehome.first))
@@ -1822,16 +1992,23 @@ def main(argv):
     ap.add_argument("--start-macro", type=parse_macros, action="append", default=[],
                     metavar="NAME[:NOZZLE_PARAM[:BED_PARAM]]",
                     help="a start macro whose definition was read on the printer: it homes X, Y, and Z and "
-                    "waits for the nozzle at the temperature NOZZLE_PARAM passes (and sets the bed to "
+                    "waits for the nozzle of the tool it leaves active at the temperature NOZZLE_PARAM passes "
+                    "(and sets the bed to "
                     "BED_PARAM), named exactly as the definition reads them, such as "
                     "START_PRINT:EXTRUDER_TEMP:BED_TEMP. Without NOZZLE_PARAM the heating is unverified")
     ap.add_argument("--flow", type=parse_flows, action="append", default=[], metavar="PCT[,PCT]",
                     help="whole-number M221 flows that the printer profile's own G-code sets, which count as "
                     "100, such as 95 for Prusa's MK3 start G-code")
+    ap.add_argument("--plain-homing", action="store_true",
+                    help="RepRapFirmware only: the printer's homing files (homeall.g, homex.g, homey.g, homez.g) "
+                    "and probe files (deployprobe.g, retractprobe.g) were read, and they only home and probe. "
+                    "Without it, G28 and probing are macros the script cannot read")
     ap.add_argument("--plate", type=int, help="plate number in a .gcode.3mf")
     ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
                     help="size budget in MiB for the file, or its plate once decompressed (default %d)" % MAX_MB)
     a = ap.parse_args(argv)
+    if a.plain_homing and a.firmware != "reprapfirmware":
+        ap.error("--plain-homing applies only to --firmware reprapfirmware")
 
     budget = a.max_mb << 20
     try:
