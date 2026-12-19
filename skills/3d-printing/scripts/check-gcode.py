@@ -24,21 +24,31 @@ hand, and report it with the file):
   heat       every extruding move runs at a nozzle target inside --nozzle, after a
              wait (M109, M116 in a RepRapFirmware file, or a --start-macro with its
              nozzle parameter named) that no later shutdown, standby target, or tool
-             change has undone; so does a firmware unretract (G11). Marlin's M109 S
-             waits only while the nozzle heats (M109 R also waits for it to cool), so
-             a nozzle left hotter by an earlier job is not seen. The wait is for the
-             active tool: the file is taken to start with tool 0 active, and the
-             script follows T on Marlin and RepRapFirmware and Klipper's
-             ACTIVATE_EXTRUDER (a change starts E at 0 and puts the flow back to
-             100%). After a macro, a Klipper tool change included, which tool is
-             active is unknown: a wait that names no tool still counts (M109 S, or
-             M116 after a target that names none), a wait for a named tool counts
-             once that tool is selected, and a tool selected after a wait that
-             named none is unverified until it is waited for. A named tool turned
-             off or set outside --nozzle meanwhile makes a wait for the active
-             tool unverified, as the active tool may be that tool. On selecting a
-             tool, a target off or outside --nozzle counts if the file set it last:
-             the active tool's makes the tool unverified, its own makes it fail
+             change has undone; so does a firmware unretract (G11). When the low end
+             of --bed-temp is above 0, the bed needs the same: a target inside
+             --bed-temp and a wait (M190, M116, or the macro's bed parameter) that no
+             later M140 S0, TURN_OFF_HEATERS, or target outside the range has undone.
+             A range from 0, such as 0-0, is an unheated profile and needs no bed
+             wait. A heater may start hotter than its range: from the printer's last
+             job, after a target above the range, or after a macro. Then only a wait
+             that also cools counts: M109 R and M190 R on Marlin, R or M116 on
+             RepRapFirmware, and on Klipper any M109, M190, or macro wait once
+             --pid-waits says printer.cfg uses control: pid. M109 S and M190 S, and
+             Klipper's waits under bang-bang control, wait only while heating and
+             leave it unverified. --cold-start says the printer starts no hotter
+             than the ranges, which covers the last job but not a target above the
+             range or a macro. The wait is for the active tool: the file is taken
+             to start with tool 0 active, and the script follows T on Marlin and
+             RepRapFirmware and Klipper's ACTIVATE_EXTRUDER (a change starts E at 0
+             and puts the flow back to 100%). After a macro, a Klipper tool change
+             included, which tool is active is unknown: a wait that names no tool still
+             counts (M109 R, or M116 after a target that names none), a wait for a named
+             tool counts once that tool is selected, and a tool selected after a wait
+             that named none is unverified until it is waited for. A named tool turned
+             off or set outside --nozzle meanwhile makes a wait for the active tool
+             unverified, as the active tool may be that tool. On selecting a tool, a
+             target off or outside --nozzle counts if the file set it last: the active
+             tool's makes the tool unverified, its own makes it fail
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z. A move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
@@ -283,6 +293,7 @@ MAX_ZIP_ENTRIES = 10000   # entries a .gcode.3mf may list
 MAX_ZIP_DIR = 1 << 20     # size of its central directory, bytes
 MAX_ARC_MM = 10000        # longest arc sampled, mm
 MAX_TOOL = 255            # highest tool number followed
+START_OVER = "from the printer's last job"  # why a heater may start hotter than its range
 MAX_FLOWS = 32            # flows (M221) told apart; more share one entry that reaches every tool
 MAX_NAMES = 5000          # labeled objects kept per label style
 MAX_UNKNOWN = 64          # unknown command names kept
@@ -781,6 +792,21 @@ def check(read, a):
     active, active_since, active_why = 0, 0, ""
     tools = {0: {"target": None, "ready": False, "why": "no nozzle wait (M109) before it"}}
     first_wait = None
+    # Why each heater may be hotter than the top of its range, or "": from the printer's last
+    # job (unless --cold-start), after a target above the range, or after a macro. A wait that
+    # only heats does not bring it back (M109 S and M190 S on Marlin and RepRapFirmware, and
+    # Klipper's waits, which hold a hotter heater only under control: pid); M109 R, M190 R,
+    # and RepRapFirmware's M116 wait both ways. A tool not yet seen takes over_default.
+    over_default = "" if getattr(a, "cold_start", False) else START_OVER
+    # Klipper's M109 and M190 wait both ways under control: pid, which --pid-waits declares.
+    pid = dialect == "klipper" and getattr(a, "pid_waits", False)
+    # A wait that holds after a macro: Klipper has no M109 R.
+    wait_both = "M109 S" if dialect == "klipper" else "M109 R"
+    # The bed, held to --bed-temp as each tool is to --nozzle. A range from 0, such as 0-0,
+    # is an unheated profile, which needs no wait.
+    bed_needed = bed_rng[0] > 0
+    bed = {"target": None, "ready": False, "why": "no bed wait (M190) before it", "over": over_default,
+           "first": None}
     first_extrude, extruding_moves, line_count = None, 0, 0
     home_events, home_fail, home_unknown = [], None, None
     prehome, last_prehome = Tally(), None
@@ -830,13 +856,31 @@ def check(read, a):
     def nozzle_ok(v):
         return v == 0 or within(v, noz) or (standby is not None and within(v, standby))
 
-    def set_nozzle(t, v, wait, no, cmd):
+    def heat_only(cmd, no, what, top, over):
+        """Why a wait that only heats leaves a heater that may be hotter unverified."""
+        if dialect == "klipper":
+            how = ["pass --pid-waits once printer.cfg shows control: pid for it"]
+        elif cmd in ("M109", "M190"):
+            how = ["wait with %s R" % cmd]
+        else:
+            how = []
+        if over == START_OVER:
+            how.append("pass --cold-start if the printer starts no hotter than that")
+        return ("%s at line %d waits only while the %s heats, and it may be hotter than %s C %s (%s)" % (
+            cmd, no, what, fmt(top), over, ", or ".join(how) or "read the macro's definition"))
+
+    def set_nozzle(t, v, wait, no, cmd, both=False):
         nonlocal first_wait
         note_temp("nozzle", v)
         if not nozzle_ok(v):
             bad_temps.add((no, cmd, "nozzle %s C is outside %s-%s" % (fmt(v), fmt(noz[0]), fmt(noz[1]))))
         st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
         st["target"], st["at"] = v, no
+        st.setdefault("over", over_default)
+        if v > noz[1]:
+            st["over"] = "after %s S%s at line %d" % (cmd, fmt(v), no)
+        elif wait and both and v:
+            st["over"] = ""
         if t is not None and active is None:
             p = tools[None]
             if wait and within(v, noz):
@@ -845,11 +889,13 @@ def check(read, a):
                 # The active tool may be t, so a target that is off or out of range may reach it.
                 p["ready"], p["why"] = None, (
                     "%s at line %d set T%d to %s C, and the active tool, unknown %s, may be T%d (wait with "
-                    "M109 S after it)" % (cmd, no, t, fmt(v), active_why, t))
+                    "%s after it)" % (cmd, no, t, fmt(v), active_why, t, wait_both))
         if v == 0:
             st["ready"], st["why"] = False, "the nozzle was turned off (%s S0 at line %d)" % (cmd, no)
         elif not within(v, noz):
             st["ready"], st["why"] = False, "the nozzle target is %s C (%s at line %d), not a printing temperature" % (fmt(v), cmd, no)
+        elif wait and st["over"]:
+            st["ready"], st["why"] = None, heat_only(cmd, no, "nozzle", noz[1], st["over"])
         elif wait:
             st["ready"], st["why"] = True, ""
             first_wait = first_wait or (no, cmd, v)
@@ -860,6 +906,7 @@ def check(read, a):
         nonlocal first_wait
         st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
         if st["target"] is not None and within(st["target"], noz):
+            st["over"] = ""  # RepRapFirmware's M116 waits for a hotter heater to cool too
             st["ready"], st["why"] = True, ""
             first_wait = first_wait or (no, cmd, st["target"])
             if t is not None and active is None:
@@ -873,12 +920,29 @@ def check(read, a):
             how = ("ACTIVATE_EXTRUDER EXTRUDER=extruder%s" % (t or "") if dialect == "klipper" else "T%d" % t)
             p["ready"], p["why"] = None, (
                 "%s at line %d waited for T%d, but which tool is active is unknown %s (select it with %s after "
-                "the wait, or wait with M109 S)" % (cmd, no, t, active_why, how))
+                "the wait, or wait with %s)" % (cmd, no, t, active_why, how, wait_both))
 
-    def set_bed(v, no, cmd):
+    def set_bed(v, no, cmd, wait=False, both=False):
         note_temp("bed", v)
         if v != 0 and not within(v, bed_rng):
             bad_temps.add((no, cmd, "bed %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
+        bed["target"] = v
+        if v > bed_rng[1]:
+            bed["over"] = "after %s S%s at line %d" % (cmd, fmt(v), no)
+        elif wait and both and v:
+            bed["over"] = ""
+        if v == 0:
+            bed["ready"], bed["why"] = False, "the bed was turned off (%s S0 at line %d)" % (cmd, no)
+        elif not within(v, bed_rng):
+            bed["ready"], bed["why"] = False, "the bed target is %s C (%s at line %d), not inside %s-%s" % (
+                fmt(v), cmd, no, fmt(bed_rng[0]), fmt(bed_rng[1]))
+        elif wait and bed["over"]:
+            bed["ready"], bed["why"] = None, heat_only(cmd, no, "bed", bed_rng[1], bed["over"])
+        elif wait:
+            bed["ready"], bed["why"] = True, ""
+            bed["first"] = bed["first"] or (no, cmd, v)
+        elif bed["ready"] is False:
+            bed["why"] = "%s S%s at line %d sets the bed target without waiting for it" % (cmd, fmt(v), no)
 
     def select(t, no, standby=True, why="", name=None):
         """Make tool t the active one, or, with None, an active tool whose number the script
@@ -1005,7 +1069,7 @@ def check(read, a):
 
     def unreadable(key, no):
         """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
-        nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why
+        nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
         pos.update(dict.fromkeys("XYZ"))
         file_xy.update(dict.fromkeys("XY"))
@@ -1022,9 +1086,13 @@ def check(read, a):
             homed[ax] = None
         if len(home_events) < 8:
             home_events.append((no, clip(key, 40)))
+        over_default = "after %s at line %d" % (clip(key, 40), no)
         for st in tools.values():
             st["target"] = None
             st["ready"], st["why"] = None, "after %s at line %d, which this script cannot read" % (clip(key, 40), no)
+            st["over"] = over_default
+        bed.update(target=None, ready=None, over=over_default,
+                   why="after %s at line %d, which this script cannot read" % (clip(key, 40), no))
         e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which this script cannot read and may "
                                   "change the extrusion mode and E position" % (clip(key, 40), no))
 
@@ -1296,12 +1364,17 @@ def check(read, a):
             elif values.get(nozzle_p) is None:
                 st["ready"], st["why"] = None, "%s at line %d gives no number for %s" % (key, no, nozzle_p)
             else:
-                set_nozzle(active, values[nozzle_p], True, no, "%s %s=" % (key, nozzle_p))
+                set_nozzle(active, values[nozzle_p], True, no, "%s %s=" % (key, nozzle_p), pid)
             if bed_p is not None:
                 if values.get(bed_p) is None:
                     temps_unverified.add((no, "%s gives no number for %s" % (key, bed_p)))
+                    bed.update(ready=None, why="%s at line %d gives no number for %s" % (key, no, bed_p))
                 else:
-                    set_bed(values[bed_p], no, "%s %s=" % (key, bed_p))
+                    set_bed(values[bed_p], no, "%s %s=" % (key, bed_p), wait=True, both=pid)
+            else:
+                bed.update(ready=None, why=(
+                    "%s at line %d may change the bed, and --start-macro names no bed parameter for it (read its "
+                    "definition, then pass --start-macro %s:NOZZLE_PARAM:BED_PARAM)" % (key, no, key)))
             for name, v in values.items():
                 if (name not in (nozzle_p, bed_p) and TEMP_PARAM.search(name) and "CHAMBER" not in name
                         and v is not None and v >= HEATER_FLOOR):
@@ -1358,6 +1431,7 @@ def check(read, a):
             elif key == "TURN_OFF_HEATERS":
                 for t in tools:
                     tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no, at=no)
+                bed.update(target=0.0, ready=False, why="the bed was turned off (TURN_OFF_HEATERS at line %d)" % no)
             elif key == "SET_GCODE_OFFSET":
                 # Klipper adds the change to the position offset at once and keeps the new
                 # value through homing; MOVE=1 also moves the head by the change. It reads
@@ -1505,22 +1579,24 @@ def check(read, a):
             t = int(words["T"]) if "T" in words else active
             if dialect == "marlin" and ("B" in words or "F" in words):
                 note_unknown("Marlin autotemperature parameters", no)
+            # (value, whether M109 also waits for a hotter nozzle to cool): M109 R does on Marlin
+            # and RepRapFirmware, M109 S does not, and Klipper's M109 does only under control: pid.
             if e_rule == "klipper":
-                targets = [words.get("S", 0.0)]
+                targets = [(words.get("S", 0.0), pid)]
             elif dialect == "marlin":
-                targets = [words[k] for k in "SR" if k in words][:1]  # Marlin reads S before R
+                targets = [(words[k], k == "R") for k in "SR" if k in words][:1]  # Marlin reads S before R
             else:
                 # RepRapFirmware takes R before S as the new target: on M109 always, and on M104
                 # up to 3.5 (3.6 ignores M104 R). Other firmware may do either. Follow both, R last.
-                targets = [words[k] for k in "SR" if k in words]
+                targets = [(words[k], k == "R" and (rrf or "S" not in words)) for k in "SR" if k in words]
             if not targets and cmd == "M109":
                 # With no S or R, Marlin 2 and RepRapFirmware set nothing and do not wait (Marlin
                 # 1.0 waited for the current target), so a bare M109 is no wait.
                 st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
                 if st["ready"] is False:
                     st["why"] = "M109 at line %d gives no S or R, which Marlin 2 and RepRapFirmware do not wait on" % no
-            for v in targets:
-                set_nozzle(t, v, cmd == "M109", no, cmd)
+            for v, both in targets:
+                set_nozzle(t, v, cmd == "M109", no, cmd, both)
         elif cmd == "M116":
             # RepRapFirmware: no selector waits for every heater; P waits for one tool's
             # heaters; H names heaters the script cannot map to tools; C is the chamber.
@@ -1530,13 +1606,16 @@ def check(read, a):
             if p and ":" not in p.group(1):
                 wait_current(int(words["P"]), no, "M116 P%d" % int(words["P"]))
             if h or (p and ":" in p.group(1)):
-                for st in tools.values():
+                for st in list(tools.values()) + [bed]:
                     if st["ready"] is not True:
                         st["ready"], st["why"] = None, (
                             "M116 at line %d waits for heaters the script cannot match to tools" % no)
             elif not p and not re.search(r"C", sel):
                 for t in list(tools):
                     wait_current(t, no, cmd)
+                if bed["target"] and within(bed["target"], bed_rng):  # every heater, the bed's too
+                    bed.update(over="", ready=True, why="")
+                    bed["first"] = bed["first"] or (no, cmd, bed["target"])
         elif cmd == "G10" and rrf and set(words) & set("PSR"):
             # With P, S, or R, RepRapFirmware's G10 sets temperatures: those of tool P, else of
             # the current tool (GetSpecifiedOrCurrentTool). Only a bare G10 retracts.
@@ -1563,9 +1642,17 @@ def check(read, a):
                 heat_fail.add((no, "G11 unretract: " + (st["why"] or "no nozzle wait (M109) before it")))
                 g11_fail = True
         elif cmd in ("M140", "M190"):
-            v = words.get("S", 0.0) if dialect == "klipper" else words.get("S", words.get("R"))
+            # Klipper reads only S (none turns the bed off), and its M190 holds a hotter bed only
+            # under control: pid. Marlin reads S before R; RepRapFirmware's M190 reads R before S.
+            # M190 R waits for the bed to cool as well.
+            if dialect == "klipper":
+                v, both = words.get("S", 0.0), pid
+            elif rrf and cmd == "M190":
+                v, both = words.get("R", words.get("S")), "R" in words
+            else:
+                v, both = words.get("S", words.get("R")), cmd == "M190" and "S" not in words and "R" in words
             if v is not None:
-                set_bed(v, no, cmd)
+                set_bed(v, no, cmd, cmd == "M190", both)
         elif cmd == "M220":
             if "S" in words and words["S"] <= 0:
                 note_unknown("M220 S must be greater than zero", no)
@@ -1797,12 +1884,14 @@ def check(read, a):
             elif not missing and any(homed[ax] is None for ax in "XYZ") and home_unknown is None:
                 home_unknown = no
             st = tools.get(active)
-            if st["ready"] is True:
+            if st["ready"] is True and (bed["ready"] is True or not bed_needed):
                 pass
-            elif st["ready"] is None:
-                heat_unverified.add((no, st["why"]))
-            else:
+            elif st["ready"] is False:
                 heat_fail.add((no, st["why"] or "no nozzle wait (M109) before it"))
+            elif bed_needed and bed["ready"] is False:
+                heat_fail.add((no, bed["why"]))
+            else:
+                heat_unverified.add((no, st["why"] if st["ready"] is None else bed["why"]))
 
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
@@ -1896,15 +1985,19 @@ def check(read, a):
             return plural(n, "extruding move") if not g11 else "%d %s" % (
                 n, "extruding move or unretract" if n == 1 else "extruding moves or unretracts")
         if heat_fail:
-            add("heat", "FAIL", "%s without a ready nozzle; first at line %d: %s"
-                % (feeding(heat_fail.count, g11_fail), heat_fail.first[0], heat_fail.first[1]))
+            add("heat", "FAIL", "%s without a ready nozzle%s; first at line %d: %s"
+                % (feeding(heat_fail.count, g11_fail), " or bed" if bed_needed else "", heat_fail.first[0],
+                   heat_fail.first[1]))
         elif heat_unverified:
             add("heat", "UNVERIFIED", "%s the script cannot check; first at line %d: %s"
                 % (feeding(heat_unverified.count, g11_unverified), heat_unverified.first[0],
                    heat_unverified.first[1]))
         else:
-            add("heat", "PASS", "every extruding move follows a nozzle wait at %s-%s C (first: %s at line %d, %s C)"
-                % (fmt(noz[0]), fmt(noz[1]), first_wait[1], first_wait[0], fmt(first_wait[2])))
+            bed_part = " and a bed wait at %s-%s C (first: %s at line %d, %s C)" % (
+                fmt(bed_rng[0]), fmt(bed_rng[1]), bed["first"][1], bed["first"][0], fmt(bed["first"][2])
+            ) if bed_needed and bed["first"] else ""
+            add("heat", "PASS", "every extruding move follows a nozzle wait at %s-%s C (first: %s at line %d, %s C)%s"
+                % (fmt(noz[0]), fmt(noz[1]), first_wait[1], first_wait[0], fmt(first_wait[2]), bed_part))
 
     lim = "X %s to %s, Y %s to %s, Z 0 to %s" % (fmt(xr[0]), fmt(xr[1]), fmt(yr[0]), fmt(yr[1]), fmt(a.max_z))
     tail = "; %s more the script cannot place (first at line %d: %s)" % (
@@ -2065,7 +2158,16 @@ def main(argv):
     ap.add_argument("--bed", type=parse_bed, required=True, help="bed size in mm, XxY, such as 220x220")
     ap.add_argument("--max-z", type=positive_mm, required=True, help="build height in mm")
     ap.add_argument("--nozzle", type=parse_range, required=True, help="nozzle printing range in C, such as 190-220")
-    ap.add_argument("--bed-temp", type=parse_range, required=True, help="bed range in C, such as 50-70")
+    ap.add_argument("--bed-temp", type=parse_range, required=True,
+                    help="bed range in C, such as 50-70; one from 0, such as 0-0, is an unheated profile that "
+                    "needs no bed wait")
+    ap.add_argument("--cold-start", action="store_true",
+                    help="the nozzle and bed are no hotter than the top of --nozzle and --bed-temp when the print "
+                    "starts, as the printer's display or print host shows: a wait that only heats (M109 S, M190 S, "
+                    "Klipper's waits) then counts")
+    ap.add_argument("--pid-waits", action="store_true",
+                    help="on Klipper, printer.cfg's [extruder] and [heater_bed] sections use control: pid, so "
+                    "M109, M190, and a start macro's waits also wait for a hotter heater to cool")
     ap.add_argument("--parts", type=positive_int, required=True, help="number of parts the file should print")
     ap.add_argument("--firmware", type=str.lower, choices=list(FIRMWARES), required=True,
                     help="the printer's firmware, as the printer or its maker states it, never as the file "
@@ -2084,7 +2186,7 @@ def main(argv):
                     metavar="NAME[:NOZZLE_PARAM[:BED_PARAM]]",
                     help="a start macro whose definition was read on the printer: it homes X, Y, and Z and "
                     "waits for the nozzle of the tool it leaves active at the temperature NOZZLE_PARAM passes "
-                    "(and sets the bed to "
+                    "(and waits for the bed at "
                     "BED_PARAM), named exactly as the definition reads them, such as "
                     "START_PRINT:EXTRUDER_TEMP:BED_TEMP. Without NOZZLE_PARAM the heating is unverified")
     ap.add_argument("--flow", type=parse_flows, action="append", default=[], metavar="PCT[,PCT]",
