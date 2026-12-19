@@ -1,6 +1,6 @@
 ---
 name: drdaip-ai-leadership
-description: "Use when a user repeats the same correction ('how many times do I have to tell you'), says 'you said it was done but it isn't', 'still not finished / slow', 'stop asking me everything', 'you forgot what I told you', 'it wasn't applied', 'too noisy / hard to read', 'don't act without permission', 'you just apologize without fixing it', or when delegated work vanishes, stalls silently, burns quotas, instructions bloat context, or another AI finds glaring gaps. Open one standalone OS-agnostic unit per signal without adopting a whole framework. 同じ指摘の繰り返し・終わったのに未完・遅い/放置・いちいち聞くな・忘れた・未反映・任せた仕事が消えた・報告が多すぎる・勝手にやるな・謝ってばかり等の合図や詰まり時に1単位だけ開く。Not for single prompts or host load/gate/stop-flag mechanics (use congestion-control; 単発作業・ホスト負荷やゲート機構は対象外)."
+description: "With multiple AI agents or recurring jobs, use when a user repeats the same correction ('how many times do I have to tell you'), says 'you said it was done but it isn't', 'still not finished / slow', 'stop asking me everything', 'you forgot what I told you', 'it wasn't applied', 'too noisy / hard to read', 'don't act without permission', 'you just apologize without fixing it', or when delegated work vanishes, stalls silently, burns quotas, instructions bloat context, or another AI finds glaring gaps. Open one OS-agnostic unit per signal, not a whole framework. 複数AI・定期ジョブで、同じ指摘の繰り返し・終わったのに未完・遅い/放置・いちいち聞くな・忘れた・未反映・任せた仕事が消えた・報告が多すぎる・勝手にやるな・謝ってばかり等の合図や詰まり時に1単位だけ開く。Not for single prompts or host load/gate/stop-flag mechanics (use congestion-control; 単発作業・ホスト負荷やゲート機構は対象外)."
 license: MIT
 ---
 # The Dr.daiP Method for AI Leadership
@@ -18,7 +18,7 @@ The English text in this file is authoritative. For the full Japanese version of
 ### 1. Trigger on live signals, not on "studying the framework"
 - Trigger this skill on **observable states and user signals** — repeated corrections, frustration, stalled or unverified work, recurring failures, quota overrun, or getting stuck yourself — not only when someone asks about methodology.
 - **Entrance contract:** When you notice a signal, open **one** matching unit from the Signal index below *before* improvising an ad-hoc fix or closing with an apology.
-- **When not to pull:** Do not open a unit for a one-off question with no recurring signal, for a mechanism-layer problem (host congestion, concurrency caps, stop flags, external rate limits; use the sister skill), or to adopt the whole method preemptively before any signal has appeared.
+- **When not to pull:** Do not open a unit for a one-off question with no recurring signal, for a mechanism-layer problem (host congestion, concurrency caps, stop flags, external rate limits; use the sister skill), or to adopt the whole method pre-emptively before any signal has appeared.
 - **Honest limit:** A prose skill can define trigger keywords (`description`) and an entrance contract, but it cannot auto-fire in a runtime that does not load skills. Where automatic loading is absent, the human shares the URL or a single unit on demand.
 
 ### 2. Recovery procedure on complaints or stalls (do not close with an apology)
