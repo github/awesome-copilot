@@ -29,6 +29,10 @@ hand, and report it with the file):
              cannot be placed: the printer may still be in relative mode. Nor can a
              move before G21 outside Klipper (which has no inch mode): the printer
              may still be in inches. G20, given with --allow, is followed as inches.
+             An arc whose end is off the circle its start and center give, by more
+             than 0.005 mm and 0.1% of the radius or by more than 0.5 mm, is
+             unverified: the firmware sweeps the start radius and then moves
+             straight to the end, which is not the arc the file describes.
              Arcs are traced only in the XY plane: after G17, or from the start on
              RepRapFirmware, which starts every file there. Any other arc is
              unverified, such as one after a macro, G18, or G19. So is an extruding
@@ -62,7 +66,9 @@ hand, and report it with the file):
              after a number (S95E1, S95.E1), which RepRapFirmware and Marlin before
              1.1 read as an exponent (950); on Marlin, only an E followed by a
              digit, or by a sign and a digit (S95E-1), counts. G20 needs --allow,
-             and Klipper rejects it in any case. Outside Klipper, a command with a
+             and Klipper rejects it in any case. Klipper also rejects an arc after
+             G91, an R arc, and one with no offset in its plane, which stops the
+             print, so those fail too. Outside Klipper, a command with a
              letter, digit, or space outside ASCII fails too: the firmware reads
              bytes, where Python would take a long s for S or an Arabic-Indic digit
              for a number.
@@ -85,7 +91,11 @@ hand, and report it with the file):
              before the units are known (G21, as for bounds). The flow is taken as
              100%: an E move after an M221 S other than 100 is unverified until
              M221 S100 for that extruder (T on Marlin, D on RepRapFirmware, or a bare
-             M221 on Klipper), since each firmware reads the value differently
+             M221 on Klipper). On Marlin and RepRapFirmware an M221 S100 with no T
+             or D puts the active tool's extruders back to 100%, so that tool's
+             moves count again whichever drive an earlier D named; other tools'
+             moves stay unverified, since which drives a tool uses is the printer's
+             setting. Each firmware reads the value differently
              (Marlin as a 16-bit whole number, RepRapFirmware from 1% up, ignoring
              S below 1, Klipper as one factor that a tool change resets). A
              whole-number flow that the printer profile's own G-code sets, passed
@@ -234,6 +244,10 @@ INCH = 25.4               # mm per inch, for files in G20 units
 KLIPPER_STOPS = {
     "G20": "Klipper has no inch mode: it rejects G20, which stops the print",
     "M221 S0 or less": "Klipper stops the print on a flow of 0 or less",
+    # Klipper's [gcode_arcs] raises an error on these arcs, which stops the print.
+    "G2/G3 in relative mode": "Klipper rejects an arc after G91, which stops the print",
+    "G2/G3 with R": "Klipper has no R arcs: it rejects them, which stops the print",
+    "G2/G3 with no offset": "Klipper rejects an arc with no I, J, or K offset in its plane, which stops the print",
 }
 LENGTH_WORDS = "XYZEIJR"  # move and G92 words given in the file's units
 KEEP = 4                  # failing lines kept for each report
@@ -425,6 +439,16 @@ def arc_geometry(x0, y0, x1, y1, cx, cy, clockwise):
         if (sign * (ang - a0)) % (2 * math.pi) <= sweep:
             extremes.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
     return r, a0, sign, sweep, extremes
+
+
+def arc_radius_ok(r0, r1):
+    """Whether an arc's end lies on the circle its start and center give. Marlin,
+    Klipper, and RepRapFirmware do not check: they sweep the start radius to the end's
+    angle and finish with a straight move. The script allows what slicers' rounding
+    leaves, with grbl's tolerance: 0.005 mm, or up to 0.5 mm when that is within 0.1%
+    of the radius."""
+    d = abs(r1 - r0)
+    return d <= 0.005 or (d <= 0.5 and d <= 0.001 * r0)
 
 
 def arc_points(cx, cy, r, a0, sign, sweep, x1, y1):
@@ -651,6 +675,17 @@ def check(read, a):
     # Flow (M221): the tools (or RepRapFirmware drives) the file has set to a flow other
     # than 100%, each with where; Klipper's single factor is "all".
     odd_flow, flow_cmds = {}, 0
+    # Tools whose E moves an odd flow no longer reaches. Marlin and RepRapFirmware apply
+    # an M221 with no T or D to the extruders of the active tool, so S100 that way puts
+    # every drive that tool uses back to 100%, whichever drive an earlier M221 D named.
+    # Which drives a tool uses is the printer's setting, so other tools stay unverified.
+    flow_cleared = {}
+
+    def flow_issue(t):
+        for key, msg in odd_flow.items():
+            if t not in flow_cleared.get(key, ()):
+                return msg
+        return None
     # Filament each extruder owes from retraction: a later positive E move first refills
     # it, and only what goes beyond counts as fresh extrusion for objects and islands.
     # A firmware retract (G10) owes a length the script does not know, until G11.
@@ -1302,18 +1337,27 @@ def check(read, a):
             if letter and not 0 <= words[letter] <= MAX_TOOL:
                 note_unknown("M221 with %s above %d" % (letter, MAX_TOOL), no)
                 continue
-            flow_key = "all" if e_rule == "klipper" else (letter or "T") + str(int(words[letter]) if letter else active)
+            # Keys: "all" on Klipper; "tool N" for tool N's extruders, which Marlin's T
+            # names too; and the drive a RepRapFirmware D names, which need not be tool N's.
+            flow_key = ("all" if e_rule == "klipper"
+                        else "tool %d" % (int(words["T"]) if letter == "T" and dialect == "marlin" else active)
+                        if not letter or dialect == "marlin" else letter + str(int(words[letter])))
             if pct in normal_flows:
                 if e_rule == "klipper":
                     odd_flow.clear()
                 elif not (dialect is None and letter):  # other firmware: which extruder it names is not known
                     odd_flow.pop(flow_key, None)
+                    flow_cleared.pop(flow_key, None)
+                    if dialect is not None and flow_key == "tool %d" % active:
+                        for key in odd_flow:
+                            flow_cleared.setdefault(key, set()).add(active)
             else:
                 if dialect is None and letter:
                     # On other firmware the extruder a lettered flow reaches is not known,
                     # so no later S100 clears it.
                     flow_key = "?" + flow_key
                 odd_flow[flow_key] = "M221 S%s at line %d sets the flow to %s%%" % (fmt(pct), no, fmt(pct))
+                flow_cleared[flow_key] = set()
         elif cmd == "M486":
             label_args = re.sub(r'"[^"]*"', "", rest.upper())
             if not rrf:
@@ -1374,6 +1418,14 @@ def check(read, a):
             arc = None  # (cx, cy, r, a0, sign, sweep) of an arc in bounds, sampled only if it extrudes
             if cmd in ("G2", "G3"):
                 arcs += 1
+                if dialect == "klipper":
+                    offsets = {"XY": "IJ", "ZX": "IK", "YZ": "JK"}.get(plane)
+                    if abs_xyz is False:
+                        forbidden.add((no, "G2/G3 in relative mode"))
+                    elif "R" in words:
+                        forbidden.add((no, "G2/G3 with R"))
+                    elif offsets and not any(words.get(k) for k in offsets):
+                        forbidden.add((no, "G2/G3 with no offset"))
                 ends = (x0, y0, pos["X"], pos["Y"])
                 cx = cy = None
                 if plane == "XY" and ("I" in words or "J" in words) and None not in ends:
@@ -1390,6 +1442,12 @@ def check(read, a):
                     if words.get("P", 0.0) != 0.0:
                         reasons.append("arc with P circles is not modeled")
                     r, a0, sign, sweep, extremes = arc_geometry(x0, y0, pos["X"], pos["Y"], cx, cy, cmd == "G2")
+                    r_end = math.hypot(pos["X"] - cx, pos["Y"] - cy)
+                    if r >= EPS and not arc_radius_ok(r, r_end):
+                        # The firmware's path is still the one traced below (the start radius,
+                        # then a straight move), but it is not the arc the file describes.
+                        reasons.append("arc whose end is %s mm off its circle (radius %s at the start, %s at "
+                                       "the end)" % (fmt(abs(r_end - r)), fmt(r), fmt(r_end)))
                     worst = None
                     for px, py in extremes:
                         for ax, v in (("X", px), ("Y", py)):
@@ -1454,8 +1512,9 @@ def check(read, a):
             fresh = max(0.0, delta - debt)
             if delta <= 0:
                 continue
-            if odd_flow:
-                flow_unseen.add((no, next(iter(odd_flow.values()))))
+            flow_msg = flow_issue(active)
+            if flow_msg:
+                flow_unseen.add((no, flow_msg))
             unset_axes = [ax for ax in "XYZ" if pos[ax] is None]
             if unset_axes and not reasons and (cmd in ("G2", "G3") or set(words) & set("XYZ")):
                 unresolved.add((no, "extrudes with %s unknown: no move has set %s since homing or a macro"
@@ -1514,7 +1573,7 @@ def check(read, a):
                     continue
                 if fresh <= EPS:
                     continue
-                if has_xy_path and not odd_flow and active not in fw_retracted:
+                if has_xy_path and not flow_msg and active not in fw_retracted:
                     st["objects"][cur] += fresh
                 elif unplaced or has_xy_path:
                     st["unplaced"][cur] = st["unplaced"].get(cur, 0.0) + fresh
