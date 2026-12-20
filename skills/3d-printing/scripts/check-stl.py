@@ -1152,7 +1152,7 @@ def main(argv):
     for (p1, lo1, hi1), (p2, lo2, hi2) in itertools.combinations(boxes, 2):
         gx = max(lo2[0] - hi1[0], lo1[0] - hi2[0])
         gy = max(lo2[1] - hi1[1], lo1[1] - hi2[1])
-        gap = max(gx, gy)
+        gap = math.hypot(max(0.0, gx), max(0.0, gy)) if gx > 0 or gy > 0 else max(gx, gy)
         print("gap %s to %s: %s (bounding boxes%s)" % (
             p1, p2, fmt(gap), ", overlapping in XY" if gap < 0 else ""))
     print("RESULT: %s" % ("FAIL" if failed_any else "PASS"))
