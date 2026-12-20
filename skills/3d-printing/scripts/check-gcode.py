@@ -1438,6 +1438,8 @@ def check(read, a):
             more = [c + n.lstrip("+")
                     for c, n in re.findall(r"([GMT])\s*([+-]?\d+(?:\.\d+)?)(?![\d._])", scan)
                     if c != "T" or cmd not in T_PARAM_CMDS]
+            if dialect in ("marlin", None) and "G" in rest:
+                more.append("G0")  # Legacy Marlin also treats a bare G as G0.
             for c in more:
                 if base_code(c) in FORBIDDEN:
                     forbidden.add((no, base_code(c)))
