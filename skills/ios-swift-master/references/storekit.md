@@ -1,0 +1,144 @@
+# StoreKit 2 and In-App Purchase
+
+StoreKit 2 (iOS 15+) for products, purchases, entitlements, subscriptions and the SwiftUI store views. Use it for all new purchase code. The original StoreKit (`SKPaymentQueue`, `SKProductsRequest`, receipt parsing) is legacy; touch it only to migrate away.
+
+## Contents
+1. Rules that prevent lost or duplicate purchases
+2. Loading products and buying
+3. Listening for transactions
+4. Entitlements and subscription status
+5. SwiftUI store views
+6. Offers, offer codes and the 12-month commitment plan
+7. App purchase verification (`AppTransaction`)
+8. Testing
+9. Review checklist
+
+---
+
+## 1. Rules that prevent lost or duplicate purchases
+- Start `Transaction.updates` **at app launch**, before any purchase UI, and keep it running for the app's lifetime. Purchases from other devices, Ask to Buy approvals, renewals, refunds and offer code redemptions arrive there.
+- Only unlock content for `VerificationResult.verified`. Treat `.unverified` as not purchased and log it.
+- Call `transaction.finish()` only **after** the content is delivered and persisted. An unfinished transaction is redelivered, which is what you want if delivery failed.
+- Derive access from `Transaction.currentEntitlements` (or your server), never from a cached "isPro" flag alone. Refunds and revocations (`revocationDate`) must remove access.
+- Handle `.pending` (Ask to Buy, Strong Customer Authentication) as "not yet": no error alert, and deliver later through `Transaction.updates`.
+- Do the StoreKit work in an actor or a `@MainActor` store; `Product`, `Transaction` and `VerificationResult` are `Sendable`.
+
+## 2. Loading products and buying
+```swift
+@MainActor @Observable
+final class Store {
+    private(set) var products: [Product] = []
+    private(set) var purchasedIDs: Set<String> = []
+
+    func load() async {
+        do {
+            products = try await Product.products(for: ["com.example.pro.annual", "com.example.tips.small"])
+        } catch {
+            // Network or App Store error: show a retry, keep the app usable.
+        }
+    }
+
+    func buy(_ product: Product, account: UUID) async throws {
+        let result = try await product.purchase(options: [.appAccountToken(account)])
+        switch result {
+        case .success(let verification):
+            let transaction = try verification.payloadValue   // throws for .unverified
+            await deliver(transaction)
+            await transaction.finish()
+        case .pending, .userCancelled:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    func deliver(_ transaction: Transaction) async {
+        if transaction.revocationDate == nil {
+            purchasedIDs.insert(transaction.productID)
+        } else {
+            purchasedIDs.remove(transaction.productID)
+        }
+    }
+}
+```
+- `Product.products(for:)` returns only IDs that exist and are available in the storefront. A missing product is not an error; handle the empty case.
+- Show `product.displayPrice`, never a hard-coded price. Use `product.subscription?.subscriptionPeriod` for the period.
+- In SwiftUI, prefer `@Environment(\.purchase) private var purchase` and `try await purchase(product)` (iOS 17+), which presents the sheet in the right scene. From UIKit on iOS 18.2+, use the purchase API that takes the presenting `UIViewController` (an `NSWindow` on macOS).
+- `appAccountToken` must be a UUID you can map to your user. It comes back on the transaction for server reconciliation.
+
+## 3. Listening for transactions
+```swift
+@main
+struct ShopApp: App {
+    @State private var store = Store()
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environment(store)
+                .task { await store.listen() }   // lives as long as the window
+        }
+    }
+}
+
+extension Store {
+    func listen() async {
+        for await verification in Transaction.updates {
+            guard case .verified(let transaction) = verification else { continue }
+            await deliver(transaction)
+            await transaction.finish()
+        }
+    }
+}
+```
+For a multi-window app, start the listener once from the app delegate or a single owner, not once per window.
+
+## 4. Entitlements and subscription status
+```swift
+func refreshEntitlements() async {
+    var ids: Set<String> = []
+    for await verification in Transaction.currentEntitlements {
+        if case .verified(let transaction) = verification, transaction.revocationDate == nil {
+            ids.insert(transaction.productID)
+        }
+    }
+    purchasedIDs = ids
+}
+```
+- For one product, use `Transaction.currentEntitlements(for:)` (iOS 18.4). The single-value `Transaction.currentEntitlement(for:)` is deprecated because a customer can have more than one entitling transaction, such as their own plus Family Sharing.
+- `Transaction.latest(for:)` gives the latest transaction for a product, including expired ones. Use the latest transaction for an accurate `expirationDate`.
+- Subscription state: `product.subscription?.status` returns `[Product.SubscriptionInfo.Status]`, with `state` (`.subscribed`, `.expired`, `.inGracePeriod`, `.inBillingRetryPeriod`, `.revoked`) and a verified `renewalInfo`. In SwiftUI, `.subscriptionStatusTask(for: groupID) { statuses in ... }` (iOS 17) keeps it current.
+- Grace period and billing retry: keep access during `.inGracePeriod`, and tell the user to fix their payment method.
+- Restore: StoreKit 2 entitlements sync on their own. Offer a Restore button that calls `try await AppStore.sync()` only when the user taps it, since it can show a sign-in prompt.
+- Manage subscriptions: `.manageSubscriptionsSheet(isPresented:subscriptionGroupID:)` in SwiftUI. Refunds: `.refundRequestSheet(for:isPresented:)`.
+
+## 5. SwiftUI store views (iOS 17+)
+- `StoreView(ids:)` lists products, `ProductView(id:)` shows one, `SubscriptionStoreView(groupID:)` is a complete subscription paywall with marketing content in its trailing closure.
+- Style with `.productViewStyle(_:)`, `.subscriptionStoreControlStyle(_:)`, `.storeButton(_:for:)` (for example `.storeButton(.visible, for: .restorePurchases)`) and `.subscriptionStorePolicyDestination(url:for:)` for terms and privacy links.
+- `.onInAppPurchaseCompletion { product, result in }` sees purchases started from these views. You still need `Transaction.updates` for everything else.
+- `SubscriptionOfferView` merchandises one auto-renewable subscription (by product, product ID or group ID), with `visibleRelationship` (`.upgrade`, `.downgrade`, `.crossgrade`, `.current`, `.all`) and `.subscriptionOfferViewDetailAction { }`.
+
+## 6. Offers, offer codes and the 12-month commitment plan
+- Introductory offer eligibility: `await product.subscription?.isEligibleForIntroOffer`.
+- Promotional offers and intro eligibility set by your server use the signed JWS purchase options `.promotionalOffer(...)` and `.introductoryOfferEligibility(...)`, back-deployed to iOS 15. Sign on the server with the App Store Server Library, never in the app.
+- Offer codes in the app: `.offerCodeRedemption(isPresented:onCompletion:)`. Xcode 27 adds a form that takes a set of options and returns a `VerificationResult`, so verify, deliver and finish as for any purchase. Offer codes now work for consumables, non-consumables and non-renewing subscriptions as well as auto-renewables.
+- Monthly billing with a 12-month commitment (iOS 26.4+, built with the 26.5 SDK or later): read `product.subscription?.pricingTerms`, pick the term whose `billingPlanType == .monthly`, show both `billingDisplayPrice` and `commitmentInfo.price`, and buy with `product.purchase(options: [.billingPlanType(.monthly)])`. `SubscriptionStoreView` takes `.preferredSubscriptionPricingTerms { _, info in ... }`. Billing plan data appears only in storefronts that offer it, so always handle the absent case.
+- Win-back offers for lapsed subscribers are configured in App Store Connect and testable in the StoreKit configuration file.
+
+## 7. App purchase verification (`AppTransaction`)
+- `try await AppTransaction.shared` returns a `VerificationResult<AppTransaction>` describing the app download: `originalAppVersion`, `originalPurchaseDate`, `environment`, and (iOS 18.4) `appTransactionID` and `originalPlatform`. Use it when moving a paid app to free with in-app purchases, to grandfather existing buyers.
+- Don't parse the app receipt in new code.
+
+## 8. Testing
+- Add a StoreKit configuration file (File > New > File > StoreKit Configuration File), select it in the scheme's Run options, and test purchases, renewals, Ask to Buy, refunds, billing retry and offer codes without App Store Connect. Use the Transaction Manager (Debug > StoreKit) to inspect and refund.
+- Unit and UI tests: `import StoreKitTest`, create `SKTestSession(configurationFileNamed:)`, set `disableDialogs = true`, `clearTransactions()`, and drive time with `timeRate` for subscription renewals. Keep purchase logic behind a protocol so most tests don't need StoreKit at all.
+- Then test in Sandbox on a device with a Sandbox Apple Account before TestFlight.
+
+## 9. Review checklist
+- [ ] `Transaction.updates` listener starts at launch, once.
+- [ ] Only `.verified` transactions unlock content; `finish()` after delivery.
+- [ ] Access comes from current entitlements; refunds and revocations remove it.
+- [ ] `.pending` handled quietly; `.userCancelled` shows nothing.
+- [ ] Prices from `displayPrice`; no hard-coded prices or periods.
+- [ ] Restore button calls `AppStore.sync()` only on tap.
+- [ ] Terms of use and privacy policy reachable from the paywall.
+- [ ] Purchase logic covered by a StoreKit configuration file and `SKTestSession` tests.
