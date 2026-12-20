@@ -2169,7 +2169,7 @@
     {
       "name": "foundry-iq-skills",
       "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2193,7 +2193,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/foundry-iq-skills",
-        "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+        "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
       }
     },
     {
