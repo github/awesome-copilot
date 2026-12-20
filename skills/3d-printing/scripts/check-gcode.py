@@ -1940,7 +1940,7 @@ def check(read, a):
             # heaters; H names heaters the script cannot map to tools; C is the chamber.
             sel = rest.upper()
             p = re.search(r"P\s*([\d:]+)", sel)
-            h = re.search(r"H\s*[\d:]+", sel)
+            h = "H" in sel
             if p and ":" not in p.group(1):
                 wait_current(int(words["P"]), no, "M116 P%d" % int(words["P"]))
             if h or (p and ":" in p.group(1)):
