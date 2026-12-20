@@ -1433,8 +1433,8 @@ def check(read, a):
                     scan = scan.split("A", 1)[0]  # an unquoted object name runs to the end of the line
                 if dialect in ("marlin", None):
                     scan += " " + " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
-            more = [c + n
-                    for c, n in re.findall(r"([GMT])\s*\+?(\d+(?:\.\d+)?)(?![\d._])", scan)
+            more = [c + n.lstrip("+")
+                    for c, n in re.findall(r"([GMT])\s*([+-]?\d+(?:\.\d+)?)(?![\d._])", scan)
                     if c != "T" or cmd not in T_PARAM_CMDS]
             for c in more:
                 if base_code(c) in FORBIDDEN:
