@@ -335,7 +335,7 @@ TEXT_CMDS = {"M23", "M28", "M30", "M32", "M36", "M117"}
 # error, or no change), so such a line is not read and fails the command check.
 VALUE_WORDS = dict.fromkeys(("G0", "G1", "G2", "G3"), "XYZEIJRP")
 VALUE_WORDS.update({"G92": "XYZE", "G10": "PSR", "M104": "STRI", "M109": "STRI", "M140": "SRI",
-                    "M190": "SRI", "M116": "P", "M221": "STD", "G4": "PS", "M220": "S"})
+                    "M190": "SRI", "M116": "P", "M221": "STD", "G4": "PS", "M220": "S", "M420": "S"})
 T_PARAM_CMDS = {"M104", "M109", "M204", "M205", "M221", "M486", "M900"}
 # Klipper commands that read their parameters as numbers, beyond those the script reads.
 KLIPPER_NUMERIC = {"G4", "M73", "M106", "M204", "M220"}

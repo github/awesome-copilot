@@ -160,9 +160,9 @@ Only when the user asks, and only a file that passed the checks in `printers-and
 The upload is a copy, not the working file. Make the copy in a folder no other program writes to, check the copy, and upload that same copy. The host's stored file is then downloaded and compared with the copy's SHA-256 before anything starts it, because a checksum at upload time only covers the bytes as they arrived.
 
 ```bash
-mkdir -p out/upload
-cp out/plate.gcode out/upload/plate.gcode
-chmod 444 out/upload/plate.gcode
+mkdir -m 700 out/upload || exit 1
+cp out/plate.gcode out/upload/plate.gcode || exit 1
+chmod 444 out/upload/plate.gcode || exit 1
 _sha=$(sha256sum out/upload/plate.gcode | cut -d " " -f 1)
 python scripts/check-gcode.py out/upload/plate.gcode --bed 220x220 --max-z 250 --nozzle 190-220 --bed-temp 50-70 --parts 2 --firmware marlin
 ```
@@ -219,7 +219,8 @@ _stored=$(printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
 ```powershell
 "X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' -o out\upload\stored.gcode `
   "http://127.0.0.1:17125/server/files/gcodes/plate.gcode"
-if ((Get-FileHash out\upload\stored.gcode -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "the stored file differs from the checked copy" }
+if ($LASTEXITCODE -ne 0) { throw "could not download the stored file" }
+if ((Get-FileHash out\upload\stored.gcode -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower() -ne $sha) { throw "the stored file differs from the checked copy" }
 ```
 
 The OctoPrint commands ran against OctoPrint 2.0.3 at `127.0.0.1:15000`, the address the tunnel gives, with no printer connected. The bash and PowerShell (Windows PowerShell 5.1) uploads answered 201 with `done` true with the key read from standard input, the key was also accepted as `Authorization: Bearer`, and the size from `GET /api/files/local/<name>` matched the file. A file copied into `watched` moved to `uploads` at the same size. With no printer connected, `GET /api/printer` and a `select` command with `print` true both answered 409. OctoPrint also reports `effectivePrint` false whenever no printer is connected, so these runs do not test the start option; leaving it off rests on the form value and the documented default. The `ssh` tunnel commands were checked with `ssh -G` (OpenSSH 9.5 for Windows) but not run against a host. The Moonraker commands, and the stored-copy download checks for both hosts, come from the hosts' documentation and were not run.
