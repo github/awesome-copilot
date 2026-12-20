@@ -2366,7 +2366,9 @@ def check(read, a):
             # supports and brims included: --travel covers only moves outside the objects.
             placed = None not in (x0, y0, pos["X"], pos["Y"])
             off_bed = None
-            if a.travel and placed and fresh > EPS and any(st["current"] is not None for st in styles.values()):
+            if (a.travel and placed and fresh > EPS
+                    and (any(st["current"] is not None for st in styles.values())
+                         or (feature and any(f in feature for f in ("skirt", "brim", "support"))))):
                 for px, py in [(x0, y0), (pos["X"], pos["Y"])] + path_xy:
                     for ax, v in (("X", px), ("Y", py)):
                         miss = max(bed_xy[ax][0] - v, v - bed_xy[ax][1])
@@ -2379,14 +2381,13 @@ def check(read, a):
                 if off_bed:
                     miss, ax, v = off_bed
                     names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
-                                    for st in styles.values() if st["current"] is not None}, key=str)
+                                    for st in styles.values() if st["current"] is not None}, key=str) or [feature or "unlabeled"]
                     where = ("X%s Y%s, %s mm outside the bed's radius %s around X%s Y%s" % (
                         fmt(v[0]), fmt(v[1]), fmt(miss), fmt(bed_circle[2]), fmt(bed_circle[0]), fmt(bed_circle[1]))
                         if ax == "XY" else "%s%s, outside the bed %s %s to %s" % (
                         ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1])))
                     oob.add((no, "object %s extrudes at %s (--travel covers only moves outside the objects, "
                              "such as a purge line)" % (clip(str(names[0]), 40), where)))
-
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
             z = pos["Z"]
