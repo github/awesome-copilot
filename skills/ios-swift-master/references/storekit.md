@@ -29,7 +29,8 @@ StoreKit 2 (iOS 15+) for products, purchases, entitlements, subscriptions and th
 final class Store {
     private(set) var products: [Product] = []
     private(set) var purchasedIDs: Set<String> = []
-    private(set) var accessChangesAt: Date?            // next time a subscription period or pass ends
+    private(set) var accessChangesAt: Date?            // next time a period, grace period or pass ends
+    static let groupID = "21430000"                     // your subscription group ID
     @ObservationIgnored private let ledger: ConsumableLedger
 
     init(ledger: ConsumableLedger) { self.ledger = ledger }
@@ -59,10 +60,15 @@ final class Store {
     func deliver(_ transaction: Transaction) async throws {
         if transaction.productType == .consumable {
             // Consumables never appear in currentEntitlements. Credit them here, once,
-            // and persist the credit before the caller finishes the transaction.
-            try await ledger.credit(transaction.productID,
-                                    quantity: transaction.purchasedQuantity,
-                                    transactionID: transaction.id)
+            // and persist the change before the caller finishes the transaction.
+            if transaction.revocationDate != nil {
+                // Refunded: never credit it, and take back a credit already given.
+                try await ledger.revoke(transactionID: transaction.id)
+            } else {
+                try await ledger.credit(transaction.productID,
+                                        quantity: transaction.purchasedQuantity,
+                                        transactionID: transaction.id)
+            }
         }
         // Don't unlock anything else from this one transaction: it can be expired,
         // revoked or replaced by an upgrade. Recompute access from the entitlements.
@@ -70,11 +76,16 @@ final class Store {
     }
 }
 
-/// Durable, idempotent credit for consumables. Save the balance and the processed
-/// transaction IDs in one write (SwiftData, a file or your server), and ignore an ID
-/// you have already credited, because StoreKit can deliver a transaction again.
+/// Durable, idempotent credits for consumables. Save the balance and each transaction
+/// ID's state (credited or revoked) in one write (SwiftData, a file or your server).
+/// StoreKit can deliver a transaction again, and a refund arrives later as the same
+/// transaction with a `revocationDate`, so both calls must be safe to repeat.
 protocol ConsumableLedger: Sendable {
+    /// Adds the credit unless this ID was already credited or revoked.
     func credit(_ productID: String, quantity: Int, transactionID: UInt64) async throws
+    /// Marks this ID revoked and takes back its credit if it was given, following your
+    /// refund policy (for example, the balance may go negative or be clamped at zero).
+    func revoke(transactionID: UInt64) async throws
 }
 ```
 - `Product.products(for:)` returns only IDs that exist and are available in the storefront. A missing product is not an error; handle the empty case.
@@ -97,6 +108,9 @@ struct ShopApp: App {
                 .task {
                     await store.refreshEntitlements()   // access at launch
                     await store.listen()                // lives as long as the window
+                }
+                .subscriptionStatusTask(for: Store.groupID) { _ in
+                    await store.refreshEntitlements()   // renewals, billing issues, grace ending
                 }
                 .task(id: store.accessChangesAt) {
                     // Drop access when a period or pass ends, even while the app stays open.
@@ -137,9 +151,12 @@ func refreshEntitlements() async {
               transaction.revocationDate == nil else { continue }
         entitled.append(transaction)
     }
-    // The device clock can be set back. Never let "now" be earlier than the newest
-    // App Store-signed date you have. This is a floor, not real enforcement.
-    let now = max(Date.now, entitled.map(\.signedDate).max() ?? .distantPast)
+    // The device clock can be set back. Never let "now" fall below the newest
+    // App Store-signed date or the latest time this app has already seen.
+    // This narrows the gap; it is not enforcement (see the note below).
+    let seen = UserDefaults.standard.object(forKey: "store.clockFloor") as? Date ?? .distantPast
+    let now = max(Date.now, seen, entitled.map(\.signedDate).max() ?? .distantPast)
+    UserDefaults.standard.set(now, forKey: "store.clockFloor")
 
     var ids: Set<String> = []
     var nextChange: Date?
@@ -151,8 +168,15 @@ func refreshEntitlements() async {
             nextChange = min(nextChange ?? end, end)
         case .autoRenewable:
             // currentEntitlements already drops expired periods and keeps grace periods.
-            // Ask it again when this period ends.
-            if let end = transaction.expirationDate, end > now {
+            // Ask it again when this period ends, or when billing grace ends.
+            var end = transaction.expirationDate
+            if let status = await transaction.subscriptionStatus,           // iOS 17+
+               case .verified(let renewal) = status.renewalInfo,
+               let graceEnd = renewal.gracePeriodExpirationDate,
+               graceEnd > (end ?? .distantPast) {
+                end = graceEnd
+            }
+            if let end, end > now {
                 nextChange = min(nextChange ?? end, end)
             }
         default:
@@ -172,7 +196,7 @@ func nonRenewingEnd(for transaction: Transaction) -> Date? {
 }
 ```
 - `currentEntitlements` holds non-consumables, active auto-renewable subscriptions (subscribed or in grace period) and every non-renewing subscription, even finished ones. It never sets `expirationDate` for a non-renewing subscription, so compute the end date yourself (or on your server) and check it before granting access.
-- An on-device end-date check trusts the device clock, and the `signedDate` floor only stops the clock going back past your newest transaction. When access must hold up (paid content, regulated features), have your server check the end date against server time with the App Store Server API, and decide what an offline user gets, for example the last server answer for a short grace window.
+- An on-device end-date check trusts the device clock. The floor (newest `signedDate`, and the latest time the app has seen) stops the clock going back past what the app already knows, but a reinstall resets it. When access must hold up (paid content, regulated features), have your server check the end date against server time with the App Store Server API, and decide what an offline user gets, for example the last server answer for a short grace window.
 - For one product, use `Transaction.currentEntitlements(for:)` (iOS 18.4). The single-value `Transaction.currentEntitlement(for:)` is deprecated because a customer can have more than one entitling transaction, such as their own plus Family Sharing.
 - `Transaction.latest(for:)` gives the latest transaction for a product, including expired ones. Use the latest transaction for an accurate `expirationDate`.
 - Subscription state: `product.subscription?.status` returns `[Product.SubscriptionInfo.Status]`, with `state` (`.subscribed`, `.expired`, `.inGracePeriod`, `.inBillingRetryPeriod`, `.revoked`) and a verified `renewalInfo`. In SwiftUI, `.subscriptionStatusTask(for: groupID) { statuses in ... }` (iOS 17) keeps it current.
@@ -206,8 +230,8 @@ func nonRenewingEnd(for transaction: Transaction) -> Date? {
 - [ ] `Transaction.updates` listener starts at launch, once.
 - [ ] Only `.verified` transactions unlock content; `finish()` after delivery.
 - [ ] Access comes from current entitlements; refunds and revocations remove it.
-- [ ] Consumables credited once by `transaction.id`, saved before `finish()`.
-- [ ] Access rechecked when a period ends and when the app becomes active; server checks end dates where access must hold up.
+- [ ] Consumables credited once by `transaction.id`, saved before `finish()`; refunds (`revocationDate`) never credit and take back a credit already given.
+- [ ] Access rechecked when a period or grace period ends, on subscription status changes and when the app becomes active; server checks end dates where access must hold up.
 - [ ] `.pending` handled quietly; `.userCancelled` shows nothing.
 - [ ] Prices from `displayPrice`; no hard-coded prices or periods.
 - [ ] Restore button calls `AppStore.sync()` only on tap.
