@@ -408,26 +408,57 @@ class StlChecks(Base):
         self.assertEqual((code, status(out, "shells"), status(out, "outward")), (1, "FAIL", "FAIL"), out)
         self.assertIn("1 shell touches or crosses itself", out)
 
-    def test_contact_test_stops_within_its_work_budget(self):
-        # A large face crossed by a thin tube is cut into pieces as small as the tube's facets;
-        # a small work budget must stop the cutting long before it fills memory.
+    def test_shell_crossing_itself_at_a_shared_corner_fails(self):
+        # A bipyramid on a triangle: every two facets share a corner. With the lower apex
+        # outside the triangle, its edges pierce the upper faces.
+        e = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0)]
+
+        def bipyramid(top, bottom):
+            return ([(e[0], e[1], top), (e[1], e[2], top), (e[2], e[0], top)]
+                    + [(e[1], e[0], bottom), (e[2], e[1], bottom), (e[0], e[2], bottom)])
+
+        code, out = self.scheck(binary_stl(bipyramid((2.0, 2.0, 10.0), (8.0, 8.0, 5.0))))
+        self.assertEqual((code, status(out, "shells"), status(out, "outward")), (1, "FAIL", "FAIL"), out)
+        self.assertIn("1 shell touches or crosses itself", out)
+        code, out = self.scheck(binary_stl(bipyramid((2.0, 2.0, 10.0), (2.0, 2.0, -5.0))))
+        self.assertEqual(code, 0, out)
+
+    def stl_in_process(self, tris, budget, extra=()):
+        """Run check-stl.py's main with a small contact work budget: its exit code, its
+        report, and the peak memory it allocated."""
         spec = importlib.util.spec_from_file_location("check_stl", os.path.join(SCRIPTS, "check-stl.py"))
         check_stl = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(check_stl)
-        check_stl.CROSS_BUDGET, check_stl.CROSS_PER_FACET = 100000, 0
-        tris = cube(36.0, (-12.0, -12.0, 1.8)) + tube((0.1, 0.1, 0.1), (3.5, 3.5, 3.5), 0.002, 240)
+        check_stl.CROSS_BUDGET, check_stl.CROSS_PER_FACET = budget, 0
         path = self.write("part.stl", binary_stl(tris))
         out = io.StringIO()
         tracemalloc.start()
         try:
             with contextlib.redirect_stdout(out):
-                code = check_stl.main([path])
+                code = check_stl.main([path] + list(extra))
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        self.assertEqual((code, status(out.getvalue(), "outward")), (1, "FAIL"), out.getvalue())
-        self.assertIn("too many facets lie close together", out.getvalue())
+        return code, out.getvalue(), peak
+
+    def test_contact_test_stops_within_its_work_budget(self):
+        # A large face crossed by a thin tube is cut into pieces as small as the tube's facets;
+        # a small work budget must stop the cutting long before it fills memory.
+        tris = cube(36.0, (-12.0, -12.0, 1.8)) + tube((0.1, 0.1, 0.1), (3.5, 3.5, 3.5), 0.002, 240)
+        code, out, peak = self.stl_in_process(tris, 100000)
+        self.assertEqual((code, status(out, "outward")), (1, "FAIL"), out)
+        self.assertIn("too many facets lie close together", out)
         self.assertLess(peak, 16 << 20)
+
+    def test_many_overlapping_shells_are_not_all_held_at_once(self):
+        # A thousand loose sheets whose boxes all overlap make half a million pairs of shells;
+        # they are compared as they are found, not gathered first.
+        sheets = [((x, y, 0.0), (x + 20.0, y, 0.0), (x, y + 20.0, 20.0))
+                  for x, y in ((0.01 * (n % 50), 0.01 * (n // 50)) for n in range(1000))]
+        code, out, peak = self.stl_in_process(sheets, 1000000, ["--shells", "1000"])
+        self.assertEqual((code, status(out, "outward")), (1, "FAIL"), out)
+        self.assertIn("too many facets lie close together", out)
+        self.assertLess(peak, 12 << 20)
 
     def test_read_errors_exit_2(self):
         truncated = binary_stl(cube())[:-50]
