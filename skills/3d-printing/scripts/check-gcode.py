@@ -1880,6 +1880,9 @@ def check(read, a):
         elif cmd == "G28" and rrf and not a.plain_homing:
             unreadable("G28 (homing files)", no)
         elif cmd == "G28":
+            if dialect == "marlin" and "O" in rest.upper():
+                note_unknown("conditional G28 homing is not modeled", no)
+                continue
             axis_params = (set(re.findall(r"[A-Z_]+", rest.upper())) if dialect == "klipper"
                            else set(rest.upper()))
             axes = [ax for ax in "XYZ" if ax in axis_params] or list("XYZ")
