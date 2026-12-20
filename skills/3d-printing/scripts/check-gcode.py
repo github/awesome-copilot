@@ -1424,7 +1424,8 @@ def check(read, a):
                 # text included, quoted or not.
                 if rrf and '"' in rest:
                     pass
-                elif cmd in ("M117", "M118") and dialect in ("marlin", None):
+                    # Legacy Marlin treats G without a numeric suffix as G0 too.
+                    scan = "G0" if "G" in rest else ""
                     scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
                 else:
                     scan = ""
@@ -1489,7 +1490,7 @@ def check(read, a):
                         fw_retracted.discard(None)
                 select(t, no)
             else:
-                if dialect == "marlin" and t != active:
+                if dialect in ("marlin", "rrf") and t != active:
                     unresolved.add((no, "%s may move axes during a printer-specific tool change" % cmd))
                     pos.update(dict.fromkeys("XYZ"))
                     file_xy.update(dict.fromkeys("XY"))
@@ -1976,6 +1977,9 @@ def check(read, a):
                 heat_fail.add((no, "G11 unretract: " + (st["why"] or "no nozzle wait (M109) before it")))
                 g11_fail = True
         elif cmd in ("M140", "M190"):
+            if rrf and words.get("P", 0) != 0:
+                note_unknown("nonzero bed selector is not modeled", no)
+                continue
             # Klipper reads only S (none turns the bed off), and its M190 holds a hotter bed only
             # under control: pid. Marlin reads S before R; RepRapFirmware's M190 reads R before S.
             # M190 R waits for the bed to cool as well.
