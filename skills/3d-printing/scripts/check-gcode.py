@@ -1489,6 +1489,12 @@ def check(read, a):
                         fw_retracted.discard(None)
                 select(t, no)
             else:
+                if dialect == "marlin" and t != active:
+                    unresolved.add((no, "%s may move axes during a printer-specific tool change" % cmd))
+                    pos.update(dict.fromkeys("XYZ"))
+                    file_xy.update(dict.fromkeys("XY"))
+                    home_left.clear()
+                    offsets_unknown(cmd, no)
                 select(t, no)
             continue
 
@@ -1911,7 +1917,7 @@ def check(read, a):
             if e_rule == "klipper":
                 targets = [(words.get("S", 0.0), pid)]
             elif dialect == "marlin":
-                targets = [(words[k], k == "R") for k in "SR" if k in words][:1]  # Marlin reads S before R
+                targets = [(words[k], k == "R") for k in ("S" if cmd == "M104" else "SR") if k in words][:1]
             else:
                 # RepRapFirmware takes R before S as the new target: on M109 always, and on M104
                 # up to 3.5 (3.6 ignores M104 R). Other firmware may do either. Follow both, R last.
@@ -1978,7 +1984,8 @@ def check(read, a):
             elif rrf and cmd == "M190":
                 v, both = words.get("R", words.get("S")), "R" in words
             else:
-                v, both = words.get("S", words.get("R")), cmd == "M190" and "S" not in words and "R" in words
+                v = words.get("S") if dialect == "marlin" and cmd == "M140" else words.get("S", words.get("R"))
+                both = cmd == "M190" and "S" not in words and "R" in words
             if v is not None:
                 set_bed(v, no, cmd, cmd == "M190", both)
         elif cmd == "M220":
