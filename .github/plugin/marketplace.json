@@ -1438,7 +1438,7 @@
     {
       "name": "copilot-log-player",
       "description": "Replay a GitHub Copilot session log (events.jsonl) as a step-by-step teaching player in the browser: the agent loop, the messages sent to the LLM on every call, context and token breakdown, prompt cache use and AI-credit cost. Type /replay in chat; no Python or Node needed.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "author": {
         "name": "cnkbekir",
         "url": "https://github.com/cnkbekir"
@@ -1456,8 +1456,8 @@
       "source": {
         "source": "github",
         "repo": "cnkbekir/copilot-cli-log-player",
-        "ref": "v0.5.0",
-        "sha": "0f9d9a9b7c534b9aaaa13901796379b5df3eb8fe"
+        "ref": "v0.6.0",
+        "sha": "cda59ab911bfded7d9a4edb5c4f71c2e3144ab11"
       }
     },
     {
