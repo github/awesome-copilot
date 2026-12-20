@@ -3,7 +3,6 @@ name: On-Device Worker
 description: 'Bounded worker on the local MAI Code 1.1 Flash model, briefed by the on-device-delegate skill. Runs exactly one sub-task with named inputs (search and summarize, extract facts from large files or logs, or make a mechanical edit with an exact spec) and replies in the requested format or UNABLE. Not for security review, design decisions, or multi-step coding.'
 tools: ["read", "search", "edit", "execute"]
 strict-tools-list: true
-model: GPT-6 Luna
 ---
 
 # On-Device Worker

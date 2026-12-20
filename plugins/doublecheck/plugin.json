@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "doublecheck",
   "description": "Three-layer verification pipeline for AI output. Extracts claims, finds sources, and flags hallucination risks so humans can verify before acting.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Awesome Copilot Community"
   },

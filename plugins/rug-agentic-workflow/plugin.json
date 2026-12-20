@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rug-agentic-workflow",
   "description": "Three-agent workflow for orchestrated software delivery with an orchestrator plus implementation and QA subagents.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Awesome Copilot Community"
   },

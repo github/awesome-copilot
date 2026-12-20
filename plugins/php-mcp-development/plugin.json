@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "php-mcp-development",
   "description": "Comprehensive resources for building Model Context Protocol servers using the official PHP SDK with attribute-based discovery, including best practices, project generation, and expert assistance",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Awesome Copilot Community"
   },

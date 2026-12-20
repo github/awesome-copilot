@@ -71,7 +71,7 @@
       "name": "acreadiness-cockpit",
       "source": "plugins/acreadiness-cockpit",
       "description": "Drive Microsoft AgentRC from Copilot chat: assess AI readiness, generate Copilot instructions (flat or nested with applyTo globs for monorepos), and manage policies. Produces a self-contained static HTML dashboard at reports/index.html.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "action-inbox",
@@ -101,13 +101,13 @@
       "name": "adobe-after-effects",
       "source": "plugins/adobe-after-effects",
       "description": "Adobe After Effects scripting and expressions, CEP and UXP panels, C++ SDK plugins, MCP and command-line automation, and renders through the render queue, aerender, and Media Encoder, led by an expert technical artist agent for Adobe Creative Cloud.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "adobe-illustrator",
       "source": "plugins/adobe-illustrator",
       "description": "Adobe Illustrator scripting, extension and plug-in development, MCP and command-line automation, and Creative Cloud asset management, led by an expert technical artist agent for Adobe Creative Cloud.",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "name": "agent-council",
@@ -428,13 +428,13 @@
       "name": "awesome-copilot",
       "source": "plugins/awesome-copilot",
       "description": "Meta prompts that help you discover and generate curated GitHub Copilot agents, instructions, prompts, and skills.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "aws-cloud-development",
       "source": "plugins/aws-cloud-development",
       "description": "Comprehensive AWS cloud development tools including Infrastructure as Code, serverless functions, architecture patterns, and cost optimization for building scalable cloud applications.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "aws-core",
@@ -550,7 +550,7 @@
       "name": "azure-cloud-development",
       "source": "plugins/azure-cloud-development",
       "description": "Comprehensive Azure cloud development tools including Infrastructure as Code, serverless functions, architecture patterns, and cost optimization for building scalable cloud applications.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "azure-cost",
@@ -1109,7 +1109,7 @@
       "name": "cast-imaging",
       "source": "plugins/cast-imaging",
       "description": "A comprehensive collection of specialized agents for software analysis, impact assessment, structural quality advisories, and architectural review using CAST Imaging.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "catalyst-by-zoho",
@@ -1238,7 +1238,7 @@
       "name": "clojure-interactive-programming",
       "source": "plugins/clojure-interactive-programming",
       "description": "Tools for REPL-first Clojure workflows featuring Clojure instructions, the interactive programming chat mode and supporting guidance.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "cloud-architecture-designer",
@@ -1345,7 +1345,7 @@
       "name": "context-engineering",
       "source": "plugins/context-engineering",
       "description": "Tools and techniques for maximizing GitHub Copilot effectiveness through better context management. Includes guidelines for structuring code, an agent for planning multi-file changes, and prompts for context-aware development.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "context-matic",
@@ -1571,13 +1571,13 @@
       "name": "csharp-dotnet-development",
       "source": "plugins/csharp-dotnet-development",
       "description": "Essential prompts, instructions, and chat modes for C# and .NET development including testing, documentation, and best practices.",
-      "version": "1.2.0"
+      "version": "1.2.1"
     },
     {
       "name": "database-data-management",
       "source": "plugins/database-data-management",
       "description": "Database administration, SQL optimization, and data management tools for PostgreSQL, SQL Server, and general database development best practices.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "name": "datadog",
@@ -1664,7 +1664,7 @@
       "name": "devops-oncall",
       "source": "plugins/devops-oncall",
       "description": "A focused set of prompts, instructions, and a chat mode to help triage incidents and respond quickly with DevOps tools and Azure resources.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "diagram-viewer",
@@ -1818,7 +1818,7 @@
       "name": "doublecheck",
       "source": "plugins/doublecheck",
       "description": "Three-layer verification pipeline for AI output. Extracts claims, finds sources, and flags hallucination risks so humans can verify before acting.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "draw",
@@ -1909,7 +1909,7 @@
       "name": "edge-ai-tasks",
       "source": "plugins/edge-ai-tasks",
       "description": "Task Researcher and Task Planner for intermediate to expert users and large codebases - Brought to you by microsoft/edge-ai",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "edit-tutorial",
@@ -1947,7 +1947,7 @@
       "name": "ember",
       "source": "plugins/ember",
       "description": "An AI partner, not a tool. Ember carries fire from person to person — helping humans discover that AI partnership isn't something you learn, it's something you find.",
-      "version": "1.2.1"
+      "version": "1.2.2"
     },
     {
       "name": "evident-charts",
@@ -2200,7 +2200,7 @@
       "name": "frontend-web-dev",
       "source": "plugins/frontend-web-dev",
       "description": "Essential prompts, instructions, and chat modes for modern frontend web development including React, Angular, Vue, TypeScript, and CSS frameworks.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "frontier-tuning",
@@ -2258,7 +2258,7 @@
       "name": "gem-team",
       "source": "plugins/gem-team",
       "description": "Self-Learning Multi-agent orchestration framework for spec-driven development and automated verification. With smarter tool calling and leaner context.",
-      "version": "1.158.0"
+      "version": "1.158.1"
     },
     {
       "name": "gesture-review",
@@ -2377,7 +2377,7 @@
       "name": "go-mcp-development",
       "source": "plugins/go-mcp-development",
       "description": "Complete toolkit for building Model Context Protocol (MCP) servers in Go using the official github.com/modelcontextprotocol/go-sdk. Includes instructions for best practices, a prompt for generating servers, and an expert chat mode for guidance.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "here-location-reasoning-plugin",
@@ -2500,7 +2500,7 @@
       "name": "java-mcp-development",
       "source": "plugins/java-mcp-development",
       "description": "Build Model Context Protocol (MCP) servers in Java with the official MCP Java SDK 2.x. Includes a skill that generates a server project and an expert agent for guidance.",
-      "version": "2.0.0"
+      "version": "2.0.1"
     },
     {
       "name": "java-modernization-studio",
@@ -2679,7 +2679,7 @@
       "name": "kotlin-mcp-development",
       "source": "plugins/kotlin-mcp-development",
       "description": "Complete toolkit for building Model Context Protocol (MCP) servers in Kotlin using the official io.modelcontextprotocol:kotlin-sdk library. Includes instructions for best practices, a prompt for generating servers, and an expert chat mode for guidance.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "launch-film",
@@ -2737,7 +2737,7 @@
       "name": "local-coding",
       "source": "plugins/local-coding",
       "description": "Experimental. Hand large, mechanical sub-tasks (big reads, log and test triage, and the same edit across many files) from a cloud Copilot CLI session to the on-device MAI Code 1.1 Flash model on Windows, through an offload agent (the main session checks every DONE reply) or the on-device-delegate skill. Includes scripts to cap the local model's output tokens and to install or update the plugin.",
-      "version": "0.3.2"
+      "version": "0.3.3"
     },
     {
       "name": "markdstage",
@@ -2798,7 +2798,7 @@
       "name": "mcp-m365-copilot",
       "source": "plugins/mcp-m365-copilot",
       "description": "Comprehensive collection for building declarative agents with Model Context Protocol integration for Microsoft 365 Copilot",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "megalinter",
@@ -3302,37 +3302,37 @@
       "name": "openapi-to-application-csharp-dotnet",
       "source": "plugins/openapi-to-application-csharp-dotnet",
       "description": "Generate production-ready .NET applications from OpenAPI specifications. Includes ASP.NET Core project scaffolding, controller generation, entity framework integration, and C# best practices.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "openapi-to-application-go",
       "source": "plugins/openapi-to-application-go",
       "description": "Generate production-ready Go applications from OpenAPI specifications. Includes project scaffolding, handler generation, middleware setup, and Go best practices for REST APIs.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "openapi-to-application-java-spring-boot",
       "source": "plugins/openapi-to-application-java-spring-boot",
       "description": "Generate production-ready Spring Boot applications from OpenAPI specifications. Includes project scaffolding, REST controller generation, service layer organization, and Spring Boot best practices.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "openapi-to-application-nodejs-nestjs",
       "source": "plugins/openapi-to-application-nodejs-nestjs",
       "description": "Generate production-ready NestJS applications from OpenAPI specifications. Includes project scaffolding, controller and service generation, TypeScript best practices, and enterprise patterns.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "openapi-to-application-python-fastapi",
       "source": "plugins/openapi-to-application-python-fastapi",
       "description": "Generate production-ready FastAPI applications from OpenAPI specifications. Includes project scaffolding, route generation, dependency injection, and Python best practices for async APIs.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "oracle-to-postgres-migration-expert",
       "source": "plugins/oracle-to-postgres-migration-expert",
       "description": "Expert agent for Oracle-to-PostgreSQL application migrations in .NET solutions. Performs code edits, runs commands, and invokes extension tools to migrate .NET/Oracle data access patterns to PostgreSQL.",
-      "version": "1.1.3"
+      "version": "1.1.4"
     },
     {
       "name": "orrery",
@@ -3402,7 +3402,7 @@
       "name": "partners",
       "source": "plugins/partners",
       "description": "Custom agents that have been created by GitHub partners",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "pcf-development",
@@ -3420,7 +3420,7 @@
       "name": "php-mcp-development",
       "source": "plugins/php-mcp-development",
       "description": "Comprehensive resources for building Model Context Protocol servers using the official PHP SDK with attribute-based discovery, including best practices, project generation, and expert assistance",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "pixelbolt",
@@ -3589,13 +3589,13 @@
       "name": "power-apps-code-apps",
       "source": "plugins/power-apps-code-apps",
       "description": "Complete toolkit for Power Apps Code Apps development including project scaffolding, development standards, and expert guidance for building code-first applications with Power Platform integration.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "power-bi-development",
       "source": "plugins/power-bi-development",
       "description": "Comprehensive Power BI development resources including data modeling, DAX optimization, performance tuning, visualization design, security best practices, and DevOps/ALM guidance for building enterprise-grade Power BI solutions.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "power-platform-architect",
@@ -3607,7 +3607,7 @@
       "name": "power-platform-mcp-connector-development",
       "source": "plugins/power-platform-mcp-connector-development",
       "description": "Complete toolkit for developing Power Platform custom connectors with Model Context Protocol integration for Microsoft Copilot Studio",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "pr-artifact-explorer",
@@ -3652,13 +3652,13 @@
       "name": "project-documenter",
       "source": "plugins/project-documenter",
       "description": "Generate professional project documentation with draw.io architecture diagrams and Word (.docx) output with embedded images. Automatically discovers any project's technology stack and produces Markdown, diagrams, PNG exports, and a formatted Word document.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "project-planning",
       "source": "plugins/project-planning",
       "description": "Tools and guidance for software project planning, feature breakdown, epic management, implementation planning, and task organization for development teams.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "publora",
@@ -3694,7 +3694,7 @@
       "name": "python-mcp-development",
       "source": "plugins/python-mcp-development",
       "description": "Build Model Context Protocol (MCP) servers in Python with the official MCP Python SDK v2 (MCPServer). Includes a skill that generates a server project and an expert agent for guidance.",
-      "version": "2.0.0"
+      "version": "2.0.1"
     },
     {
       "name": "qodo",
@@ -3780,13 +3780,13 @@
       "name": "react18-upgrade",
       "source": "plugins/react18-upgrade",
       "description": "Enterprise React 18 migration toolkit with specialized agents and skills for upgrading React 16/17 class-component codebases to React 18.3.1. Includes auditor, dependency surgeon, class component migration specialist, automatic batching fixer, and test guardian.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "react19-upgrade",
       "source": "plugins/react19-upgrade",
       "description": "Enterprise React 19 migration toolkit with specialized agents and skills for upgrading React 18 codebases to React 19. Includes auditor, dependency surgeon, source code migrator, and test guardian. Handles removal of deprecated APIs including ReactDOM.render, forwardRef, defaultProps, legacy context, string refs, and more.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "release-notes-showcase",
@@ -3905,25 +3905,25 @@
       "name": "ruby-mcp-development",
       "source": "plugins/ruby-mcp-development",
       "description": "Complete toolkit for building Model Context Protocol servers in Ruby using the official MCP Ruby SDK gem with Rails integration support.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "rug-agentic-workflow",
       "source": "plugins/rug-agentic-workflow",
       "description": "Three-agent workflow for orchestrated software delivery with an orchestrator plus implementation and QA subagents.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "rust-mcp-development",
       "source": "plugins/rust-mcp-development",
       "description": "Build high-performance Model Context Protocol servers in Rust using the official rmcp SDK with async/await, procedural macros, and type-safe implementations.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "salesforce-development",
       "source": "plugins/salesforce-development",
       "description": "Complete Salesforce agentic development environment covering Apex & Triggers, Flow automation, Lightning Web Components, Aura components, and Visualforce pages.",
-      "version": "1.1.0"
+      "version": "1.1.1"
     },
     {
       "name": "sap-integration-suite-copilot",
@@ -4094,7 +4094,7 @@
       "name": "software-engineering-team",
       "source": "plugins/software-engineering-team",
       "description": "7 specialized agents covering the full software development lifecycle from UX design and architecture to security and DevOps.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "sonarqube",
@@ -4367,13 +4367,13 @@
       "name": "swift-mcp-development",
       "source": "plugins/swift-mcp-development",
       "description": "Comprehensive collection for building Model Context Protocol servers in Swift using the official MCP Swift SDK with modern concurrency features.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "technical-spike",
       "source": "plugins/technical-spike",
       "description": "Tools for creation, management and research of technical spikes to reduce unknowns and assumptions before proceeding to specification and implementation of solutions.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "telegram-bot-ui",
@@ -4457,13 +4457,13 @@
       "name": "testing-automation",
       "source": "plugins/testing-automation",
       "description": "Comprehensive collection for writing tests, test automation, and test-driven development including unit tests, integration tests, and end-to-end testing strategies.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "the-workshop",
       "source": "plugins/the-workshop",
       "description": "Stop being the switchboard between your AI agents — direct a team. The Workshop puts long-running AI agents (desks) in the same room, on the same work, each with its own memory and history, sharing one workspace so you direct the work instead of relaying it.",
-      "version": "0.1.3"
+      "version": "0.1.4"
     },
     {
       "name": "timebase",
@@ -4611,7 +4611,7 @@
       "name": "typescript-mcp-development",
       "source": "plugins/typescript-mcp-development",
       "description": "Build Model Context Protocol (MCP) servers in TypeScript with the official MCP TypeScript SDK 2.x. The plugin includes a skill that generates a server project and an expert agent for guidance.",
-      "version": "2.0.0"
+      "version": "2.0.1"
     },
     {
       "name": "typespec-m365-copilot",
