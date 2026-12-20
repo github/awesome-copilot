@@ -73,6 +73,7 @@ final class RosterStore {
     var searchText = ""
 
     @ObservationIgnored private let api: RosterAPI
+    @ObservationIgnored private var loadID = 0
 
     init(api: RosterAPI) { self.api = api }
 
@@ -82,18 +83,23 @@ final class RosterStore {
     }
 
     func load() async {
+        loadID += 1
+        let id = loadID
         phase = .loading
         do {
-            crew = try await api.fetchCrew()
+            let fetched = try await api.fetchCrew()
+            guard id == loadID else { return }   // a newer load owns the state now
+            crew = fetched
             phase = .loaded
         } catch is CancellationError {
-            phase = .idle
+            if id == loadID { phase = .idle }
         } catch {
-            phase = .failed(error.localizedDescription)
+            if id == loadID { phase = .failed(error.localizedDescription) }
         }
     }
 }
 ```
+- Two loads can overlap (pull to refresh during the first load). Tag each one, as `loadID` does, so only the newest writes `crew` and `phase`.
 - Views track only properties they actually read in `body`. Reading `store.crew.count` tracks `crew`.
 - Computed properties are tracked through the stored properties they read.
 - `@ObservationIgnored` for dependencies, caches, tasks, and anything that should not trigger updates.

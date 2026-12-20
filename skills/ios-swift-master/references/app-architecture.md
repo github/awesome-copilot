@@ -59,26 +59,32 @@ final class ScheduleStore {
     }
 
     private(set) var state: State = .idle
+    @ObservationIgnored private var loadID = 0   // only the newest load may publish
     @ObservationIgnored private let client: ScheduleClient
     @ObservationIgnored private let logger = Logger(subsystem: "com.example.ops", category: "Schedule")
 
     init(client: ScheduleClient) { self.client = client }
 
     func load(month: Date) async {
-        let previous = state
+        loadID += 1
+        let id = loadID
         state = .loading
         do {
             let days = try await client.days(in: month)
+            guard id == loadID else { return }   // a newer load started; its result wins
             state = days.isEmpty ? .empty : .loaded(days)
         } catch is CancellationError {
-            state = previous   // don't leave a spinner behind; the next load sets the real state
+            guard id == loadID else { return }
+            state = .idle   // never leave a spinner behind; .idle lets the view load again
         } catch {
+            guard id == loadID else { return }
             logger.error("Schedule load failed: \(error.localizedDescription, privacy: .public)")
             state = .failed(message: String(localized: "Could not load your schedule."))
         }
     }
 }
 ```
+- Overlapping loads (a fast month switch, a pull to refresh during a load) finish in any order. The `loadID` check lets only the newest request write `state`, so a slow older response can't replace newer data or strand `.loading`. Prefer `.task(id: month)` in the view too, which cancels the previous load when the month changes.
 
 ## 4. Modularization with SwiftPM
 ```swift
