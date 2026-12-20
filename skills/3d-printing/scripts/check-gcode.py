@@ -1616,6 +1616,7 @@ def check(read, a):
             # its named parameter passes; nothing else in the call is taken on trust.
             # A flow it sets (M221) is not seen, as the extrusion check says.
             nozzle_p, bed_p = macros[key]
+            unresolved.add((no, "%s may move axes inside a start macro whose motion the script does not check" % clip(key, 40)))
             for ax in "XYZ":
                 homed[ax], pos[ax] = True, None
             file_xy.update(dict.fromkeys("XY"))
@@ -1856,9 +1857,12 @@ def check(read, a):
         elif cmd == "G29" and rrf and words.get("S") == 0 and not a.plain_homing:
             unreadable("G29 S0 (probe files)", no)
         elif cmd in ("G29", "G80"):
+            unresolved.add((no, "%s may enable bed-leveling compensation whose physical Z limits the script does not check" % cmd))
             pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
             file_xy.update(dict.fromkeys("XY"))
             home_left.update("XYZ")
+        elif cmd == "M420" and words.get("S", 0.0) != 0:
+            unresolved.add((no, "M420 enables bed-leveling compensation whose physical Z limits the script does not check"))
         elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
@@ -1905,6 +1909,8 @@ def check(read, a):
         elif cmd in ("M84", "M18"):
             letters = set("XYZ") if e_rule == "klipper" else set(re.findall(r"[XYZE]", rest.upper()))
             if not letters and "S" in words:
+                if words["S"] > 0:
+                    unresolved.add((no, "%s enables a motor idle timeout whose expiry the script does not model" % cmd))
                 continue  # sets the idle timeout
             for ax in (letters & set("XYZ")) if letters else "XYZ":
                 homed[ax], pos[ax] = False, None
@@ -1934,6 +1940,8 @@ def check(read, a):
                 # RepRapFirmware takes R before S as the new target: on M109 always, and on M104
                 # up to 3.5 (3.6 ignores M104 R). Other firmware may do either. Follow both, R last.
                 targets = [(words[k], k == "R" and (rrf or "S" not in words)) for k in "SR" if k in words]
+                if cmd == "M104" and "R" in words and words.get("S") != words["R"]:
+                    temps_unverified.add((no, "M104 R is ignored by RepRapFirmware 3.6 but may set a target on older or other firmware; use S alone"))
             if not targets and cmd == "M109":
                 # With no S or R, Marlin 2 and RepRapFirmware set nothing and do not wait (Marlin
                 # 1.0 waited for the current target), so a bare M109 is no wait.
