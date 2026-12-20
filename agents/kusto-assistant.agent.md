@@ -24,6 +24,7 @@ tools:
     "usages",
     "vscodeAPI"
   ]
+model: GPT-6 Luna
 ---
 
 # Kusto Assistant: Azure Data Explorer (Kusto) Engineering Assistant

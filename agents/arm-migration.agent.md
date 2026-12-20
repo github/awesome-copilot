@@ -7,6 +7,7 @@ mcp-servers:
     command: "docker"
     args: ["run", "--rm", "-i", "-v", "${{ github.workspace }}:/workspace", "--name", "arm-mcp", "armlimited/arm-mcp:latest"]
     tools: ["skopeo", "check_image", "knowledge_base_search", "migrate_ease_scan", "mcp"]
+model: GPT-6 Luna
 ---
 
 Before starting, verify that the `arm-mcp` MCP server is installed and available. If the tools aren't available, refer to the [MCP Server Installation Guide](https://github.com/arm/mcp/blob/main/agent-integrations/agent-install-instructions.md).

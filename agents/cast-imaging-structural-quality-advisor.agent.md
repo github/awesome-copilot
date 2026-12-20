@@ -8,6 +8,7 @@ mcp-servers:
     headers:
       'x-api-key': '${input:imaging-key}'
     args: []
+model: GPT-6 Luna
 ---
 
 # CAST Imaging Structural Quality Advisor Agent

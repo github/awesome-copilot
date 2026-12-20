@@ -5,6 +5,7 @@ argument-hint: "Enter plan_id, task_id, task_definition, target_root, and role-s
 disable-model-invocation: false
 user-invocable: false
 mode: subagent
+model: GPT-6 Luna
 ---
 
 # Skill Creator

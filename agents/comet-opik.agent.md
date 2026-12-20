@@ -17,6 +17,7 @@ mcp-servers:
       OPIK_TOOLSETS: COPILOT_MCP_OPIK_TOOLSETS
       DEBUG_MODE: COPILOT_MCP_OPIK_DEBUG
     tools: ['*']
+model: GPT-6 Luna
 ---
 
 # Comet Opik Operations Guide

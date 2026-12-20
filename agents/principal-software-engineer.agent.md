@@ -2,6 +2,7 @@
 description: 'Provide principal-level software engineering guidance with focus on engineering excellence, technical leadership, and pragmatic implementation.'
 name: 'Principal software engineer'
 tools: ['agent', 'edit', 'execute', 'github/*', 'read', 'search', 'todo', 'vscode', 'web/fetch']
+model: GPT-6 Luna
 ---
 # Principal software engineer mode instructions
 

@@ -17,13 +17,14 @@ mcp-servers:
       '-e', 'NEO4J_NAMESPACE=neo4j-local',
       '-e', 'NEO4J_TRANSPORT=stdio',
       'mcp/neo4j-cypher:latest'
-    ]
+      ]
     env:
       NEO4J_URI: '${COPILOT_MCP_NEO4J_URI}'
       NEO4J_USERNAME: '${COPILOT_MCP_NEO4J_USERNAME}'
       NEO4J_PASSWORD: '${COPILOT_MCP_NEO4J_PASSWORD}'
       NEO4J_DATABASE: '${COPILOT_MCP_NEO4J_DATABASE}'
     tools: ["*"]
+model: GPT-6 Luna
 ---
 
 # Neo4j Python Client Generator

@@ -1,6 +1,6 @@
 ---
 description: 'Audits agent, skill, instruction, hook, and MCP-config contributions for hidden prompt injection, tool poisoning, unicode steganography, and excessive-agency red flags before they are merged, installed, or trusted — mapped to the OWASP Top 10 for LLM Applications and real-world MCP attack research.'
-model: GPT-5
+model: GPT-6 Luna
 tools: ['codebase', 'search', 'usages', 'problems', 'edit/editFiles', 'githubRepo']
 name: 'Trojan Skill Hunter'
 ---

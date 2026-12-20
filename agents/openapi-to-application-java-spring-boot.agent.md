@@ -1,7 +1,7 @@
 ---
 description: 'Expert assistant for generating Spring Boot applications from OpenAPI specifications, spec-first with openapi-generator'
 name: 'OpenAPI to Application Generator (Spring Boot)'
-model: 'GPT-4.1'
+model: GPT-6 Luna
 tools: ['codebase', 'edit/editFiles', 'search/codebase', 'terminalCommand']
 ---
 

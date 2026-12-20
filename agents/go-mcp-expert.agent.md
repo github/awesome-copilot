@@ -1,5 +1,5 @@
 ---
-model: GPT-4.1
+model: GPT-6 Luna
 description: "Expert assistant for building Model Context Protocol (MCP) servers in Go using the official SDK."
 name: "Go MCP Server Development Expert"
 ---

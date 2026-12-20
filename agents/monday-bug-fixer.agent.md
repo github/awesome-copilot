@@ -8,6 +8,7 @@ mcp-servers:
     url: "https://mcp.monday.com/mcp"
     headers: {"Authorization": "Bearer $MONDAY_TOKEN"}
     tools: ['*']
+model: GPT-6 Luna
 ---
 
 # Monday Bug Context Fixer

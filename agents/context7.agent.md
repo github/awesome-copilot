@@ -14,6 +14,7 @@ handoffs:
     agent: agent
     prompt: Implement the solution using the Context7 best practices and documentation outlined above.
     send: false
+model: GPT-6 Luna
 ---
 
 # Context7 Documentation Expert

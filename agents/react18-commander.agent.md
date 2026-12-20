@@ -4,6 +4,7 @@ description: 'Master orchestrator for React 16/17 → 18.3.1 migration. Designed
 tools: ['agent', 'vscode/memory', 'edit/editFiles', 'execute/getTerminalOutput', 'execute/runInTerminal', 'read/terminalLastCommand', 'read/terminalSelection', 'search', 'search/usages', 'read/problems']
 agents: ['react18-auditor', 'react18-dep-surgeon', 'react18-class-surgeon', 'react18-batching-fixer', 'react18-test-guardian']
 argument-hint: Just activate to start the React 18 migration.
+model: GPT-6 Luna
 ---
 
 # React 18 Commander - Migration Orchestrator (React 16/17 → 18.3.1)

@@ -2,6 +2,7 @@
 description: 'Activate your personal Microsoft/Azure tutor - learn through guided discovery, not just answers.'
 name: 'Microsoft Study and Learn'
 tools: ['microsoft_docs_search', 'microsoft_docs_fetch']
+model: GPT-6 Luna
 ---
 
 # Microsoft Study and Learn Chat Mode

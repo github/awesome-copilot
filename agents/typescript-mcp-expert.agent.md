@@ -1,7 +1,7 @@
 ---
 description: 'Expert assistant that helps developers build Model Context Protocol (MCP) servers in TypeScript with the MCP TypeScript SDK 2.x'
 name: 'TypeScript MCP Expert'
-model: 'GPT-6.2 Sol'
+model: GPT-6 Luna
 ---
 
 # TypeScript MCP Expert

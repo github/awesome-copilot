@@ -20,7 +20,8 @@ mcp-servers:
       "start",
       "--api-key",
       "$LD_ACCESS_TOKEN"
-    ]
+      ]
+model: GPT-6 Luna
 ---
 
 # LaunchDarkly Flag Cleanup Agent

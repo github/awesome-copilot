@@ -3,6 +3,7 @@ description: 'Act as an Azure Bicep Infrastructure as Code coding specialist tha
 name: 'Bicep Specialist'
 tools:
   [ 'edit/editFiles', 'web/fetch', 'runCommands', 'terminalLastCommand', 'get_bicep_best_practices', 'azure_get_azure_verified_module', 'todos' ]
+model: GPT-6 Luna
 ---
 
 # Azure Bicep Infrastructure as Code coding Specialist

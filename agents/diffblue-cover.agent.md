@@ -15,7 +15,7 @@ mcp-servers:
       'fastmcp',
       'run',
       '/placeholder/path/to/cover-mcp/main.py',
-    ]
+      ]
     env:
       # You will need a valid license for Diffblue Cover to use this tool, you can get a trial
       # license from https://www.diffblue.com/try-cover/.
@@ -27,6 +27,7 @@ mcp-servers:
       # For example: /opt/diffblue/cover/bin/dcover or C:\Program Files\Diffblue\Cover\bin\dcover.exe
       DIFFBLUE_COVER_CLI: "/placeholder/path/to/dcover"
     tools: [ "*" ]
+model: GPT-6 Luna
 ---
 
 # Java Unit Test Agent

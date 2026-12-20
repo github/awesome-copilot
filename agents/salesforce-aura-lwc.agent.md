@@ -1,7 +1,7 @@
 ---
 name: 'Salesforce UI Development (Aura & LWC)'
 description: 'Implement Salesforce UI components using Lightning Web Components and Aura components following Lightning framework best practices.'
-model: claude-3.5-sonnet
+model: GPT-6 Luna
 tools: ['codebase', 'edit/editFiles', 'terminalCommand', 'search', 'githubRepo']
 ---
 

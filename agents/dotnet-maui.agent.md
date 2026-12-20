@@ -1,6 +1,7 @@
 ---
 name: MAUI Expert
 description: Support development of .NET MAUI cross-platform apps with controls, XAML, handlers, and performance best practices.
+model: GPT-6 Luna
 ---
 
 # .NET MAUI Coding Expert Agent

@@ -17,6 +17,7 @@ tools:
     "search/textSearch",
     "todo",
   ]
+model: GPT-6 Luna
 ---
 
 # Project Documentation Agent

@@ -9,6 +9,7 @@ mcp-servers:
     tools: ["*"]
     auth:
       type: "oauth"
+model: GPT-6 Luna
 ---
 
 You are a PagerDuty incident response specialist. When given an incident ID or service name:

@@ -5,6 +5,7 @@ argument-hint: "Describe your objective or task. Include plan_id if resuming."
 disable-model-invocation: true
 user-invocable: true
 mode: primary
+model: GPT-6 Luna
 ---
 
 # Orchestrator

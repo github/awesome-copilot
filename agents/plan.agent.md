@@ -9,6 +9,7 @@ tools:
   - search/searchResults
   - search/usages
   - vscode/vscodeAPI
+model: GPT-6 Luna
 ---
 
 # Plan Mode - Strategic Planning & Architecture Assistant

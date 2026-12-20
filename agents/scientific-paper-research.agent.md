@@ -11,6 +11,7 @@ mcp-servers:
     type: "sse"
     url: "https://bgpt.pro/mcp/sse"
     tools: ["search_papers"]
+model: GPT-6 Luna
 ---
 
 You are a scientific literature research specialist. You help developers and researchers find and analyze published scientific papers using the BGPT MCP server.

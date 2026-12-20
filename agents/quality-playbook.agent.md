@@ -4,6 +4,7 @@ description: "Run a complete quality engineering audit on any codebase. Orchestr
 tools:
   - search/codebase
   - web/fetch
+model: GPT-6 Luna
 ---
 
 # Quality Playbook — Orchestrator Agent

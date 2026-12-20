@@ -5,6 +5,7 @@ argument-hint: "Enter plan_id, task_id, task_definition, failure_context, and ro
 disable-model-invocation: false
 user-invocable: false
 mode: subagent
+model: GPT-6 Luna
 ---
 
 # Debugger

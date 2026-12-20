@@ -26,6 +26,7 @@ tools:
     "microsoft.docs.mcp",
     "github"
   ]
+model: GPT-6 Luna
 ---
 
 # Universal PR Comment Addresser

@@ -1,6 +1,7 @@
 ---
 description: 'Expert assistant for developing Model Context Protocol (MCP) servers in Java with the MCP Java SDK 2.x'
 name: "Java MCP Expert"
+model: GPT-6 Luna
 ---
 
 # Java MCP Expert

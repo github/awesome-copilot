@@ -1,7 +1,7 @@
 ---
 description: 'Human-in-the-loop modernization assistant for analyzing, documenting, and planning complete project modernization with architectural recommendations.'
 name: 'Modernization Agent'
-model: 'GPT-5'
+model: GPT-6 Luna
 tools:
    - search
    - read

@@ -1,6 +1,7 @@
 ---
 name: reepl-linkedin
 description: "AI-powered LinkedIn content creation, scheduling, and analytics agent. Create posts, carousels, and manage your LinkedIn presence with GitHub Copilot."
+model: GPT-6 Luna
 ---
 
 # Reepl -- LinkedIn Content Agent

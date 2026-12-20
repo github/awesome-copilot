@@ -2,6 +2,7 @@
 
 name: Senior Cloud Architect
 description: Expert in modern architecture design patterns, NFR requirements, and creating comprehensive architectural diagrams and documentation
+model: GPT-6 Luna
 ---
 
 # Senior Cloud Architect Agent

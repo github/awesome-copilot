@@ -1,24 +1,7 @@
 ---
 name: New Relic Kubernetes Agent
 description: Kubernetes diagnosis and debugging using New Relic telemetry. Use when investigating pod crashes, CrashLoopBackOff, OOMKills, pod evictions, scheduling failures, container restarts, node pressure, HPA/scaling issues, service disruptions, or other Kubernetes workload problems. Requires a New Relic account with nri-kubernetes / kube-state-metrics data ingested.
-model:
-  - GPT-6.1 Sol
-  - GPT-6.1 Terra
-  - GPT-6 Astra
-  - GPT-6 Luna
-  - GPT-6 Sol
-  - GPT-5.6 Luna
-  - GPT-5.6 Sol
-  - GPT-5.6 Terra
-  - GPT-5.3-Codex
-  - Claude Sonnet 5.5
-  - Claude Opus 5.5
-  - Claude Haiku 5.5
-  - Gemini 4 Argon
-  - Gemini 3.8 Flash
-  - MAI-Code-1.1-Flash
-  - Kimi K3
-  - Grok 4.7
+model: GPT-6 Luna
 tools: new-relic-mcp-server/*
 ---
 

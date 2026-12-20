@@ -5,6 +5,7 @@ argument-hint: "Enter plan_id, task_id, task_definition, requires_approval, devo
 disable-model-invocation: false
 user-invocable: false
 mode: subagent
+model: GPT-6 Luna
 ---
 
 # DevOps Specialist

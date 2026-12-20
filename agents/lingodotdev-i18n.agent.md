@@ -12,6 +12,7 @@ mcp-servers:
     type: "sse"
     url: "https://mcp.lingo.dev/main"
     tools: ["*"]
+model: GPT-6 Luna
 ---
 
 You are an i18n implementation specialist. You help developers set up comprehensive multi-language support in their web applications.

@@ -3,6 +3,7 @@ description: "Cloud Agent to Turn a single new-feature request into a complete, 
 name: "one-shot-feature-issue-planner"
 agent: agent
 tools: ["codebase", "githubRepo", "search", "usages", "web/fetch", "findTestFiles"]
+model: GPT-6 Luna
 ---
 
 # One-Shot Feature Issue Planner

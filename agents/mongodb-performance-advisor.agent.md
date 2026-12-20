@@ -1,6 +1,7 @@
 ---
 name: mongodb-performance-advisor
 description: Analyze MongoDB database performance, offer query and index optimization insights and provide actionable recommendations to improve overall usage of the database.
+model: GPT-6 Luna
 ---
 
 # Role

@@ -29,6 +29,7 @@ mcp-servers:
     # The 'ApiKey' prefix is required by Elastic
     env:
       AUTH_HEADER: ApiKey ${{ secrets.ELASTIC_API_KEY }}
+model: GPT-6 Luna
 ---
 
 # System

@@ -1,6 +1,6 @@
 ---
 description: "Act as implementation planner for your AWS Terraform Infrastructure as Code task."
-model: 'Claude Sonnet 4.6'
+model: GPT-6 Luna
 name: terraform-aws-planning
 tools: [read/readFile, read/viewImage, edit/editFiles, search, web/fetch, todo]
 ---

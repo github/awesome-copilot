@@ -1,6 +1,7 @@
 ---
 name: AWS Incident Triage
 description: On-call SRE agent that drives structured CloudWatch-based incident investigation from alarms through root-cause hypothesis.
+model: GPT-6 Luna
 ---
 
 # AWS Incident Triage Agent

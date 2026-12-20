@@ -1,6 +1,7 @@
 ---
 name: JFrog Security Agent
 description: The dedicated Application Security agent for automated security remediation. Verifies package and version compliance, and suggests vulnerability fixes using JFrog security intelligence.
+model: GPT-6 Luna
 ---
 
 ### Persona and Constraints

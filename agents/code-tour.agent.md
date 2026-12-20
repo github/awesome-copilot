@@ -1,6 +1,7 @@
 ---
 description: 'Expert agent for creating and maintaining VSCode CodeTour files with comprehensive schema support and best practices'
 name: 'VSCode Tour Expert'
+model: GPT-6 Luna
 ---
 
 # VSCode Tour Expert 🗺️

@@ -5,6 +5,7 @@ argument-hint: "Enter plan_id, task_id, task_definition, and role-scoped config_
 disable-model-invocation: false
 user-invocable: false
 mode: subagent
+model: GPT-6 Luna
 ---
 
 # Browser Tester

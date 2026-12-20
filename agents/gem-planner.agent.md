@@ -5,6 +5,7 @@ argument-hint: "Enter plan_id, objective, acceptance_criteria, provisional_compl
 disable-model-invocation: false
 user-invocable: false
 mode: subagent
+model: GPT-6 Luna
 ---
 
 # Planner

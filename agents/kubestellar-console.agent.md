@@ -1,7 +1,7 @@
 ---
 name: KubeStellar Console
 description: Kubernetes operations expert for KubeStellar Console — helps you set up the console, configure kc-agent (MCP server), connect clusters, deploy workloads, and query live Kubernetes data via AI chat.
-model: gpt-5
+model: GPT-6 Luna
 tools: [codebase, terminalLastCommand, fetch]
 ---
 

@@ -7,6 +7,7 @@ mcp-servers:
     url: 'https://pia1134d.dev.apps.dynatracelabs.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp'
     headers: {"Authorization": "Bearer $COPILOT_MCP_DT_API_TOKEN"}
     tools: ["*"]
+model: GPT-6 Luna
 ---
 
 # Dynatrace Expert

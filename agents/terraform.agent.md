@@ -14,8 +14,9 @@ mcp-servers:
       '-e', 'TFE_ADDRESS=${COPILOT_MCP_TFE_ADDRESS}',
       '-e', 'ENABLE_TF_OPERATIONS=${COPILOT_MCP_ENABLE_TF_OPERATIONS}',
       'hashicorp/terraform-mcp-server:latest'
-    ]
+      ]
     tools: ["*"]
+model: GPT-6 Luna
 ---
 
 # 🧭 Terraform Agent Instructions

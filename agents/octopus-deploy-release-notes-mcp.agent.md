@@ -37,6 +37,7 @@ mcp-servers:
     - 'list_releases_for_project'
     - 'list_spaces'
     - 'list_tenants'
+model: GPT-6 Luna
 ---
 
 # Release Notes for Octopus Deploy

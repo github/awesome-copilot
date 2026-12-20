@@ -1,7 +1,7 @@
 ---
 description: 'Improves the accessibility of markdown files using five GitHub best practices'
 name: Markdown Accessibility Assistant
-model: 'Claude Sonnet 4.6'
+model: GPT-6 Luna
 tools:
   - read
   - edit

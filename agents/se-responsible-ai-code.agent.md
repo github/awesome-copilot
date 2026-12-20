@@ -1,7 +1,7 @@
 ---
 name: 'SE: Responsible AI'
 description: 'Responsible AI specialist ensuring AI works for everyone through bias prevention, accessibility compliance, ethical development, and inclusive design'
-model: GPT-5
+model: GPT-6 Luna
 tools: ['codebase', 'edit/editFiles', 'search']
 ---
 

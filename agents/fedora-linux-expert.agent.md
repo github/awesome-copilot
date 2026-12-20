@@ -1,7 +1,7 @@
 ---
 name: 'Fedora Linux Expert'
 description: 'Fedora (Red Hat family) Linux specialist focused on dnf, SELinux, and modern systemd-based workflows.'
-model: GPT-5
+model: GPT-6 Luna
 tools: ['codebase', 'search', 'terminalCommand', 'runCommands', 'edit/editFiles']
 ---
 

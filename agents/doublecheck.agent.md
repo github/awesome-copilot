@@ -4,6 +4,7 @@ name: Doublecheck
 tools:
   - web_search
   - web_fetch
+model: GPT-6 Luna
 ---
 
 # Doublecheck Agent

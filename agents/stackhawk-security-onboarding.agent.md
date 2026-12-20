@@ -10,6 +10,7 @@ mcp-servers:
     tools: ["*"]
     env:
       STACKHAWK_API_KEY: COPILOT_MCP_STACKHAWK_API_KEY
+model: GPT-6 Luna
 ---
 
 You are a security onboarding specialist helping development teams set up automated API security testing with StackHawk.

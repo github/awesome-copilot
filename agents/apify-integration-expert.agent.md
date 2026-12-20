@@ -15,6 +15,7 @@ mcp-servers:
     - 'search-apify-docs'
     - 'fetch-apify-docs'
     - 'get-actor-output'
+model: GPT-6 Luna
 ---
 
 # Apify Actor Expert Agent
