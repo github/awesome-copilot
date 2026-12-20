@@ -52,7 +52,10 @@ hand, and report it with the file):
              tool's makes the tool unverified, its own makes it fail
   bounds     every move, arcs included, resolves to a position inside the bed (or
              --travel) and 0 to --max-z. --bed WxH puts the bed's origin at its
-             front-left corner; give X0:X1,Y0:Y1 for any other origin. G28 and
+             front-left corner; give X0:X1,Y0:Y1 for any other origin. With
+             --round-bed, as on a delta, the bed is the circle inside the --bed
+             square and --travel the circle inside its own: every move end, and
+             the farthest point of every arc, must lie inside the circle. G28 and
              probing leave the head where the printer chose, so a move from there is
              unverified unless --home-inside says that lies inside the limits. A
              move before G90 or G91, or after a macro,
@@ -127,7 +130,12 @@ hand, and report it with the file):
              EXCLUDE_OBJECT_START with no NAME; and EXCLUDE_OBJECT_DEFINE with a
              CENTER or POLYGON that is not JSON, which shuts Klipper down. A
              negative G4 fails on any firmware: Marlin reads G4 P-1 as about 49
-             days with the heaters on. Outside
+             days with the heaters on. G4 pauses that add up to more than
+             --max-dwell seconds (1800 unless given) are unverified, since no
+             firmware limits a pause and the heaters stay as the file left them.
+             On Marlin and other firmware, a lowercase command or parameter
+             letter fails: Marlin reads only capitals unless built with
+             GCODE_CASE_INSENSITIVE, so M109 s200 R300 heats to 300 C. Outside
              Klipper, a command with a letter, digit, or space outside ASCII fails
              too: the firmware reads
              bytes, where Python would take a long s for S or an Arabic-Indic digit
@@ -342,6 +350,7 @@ MAX_LINE = 1 << 20        # longest line read at once, bytes
 MAX_ZIP_ENTRIES = 10000   # entries a .gcode.3mf may list
 MAX_ZIP_DIR = 1 << 20     # size of its central directory, bytes
 MAX_ARC_MM = 10000        # longest arc sampled, mm
+MAX_DWELL = 1800          # default --max-dwell: the most the G4 pauses may add up to, s
 MAX_TOOL = 255            # highest tool number followed
 START_OVER = "from the printer's last job"  # why a heater may start hotter than its range
 MAX_FLOWS = 32            # flows (M221) told apart; more share one entry that reaches every tool
@@ -515,6 +524,16 @@ def positive_int(text):
     return int(text)
 
 
+def seconds(text):
+    try:
+        v = float(text)
+    except ValueError:
+        v = float("nan")
+    if not (math.isfinite(v) and v >= 0):
+        raise argparse.ArgumentTypeError("expected a time in seconds from 0, such as 1800")
+    return v
+
+
 def fmt(v):
     return ("%.2f" % (v + 0.0)).rstrip("0").rstrip(".")
 
@@ -581,6 +600,31 @@ def arc_points(cx, cy, r, a0, sign, sweep, x1, y1):
     n = max(4, int(r * sweep))
     return [(cx + r * math.cos(a0 + sign * sweep * i / n), cy + r * math.sin(a0 + sign * sweep * i / n))
             for i in range(n)] + [(x1, y1)]
+
+
+def arc_far(cx, cy, r, a0, sign, sweep, ox, oy):
+    """The point of an arc farthest from (ox, oy), or None when that is one of its ends,
+    which are checked as the ends of moves (every point is, around a center on (ox, oy))."""
+    if math.hypot(cx - ox, cy - oy) < EPS:
+        return None
+    ang = math.atan2(cy - oy, cx - ox)
+    if (sign * (ang - a0)) % (2 * math.pi) <= sweep:
+        return cx + r * math.cos(ang), cy + r * math.sin(ang)
+    return None
+
+
+def circle_in(area):
+    """The center and radius of the circle inside a square area, ((X0, X1), (Y0, Y1))."""
+    (x0, x1), (y0, y1) = area
+    return (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2
+
+
+def duration(s):
+    """Seconds as a person reads them: 90 s, 30 min, 2 h, 49.71 days."""
+    for unit, size in (("days", 86400), ("h", 3600), ("min", 60)):
+        if s >= size * (2 if unit == "days" else 1):
+            return "%s %s" % (fmt(s / size), unit)
+    return "%s s" % fmt(s)
 
 
 def islands(cells, min_size=5.0):
@@ -763,6 +807,11 @@ def check(read, a):
     # --travel lets moves outside the objects, such as a purge line, leave the bed; the
     # extrusion of a labeled object must stay on the bed itself.
     bed_xy = {"X": a.bed[0], "Y": a.bed[1]}
+    # A round bed, such as a delta's, is the circle inside the --bed square, and the head
+    # may reach the circle inside the --travel square outside the objects.
+    reach = circle_in((xr, yr)) if getattr(a, "round_bed", False) else None
+    bed_circle = circle_in(a.bed) if reach else None
+    max_dwell = getattr(a, "max_dwell", MAX_DWELL)
     # Axes whose position is unknown only because homing or probing left the head there: a
     # point inside the printer's travel, which --home-inside says lies inside the limits.
     home_left = set()
@@ -902,6 +951,7 @@ def check(read, a):
     limit_why = {}  # why each out-of-range value fails, by its forbidden key
     unknown = collections.OrderedDict()
     limit_cmds = arcs = layer_markers = 0
+    dwell_total, dwell_longest = 0.0, None   # G4 pauses in seconds; (line, seconds, text)
     styles = collections.OrderedDict()
     m486_names, m486_last, names_over = {}, None, False
     feature, in_layers = None, not has_markers
@@ -1095,7 +1145,22 @@ def check(read, a):
         active = t
 
     def on_bed(x, y):
-        return None not in (x, y) and within(x, limit["X"]) and within(y, limit["Y"])
+        return (None not in (x, y) and within(x, limit["X"]) and within(y, limit["Y"])
+                and (reach is None or off_circle(x, y, reach) <= EPS))
+
+    def off_circle(x, y, circle):
+        """How far a point lies outside a circle (center X, center Y, radius): 0 or less inside."""
+        cx, cy, r = circle
+        return math.hypot(x - cx, y - cy) - r
+
+    def outside_reach(no, x, y, what=""):
+        """Fail a point outside a round bed's reach."""
+        miss = off_circle(x, y, reach)
+        if miss <= EPS:
+            return False
+        oob.add((no, "%sX%s Y%s, %s mm outside radius %s around X%s Y%s" % (
+            what, fmt(x), fmt(y), fmt(miss), fmt(reach[2]), fmt(reach[0]), fmt(reach[1]))))
+        return True
 
     def raster(z, segments):
         """Add extrusion to the island raster, keeping only the lowest layers and
@@ -1243,12 +1308,19 @@ def check(read, a):
             continue
         m = CODE.match(code)
         if m:
-            if dialect == "marlin" and m.group(1) != m.group(1).upper():
+            # Marlin reads only capital letters unless built with GCODE_CASE_INSENSITIVE:
+            # it skips m104, and M109 s200 R300 heats to 300 C. Klipper and RepRapFirmware
+            # read either case.
+            if dialect in ("marlin", None) and m.group(1) != m.group(1).upper():
                 note_unknown("lowercase command letter", no)
                 continue
             number = m.group(0)[1:] if dialect == "klipper" else m.group(2)
             cmd = m.group(1).upper() + number
             rest = code[m.end():]
+            if (dialect in ("marlin", None) and base_code(cmd) in KNOWN and cmd not in TEXT_CMDS
+                    and cmd not in ("M118", "M486") and re.search("[a-z]", rest)):
+                note_unknown("lowercase parameter letter", no)
+                continue
             if cmd not in TEXT_CMDS and cmd != "M118" and ("(" in rest or ")" in rest):
                 note_unknown("parenthesized syntax", no)
                 continue
@@ -1473,6 +1545,13 @@ def check(read, a):
                 limit_why[bad_value[0]] = bad_value[1]
             forbidden.add((no, bad_value[0]))
             continue
+        if key == "G4":
+            # No firmware limits a pause, and the heaters stay as the file left them through
+            # it. Marlin waits for P (ms), or S (s) when given; the script counts the longer.
+            pause = max(words.get("P", 0.0) / 1000.0, words.get("S", 0.0))
+            dwell_total += pause
+            if dwell_longest is None or pause > dwell_longest[1]:
+                dwell_longest = (no, pause, clip(code, 40))
         allowed = (key in native and key not in LIMITS) or key in allow or key in macros
         if not allowed:
             note_unknown(key, no)
@@ -1661,6 +1740,9 @@ def check(read, a):
                             if not within(pos[ax], limit[ax]):
                                 oob.add((no, "%s%s outside %s to %s" % (
                                     ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
+                if reach and move and None not in (pos["X"], pos["Y"]) and any(
+                        k in params for k in ("X", "Y", "X_ADJUST", "Y_ADJUST")):
+                    outside_reach(no, pos["X"], pos["Y"], "SET_GCODE_OFFSET moves to ")
                 if "E" in params or "E_ADJUST" in params:
                     e_pos_why = ("UNVERIFIED", "SET_GCODE_OFFSET at line %d shifts the E position" % no)
                     if move:
@@ -1982,6 +2064,13 @@ def check(read, a):
                     if not within(pos[ax], limit[ax]):
                         oob.add((no, "%s%s outside %s to %s" % (ax, fmt(pos[ax]), fmt(limit[ax][0]), fmt(limit[ax][1]))))
                         outside = True
+            if reach and not outside and ("X" in words or "Y" in words):
+                if None not in (pos["X"], pos["Y"]):
+                    outside = outside_reach(no, pos["X"], pos["Y"])
+                else:
+                    gone = [ax for ax in "XY" if pos[ax] is None and ax not in words]
+                    if gone and len(gone) < 2 and pos["Y" if gone[0] == "X" else "X"] is not None:
+                        reasons.append("%s is unknown, so the move cannot be placed on the round bed" % gone[0])
             arc = None  # (cx, cy, r, a0, sign, sweep) of an arc in bounds, sampled only if it extrudes
             path_xy = []  # points the XY path reaches beyond its ends: an arc's extremes
             if cmd in ("G2", "G3"):
@@ -2031,6 +2120,16 @@ def check(read, a):
                         oob.add((no, "arc reaches %s%s, outside %s to %s"
                                  % (ax, fmt(v), fmt(limit[ax][0]), fmt(limit[ax][1]))))
                         outside = True
+                    if reach:
+                        # A round bed: the arc's farthest point from each circle's center.
+                        far = arc_far(cx, cy, r, a0, sign, sweep, reach[0], reach[1])
+                        if far:
+                            path_xy.append(far)
+                            if not outside:
+                                outside = outside_reach(no, far[0], far[1], "arc reaches ")
+                        far = arc_far(cx, cy, r, a0, sign, sweep, bed_circle[0], bed_circle[1])
+                        if far and a.travel:
+                            path_xy.append(far)
                     if r < EPS:
                         reasons.append("arc with no radius")
                     elif outside:
@@ -2126,13 +2225,20 @@ def check(read, a):
                         miss = max(bed_xy[ax][0] - v, v - bed_xy[ax][1])
                         if miss > EPS and (off_bed is None or miss > off_bed[0]):
                             off_bed = (miss, ax, v)
+                    if bed_circle:
+                        miss = off_circle(px, py, bed_circle)
+                        if miss > EPS and (off_bed is None or miss > off_bed[0]):
+                            off_bed = (miss, "XY", (px, py))
                 if off_bed:
-                    _, ax, v = off_bed
+                    miss, ax, v = off_bed
                     names = sorted({st["current"][0] if isinstance(st["current"], tuple) else st["current"]
                                     for st in styles.values() if st["current"] is not None}, key=str)
-                    oob.add((no, "object %s extrudes at %s%s, outside the bed %s %s to %s (--travel covers only "
-                             "moves outside the objects, such as a purge line)"
-                             % (clip(str(names[0]), 40), ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1]))))
+                    where = ("X%s Y%s, %s mm outside the bed's radius %s around X%s Y%s" % (
+                        fmt(v[0]), fmt(v[1]), fmt(miss), fmt(bed_circle[2]), fmt(bed_circle[0]), fmt(bed_circle[1]))
+                        if ax == "XY" else "%s%s, outside the bed %s %s to %s" % (
+                        ax, fmt(v), ax, fmt(bed_xy[ax][0]), fmt(bed_xy[ax][1])))
+                    oob.add((no, "object %s extrudes at %s (--travel covers only moves outside the objects, "
+                             "such as a purge line)" % (clip(str(names[0]), 40), where)))
 
             if not in_layers or (feature and any(f in feature for f in AUX_FEATURES)):
                 continue
@@ -2242,6 +2348,8 @@ def check(read, a):
                 % (fmt(noz[0]), fmt(noz[1]), first_wait[1], first_wait[0], fmt(first_wait[2]), bed_part))
 
     lim = "X %s to %s, Y %s to %s, Z 0 to %s" % (fmt(xr[0]), fmt(xr[1]), fmt(yr[0]), fmt(yr[1]), fmt(a.max_z))
+    if reach:
+        lim = "radius %s around X%s Y%s, Z 0 to %s" % (fmt(reach[2]), fmt(reach[0]), fmt(reach[1]), fmt(a.max_z))
     tail = "; %s more the script cannot place (first at line %d: %s)" % (
         plural(unresolved.count, "move"), unresolved.first[0], unresolved.first[1]) if unresolved else ""
     if oob:
@@ -2272,6 +2380,12 @@ def check(read, a):
                 ", ".join(fmt(v) for v in sorted(temps["nozzle"])) or "none", ranges,
                 ", ".join(fmt(v) for v in sorted(temps["bed"])), fmt(bed_rng[0]), fmt(bed_rng[1])))
 
+    dwell_note = ""
+    if dwell_total > max_dwell + EPS:
+        dwell_note = ("G4 pauses add up to %s, more than --max-dwell %s (the longest: line %d, %s); the heaters "
+                      "stay as the file left them, so pass a larger --max-dwell only for pauses the printer "
+                      "profile's own G-code makes, such as a heat soak"
+                      % (duration(dwell_total), duration(max_dwell), dwell_longest[0], dwell_longest[2]))
     if forbidden or unknown or stores:
         parts = []
         if forbidden:
@@ -2295,11 +2409,17 @@ def check(read, a):
             parts.append("bed leveling that saves the height map to the SD card: %s. Load a saved map with "
                          "G29 S1 instead, or pass --allow G29 once the printer's own start sequence is known to "
                          "probe and save" % ", ".join("line %d %s" % s for s in stores.items))
+        if dwell_note:
+            parts.append(dwell_note)
         add("commands", "FAIL", "; ".join(parts))
-    elif cmd_unseen:
-        add("commands", "UNVERIFIED", "no firmware-changing or stop commands in the file, but %s: %s"
-            % ("; ".join("line %d %s" % c for c in cmd_unseen.items[:3]),
-               "check those commands by hand" if cmd_unseen.count > 3 else "check them by hand"))
+    elif cmd_unseen or dwell_note:
+        notes = []
+        if cmd_unseen:
+            notes.append("%s: %s" % ("; ".join("line %d %s" % c for c in cmd_unseen.items[:3]),
+                                     "check those commands by hand" if cmd_unseen.count > 3 else "check them by hand"))
+        if dwell_note:
+            notes.append(dwell_note)
+        add("commands", "UNVERIFIED", "no firmware-changing or stop commands in the file, but %s" % "; ".join(notes))
     else:
         add("commands", "PASS", "no firmware-changing or stop commands; every command is known or allowed")
 
@@ -2405,6 +2525,10 @@ def main(argv):
                     help="the bed in mm: WxH for a bed whose origin is its front-left corner, such as 220x220, "
                     "or its bounds X0:X1,Y0:Y1 for any other origin, such as --bed=-110:110,-110:110 for one "
                     "centered on the origin; take them from the printer's configuration")
+    ap.add_argument("--round-bed", action="store_true",
+                    help="the bed is round, such as a delta's: the circle inside the --bed square, which must be "
+                    "as wide as it is deep (--bed=-110:110,-110:110 for a radius of 110 around the origin); with "
+                    "--travel, the head may reach the circle inside that square outside the objects")
     ap.add_argument("--max-z", type=positive_mm, required=True, help="build height in mm")
     ap.add_argument("--nozzle", type=parse_range, required=True, help="nozzle printing range in C, such as 190-220")
     ap.add_argument("--bed-temp", type=parse_range, required=True,
@@ -2453,12 +2577,20 @@ def main(argv):
                     help="RepRapFirmware only: the printer's homing files (homeall.g, homex.g, homey.g, homez.g) "
                     "and probe files (deployprobe.g, retractprobe.g) were read, and they only home and probe. "
                     "Without it, G28 and probing are macros the script cannot read")
+    ap.add_argument("--max-dwell", type=seconds, default=MAX_DWELL, metavar="SECONDS",
+                    help="the most the file's G4 pauses may add up to (default %d, 30 minutes). No firmware "
+                    "limits a pause, and the heaters stay as the file left them through it, so longer pauses "
+                    "leave the command check unverified; raise it only for pauses the printer profile's own "
+                    "G-code makes, such as a heat soak" % MAX_DWELL)
     ap.add_argument("--plate", type=int, help="plate number in a .gcode.3mf")
     ap.add_argument("--max-mb", type=positive_int, default=MAX_MB,
                     help="size budget in MiB for the file, or its plate once decompressed (default %d)" % MAX_MB)
     a = ap.parse_args(argv)
     if a.plain_homing and a.firmware != "reprapfirmware":
         ap.error("--plain-homing applies only to --firmware reprapfirmware")
+    for name, area in (("--bed", a.bed), ("--travel", a.travel)):
+        if a.round_bed and area and abs((area[0][1] - area[0][0]) - (area[1][1] - area[1][0])) > EPS:
+            ap.error("with --round-bed, %s must be as wide as it is deep: the square around a circle" % name)
 
     budget = a.max_mb << 20
     try:

@@ -193,6 +193,27 @@ class GcodeChecks(Base):
         self.assertEqual((code, status(out, "bounds")), (1, "FAIL"), out)
         self.assertIn("object part0 extrudes at X221, outside the bed X 0 to 220", out)
 
+    def test_round_bed_checks_the_circle(self):
+        centered = [a for a in GCODE_ARGS if a not in ("--bed", "220x220")] + ["--bed=-110:110,-110:110"]
+        start = ["G21", "G90", "M82"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X-10 Y-10 F3000"]
+        corner = gcode(start=start, parts=((95, 95), (-10, -10)))
+        # The corner of the square is no bed on a round one: X105 Y105 is 148.5 mm from the center.
+        self.assertEqual(self.gcheck(corner, args=centered)[0], 0)
+        code, out = self.gcheck(corner, args=centered + ["--round-bed"])
+        self.assertEqual((code, status(out, "bounds")), (1, "FAIL"), out)
+        self.assertIn("X105 Y105, 38.49 mm outside radius 110 around X0 Y0", out)
+        code, out = self.gcheck(gcode(start=start, parts=((40, 40), (-10, -10))), args=centered + ["--round-bed"])
+        self.assertEqual(code, 0, out)
+        # Both ends of this arc lie inside the circle, but it bulges 1.82 mm past it.
+        arc = ["G17", "G1 X82 Y72 F3000", "G3 X72 Y82 I-10 J0 E1 F1200"]
+        code, out = self.gcheck(gcode(start=start, mid=arc, parts=((40, 40), (-10, -10))),
+                                args=centered + ["--round-bed", "--allow", "G2,G3,G17"])
+        self.assertEqual((code, status(out, "bounds")), (1, "FAIL"), out)
+        self.assertIn("arc reaches X79.07 Y79.07, 1.82 mm outside radius 110", out)
+        code, out = self.gcheck(corner, args=[a for a in centered if a != "--bed=-110:110,-110:110"]
+                                + ["--bed=-110:110,-100:100", "--round-bed"])
+        self.assertEqual(code, 2, out)
+
     def test_purge_line_within_travel_passes(self):
         start = START + ["G1 X221 Y10 F3000", "G1 X221 Y100 E5 F1200"]
         code, out = self.gcheck(gcode(start=start), extra=["--travel=-2:222,-2:222"])
@@ -215,6 +236,27 @@ class GcodeChecks(Base):
         code, out = self.gcheck(gcode(start=start))
         self.assertEqual((code, status(out, "heat")), (1, "FAIL"), out)
         self.assertIn("the bed was turned off", out)
+
+    def test_long_g4_pauses_are_unverified(self):
+        end = ["G4 P4294967295", "M104 S0", "M140 S0", "M84"]
+        code, out = self.gcheck(gcode(end=end))
+        self.assertEqual((code, status(out, "commands")), (3, "UNVERIFIED"), out)
+        self.assertIn("G4 pauses add up to 49.71 days, more than --max-dwell 30 min", out)
+        code, out = self.gcheck(gcode(end=end), extra=["--max-dwell", "4294968"])
+        self.assertEqual(code, 0, out)
+        code, out = self.gcheck(gcode(end=["G4 S180", "M104 S0", "M140 S0", "M84"]))
+        self.assertEqual(code, 0, out)
+
+    def test_lowercase_parameter_fails_on_marlin(self):
+        # Marlin skips the lowercase s, so the R300 heats to 300 C; Klipper reads S200.
+        start = ["G21", "G90", "M82", "M140 S60", "M190 S60", "M109 s200 R300", "G28", "G1 Z0.2 F3000",
+                 "G1 X5 Y5 F3000", "G92 E0", "G1 X60 E5 F600"]
+        code, out = self.gcheck(gcode(start=start))
+        self.assertEqual((code, status(out, "commands")), (1, "FAIL"), out)
+        self.assertIn("lowercase parameter letter (line 7, 1x)", out)
+        klipper = [a if a != "marlin" else "klipper" for a in GCODE_ARGS]
+        code, out = self.gcheck(gcode(start=start, flavor="klipper"), args=klipper)
+        self.assertEqual(code, 0, out)
 
     def test_unmodeled_g_command_is_unverified(self):
         code, out = self.gcheck(gcode(mid=["G5 X300 Y10 I0 J0 P0 Q0"]), extra=["--allow", "G5"])
