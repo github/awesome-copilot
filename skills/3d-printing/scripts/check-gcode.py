@@ -102,7 +102,10 @@ hand, and report it with the file):
              the active tool was unknown when only named tools were turned off later.
              On RepRapFirmware a tool in standby, as a tool becomes when another is
              selected, is held at its standby target: one that G10 R set must end at
-             0 too (G10 P1 R0), on every tool but the one still active
+             0 too (G10 P1 R0), on every tool but the one still active. A macro may
+             heat a nozzle the file never names, so after one the end state is
+             unverified until Klipper's TURN_OFF_HEATERS, or until the file turns off
+             each of the --extruders nozzles the printer has
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one --firmware runs (the script's Marlin, Klipper, and
              RepRapFirmware lists) or one given with --allow. Marlin reads a
@@ -954,6 +957,7 @@ def check(read, a):
     bed = {"target": None, "ready": False, "why": "no bed wait (M190) before it", "over": over_default,
            "first": None}
     heat_opaque = None  # (line, name) of the last macro that may set heaters the script cannot see
+    unseen = None  # (line, name) of a macro that may heat tools the file never names, until all are off
     idle = {}  # RepRapFirmware standby targets: tool -> [target, line], the target None after a macro
     first_extrude, extruding_moves, line_count = None, 0, 0
     home_events, home_fail, home_unknown = [], None, None
@@ -1243,8 +1247,8 @@ def check(read, a):
     def unreadable(key, no):
         """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
-        nonlocal heat_opaque
-        heat_opaque = (no, clip(key, 40))
+        nonlocal heat_opaque, unseen
+        heat_opaque = unseen = (no, clip(key, 40))
         unresolved.add((no, "%s may move axes inside an unreadable macro" % clip(key, 40)))
         temps_unverified.add((no, "%s may change heater targets inside an unreadable macro" % clip(key, 40)))
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
@@ -1630,7 +1634,7 @@ def check(read, a):
             select(None, no, why="after %s at line %d" % (key, no))
             over_default = "after %s at line %d" % (key, no)
             bed["over"] = over_default
-            heat_opaque = (no, key)
+            heat_opaque = unseen = (no, key)
             for st in tools.values():
                 st["target"] = None
                 st["ready"] = None
@@ -1724,6 +1728,7 @@ def check(read, a):
                                      "the extruder (state G92 E0 after it)" % no)
                     select(t, no, standby=False, name="ACTIVATE_EXTRUDER")
             elif key == "TURN_OFF_HEATERS":
+                unseen = None
                 for t in tools:
                     tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no, at=no)
                 bed.update(target=0.0, ready=False, why="the bed was turned off (TURN_OFF_HEATERS at line %d)" % no,
@@ -2366,6 +2371,8 @@ def check(read, a):
             # Set while the active tool was unknown: a named tool turned off later may be that one.
             later = sorted((o["at"], u) for u, o in tools.items()
                            if u is not None and o["target"] == 0 and o.get("at", 0) > st["at"])
+            if a.extruders and set(range(a.extruders)) <= {u for _, u in later}:
+                continue  # every nozzle the printer has was turned off after it
             if later:
                 end_state.add((st["at"], (
                     "%s set the active tool, unknown then, to %s C, and only T%s was turned off after it, which "
@@ -2408,6 +2415,30 @@ def check(read, a):
     elif bed["target"] > 0:
         bad_temps.add((bed["at"], bed["cmd"], "bed still at %s C when the file ends (end with M140 S0)"
                        % fmt(bed["target"])))
+    # A macro may heat tools the file never names. Only Klipper's TURN_OFF_HEATERS, or
+    # turning off each of the --extruders tools the printer has, shows that they end off.
+    if unseen:
+        n = a.extruders
+
+        def off(st):
+            return st is not None and st["target"] == 0 and st.get("at", 0) > unseen[0]
+
+        if n is None:
+            end_state.add((unseen[0], (
+                "%s may heat tools the file does not name, and nothing after it shows that every nozzle "
+                "ends off (end with TURN_OFF_HEATERS on Klipper, or pass --extruders with the printer's "
+                "number of nozzles and turn each one off)" % unseen[1])))
+        else:
+            left = [t for t in range(n) if not off(tools.get(t)) and not (n == 1 and off(tools[None]))
+                    or (dialect == "rrf" and n > 1 and t != active
+                        and not (t in idle and idle[t][0] == 0 and idle[t][1] > unseen[0]))]
+            if left:
+                end_state.add((unseen[0], (
+                    "%s may heat any of the printer's %d nozzle%s, and T%s %s not turned off after it (end with "
+                    "%s for each tool)" % (
+                        unseen[1], n, "" if n == 1 else "s", ", T".join("%d" % t for t in left[:4]),
+                        "is" if len(left) == 1 else "are",
+                        "G10 P<tool> S0 R0" if dialect == "rrf" else "M104 T<tool> S0"))))
     if left_unknown:
         end_state.add((heat_opaque[0], (
             "%s may leave the %s on, and nothing after it turns %s off (end with %s, or read the macro to "
@@ -2686,6 +2717,11 @@ def main(argv):
     ap.add_argument("--pid-waits", action="store_true",
                     help="on Klipper, printer.cfg's [extruder] and [heater_bed] sections use control: pid, so "
                     "M109, M190, and a start macro's waits also wait for a hotter heater to cool")
+    ap.add_argument("--extruders", type=positive_int,
+                    help="the printer's number of nozzles, from its profile. A macro may heat any of them, so "
+                    "after one the file must turn each off (M104 T<n> S0, or M104 S0 when there is one; "
+                    "G10 P<n> S0 R0 on RepRapFirmware), unless it ends with Klipper's TURN_OFF_HEATERS. Without "
+                    "it, only TURN_OFF_HEATERS shows that a nozzle the file never names ends off")
     ap.add_argument("--parts", type=positive_int, required=True, help="number of parts the file should print")
     ap.add_argument("--firmware", type=str.lower, choices=list(FIRMWARES), required=True,
                     help="the printer's firmware, as the printer or its maker states it, never as the file "
