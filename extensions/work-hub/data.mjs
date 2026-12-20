@@ -85,8 +85,20 @@ function nameOf(slug) {
     return String(slug || "").split("/")[1] || "";
 }
 
-function ownerEnv(owner) {
-    const token = process.env[`COPILOT_GH_ACCOUNT_github_2E_com_${owner}`];
+// The Copilot app names each account's variable after the lowercased login,
+// with every non-alphanumeric byte escaped as `_<HEX>_`.
+function encodeEnvSegment(value) {
+    return Array.from(new TextEncoder().encode(value), (byte) =>
+        /[A-Za-z0-9]/.test(String.fromCharCode(byte))
+            ? String.fromCharCode(byte)
+            : `_${byte.toString(16).toUpperCase().padStart(2, "0")}_`).join("");
+}
+
+export function ownerEnv(owner) {
+    const prefix = "COPILOT_GH_ACCOUNT_github_2E_com_";
+    const token = owner
+        ? process.env[`${prefix}${owner}`] || process.env[`${prefix}${encodeEnvSegment(owner.toLowerCase())}`]
+        : undefined;
     if (owner && token) {
         return { GH_HOST: "github.com", GH_TOKEN: token };
     }
