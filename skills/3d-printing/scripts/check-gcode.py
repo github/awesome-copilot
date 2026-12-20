@@ -1750,7 +1750,8 @@ def check(read, a):
                                 "macro it calls, then pass --macro-checked)" % key))
             continue
 
-        if m and (key == "M98" or (re.fullmatch(r"M81\d", key) and not rest.strip())
+        if m and (key == "M98" or (dialect == "marlin" and base_code(key) == "M32")
+                  or (re.fullmatch(r"M81\d", key) and not rest.strip())
                   or (key == "G29" and rrf and "S" not in words)):
             # RepRapFirmware's M98 runs a macro file, and so does its G29 with no S
             # (mesh.g); Marlin's M810-M819 with no arguments run a stored macro. The
