@@ -211,7 +211,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.26",
+    "version": "1.0.27",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -233,7 +233,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
@@ -2941,7 +2941,7 @@
   {
     "name": "pixelbolt",
     "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-    "version": "0.24.0",
+    "version": "0.26.0",
     "author": {
       "name": "skulitom",
       "url": "https://github.com/skulitom"
@@ -2962,8 +2962,8 @@
     "source": {
       "source": "github",
       "repo": "skulitom/Pixelbolt",
-      "ref": "v0.24.0",
-      "sha": "0bdf94590db9383b8e8640443c213f88c4a5f2f0"
+      "ref": "v0.26.0",
+      "sha": "3bbad61506189b4bfa3d41cb7323cb35892f1166"
     }
   },
   {
@@ -4214,7 +4214,7 @@
   {
     "name": "webmcp",
     "description": "Teaches coding agents to use the WebMCP tools a web page registers (discover with getTools, call with executeTool on the page's modelContext object) instead of clicking through the page.",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "author": {
       "name": "hadarge",
       "url": "https://github.com/hadarge"
@@ -4233,8 +4233,8 @@
       "source": "github",
       "repo": "hadarge/webmcp-agent-skill",
       "path": "plugin",
-      "ref": "v0.2.1",
-      "sha": "61251520648b1a905981bcb7a8d301884bdc0272"
+      "ref": "v0.2.2",
+      "sha": "e5cf5b5dc2c6f63ebe525a01258d90620a92a891"
     }
   },
   {
