@@ -97,8 +97,13 @@ hand, and report it with the file):
              every macro it calls, were read
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one --firmware runs (the script's Marlin, Klipper, and
-             RepRapFirmware lists) or one given with --allow. A start macro's own
-             commands are unverified until --macro-checked. A forbidden command
+             RepRapFirmware lists) or one given with --allow. Marlin reads a
+             sub-code only for G38, G53 to G59, and G92 and runs any other as its
+             command, so there a sub-code given with --allow (M104.1) is checked
+             and followed as that command: M104.1 S300 fails as M104 S300 does.
+             With --firmware other, an M command's sub-code counts as a macro the
+             script cannot read. A start macro's own commands are unverified until
+             --macro-checked. A forbidden command
              fails wherever it stands on a line, and a line holding more than one
              command fails. That includes a command after the quoted text of M117
              and the other text commands on RepRapFirmware, which runs it, and a
@@ -271,6 +276,10 @@ NATIVE = {
 # is unknown.
 SHIFTS_COORDINATES = {"M290", "G53", "G54", "G55", "G56", "G57", "G58", "G59", "M218"}
 KNOWN = set().union(*NATIVE.values()) | {"G2", "G3", "G18", "G19", "G20"}  # every command the script can follow
+# Marlin reads a sub-code only for G38, G53 to G59, and G92 (G92.1 zeroes the workspace
+# offset, G92.9 sets the position) and runs any other command's sub-code as the command
+# itself. The script models G29 and G80 sub-codes apart, as probing.
+MARLIN_SUBCODES = {"G29", "G80", "G92"}
 # G and M commands that Klipper's own config sections add: [gcode_arcs] (with G2 and G3),
 # [firmware_retraction], and [respond]. Klipper runs any other G or M command it lacks
 # only as a gcode_macro, so even with --allow the script follows nothing it does.
@@ -1307,6 +1316,7 @@ def check(read, a):
         if not code:
             continue
         m = CODE.match(code)
+        variant = None  # a Marlin sub-code read as its command, such as M104.1
         if m:
             # Marlin reads only capital letters unless built with GCODE_CASE_INSENSITIVE:
             # it skips m104, and M109 s200 R300 heats to 300 C. Klipper and RepRapFirmware
@@ -1317,6 +1327,11 @@ def check(read, a):
             number = m.group(0)[1:] if dialect == "klipper" else m.group(2)
             cmd = m.group(1).upper() + number
             rest = code[m.end():]
+            if (dialect == "marlin" and "." in cmd and cmd[0] in "GM" and base_code(cmd) in NATIVE["marlin"]
+                    and base_code(cmd) not in MARLIN_SUBCODES):
+                # Marlin runs M104.1 S300 as M104 S300, so its parameters are checked and its
+                # effects followed as that command's; it still needs --allow.
+                variant, cmd = cmd, base_code(cmd)
             if (dialect in ("marlin", None) and base_code(cmd) in KNOWN and cmd not in TEXT_CMDS
                     and cmd not in ("M118", "M486") and re.search("[a-z]", rest)):
                 note_unknown("lowercase parameter letter", no)
@@ -1552,9 +1567,14 @@ def check(read, a):
             dwell_total += pause
             if dwell_longest is None or pause > dwell_longest[1]:
                 dwell_longest = (no, pause, clip(code, 40))
-        allowed = (key in native and key not in LIMITS) or key in allow or key in macros
-        if not allowed:
-            note_unknown(key, no)
+        if variant:
+            allowed = variant in allow
+            if not allowed:
+                note_unknown(variant, no)
+        else:
+            allowed = (key in native and key not in LIMITS) or key in allow or key in macros
+            if not allowed:
+                note_unknown(key, no)
         if key in LIMITS:
             limit_cmds += 1
         # Follow a command's effects only when the file's firmware runs it, or when it
@@ -1775,6 +1795,11 @@ def check(read, a):
                 pos.update(dict.fromkeys("XYZ"))
                 file_xy.update(dict.fromkeys("XY"))
                 home_left.update("XYZ")
+            elif m and dialect is None and cmd.startswith("M") and "." in key and base_code(key) in KNOWN:
+                # A sub-code of a command the script follows: Marlin runs M104.1 as M104,
+                # RepRapFirmware runs a macro file for it or rejects it, and Klipper runs
+                # only a macro, so with --firmware other it may do anything its command can.
+                unreadable(key, no)
             elif m and (cmd.startswith("G") or base_code(key) == "M125"):
                 # Unmodeled G commands and M125 parking may move the head anywhere.
                 # Their paths are not checked, and the position is unknown after them.

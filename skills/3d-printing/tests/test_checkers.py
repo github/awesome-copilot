@@ -258,6 +258,17 @@ class GcodeChecks(Base):
         code, out = self.gcheck(gcode(start=start, flavor="klipper"), args=klipper)
         self.assertEqual(code, 0, out)
 
+    def test_allowed_marlin_subcode_runs_as_its_command(self):
+        # Marlin runs M104.1 S300 as M104 S300; other firmware may not.
+        code, out = self.gcheck(gcode(mid=["M104.1 S300"]), extra=["--allow", "M104.1"])
+        self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
+        self.assertIn("nozzle 300 C is outside 190-220", out)
+        code, out = self.gcheck(gcode(mid=["M104.1 S210"]), extra=["--allow", "M104.1"])
+        self.assertEqual(code, 0, out)
+        other = [a if a != "marlin" else "other" for a in GCODE_ARGS]
+        code, out = self.gcheck(gcode(mid=["M104.1 S210"]), extra=["--allow", "M104.1"], args=other)
+        self.assertEqual((code, status(out, "heat")), (3, "UNVERIFIED"), out)
+
     def test_unmodeled_g_command_is_unverified(self):
         code, out = self.gcheck(gcode(mid=["G5 X300 Y10 I0 J0 P0 Q0"]), extra=["--allow", "G5"])
         self.assertEqual((code, status(out, "bounds")), (3, "UNVERIFIED"), out)
