@@ -469,7 +469,7 @@
     {
       "name": "azure",
       "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-      "version": "1.2.152",
+      "version": "1.2.154",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -491,7 +491,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-skills",
-        "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+        "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
       }
     },
     {
@@ -715,7 +715,7 @@
     {
       "name": "azure-observability",
       "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -734,7 +734,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-observability",
-        "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+        "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
       }
     },
     {
@@ -2169,7 +2169,7 @@
     {
       "name": "foundry-iq-skills",
       "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -2193,7 +2193,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/foundry-iq-skills",
-        "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+        "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
       }
     },
     {
