@@ -89,6 +89,30 @@ def cube(size=10.0, origin=(0.0, 0.0, 0.0)):
             ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1)), ((x1, y0, z0), (x1, y1, z1), (x1, y0, z1))]
 
 
+def blocks(cells, size=10.0):
+    """The outer facets of a union of cubes on a grid, wound counterclockwise seen from outside;
+    a face two cubes share is left out."""
+    cells = set(cells)
+    tris = []
+    for i, j, k in sorted(cells):
+        for axis in range(3):
+            for step in (-1, 1):
+                if tuple(c + (step if a == axis else 0) for a, c in enumerate((i, j, k))) in cells:
+                    continue
+                low = [c * size + (size if a == axis and step > 0 else 0.0) for a, c in enumerate((i, j, k))]
+                u, v = [a for a in range(3) if a != axis]
+                quad = []
+                for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = list(low)
+                    p[u] += du * size
+                    p[v] += dv * size
+                    quad.append(tuple(p))
+                if (axis == 1) == (step > 0):  # the corner order that faces outward for this side
+                    quad.reverse()
+                tris += [(quad[0], quad[1], quad[2]), (quad[0], quad[2], quad[3])]
+    return tris
+
+
 def tube(p0, p1, r, n):
     """A closed three-sided tube of radius r from p0 to p1 in n segments, capped at both ends."""
     ax = [p1[i] - p0[i] for i in range(3)]
@@ -437,6 +461,18 @@ class StlChecks(Base):
         code, out = self.scheck(binary_stl(tris))
         self.assertEqual((code, status(out, "shells")), (1, "FAIL"), out)
         code, out = self.scheck(binary_stl(tris), extra=["--shells", "2"])
+        self.assertEqual(code, 0, out)
+
+    def test_vertex_where_fans_of_facets_meet_fails(self):
+        # Eight cubes in a ring: the first and last touch at one corner, and the other six join
+        # them face to face, so the mesh is one closed shell with no edge shared by three facets.
+        # At that corner the facets form two fans, which no edge count shows.
+        ring = [(0, 0, 0), (-1, 0, 0), (-1, 0, 1), (-1, 0, 2), (0, 0, 2), (1, 0, 2), (1, 1, 2), (1, 1, 1)]
+        code, out = self.scheck(binary_stl(blocks(ring)))
+        self.assertEqual((code, status(out, "manifold"), status(out, "closed")), (1, "FAIL", "PASS"), out)
+        self.assertIn("1 vertex where separate fans of facets meet, first at 10.00, 10.00, 10.00", out)
+        # The same cubes with one more between them have a single fan at every vertex.
+        code, out = self.scheck(binary_stl(blocks([(0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 1, 1)])))
         self.assertEqual(code, 0, out)
 
     def test_touching_or_crossing_shells_fail(self):

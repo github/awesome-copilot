@@ -18,7 +18,10 @@ there (zero normals and round coordinates give that). For each file it reports t
 facet count, size, volume, and these checks, each PASS or FAIL:
 
   closed     every directed edge has its opposite (no holes, consistent winding)
-  manifold   no edge is shared by more than two facets
+  manifold   no edge is shared by more than two facets, and the facets around each
+             vertex form one fan, each reaching the next across an edge: a vertex
+             where two parts of a surface meet at a single point, and nothing else
+             joins those facets there, is pinched, which no edge count shows
   outward    every shell faces out of the material: an outer surface has a positive
              signed volume, and the surface of an enclosed cavity (a shell inside one
              other shell) a negative one; a part held inside a cavity is positive again.
@@ -328,14 +331,23 @@ def zero_area(a, b, c):
 
 def analyse(tris):
     directed = collections.Counter()
-    first_facet = {}                 # undirected edge -> first facet that uses it
+    first_facet = {}                 # undirected edge -> (first facet that uses it, its corners at the edge's ends)
     undirected = collections.Counter()
     parent = list(range(len(tris)))  # union-find over facets that share an edge
+    # Union-find over corners (3 * facet + 0, 1, or 2): the corners at one vertex that lie
+    # in the same fan of facets, each reaching the next across an edge, share a root.
+    fan = list(range(3 * len(tris)))
 
     def root(i):
         while parent[i] != i:
             parent[i] = parent[parent[i]]
             i = parent[i]
+        return i
+
+    def fan_root(i):
+        while fan[i] != i:
+            fan[i] = fan[fan[i]]
+            i = fan[i]
         return i
 
     vol6 = []
@@ -346,14 +358,19 @@ def analyse(tris):
         ka, kb, kc = key(a), key(b), key(c)
         if ka == kb or kb == kc or ka == kc or zero_area(a, b, c):
             flat.add(n)
-        for u, w in ((ka, kb), (kb, kc), (kc, ka)):
+        for u, w, cu, cw in ((ka, kb, 3 * n, 3 * n + 1), (kb, kc, 3 * n + 1, 3 * n + 2),
+                             (kc, ka, 3 * n + 2, 3 * n)):
             directed[(u, w)] += 1
             edge = (u, w) if u < w else (w, u)
             undirected[edge] += 1
+            low, high = (cu, cw) if u < w else (cw, cu)  # the corners at edge[0] and edge[1]
             if edge in first_facet:
-                parent[root(n)] = root(first_facet[edge])
+                other, other_low, other_high = first_facet[edge]
+                parent[root(n)] = root(other)
+                fan[fan_root(low)] = fan_root(other_low)
+                fan[fan_root(high)] = fan_root(other_high)
             else:
-                first_facet[edge] = n
+                first_facet[edge] = (n, low, high)
         vol6.append(a[0] * (b[1] * c[2] - b[2] * c[1])
                     - a[1] * (b[0] * c[2] - b[2] * c[0])
                     + a[2] * (b[0] * c[1] - b[1] * c[0]))
@@ -368,11 +385,29 @@ def analyse(tris):
         sh["facets"].append(n)
     unpaired = sum(max(0, n - directed.get((w, u), 0)) for (u, w), n in directed.items())
     nonmanifold = sum(1 for n in undirected.values() if n > 2)
+    # A vertex whose facets form more than one fan is pinched: surfaces meet there at a
+    # point, which no edge count shows. Each fan is one root among the vertex's corners.
+    fans = {}
+    pinched = []
+    for c in range(3 * len(tris)):
+        if fan[c] == c:
+            v = key(tris[c // 3][c % 3])
+            fans[v] = fans.get(v, 0) + 1
+            if fans[v] == 2:
+                pinched.append(v)
     return {
-        "facets": len(tris), "unpaired": unpaired, "nonmanifold": nonmanifold,
+        "facets": len(tris), "unpaired": unpaired, "nonmanifold": nonmanifold, "pinched": pinched,
         "volume": sum(vol6) / 6.0, "shells": list(shells.values()), "degenerate": len(flat), "flat": flat,
         "lo": lo, "hi": hi,
     }
+
+
+def pinch_note(pinched):
+    """The manifold line's account of vertices where the surface meets itself at a point."""
+    if not pinched:
+        return ""
+    return "; %d vert%s where separate fans of facets meet, first at %s, %s, %s" % (
+        (len(pinched), "ex" if len(pinched) == 1 else "ices") + tuple(fmt(v) for v in pinched[0]))
 
 
 def solid_angle(p, a, b, c):
@@ -1125,7 +1160,8 @@ def main(argv):
                 fmt(r["volume"]), len(wrong), len(shells)))
         checks = [
             ("closed", r["unpaired"] == 0, "%d unpaired edges" % r["unpaired"]),
-            ("manifold", r["nonmanifold"] == 0, "%d edges shared by more than two facets" % r["nonmanifold"]),
+            ("manifold", r["nonmanifold"] == 0 and not r["pinched"],
+             "%d edges shared by more than two facets%s" % (r["nonmanifold"], pinch_note(r["pinched"]))),
             ("outward",) + outward,
             ("shells", len(shells) == a.shells and not notes, "%d shell%s%s (expected %d)%s"
              % (len(shells), "" if len(shells) == 1 else "s", cavities, a.shells, "".join("; " + n for n in notes))),

@@ -188,7 +188,7 @@ Python 3, standard library only. Each reads files and sends nothing to a printer
 
 - [check-gcode.py](scripts/check-gcode.py): the G-code checks in Slicing to G-code, for a G-code file or one plate of a `.gcode.3mf`.
 - [test_checkers.py](tests/test_checkers.py): regression tests for both checkers and their exit codes. Run them from the skill folder with `python -B -m unittest discover -s tests` after changing either script.
-- [check-stl.py](scripts/check-stl.py): the mesh checks (closed, manifold, outward, one shell per part with no two touching or crossing and none crossing itself, no zero-area facets, size), for binary or ASCII STL. An ASCII file must follow the STL layout line by line, as PrusaSlicer and Cura read it, or it is a read error.
+- [check-stl.py](scripts/check-stl.py): the mesh checks (closed, manifold with one fan of facets at every vertex, outward, one shell per part with no two touching or crossing and none crossing itself, no zero-area facets, size), for binary or ASCII STL. An ASCII file must follow the STL layout line by line, as PrusaSlicer and Cura read it, or it is a read error.
 
 ## References
 
