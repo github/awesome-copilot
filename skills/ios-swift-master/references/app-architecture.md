@@ -65,12 +65,13 @@ final class ScheduleStore {
     init(client: ScheduleClient) { self.client = client }
 
     func load(month: Date) async {
+        let previous = state
         state = .loading
         do {
             let days = try await client.days(in: month)
             state = days.isEmpty ? .empty : .loaded(days)
         } catch is CancellationError {
-            return
+            state = previous   // don't leave a spinner behind; the next load sets the real state
         } catch {
             logger.error("Schedule load failed: \(error.localizedDescription, privacy: .public)")
             state = .failed(message: String(localized: "Could not load your schedule."))

@@ -30,6 +30,7 @@ enum APIError: Error, Equatable {
     case http(status: Int)
     case decoding(String)
     case transport(URLError.Code)
+    case cancelled
 }
 
 actor APIClient {
@@ -71,6 +72,10 @@ actor APIClient {
             return try decoder.decode(Response.self, from: data)
         } catch let error as APIError {
             throw error
+        } catch is CancellationError {
+            throw APIError.cancelled
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError.cancelled
         } catch let error as URLError {
             throw APIError.transport(error.code)
         } catch let error as DecodingError {
@@ -140,11 +145,16 @@ enum Keychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attributes as CFDictionary, nil)
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        // Update in place, so a failed write never deletes the credential that was there.
+        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            let attributes = query.merging(update) { $1 }
+            status = SecItemAdd(attributes as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
 }

@@ -53,17 +53,16 @@ final class Store {
     }
 
     func deliver(_ transaction: Transaction) async {
-        if transaction.revocationDate == nil {
-            purchasedIDs.insert(transaction.productID)
-        } else {
-            purchasedIDs.remove(transaction.productID)
-        }
+        // Don't unlock from this one transaction: it can be expired, revoked or
+        // replaced by an upgrade. Recompute access from the current entitlements.
+        await refreshEntitlements()
     }
 }
 ```
 - `Product.products(for:)` returns only IDs that exist and are available in the storefront. A missing product is not an error; handle the empty case.
 - Show `product.displayPrice`, never a hard-coded price. Use `product.subscription?.subscriptionPeriod` for the period.
 - In SwiftUI, prefer `@Environment(\.purchase) private var purchase` and `try await purchase(product)` (iOS 17+), which presents the sheet in the right scene. From UIKit on iOS 18.2+, use the purchase API that takes the presenting `UIViewController` (an `NSWindow` on macOS).
+- Grant access only from `refreshEntitlements()` (section 4), at launch and after every transaction, so expired, revoked and upgraded purchases drop out.
 - `appAccountToken` must be a UUID you can map to your user. It comes back on the transaction for server reconciliation.
 
 ## 3. Listening for transactions
@@ -75,7 +74,10 @@ struct ShopApp: App {
         WindowGroup {
             ContentView()
                 .environment(store)
-                .task { await store.listen() }   // lives as long as the window
+                .task {
+                    await store.refreshEntitlements()   // access at launch
+                    await store.listen()                // lives as long as the window
+                }
         }
     }
 }
@@ -97,13 +99,25 @@ For a multi-window app, start the listener once from the app delegate or a singl
 func refreshEntitlements() async {
     var ids: Set<String> = []
     for await verification in Transaction.currentEntitlements {
-        if case .verified(let transaction) = verification, transaction.revocationDate == nil {
-            ids.insert(transaction.productID)
+        guard case .verified(let transaction) = verification,
+              transaction.revocationDate == nil else { continue }
+        if transaction.productType == .nonRenewable {
+            // Non-renewing subscriptions never expire in StoreKit. The app owns the term.
+            guard let end = nonRenewingEnd(for: transaction), end > .now else { continue }
         }
+        ids.insert(transaction.productID)
     }
     purchasedIDs = ids
 }
+
+/// How long each non-renewing subscription lasts is your app's rule, not StoreKit's.
+func nonRenewingEnd(for transaction: Transaction) -> Date? {
+    let terms: [String: DateComponents] = ["com.example.season.pass": DateComponents(month: 6)]
+    guard let term = terms[transaction.productID] else { return nil }
+    return Calendar.current.date(byAdding: term, to: transaction.purchaseDate)
+}
 ```
+- `currentEntitlements` holds non-consumables, active auto-renewable subscriptions (subscribed or in grace period) and every non-renewing subscription, even finished ones. It never sets `expirationDate` for a non-renewing subscription, so compute the end date yourself (or on your server) and check it before granting access.
 - For one product, use `Transaction.currentEntitlements(for:)` (iOS 18.4). The single-value `Transaction.currentEntitlement(for:)` is deprecated because a customer can have more than one entitling transaction, such as their own plus Family Sharing.
 - `Transaction.latest(for:)` gives the latest transaction for a product, including expired ones. Use the latest transaction for an accurate `expirationDate`.
 - Subscription state: `product.subscription?.status` returns `[Product.SubscriptionInfo.Status]`, with `state` (`.subscribed`, `.expired`, `.inGracePeriod`, `.inBillingRetryPeriod`, `.revoked`) and a verified `renewalInfo`. In SwiftUI, `.subscriptionStatusTask(for: groupID) { statuses in ... }` (iOS 17) keeps it current.

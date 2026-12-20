@@ -369,8 +369,8 @@ enum OpsMigrationPlan: SchemaMigrationPlan {
 ## 15. Undo, autosave, transactions
 - `.modelContainer(for:isUndoEnabled: true)` or set `context.undoManager`.
 - `context.transaction { }` groups changes and saves at the end.
-- `rollback()` to discard unsaved edits (e.g. cancel button in an edit sheet).
-- Edit sheets: edit a model directly and rollback on cancel, or copy values into a draft struct and apply on save. Choose one pattern per codebase.
+- `rollback()` discards every unsaved change in that context, not just one sheet's edits. On the shared `mainContext` (autosave on) it can throw away other screens' work, or have nothing left to undo.
+- Edit sheets: copy values into a draft struct and apply them on save, or give the sheet its own `ModelContext(container)` with `autosaveEnabled = false`, then `save()` or `rollback()` that context alone. Choose one pattern per codebase.
 
 ## 16. Performance
 - Index properties used in predicates and sorts (`#Index`).
