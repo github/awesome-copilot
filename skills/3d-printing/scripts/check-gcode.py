@@ -99,7 +99,10 @@ hand, and report it with the file):
              printer's idle timeout, if it has one, turns it off, so it fails. A
              heater a macro may have set, with no M104 S0, M140 S0, or
              TURN_OFF_HEATERS after it, is unverified, and so is a nozzle set while
-             the active tool was unknown when only named tools were turned off later
+             the active tool was unknown when only named tools were turned off later.
+             On RepRapFirmware a tool in standby, as a tool becomes when another is
+             selected, is held at its standby target: one that G10 R set must end at
+             0 too (G10 P1 R0), on every tool but the one still active
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one --firmware runs (the script's Marlin, Klipper, and
              RepRapFirmware lists) or one given with --allow. Marlin reads a
@@ -951,6 +954,7 @@ def check(read, a):
     bed = {"target": None, "ready": False, "why": "no bed wait (M190) before it", "over": over_default,
            "first": None}
     heat_opaque = None  # (line, name) of the last macro that may set heaters the script cannot see
+    idle = {}  # RepRapFirmware standby targets: tool -> [target, line], the target None after a macro
     first_extrude, extruding_moves, line_count = None, 0, 0
     home_events, home_fail, home_unknown = [], None, None
     prehome, last_prehome = Tally(), None
@@ -1268,6 +1272,8 @@ def check(read, a):
             st["over"] = over_default
         bed.update(target=None, ready=None, over=over_default,
                    why="after %s at line %d, which this script cannot read" % (clip(key, 40), no))
+        for st in idle.values():
+            st[0] = None
         e_mode_why = e_pos_why = ("UNVERIFIED", "after %s at line %d, which this script cannot read and may "
                                   "change the extrusion mode and E position" % (clip(key, 40), no))
 
@@ -1947,6 +1953,7 @@ def check(read, a):
                 note_temp("nozzle", words["R"])
                 if not nozzle_ok(words["R"]):
                     bad_temps.add((no, "G10", "standby %s C is outside the allowed ranges" % fmt(words["R"])))
+                idle[t] = [words["R"], no]
         elif cmd == "G10":
             unresolved.add((no, "G10 firmware retract: configured Z lift is not known"))
             fw_retracted.add(active)
@@ -2354,6 +2361,27 @@ def check(read, a):
             continue
         bad_temps.add((st["at"], st.get("cmd", "M104"), "%s still at %s C when the file ends (end with M104%s S0)"
                        % (heater(t), fmt(v), "" if t is None else " T%d" % t)))
+    # RepRapFirmware holds a tool in standby, as a tool becomes when another is selected,
+    # at its standby target: only the tool still active is held at its active target.
+    for t, (v, at) in idle.items():
+        if v is None:
+            if heat_opaque and heater(t) not in left_unknown:
+                left_unknown.append(heater(t))
+        elif v <= 0 or (t is not None and t == active):
+            continue
+        elif t is None:
+            # Set while the active tool was unknown: that tool is still active unless one was selected since.
+            if active is not None or active_since > at:
+                end_state.add((at, (
+                    "G10 set the standby target of the active tool, unknown then, to %s C, and %s was selected "
+                    "after it, so that tool may be in standby and stay hot after the file ends (select the tool "
+                    "before setting it, or end with G10 P<tool> R0 for every tool)" % (
+                        fmt(v), "a tool" if active is None else "T%d" % active))))
+        else:
+            bad_temps.add((at, "G10", "T%d standby target still at %s C when the file ends, and T%d is %s: "
+                           "RepRapFirmware holds a tool in standby at that target (end with G10 P%d R0)" % (
+                               t, fmt(v), t, "not the active tool" if active is not None else
+                               "not known to be the active tool", t)))
     if bed["target"] is None:
         if heat_opaque:
             left_unknown.append("bed")
@@ -2362,9 +2390,11 @@ def check(read, a):
                        % fmt(bed["target"])))
     if left_unknown:
         end_state.add((heat_opaque[0], (
-            "%s may leave the %s on, and nothing after it turns %s off (end with M104 S0 and M140 S0, or "
-            "TURN_OFF_HEATERS on Klipper, or read the macro to check that it does)" % (
-                heat_opaque[1], " and ".join(left_unknown), "it" if len(left_unknown) == 1 else "them"))))
+            "%s may leave the %s on, and nothing after it turns %s off (end with %s, or read the macro to "
+            "check that it does)" % (
+                heat_opaque[1], " and ".join(left_unknown), "it" if len(left_unknown) == 1 else "them",
+                "G10 P<tool> S0 R0 for each tool and M140 S0" if any(st[0] is None for st in idle.values())
+                else "M104 S0 and M140 S0, or TURN_OFF_HEATERS on Klipper"))))
     for item in end_state.items:
         temps_unverified.add(item)
     temps_unverified.count += end_state.count - len(end_state.items)

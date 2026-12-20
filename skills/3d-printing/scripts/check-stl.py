@@ -22,11 +22,13 @@ facet count, size, volume, and these checks, each PASS or FAIL:
   outward    every shell faces out of the material: an outer surface has a positive
              signed volume, and the surface of an enclosed cavity (a shell inside one
              other shell) a negative one; a part held inside a cavity is positive again.
-             Which shell encloses which is checked only for shells that neither touch
-             nor cross, so this fails while any two do
+             Which shell encloses which is checked only for shells that touch or cross
+             neither each other nor themselves, so this fails while any do
   shells     the number of separate shells, cavities included, is --shells (default
              1: one part per file), and no two shells touch or cross: each lies wholly
-             inside or wholly outside every other, with a gap between their surfaces
+             inside or wholly outside every other, with a gap between their surfaces.
+             No shell touches or crosses itself either: facets of one shell that
+             share no corner never meet
   facets     no facet has zero area: two of its corners the same point, or all three
              on one line. A corner closer to the line through the other two than
              0.00001 file units, or a millionth of the facet's largest coordinate
@@ -44,13 +46,18 @@ and its stated facet count, an ASCII file as it is read. A file over
 either limit, an ASCII line longer than 1 MiB, an ASCII facet spread over more than
 1 MiB of lines, an ASCII record out of place, or a coordinate that is not a finite
 number is a read error. So is an ASCII coordinate beyond about 3.4e38, the largest a
-binary STL's 32-bit numbers hold, which a slicer reads as infinity.
+binary STL's 32-bit numbers hold, which a slicer reads as infinity. Comparing facets
+for the outward and shells checks stops at a work limit that grows with the facet
+count, and a mesh that reaches it fails both: that takes many overlapping shells, or
+thousands of long thin facets that meet at one point, as in a finely divided round cap.
+Export such a mesh with fewer or more even facets.
 
 Standard library only. Exit code 0 when every file passes, 1 when any check fails,
 and 2 on a usage or read error.
 """
 
 import argparse
+import bisect
 import collections
 import itertools
 import io
@@ -64,6 +71,7 @@ import traceback
 
 WINDING_BUDGET = 10000000  # box tests and facet evaluations for the shell nesting test
 CROSS_BUDGET = 10000000    # facet pieces and box tests for the shell contact test, a facet pair counting 20
+CROSS_PER_FACET = 200      # more of them for each facet, as every facet is compared with the facets near it
 MAX_MB = 256               # default file size budget, MiB
 MAX_FACETS = 1000000       # default facet budget; up to about 2 KB of memory each once loaded
 MAX_LINE = 1 << 20         # longest ASCII line, bytes
@@ -331,13 +339,13 @@ def analyse(tris):
         return i
 
     vol6 = []
-    degenerate = 0
+    flat = set()                     # facets with zero area
     lo = [float("inf")] * 3
     hi = [float("-inf")] * 3
     for n, (a, b, c) in enumerate(tris):
         ka, kb, kc = key(a), key(b), key(c)
         if ka == kb or kb == kc or ka == kc or zero_area(a, b, c):
-            degenerate += 1
+            flat.add(n)
         for u, w in ((ka, kb), (kb, kc), (kc, ka)):
             directed[(u, w)] += 1
             edge = (u, w) if u < w else (w, u)
@@ -362,7 +370,7 @@ def analyse(tris):
     nonmanifold = sum(1 for n in undirected.values() if n > 2)
     return {
         "facets": len(tris), "unpaired": unpaired, "nonmanifold": nonmanifold,
-        "volume": sum(vol6) / 6.0, "shells": list(shells.values()), "degenerate": degenerate,
+        "volume": sum(vol6) / 6.0, "shells": list(shells.values()), "degenerate": len(flat), "flat": flat,
         "lo": lo, "hi": hi,
     }
 
@@ -437,6 +445,27 @@ def segment_meets(p, q, a, b, c):
     return (s1 >= 0 and s2 >= 0 and s3 >= 0) or (s1 <= 0 and s2 <= 0 and s3 <= 0)
 
 
+def flat_facets_meet(t, u):
+    """Whether two facets in one plane share a point, touching included: they do unless
+    an edge of one has all three corners of the other strictly on its outer side. None
+    when a facet is too thin to tell its sides apart in the plane."""
+    n = [abs(x) for x in ((t[1][1] - t[0][1]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][1] - t[0][1]),
+                          (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]),
+                          (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]))]
+    k = n.index(max(n))
+    i, j = [m for m in range(3) if m != k]
+    t2, u2 = [(p[i], p[j]) for p in t], [(p[i], p[j]) for p in u]
+    for a, b in ((t2, u2), (u2, t2)):
+        turn = orient2(a[0], a[1], a[2])
+        if not turn:
+            return None
+        for m in range(3):
+            p, q = a[m], a[m - 2]
+            if all(orient2(p, q, v) * turn < 0 for v in b):
+                return False
+    return True
+
+
 def facets_meet(t, u):
     """Whether two facets share a point, touching included. Two facets meet exactly when
     an edge of one meets the other: where their planes cross, the stretch both cover ends
@@ -444,37 +473,64 @@ def facets_meet(t, u):
     d = [orient(t[0], t[1], t[2], v) for v in u]
     if all(x > 0 for x in d) or all(x < 0 for x in d):
         return False
-    d = [orient(u[0], u[1], u[2], v) for v in t]
-    if all(x > 0 for x in d) or all(x < 0 for x in d):
+    e = [orient(u[0], u[1], u[2], v) for v in t]
+    if all(x > 0 for x in e) or all(x < 0 for x in e):
         return False
+    if not any(d) and not any(e):
+        flat = flat_facets_meet(t, u)
+        if flat is not None:
+            return flat
     return (any(segment_meets(t[i], t[i - 1], *u) for i in range(3))
             or any(segment_meets(u[i], u[i - 1], *t) for i in range(3)))
 
 
-def contacts(tris, shells, boxes):
-    """Where shells touch or cross: a list of (shell, shell, point), at most one for each
-    pair, or None when the work budget runs out. For two shells whose boxes overlap, the
-    facets that reach into the box they share are cut into pieces whose boxes are no
-    wider than a grid cell, about the size of a typical facet, on two axes, so that a
-    long thin facet lies only in the cells it passes through. Two facets are compared
-    only when pieces of them share a cell and the pieces' boxes meet. A cell with many
-    such pairs is split into eight and its pieces cut to fit, so that pieces of long
-    facets that meet at a point, as in a fan, part before they are compared."""
+def touch_apart(t, u):
+    """Whether two facets whose boxes meet cannot share a point because the boxes only
+    touch: on some axis one facet ends where the other begins, and one of the two reaches
+    that plane with a single corner, which lies outside the other facet's box."""
+    tb = [(min(p[k] for p in t), max(p[k] for p in t)) for k in range(3)]
+    ub = [(min(p[k] for p in u), max(p[k] for p in u)) for k in range(3)]
+    for k in range(3):
+        for lo_f, lo_b, hi_f, hi_b in ((t, tb, u, ub), (u, ub, t, tb)):
+            if lo_b[k][1] == hi_b[k][0]:
+                plane = lo_b[k][1]
+                for f, other in ((lo_f, hi_b), (hi_f, lo_b)):
+                    on = [p for p in f if p[k] == plane]
+                    if len(on) == 1 and not all(other[m][0] <= on[0][m] <= other[m][1] for m in range(3)):
+                        return True
+    return False
+
+
+def contacts(tris, shells, boxes, flat):
+    """Where shells touch or cross, each other or themselves: a list of (shell, shell,
+    point), at most one for each pair of shells and one for each shell with itself, or
+    None when the work budget runs out. Each shell is compared with itself, and with each
+    other shell whose box overlaps its own, in the box they share. The facets there,
+    less those with zero area, are cut into pieces whose boxes are no wider than a grid
+    cell, about the size of a typical facet, on two axes, so that a long thin facet lies
+    only in the cells it passes through. Two facets are compared only when pieces of
+    them share a cell and the pieces' boxes meet; two facets of one shell that share a
+    corner meet there by design and are not compared. A cell with many such pairs is
+    split into eight and its pieces cut to fit, so that pieces of long facets that meet
+    at a point, as in a fan, part before they are compared."""
+    budget = CROSS_BUDGET + CROSS_PER_FACET * len(tris)
     work = [0]
     found = []
     order = sorted(range(len(shells)), key=lambda j: boxes[j][0][0])
-    pairs, open_ = [], []
+    pairs, open_ = [(i, i) for i in range(len(shells))], []
     for j in order:
         lo, hi = boxes[j]
         open_ = [i for i in open_ if boxes[i][1][0] >= lo[0]]
         work[0] += len(open_)
-        if work[0] > CROSS_BUDGET:
+        if work[0] > budget:
             return None
         pairs += [(i, j) for i in open_
                   if all(boxes[i][0][k] <= hi[k] and lo[k] <= boxes[i][1][k] for k in range(3))]
         open_.append(j)
 
     fbox = {}  # facet -> (box, whether it has zero area)
+    corners = {}  # facet -> its corners' numbers, by the key that pairs edges, for the shell in hand
+    facing = {}   # facet -> the axis and sign of its normal's largest part, as a number from 0 to 5
 
     def box_of(a, b, c):
         return ((min(a[0], b[0], c[0]), min(a[1], b[1], c[1]), min(a[2], b[2], c[2])),
@@ -488,11 +544,13 @@ def contacts(tris, shells, boxes):
         """Add to out the pieces of tri that meet box within, as (facet, corners, box),
         halving each along its longest edge while its box is longer than size on two
         axes. A piece long on one axis only, such as a facet along a cylinder's side,
-        already fits its box."""
+        already fits its box. Stops when the work budget runs out."""
         stack = [tri]
         while stack:
             a, b, c = stack.pop()
             work[0] += 4
+            if work[0] > budget:
+                return
             box = box_of(a, b, c)
             if apart(box, within):
                 continue
@@ -514,6 +572,21 @@ def contacts(tris, shells, boxes):
                 m = ((c[0] + a[0]) / 2.0, (c[1] + a[1]) / 2.0, (c[2] + a[2]) / 2.0)
                 stack += [(a, b, m), (m, b, c)]
 
+    def file_pieces(f, tri, size, within, cells, slot, spans):
+        """Cut tri to fit cells of the given size and file each piece, under slot, in the
+        cells spans gives for its box. False when the work budget runs out, which is
+        checked before each piece is filed, as a long piece can span many cells."""
+        pieces = []
+        cut(f, tri, size, within, pieces)
+        for piece in pieces:
+            span = spans(piece[2])
+            work[0] += len(span[0]) * len(span[1]) * len(span[2])
+            if work[0] > budget:
+                return False
+            for key_ in itertools.product(*span):
+                cells.setdefault(key_, ([], []))[slot].append(piece)
+        return work[0] <= budget
+
     def meeting(left, right, tested):
         """The pairs of facets, one of each shell, whose pieces' boxes meet, less those
         already compared: a sweep along the axis on which the pieces are thinnest. None
@@ -526,7 +599,7 @@ def contacts(tris, shells, boxes):
             other = open_[1 - s]
             other[:] = [x for x in other if x[0] >= lo_a]
             work[0] += len(other)
-            if work[0] > CROSS_BUDGET:
+            if work[0] > budget:
                 return None
             for _, g, ob in other:
                 if not apart(box, ob):
@@ -536,82 +609,185 @@ def contacts(tris, shells, boxes):
             open_[s].append((box[1][a], f, box))
         return out
 
-    for i, j in pairs:
-        region = (tuple(max(boxes[i][0][k], boxes[j][0][k]) for k in range(3)),
-                  tuple(min(boxes[i][1][k], boxes[j][1][k]) for k in range(3)))
-        sides = []
-        for sh in (i, j):
-            work[0] += len(shells[sh]["facets"])
-            if work[0] > CROSS_BUDGET:
+    def meeting_self(items, tested):
+        """The pairs of facets of one shell that share no corner and whose pieces' boxes
+        meet, less those already compared. In a small cell every pair is tried. In a larger
+        one the pieces are grouped: the facets around each corner many of them share (a
+        fan), whose pairs all share that corner and are never tried, and the others by the
+        way they face, so that the two sides of a thin wall, which face apart, fall in
+        different groups. Each two groups, and each facing group with itself, are then
+        swept along the axis on which the fewest of their boxes overlap, which parts the
+        sheets that lie close together. None when the work budget runs out."""
+        out = set()
+        if len(items) <= 12:
+            work[0] += len(items) * (len(items) - 1) // 2
+            if work[0] > budget:
                 return None
-            side = []
-            for f in shells[sh]["facets"]:
-                if f not in fbox:
-                    fbox[f] = box_of(*tris[f]), zero_area(*tris[f])
-                box, flat = fbox[f]
-                if not flat and not apart(box, region):
-                    side.append(f)
-            if not side:
-                break
-            sides.append(side)
-        if len(sides) < 2:
-            continue
+            for x, (f, _, box) in enumerate(items):
+                cf = corners[f]
+                for g, _, ob in items[x + 1:]:
+                    if g != f:
+                        cg = corners[g]
+                        if cf[0] not in cg and cf[1] not in cg and cf[2] not in cg and not apart(box, ob):
+                            pair = (f, g) if f < g else (g, f)
+                            if pair not in tested:
+                                out.add(pair)
+            return out
+        tally = collections.Counter(c for f in {f for f, _, _ in items} for c in corners[f])
+        hubs = [c for c, n in tally.most_common(8) if n >= 16]
+        groups = collections.defaultdict(list)
+        for f, _, box in items:
+            cf = corners[f]
+            g = next((h for h, c in enumerate(hubs) if c in cf), None)
+            groups[("fan", g) if g is not None else ("faces", facing[f])].append((f, box))
+        work[0] += 2 * len(items)
+
+        def overlaps(k, boxes_):
+            # For each box, how many boxes start no later and end no earlier than its start.
+            los = sorted(box[0][k] for box in boxes_)
+            his = sorted(box[1][k] for box in boxes_)
+            return sum(bisect.bisect_right(los, lo) - bisect.bisect_left(his, lo) for lo in los)
+
+        keys = sorted(groups)
+        for x, g1 in enumerate(keys):
+            for g2 in keys[x:]:
+                if g1 == g2 and g1[0] == "fan":
+                    continue
+                one, two = groups[g1], groups[g2]
+                both = [b for _, b in one] + ([] if g1 == g2 else [b for _, b in two])
+                work[0] += 3 * len(both)
+                if g1 == g2:
+                    a = min(range(3), key=lambda k: overlaps(k, both))
+                    rows = sorted((box[0][a], 0, f, box) for f, box in one)
+                else:
+                    one_b, two_b = [b for _, b in one], [b for _, b in two]
+                    a = min(range(3), key=lambda k: overlaps(k, both) - overlaps(k, one_b) - overlaps(k, two_b))
+                    rows = sorted([(box[0][a], 0, f, box) for f, box in one]
+                                  + [(box[0][a], 1, f, box) for f, box in two])
+                work[0] += len(rows)
+                open_ = ([], [])
+                for lo_a, s, f, box in rows:
+                    # Within one group each piece meets those before it; across two, those of the other.
+                    side = open_[0] if g1 == g2 else open_[1 - s]
+                    side[:] = [o for o in side if o[0] >= lo_a]
+                    work[0] += len(side)
+                    if work[0] > budget:
+                        return None
+                    cf = corners[f]
+                    for _, g, ob in side:
+                        if g != f and not apart(box, ob):
+                            cg = corners[g]
+                            if cf[0] not in cg and cf[1] not in cg and cf[2] not in cg:
+                                pair = (f, g) if f < g else (g, f)
+                                if pair not in tested:
+                                    out.add(pair)
+                    open_[s].append((box[1][a], f, box))
+        return out
+
+    for i, j in pairs:
+        own = i == j
+        if own:
+            region = boxes[i]
+            work[0] += len(shells[i]["facets"])
+            if work[0] > budget:
+                return None
+            sides = [[f for f in shells[i]["facets"] if f not in flat]]
+            if len(sides[0]) < 2:
+                continue
+            ids = {}
+            corners.clear()
+            facing.clear()
+            for f in sides[0]:
+                a, b, c = tris[f]
+                corners[f] = (ids.setdefault(key(a), len(ids)), ids.setdefault(key(b), len(ids)),
+                              ids.setdefault(key(c), len(ids)))
+                u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+                v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+                n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+                k = max(range(3), key=lambda m: abs(n[m]))
+                facing[f] = 2 * k + (n[k] < 0)
+            del ids
+        else:
+            region = (tuple(max(boxes[i][0][k], boxes[j][0][k]) for k in range(3)),
+                      tuple(min(boxes[i][1][k], boxes[j][1][k]) for k in range(3)))
+            sides = []
+            for sh in (i, j):
+                work[0] += len(shells[sh]["facets"])
+                if work[0] > budget:
+                    return None
+                side = []
+                for f in shells[sh]["facets"]:
+                    if f not in fbox:
+                        fbox[f] = box_of(*tris[f]), zero_area(*tris[f])
+                    box, zero = fbox[f]
+                    if not zero and not apart(box, region):
+                        side.append(f)
+                if not side:
+                    break
+                sides.append(side)
+            if len(sides) < 2:
+                continue
         areas = []
-        for f in sides[0] + sides[1]:
-            a, b, c = tris[f]
-            u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-            v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
-            n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-            areas.append(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])  # twice the area, squared
+        for side in sides:
+            for f in side:
+                a, b, c = tris[f]
+                u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+                v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+                n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+                areas.append(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])  # twice the area, squared
         areas.sort()
         cell = math.sqrt(math.sqrt(areas[len(areas) // 2]))  # the side of a square of twice the median area
+        if own:
+            # Within one shell, twice the side of a square of twice the mean area instead, so
+            # that a part's large flat faces are not cut into thousands of pieces.
+            cell = 2.0 * math.sqrt(sum(math.sqrt(x) for x in areas) / len(areas))
         cell = max(cell, max(abs(x) for x in region[0] + region[1]) * 2.0 ** -40) or 1.0
+
+        def grid_spans(box):
+            return [range(int(math.floor(box[0][k] / cell)), int(math.floor(box[1][k] / cell)) + 1)
+                    for k in range(3)]
+
+        def busy(left, right):
+            return len(left) > 1 if own else bool(left and right)
+
         grid = {}
         for s, side in enumerate(sides):
             for f in side:
-                pieces = []
-                cut(f, tris[f], cell, region, pieces)
-                for piece in pieces:
-                    box = piece[2]
-                    for key_ in itertools.product(*[range(int(math.floor(box[0][k] / cell)),
-                                                          int(math.floor(box[1][k] / cell)) + 1) for k in range(3)]):
-                        work[0] += 1
-                        grid.setdefault(key_, ([], []))[s].append(piece)
-                if work[0] > CROSS_BUDGET:
+                if not file_pieces(f, tris[f], cell, region, grid, s, grid_spans):
                     return None
         stack = [(tuple(k * cell for k in key_), cell, left, right, 0)
-                 for key_, (left, right) in grid.items() if left and right]
+                 for key_, (left, right) in grid.items() if busy(left, right)]
+        del grid
         tested, hit = set(), None
         while stack and hit is None:
             corner, size, left, right, depth = stack.pop()
-            near = meeting(left, right, tested)
+            near = meeting_self(left, tested) if own else meeting(left, right, tested)
             if near is None:
                 return None
-            if depth < 8 and len(near) > 64:
+            if depth < 8 and len(near) > (max(64, 8 * len(left)) if own else 64):
                 half = size / 2.0
+                mid = tuple(x + half for x in corner)
                 inside = (corner, tuple(x + size for x in corner))
+
+                def half_spans(box):
+                    return [range(0 if box[0][k] < mid[k] else 1, (1 if box[1][k] >= mid[k] else 0) + 1)
+                            for k in range(3)]
+
                 children = {}
                 for s, side in enumerate((left, right)):
                     for f, tri, _ in side:
-                        pieces = []
-                        cut(f, tri, half, inside, pieces)
-                        for piece in pieces:
-                            box = piece[2]
-                            span = [(0 if box[0][k] < corner[k] + half else 1,
-                                     1 if box[1][k] >= corner[k] + half else 0) for k in range(3)]
-                            for key_ in itertools.product(*[range(lo_, hi_ + 1) for lo_, hi_ in span]):
-                                work[0] += 1
-                                children.setdefault(key_, ([], []))[s].append(piece)
-                if work[0] > CROSS_BUDGET:
-                    return None
+                        if not file_pieces(f, tri, half, inside, children, s, half_spans):
+                            return None
                 stack += [(tuple(corner[k] + key_[k] * half for k in range(3)), half, l2, r2, depth + 1)
-                          for key_, (l2, r2) in children.items() if l2 and r2]
+                          for key_, (l2, r2) in children.items() if busy(l2, r2)]
                 continue
             for f, g in near:
                 tested.add((f, g))
                 work[0] += 20
-                if work[0] > CROSS_BUDGET:
+                if work[0] > budget:
                     return None
+                if own and touch_apart(tris[f], tris[g]):
+                    continue
                 if facets_meet(tris[f], tris[g]):
                     a, b, c = tris[f]
                     hit = tuple(a[k] / 3.0 + b[k] / 3.0 + c[k] / 3.0 for k in range(3))
@@ -621,13 +797,14 @@ def contacts(tris, shells, boxes):
     return found
 
 
-def nesting(tris, shells):
+def nesting(tris, shells, flat):
     """For each shell, how many other shells enclose it, by the generalized winding
-    number of a point on its largest facet, and where shells touch or cross (see
-    contacts). The winding number of one point stands for the whole shell only when
-    no two shells touch or cross, so the depths are None while any do. Each point is
-    tested only against the bounding boxes that can hold it, found through a grid, so
-    shells far apart cost little. None when either work budget runs out."""
+    number of a point on its largest facet, and where shells touch or cross, each other
+    or themselves (see contacts). The winding number of one point stands for the whole
+    shell only when no shells touch or cross, so the depths are None while any do. Each
+    point is tested only against the bounding boxes that can hold it, found through a
+    grid, so shells far apart cost little. None when the contact test's work budget runs
+    out, and the depths None when the nesting test's does."""
     boxes, points = [], []
     for sh in shells:
         lo, hi = [float("inf")] * 3, [float("-inf")] * 3
@@ -645,7 +822,7 @@ def nesting(tris, shells):
                 best, point = area, tuple(a[i] / 3.0 + b[i] / 3.0 + c[i] / 3.0 for i in range(3))
         boxes.append((lo, hi))
         points.append(point)
-    touching = contacts(tris, shells, boxes)
+    touching = contacts(tris, shells, boxes, flat)
     if touching is None:
         return None
     if touching:
@@ -670,25 +847,21 @@ def nesting(tris, shells):
             continue
         for c in itertools.product(*span):
             grid.setdefault(c, []).append(j)
-    depths = []
+    # The work depends only on which boxes hold which points, so it is counted in full
+    # before any winding number is computed.
+    holders = []
     for i, p in enumerate(points):
-        depth = 0
         candidates = big + grid.get(tuple(cell_of(p[k]) for k in range(3)), [])
-        work += 1 + len(candidates)
+        held = [j for j in candidates
+                if j != i and all(boxes[j][0][k] <= p[k] <= boxes[j][1][k] for k in range(3))]
+        work += 1 + len(candidates) + sum(len(shells[j]["facets"]) for j in held)
         if work > WINDING_BUDGET:
-            return None
-        for j in candidates:
-            lo, hi = boxes[j]
-            if j == i or not all(lo[k] <= p[k] <= hi[k] for k in range(3)):
-                continue
-            facets = shells[j]["facets"]
-            work += len(facets)
-            if work > WINDING_BUDGET:
-                return None
-            winding = sum(solid_angle(p, *tris[f]) for f in facets) / (4 * math.pi)
-            if abs(winding) > 0.5:
-                depth += 1
-        depths.append(depth)
+            return None, []
+        holders.append(held)
+    depths = []
+    for p, held in zip(points, holders):
+        windings = (sum(solid_angle(p, *tris[f]) for f in shells[j]["facets"]) / (4 * math.pi) for j in held)
+        depths.append(sum(1 for w in windings if abs(w) > 0.5))
     return depths, []
 
 
@@ -765,14 +938,30 @@ def main(argv):
         size = [r["hi"][i] - r["lo"][i] for i in range(3)]
         boxes.append((label, r["lo"], r["hi"]))
         shells = r["shells"]
-        nest = nesting(tris, shells) if len(shells) > 1 else ([0], [])
+        nest = nesting(tris, shells, r["flat"])
         touching = nest[1] if nest else []
-        cavities = ""
+        meet = [c for c in touching if c[0] != c[1]]  # two shells that touch or cross
+        fold = [c for c in touching if c[0] == c[1]]  # a shell that touches or crosses itself
+        cavities, notes = "", []
+        if meet:
+            notes.append("%d pair%s touch or cross, first near %s, %s, %s" % (
+                (len(meet), "" if len(meet) == 1 else "s") + tuple(fmt(v) for v in meet[0][2])))
+        if fold:
+            notes.append("%d shell%s, first near %s, %s, %s" % (
+                (len(fold), " touches or crosses itself" if len(fold) == 1 else "s touch or cross themselves")
+                + tuple(fmt(v) for v in fold[0][2])))
         if nest is None:
-            outward = (False, "too many overlapping shells to check their nesting within the work limit")
-        elif touching:
+            outward = (False, "too many facets lie close together to check within the work limit")
+            notes.append("too many facets lie close together to check, within the work limit, whether shells "
+                         "touch or cross")
+        elif meet:
             outward = (False, "signed volume %s; which shell encloses which cannot be checked while shells "
                        "touch or cross" % fmt(r["volume"]))
+        elif fold:
+            outward = (False, "signed volume %s; which side of a shell is inside cannot be checked while it "
+                       "touches or crosses itself" % fmt(r["volume"]))
+        elif nest[0] is None:
+            outward = (False, "too many overlapping shells to check their nesting within the work limit")
         else:
             depths = nest[0]
             # An enclosed cavity (odd depth) faces into the void, so its volume is negative.
@@ -786,10 +975,8 @@ def main(argv):
             ("closed", r["unpaired"] == 0, "%d unpaired edges" % r["unpaired"]),
             ("manifold", r["nonmanifold"] == 0, "%d edges shared by more than two facets" % r["nonmanifold"]),
             ("outward",) + outward,
-            ("shells", len(shells) == a.shells and not touching, "%d shell%s%s (expected %d)%s"
-             % (len(shells), "" if len(shells) == 1 else "s", cavities, a.shells,
-                "; %d pair%s touch or cross, first near %s, %s, %s" % ((len(touching), "" if len(touching) == 1
-                else "s") + tuple(fmt(v) for v in touching[0][2])) if touching else "")),
+            ("shells", len(shells) == a.shells and not notes, "%d shell%s%s (expected %d)%s"
+             % (len(shells), "" if len(shells) == 1 else "s", cavities, a.shells, "".join("; " + n for n in notes))),
             ("facets", r["degenerate"] == 0, "%d with zero area (two corners the same point, or all three on "
              "one line)" % r["degenerate"]),
         ]

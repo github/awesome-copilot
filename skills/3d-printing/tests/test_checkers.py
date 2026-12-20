@@ -8,7 +8,10 @@ check passes, 1 when any fails, 3 when some are unverified and none fail, and 2 
 or read error; check-stl.py exits 0, 1, or 2 the same way.
 """
 
+import contextlib
 import glob
+import importlib.util
+import io
 import math
 import os
 import re
@@ -17,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 
 sys.dont_write_bytecode = True  # keep __pycache__ out of the skill folder
@@ -83,6 +87,27 @@ def cube(size=10.0, origin=(0.0, 0.0, 0.0)):
             ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1)), ((x0, y1, z0), (x1, y1, z1), (x1, y1, z0)),
             ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1)), ((x0, y0, z0), (x0, y1, z1), (x0, y1, z0)),
             ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1)), ((x1, y0, z0), (x1, y1, z1), (x1, y0, z1))]
+
+
+def tube(p0, p1, r, n):
+    """A closed three-sided tube of radius r from p0 to p1 in n segments, capped at both ends."""
+    ax = [p1[i] - p0[i] for i in range(3)]
+    length = math.sqrt(sum(v * v for v in ax))
+    ax = [v / length for v in ax]
+    u = [1 / math.sqrt(2), -1 / math.sqrt(2), 0.0]  # square to ax, which runs along the diagonal
+    w = [ax[1] * u[2] - ax[2] * u[1], ax[2] * u[0] - ax[0] * u[2], ax[0] * u[1] - ax[1] * u[0]]
+    rings = []
+    for k in range(n + 1):
+        c = [p0[i] + (p1[i] - p0[i]) * k / n for i in range(3)]
+        rings.append([tuple(c[i] + r * (math.cos(2 * math.pi * j / 3) * u[i] + math.sin(2 * math.pi * j / 3) * w[i])
+                            for i in range(3)) for j in range(3)])
+    tris = [(rings[0][0], rings[0][2], rings[0][1]), (rings[n][0], rings[n][1], rings[n][2])]
+    for k in range(n):
+        for j in range(3):
+            a, b = rings[k][j], rings[k][(j + 1) % 3]
+            c, d = rings[k + 1][j], rings[k + 1][(j + 1) % 3]
+            tris += [(a, b, d), (a, d, c)]
+    return tris
 
 
 def normal(tri):
@@ -250,6 +275,18 @@ class GcodeChecks(Base):
         self.assertEqual((code, status(out, "temps")), (3, "UNVERIFIED"), out)
         self.assertIn("only T0 was turned off after it", out)
 
+    def test_reprapfirmware_standby_heater_left_on_fails_temps(self):
+        # RepRapFirmware holds T1, in standby, at its G10 R target until that is set to 0.
+        rrf = [a if a != "marlin" else "reprapfirmware" for a in GCODE_ARGS] + ["--plain-homing"]
+        start = ["G21", "G90", "M82", "T0 P0", "G10 P1 R200", "M140 S60", "G10 P0 S200", "M116",
+                 "M190 S60"] + START[7:]
+        end = ["G10 P0 S0", "M140 S0", "M84"]
+        code, out = self.gcheck(gcode(start=start, end=end, flavor="reprapfirmware"), args=rrf)
+        self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
+        self.assertIn("T1 standby target still at 200 C", out)
+        code, out = self.gcheck(gcode(start=start, end=["G10 P1 R0"] + end, flavor="reprapfirmware"), args=rrf)
+        self.assertEqual(code, 0, out)
+
     def test_long_g4_pauses_are_unverified(self):
         end = ["G4 P4294967295", "M104 S0", "M140 S0", "M84"]
         code, out = self.gcheck(gcode(end=end))
@@ -363,6 +400,34 @@ class StlChecks(Base):
             code, out = self.scheck(binary_stl(tris), extra=["--shells", "2"])
             self.assertEqual((code, status(out, "shells"), status(out, "outward")), (1, "FAIL", "FAIL"), out)
             self.assertIn("1 pair touch or cross", out)
+
+    def test_shell_crossing_itself_fails(self):
+        # A cube with one corner pulled out through the far faces: facets that share no corner cross.
+        moved = [tuple((12.0, 4.0, 4.0) if p == (0.0, 0.0, 0.0) else p for p in tri) for tri in cube()]
+        code, out = self.scheck(binary_stl(moved))
+        self.assertEqual((code, status(out, "shells"), status(out, "outward")), (1, "FAIL", "FAIL"), out)
+        self.assertIn("1 shell touches or crosses itself", out)
+
+    def test_contact_test_stops_within_its_work_budget(self):
+        # A large face crossed by a thin tube is cut into pieces as small as the tube's facets;
+        # a small work budget must stop the cutting long before it fills memory.
+        spec = importlib.util.spec_from_file_location("check_stl", os.path.join(SCRIPTS, "check-stl.py"))
+        check_stl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check_stl)
+        check_stl.CROSS_BUDGET, check_stl.CROSS_PER_FACET = 100000, 0
+        tris = cube(36.0, (-12.0, -12.0, 1.8)) + tube((0.1, 0.1, 0.1), (3.5, 3.5, 3.5), 0.002, 240)
+        path = self.write("part.stl", binary_stl(tris))
+        out = io.StringIO()
+        tracemalloc.start()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = check_stl.main([path])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual((code, status(out.getvalue(), "outward")), (1, "FAIL"), out.getvalue())
+        self.assertIn("too many facets lie close together", out.getvalue())
+        self.assertLess(peak, 16 << 20)
 
     def test_read_errors_exit_2(self):
         truncated = binary_stl(cube())[:-50]
