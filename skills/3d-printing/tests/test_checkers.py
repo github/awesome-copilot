@@ -49,7 +49,7 @@ def status(out, check):
 
 
 HEAT = ["M140 S60", "M104 S200", "M190 S60", "M109 S200"]
-START = ["G21", "G90", "M82"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X5 Y5 F3000", "G92 E0", "G1 X60 E5 F600"]
+START = ["G21", "G90", "M82", "M221 S100"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X5 Y5 F3000", "G92 E0", "G1 X60 E5 F600"]
 
 
 def gcode(start=START, mid=(), end=("M104 S0", "M140 S0", "M84"), parts=((20, 20), (100, 100)),
@@ -200,7 +200,7 @@ class GcodeChecks(Base):
 
     def test_centered_bed_bounds(self):
         centered = [a for a in GCODE_ARGS if a not in ("--bed", "220x220")] + ["--bed=-110:110,-110:110"]
-        start = ["G21", "G90", "M82"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X-100 Y-100 F3000"]
+        start = ["G21", "G90", "M82", "M221 S100"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X-100 Y-100 F3000"]
         code, out = self.gcheck(gcode(start=start, parts=((-100, -100), (50, 0))), args=centered)
         self.assertEqual(code, 0, out)
         code, out = self.gcheck(gcode(start=start, parts=((-100, -100), (150, 0))), args=centered)
@@ -220,7 +220,7 @@ class GcodeChecks(Base):
 
     def test_round_bed_checks_the_circle(self):
         centered = [a for a in GCODE_ARGS if a not in ("--bed", "220x220")] + ["--bed=-110:110,-110:110"]
-        start = ["G21", "G90", "M82"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X-10 Y-10 F3000"]
+        start = ["G21", "G90", "M82", "M221 S100"] + HEAT + ["G28", "G1 Z0.2 F3000", "G1 X-10 Y-10 F3000"]
         corner = gcode(start=start, parts=((95, 95), (-10, -10)))
         # The corner of the square is no bed on a round one: X105 Y105 is 148.5 mm from the center.
         self.assertEqual(self.gcheck(corner, args=centered)[0], 0)
@@ -250,13 +250,13 @@ class GcodeChecks(Base):
         self.assertIn("--home-inside", out)
 
     def test_extruding_from_an_unknown_position_is_unverified(self):
-        start = ["G21", "G90", "M82"] + HEAT + ["G28", "G92 E0", "G1 X10 Y10 Z0.2 E1 F1200"]
+        start = ["G21", "G90", "M82", "M221 S100"] + HEAT + ["G28", "G92 E0", "G1 X10 Y10 Z0.2 E1 F1200"]
         code, out = self.gcheck(gcode(start=start))
         self.assertEqual((code, status(out, "bounds")), (3, "UNVERIFIED"), out)
         self.assertIn("extrudes from an unknown X/Y/Z", out)
 
     def test_bed_turned_off_fails_heat(self):
-        start = ["G21", "G90", "M82", "M140 S0", "M104 S200", "M109 S200", "G28", "G1 Z0.2 F3000",
+        start = ["G21", "G90", "M82", "M221 S100", "M140 S0", "M104 S200", "M109 S200", "G28", "G1 Z0.2 F3000",
                  "G1 X5 Y5 F3000"]
         code, out = self.gcheck(gcode(start=start))
         self.assertEqual((code, status(out, "heat")), (1, "FAIL"), out)
@@ -278,7 +278,7 @@ class GcodeChecks(Base):
     def test_reprapfirmware_standby_heater_left_on_fails_temps(self):
         # RepRapFirmware holds T1, in standby, at its G10 R target until that is set to 0.
         rrf = [a if a != "marlin" else "reprapfirmware" for a in GCODE_ARGS] + ["--plain-homing"]
-        start = ["G21", "G90", "M82", "T0 P0", "G10 P1 R200", "M140 S60", "G10 P0 S200", "M116",
+        start = ["G21", "G90", "M82", "M221 S100", "T0 P0", "G10 P1 R200", "M140 S60", "G10 P0 S200", "M116",
                  "M190 S60"] + START[7:]
         end = ["G10 P0 S0", "M140 S0", "M84"]
         code, out = self.gcheck(gcode(start=start, end=end, flavor="reprapfirmware"), args=rrf)
@@ -300,11 +300,11 @@ class GcodeChecks(Base):
 
     def test_lowercase_parameter_fails_on_marlin(self):
         # Marlin skips the lowercase s, so the R300 heats to 300 C; Klipper reads S200.
-        start = ["G21", "G90", "M82", "M140 S60", "M190 S60", "M109 s200 R300", "G28", "G1 Z0.2 F3000",
+        start = ["G21", "G90", "M82", "M221 S100", "M140 S60", "M190 S60", "M109 s200 R300", "G28", "G1 Z0.2 F3000",
                  "G1 X5 Y5 F3000", "G92 E0", "G1 X60 E5 F600"]
         code, out = self.gcheck(gcode(start=start))
         self.assertEqual((code, status(out, "commands")), (1, "FAIL"), out)
-        self.assertIn("lowercase parameter letter (line 7, 1x)", out)
+        self.assertIn("lowercase parameter letter (line 8, 1x)", out)
         klipper = [a if a != "marlin" else "klipper" for a in GCODE_ARGS]
         code, out = self.gcheck(gcode(start=start, flavor="klipper"), args=klipper)
         self.assertEqual(code, 0, out)
@@ -364,6 +364,37 @@ class GcodeChecks(Base):
                            (["M104 T0 S0", "M104 T1 S0", "M140 S0", "M84"], ["--extruders", "2"])):
             code, out = self.gcheck(text(end), args=klipper + extra)
             self.assertEqual(status(out, "temps"), "PASS", "%s %s\n%s" % (end, extra, out))
+
+    def test_flow_the_file_does_not_set_is_unverified(self):
+        # The printer keeps its last job's flow, and a macro may set any flow, until M221 S100.
+        code, out = self.gcheck(gcode(start=[s for s in START if s != "M221 S100"]))
+        self.assertEqual((code, status(out, "extrusion"), status(out, "parts")), (3, "UNVERIFIED", "UNVERIFIED"), out)
+        self.assertIn("M221 S100", out)
+        klipper = [a if a != "marlin" else "klipper" for a in GCODE_ARGS] + [
+            "--start-macro", "START_PRINT:EXTRUDER_TEMP:BED_TEMP", "--pid-waits", "--macro-checked",
+            "--extruders", "1"]
+        macro = "START_PRINT EXTRUDER_TEMP=200 BED_TEMP=60"
+        for start, want in ((["M221", macro], "UNVERIFIED"), ([macro, "M221"], "PASS")):
+            text = gcode(start=start + ["G90", "M83", "G1 X5 Y5 Z0.2 F3000"], labels="klipper",
+                         flavor="klipper").replace("M82", "M83")
+            code, out = self.gcheck(text, args=klipper)
+            self.assertEqual(status(out, "extrusion"), want, "%s\n%s" % (start, out))
+
+    def test_tool_the_printer_does_not_have(self):
+        # Klipper stops the print on an extruder printer.cfg does not configure.
+        klipper = [a if a != "marlin" else "klipper" for a in GCODE_ARGS]
+        heat_t1 = gcode(start=START + ["M104 T1 S200"], end=("M104 T1 S0", "M104 S0", "M140 S0", "M84"),
+                        labels="klipper", flavor="klipper")
+        switch = gcode(mid=["ACTIVATE_EXTRUDER EXTRUDER=extruder1"], labels="klipper", flavor="klipper")
+        for text in (heat_t1, switch):
+            code, out = self.gcheck(text, args=klipper + ["--extruders", "1"])
+            self.assertEqual((code, status(out, "commands")), (1, "FAIL"), out)
+            self.assertIn("the printer has 1 nozzle", out)
+        code, out = self.gcheck(heat_t1, args=klipper)
+        self.assertEqual((code, status(out, "commands")), (3, "UNVERIFIED"), out)
+        self.assertIn("--extruders", out)
+        code, out = self.gcheck(heat_t1, args=klipper + ["--extruders", "2"])
+        self.assertEqual(status(out, "commands"), "PASS", out)
 
 
 class StlChecks(Base):

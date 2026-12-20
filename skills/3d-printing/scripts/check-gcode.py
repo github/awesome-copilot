@@ -114,7 +114,11 @@ hand, and report it with the file):
              and followed as that command: M104.1 S300 fails as M104 S300 does.
              With --firmware other, an M command's sub-code counts as a macro the
              script cannot read. A start macro's own commands are unverified until
-             --macro-checked. A forbidden command
+             --macro-checked. A line that names a tool the printer does not have,
+             by --extruders (T1, M104 T1, or ACTIVATE_EXTRUDER EXTRUDER=extruder1 on
+             a printer with one nozzle), fails, since Klipper stops the print on it
+             and Marlin and RepRapFirmware skip it; with no --extruders, a tool past
+             0 is unverified. A forbidden command
              fails wherever it stands on a line, and a line holding more than one
              command fails. That includes a command after the quoted text of M117
              and the other text commands on RepRapFirmware, which runs it, and a
@@ -180,10 +184,14 @@ hand, and report it with the file):
              extrusion is positive. A command the script cannot read, such as a
              start macro, may change both: E moves that depend on them afterwards
              are unverified until the file states them again. So is an E move
-             before the units are known (G21, as for bounds). The flow is taken as
-             100%: an E move after an M221 S other than 100 is unverified until
-             M221 S100 for that extruder (T on Marlin, D on RepRapFirmware, or a bare
-             M221 on Klipper). On Marlin and RepRapFirmware an M221 S100 with no T
+             before the units are known (G21, as for bounds). The flow has to be
+             stated too: the printer keeps the flow of its last job or its own
+             menu, and a macro may set any, so an E move is unverified until an
+             M221 S100 reaches its extruder (with --extruders 1, the active tool is
+             tool 0 whether or not the file names it). An E move after an M221 S
+             other than 100 is likewise unverified until M221 S100 for that
+             extruder (T on Marlin, D on RepRapFirmware, or a bare M221 on
+             Klipper). On Marlin and RepRapFirmware an M221 S100 with no T
              or D puts the active tool's extruders back to 100%, so that tool's
              moves count again whichever drive an earlier D named; other tools'
              moves stay unverified, since which drives a tool uses is the printer's
@@ -195,7 +203,7 @@ hand, and report it with the file):
              whole-number flow that the printer profile's own G-code sets, passed
              with --flow (95 in Prusa's MK3 start G-code), counts as 100.
              Klipper stops the print on M221 S0 or less, which fails the command
-             check. A flow left by an earlier job or set inside a macro is not seen
+             check.
   parts      exactly --parts labeled objects have extruding moves in their own
              sections; without labels, that many islands of extrusion on the layers
              just above the first. Skirts, brims, purge lines, wipe and prime towers,
@@ -372,8 +380,18 @@ MAX_ZIP_DIR = 1 << 20     # size of its central directory, bytes
 MAX_ARC_MM = 10000        # longest arc sampled, mm
 MAX_DWELL = 1800          # default --max-dwell: the most the G4 pauses may add up to, s
 MAX_TOOL = 255            # highest tool number followed
+# What each firmware does with a tool number past --extruders.
+NO_TOOL = {
+    "klipper": "Klipper stops the print on an extruder it does not have",
+    "marlin": "Marlin skips a command for an extruder it does not have, so the file and the printer no "
+              "longer agree on the tool",
+    "rrf": "RepRapFirmware reports an error and skips a command for a tool it does not have",
+    None: "the firmware may stop the print or skip the command",
+}
 START_OVER = "from the printer's last job"  # why a heater may start hotter than its range
 MAX_FLOWS = 32            # flows (M221) told apart; more share one entry that reaches every tool
+KEPT_FLOW = ("no M221 S100 before it, so the printer may still hold the flow of its last job or its own "
+             "menu (put M221 S100 in the start G-code)")
 MAX_NAMES = 5000          # labeled objects kept per label style
 MAX_UNKNOWN = 64          # unknown command names kept
 INCH = 25.4               # mm per inch, for files in G20 units
@@ -898,13 +916,15 @@ def check(read, a):
     e_pos_why = ("FAIL", "absolute E with no G92 E before it to set where E starts")
     e_unset, e_unseen = Tally(), Tally()
     # Flow (M221): the tools (or RepRapFirmware drives) the file has set to a flow other
-    # than 100%, each with where; Klipper's single factor is "all".
-    odd_flow, flow_cmds = {}, 0
+    # than 100%, each with where; Klipper's single factor is "all". "kept" is the flow
+    # the file has not set: every firmware keeps its last job's flow, or one set from
+    # its own menu, and a macro may set any flow. An M221 S100 reaches it per tool.
+    odd_flow, flow_cmds = {"kept": KEPT_FLOW}, 0
     # Tools whose E moves an odd flow no longer reaches. Marlin and RepRapFirmware apply
     # an M221 with no T or D to the extruders of the active tool, so S100 that way puts
     # every drive that tool uses back to 100%, whichever drive an earlier M221 D named.
     # Which drives a tool uses is the printer's setting, so other tools stay unverified.
-    flow_cleared = {}
+    flow_cleared = {"kept": set()}
     # flow_issue's answer for each tool, until the flow state changes: without it every E
     # move would scan every flow the file has set, up to one for each of 256 tools.
     flow_memo = {}
@@ -921,8 +941,28 @@ def check(read, a):
             if (dialect == "marlin" and t is not None and key.startswith("tool ")
                     and not key.startswith("tool ?") and key != "tool %d" % t):
                 continue
-            if t not in flow_cleared.get(key, ()):
+            cleared = flow_cleared.get(key, ())
+            # On a printer with one nozzle, the active tool is tool 0 whether or not it is named.
+            if t not in cleared and not (a.extruders == 1 and t in (None, 0) and {None, 0} & cleared):
                 return msg
+        return None
+
+    def flow_unknown(key, no):
+        """After a macro the script cannot read, any tool may print at any flow."""
+        odd_flow["kept"] = ("after %s at line %d, which may change the flow (state M221 S100 after it)"
+                            % (clip(key, 40), no))
+        flow_cleared["kept"] = set()
+        flow_memo.clear()
+
+    def missing_tool(t, no, shown):
+        """Why a line that names tool t fails, when --extruders says the printer has no tool
+        t; None otherwise. With no --extruders, a tool past 0 leaves the line unverified."""
+        if t == 0 or (a.extruders and t < a.extruders):
+            return None
+        if a.extruders:
+            return "the printer has %s (--extruders), and %s" % (plural(a.extruders, "nozzle"), NO_TOOL[dialect])
+        cmd_unseen.add((no, "%s names T%d, which a printer with one nozzle does not have (pass --extruders with "
+                            "the printer's number of nozzles)" % (shown, t)))
         return None
 
     def tool_key(t):
@@ -1249,6 +1289,7 @@ def check(read, a):
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
         nonlocal heat_opaque, unseen
         heat_opaque = unseen = (no, clip(key, 40))
+        flow_unknown(key, no)
         unresolved.add((no, "%s may move axes inside an unreadable macro" % clip(key, 40)))
         temps_unverified.add((no, "%s may change heater targets inside an unreadable macro" % clip(key, 40)))
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
@@ -1482,6 +1523,11 @@ def check(read, a):
                 note_unknown("T above %d" % MAX_TOOL, no)
                 continue
             t = int(t)
+            gone = dialect != "klipper" and missing_tool(t, no, "T%d" % t)
+            if gone:
+                limit_why["T%d" % t] = gone
+                forbidden.add((no, "T%d" % t))
+                continue
             if dialect == "klipper":
                 # Klipper changes tools only through a macro, which may activate any extruder.
                 unreadable("T%d" % t, no)
@@ -1583,6 +1629,23 @@ def check(read, a):
                          "Marlin reads a negative wait as a huge unsigned one, so G4 P-1 waits about 49 days "
                          "with the heaters on" if dialect == "marlin" else "a negative wait, which the script "
                          "cannot read")
+        if not bad_value and key == cmd:
+            # A tool selector: T on M104 and M109, and on Marlin's M221; P on RepRapFirmware's
+            # M116 and G10; and the extruder Klipper's ACTIVATE_EXTRUDER names.
+            if tool_word in words and (tool_word == "T" or rrf):
+                named = words[tool_word]
+            elif cmd == "M221" and dialect == "marlin" and "T" in words:
+                named = words["T"]
+            elif cmd == "ACTIVATE_EXTRUDER" and dialect == "klipper" and not m:
+                named = int(params["EXTRUDER"][len("extruder"):] or 0)
+            else:
+                named = None
+            if named is not None and 0 <= named <= MAX_TOOL:
+                shown = ("ACTIVATE_EXTRUDER EXTRUDER=%s" % params["EXTRUDER"] if not m
+                         else "%s %s%d" % (cmd, "T" if cmd == "M221" else tool_word, int(named)))
+                gone = missing_tool(int(named), no, shown)
+                if gone:
+                    bad_value = (shown, gone)
         if bad_value:
             if forbidden.count < KEEP:
                 limit_why[bad_value[0]] = bad_value[1]
@@ -1613,8 +1676,8 @@ def check(read, a):
 
         if key in macros:
             # Verified to home X, Y, and Z, and to wait for the nozzle at the temperature
-            # its named parameter passes; nothing else in the call is taken on trust.
-            # A flow it sets (M221) is not seen, as the extrusion check says.
+            # its named parameter passes; nothing else in the call is taken on trust,
+            # its flow (M221) included.
             nozzle_p, bed_p = macros[key]
             unresolved.add((no, "%s may move axes inside a start macro whose motion the script does not check" % clip(key, 40)))
             for ax in "XYZ":
@@ -1636,6 +1699,7 @@ def check(read, a):
             over_default = "after %s at line %d" % (key, no)
             bed["over"] = over_default
             heat_opaque = unseen = (no, key)
+            flow_unknown(key, no)
             for st in tools.values():
                 st["target"] = None
                 st["ready"] = None
@@ -2059,6 +2123,8 @@ def check(read, a):
                     if dialect is not None and flow_key == tool_key(active):
                         for key in odd_flow:
                             flow_cleared.setdefault(key, set()).add(active)
+                    elif "kept" in odd_flow and (not letter or letter == "T" and dialect == "marlin"):
+                        flow_cleared["kept"].add(int(words["T"]) if letter else active)
             else:
                 if dialect is None and letter:
                     # On other firmware the extruder a lettered flow reaches is not known,
@@ -2614,9 +2680,10 @@ def check(read, a):
             "or confirm by hand what the printer holds there" % (plural(e_unseen.count, "E move"),
                                                                  e_unseen.first[0], e_unseen.first[1]))
     elif flow_unseen:
-        add("extrusion", "UNVERIFIED", "%s after a flow other than 100%% (first at line %d: %s), which the "
-            "script does not follow: set the flow with the slicer's extrusion multiplier instead, or check by "
-            "hand that the parts still get their material" % (plural(flow_unseen.count, "E move"),
+        add("extrusion", "UNVERIFIED", "%s at a flow the script cannot take as 100%% (first at line %d: %s): "
+            "state M221 S100 in the start G-code and after any macro, set any other flow with the slicer's "
+            "extrusion multiplier, or check by hand that the parts still get their material"
+            % (plural(flow_unseen.count, "E move"),
                                                               flow_unseen.first[0], flow_unseen.first[1]))
     elif ambiguous_e:
         add("extrusion", "UNVERIFIED", "%s read differently by Marlin, Klipper, and other firmware "
@@ -2650,7 +2717,7 @@ def check(read, a):
             texts.append("%s: %d with extrusion, %s%s%s" % (
                 STYLE_NAMES[style], len(printed), ", ".join(printed[:12]) or "none",
                 "; extruding only in moves the script cannot place%s: %s" % (
-                    " or after a flow it does not follow" if flow_unseen else "", ", ".join(unsure[:12]))
+                    " or at a flow it does not follow" if flow_unseen else "", ", ".join(unsure[:12]))
                 if unsure else "",
                 "; declared with no extrusion: " + ", ".join(missing[:12]) if missing else ""))
         add("parts", status, "%s (need %d)" % ("; ".join(texts), a.parts))
@@ -2726,10 +2793,13 @@ def main(argv):
                     help="on Klipper, printer.cfg's [extruder] and [heater_bed] sections use control: pid, so "
                     "M109, M190, and a start macro's waits also wait for a hotter heater to cool")
     ap.add_argument("--extruders", type=positive_int,
-                    help="the printer's number of nozzles, from its profile. A macro may heat any of them, so "
-                    "after one the file must turn each off (M104 T<n> S0, or M104 S0 when there is one; "
+                    help="the printer's number of nozzles, from its profile, as tools 0 to N-1. A line that "
+                    "names a tool past them (T<n>, M104 or M109 T<n>, Marlin's M221 T<n>, RepRapFirmware's M116 "
+                    "or G10 P<n>, Klipper's ACTIVATE_EXTRUDER) fails the command check. A macro may heat any of "
+                    "them, so after one the file must turn each off (M104 T<n> S0, or M104 S0 when there is one; "
                     "G10 P<n> S0 R0 on RepRapFirmware), unless it ends with Klipper's TURN_OFF_HEATERS. Without "
-                    "it, only TURN_OFF_HEATERS shows that a nozzle the file never names ends off")
+                    "it, a line that names a tool past 0 is unverified, and only TURN_OFF_HEATERS shows that a "
+                    "nozzle the file never names ends off")
     ap.add_argument("--parts", type=positive_int, required=True, help="number of parts the file should print")
     ap.add_argument("--firmware", type=str.lower, choices=list(FIRMWARES), required=True,
                     help="the printer's firmware, as the printer or its maker states it, never as the file "
