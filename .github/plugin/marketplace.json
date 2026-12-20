@@ -662,7 +662,7 @@
     {
       "name": "azure-kusto-graph-skills",
       "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-      "version": "1.0.48",
+      "version": "1.0.49",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -682,7 +682,7 @@
         "source": "github",
         "repo": "microsoft/azure-skills",
         "path": ".github/plugins/azure-kusto-graph-skills",
-        "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+        "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
       }
     },
     {
