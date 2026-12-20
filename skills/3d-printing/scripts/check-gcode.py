@@ -1370,6 +1370,9 @@ def check(read, a):
                     end = at
                     break
         code = s[:end].strip()
+        if dialect in ("marlin", None) and re.match(r"^n\d", code):
+            note_unknown("lowercase line-number prefix", no)
+            continue
         code = re.sub(r"^N\d+\s*", "", code, flags=re.I)
         code = re.sub(r"\*\d+$", "", code).strip()
         if not code:

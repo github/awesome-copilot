@@ -86,8 +86,8 @@ LONE_CR = re.compile(r"\r[^\S\r\n]*\S")        # a CR that ends a line on its ow
 # which slicers recompute, may also read nan or inf.
 _EOL = r"[^\S\n]*\n"
 _GAP = r"\s*"  # after a record's LF, any whitespace is blank lines and then an indent
-_DEC = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
-_NRM = r"(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|(?i:[-+]?(?:nan|inf(?:inity)?)))"
+_DEC = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
+_NRM = r"(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|(?i:[-+]?(?:nan|inf(?:inity)?)))"
 _VERTEX = "vertex" + (r"[^\S\n]+" + _DEC) * 3 + _EOL + _GAP
 FACET_TEXT = re.compile("facet normal" + (r"[^\S\n]+" + _NRM) * 3 + _EOL + _GAP + "outer loop" + _EOL + _GAP
                         + _VERTEX * 3 + "endloop" + _EOL + _GAP + "endfacet" + _EOL)
