@@ -68,7 +68,7 @@ FACET = struct.Struct("<12fH")
 FIRST_WORD = re.compile(r"\S+")
 BLANK = re.compile(r"\s*")
 NONBLANK = re.compile(r"\S[^\n]*")             # a line, from its first character that is not a space
-LONE_CR = re.compile(r"\r[^\S\n]*\S")          # a CR that ends a line on its own
+LONE_CR = re.compile(r"\r[^\S\r\n]*\S")        # a CR that ends a line on its own
 # ASCII STL records, each on a line of its own: blank lines may come between them, and
 # spaces (or a CR) before and after each. A vertex holds three decimal numbers; a normal,
 # which slicers recompute, may also read nan or inf.
