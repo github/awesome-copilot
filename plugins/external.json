@@ -455,7 +455,7 @@
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.32",
+    "version": "1.0.33",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -477,7 +477,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "a3d98746a04f9da6fcf1ec436f007876f6751bbe"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
