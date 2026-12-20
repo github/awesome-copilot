@@ -32,7 +32,7 @@ ASSETS = os.path.join(SKILL, "assets")
 
 # A 220 x 220 mm Marlin printer, PLA at 190-220 C, a bed at 50-70 C, and two parts.
 GCODE_ARGS = ["--bed", "220x220", "--max-z", "250", "--nozzle", "190-220", "--bed-temp", "50-70",
-              "--parts", "2", "--firmware", "marlin", "--cold-start", "--home-inside"]
+              "--parts", "2", "--firmware", "marlin", "--cold-start", "--home-inside", "--bed-leveling-off"]
 CHECKS = ("file", "home", "heat", "bounds", "temps", "commands", "extrusion", "parts")
 
 
@@ -311,6 +311,38 @@ class GcodeChecks(Base):
         code, out = self.gcheck(gcode(start=start, end=["G10 P1 R0"] + end, flavor="reprapfirmware"), args=rrf)
         self.assertEqual((code, status(out, "temps")), (3, "PASS"), out)
         self.assertEqual(status(out, "bounds"), "UNVERIFIED", out)
+
+    def test_bed_compensation_needs_m420_off(self):
+        # Marlin's G28 can restore saved leveling, so without --bed-leveling-off, bounds passes
+        # only once M420 S0 follows the last G28.
+        args = [a for a in GCODE_ARGS if a != "--bed-leveling-off"]
+        code, out = self.gcheck(gcode(), args=args)
+        self.assertEqual((code, status(out, "bounds")), (3, "UNVERIFIED"), out)
+        self.assertIn("bed compensation may be on", out)
+        at = START.index("G28") + 1
+        code, out = self.gcheck(gcode(start=START[:at] + ["M420 S0"] + START[at:]), args=args)
+        self.assertEqual(status(out, "bounds"), "PASS", out)
+        code, out = self.gcheck(gcode(start=START[:at - 1] + ["M420 S0"] + START[at - 1:]), args=args)
+        self.assertEqual(status(out, "bounds"), "UNVERIFIED", out)
+
+    def test_reprapfirmware_standby_bed_must_end_off(self):
+        # M140 S sets the active bed target and M140 R the standby one; R never stands in for S.
+        rrf = [a if a != "marlin" else "reprapfirmware" for a in GCODE_ARGS] + ["--plain-homing"]
+        start = ["G21", "G90", "M82", "T0 P0", "M140 S60", "M104 S200", "M190 R60", "M109 S200", "G28",
+                 "G1 Z0.2 F3000", "M221 S100", "G1 X5 Y5 F3000", "G92 E0", "G1 X60 E5 F600"]
+
+        def text(lines, begin=start):
+            return gcode(start=begin, end=lines, flavor="RepRapFirmware")
+
+        code, out = self.gcheck(text(["M104 S0", "M140 R0", "M84"]), args=rrf)
+        self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
+        self.assertIn("bed still at 60 C when the file ends", out)
+        code, out = self.gcheck(text(["M104 S0", "M140 S0", "M140 R0", "M84"]), args=rrf)
+        self.assertEqual(status(out, "temps"), "PASS", out)
+        code, out = self.gcheck(text(["M104 S0", "M140 S0", "M140 R0", "M84"],
+                                     begin=start[:4] + ["M140 S60 R300"] + start[5:]), args=rrf)
+        self.assertEqual(status(out, "temps"), "FAIL", out)
+        self.assertIn("bed standby 300 C is outside 50-70", out)
 
     def test_long_g4_pauses_are_unverified(self):
         end = ["G4 P4294967295", "M104 S0", "M140 S0", "M84"]

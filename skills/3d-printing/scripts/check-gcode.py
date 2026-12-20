@@ -57,8 +57,11 @@ hand, and report it with the file):
              square and --travel the circle inside its own: every move end, and
              the farthest point of every arc, must lie inside the circle. G28 and
              probing leave the head where the printer chose, so a move from there is
-             unverified unless --home-inside says that lies inside the limits. A
-             move before G90 or G91, or after a macro,
+             unverified unless --home-inside says that lies inside the limits.
+             Bed-leveling compensation can change Z: unless the file turns it off
+             with M420 S0 after its last G28, G29, or G80 (Marlin), or
+             --bed-leveling-off says the printer has it off, every move from the
+             first one on is unverified. A move before G90 or G91, or after a macro,
              cannot be placed: the printer may still be in relative mode. Nor can a
              move before G21 outside Klipper (which has no inch mode): the printer
              may still be in inches. G20, given with --allow, is followed as inches.
@@ -999,6 +1002,11 @@ def check(read, a):
     heat_opaque = None  # (line, name) of the last macro that may set heaters the script cannot see
     unseen = None  # (line, name) of a macro that may heat tools the file never names, until all are off
     idle = {}  # RepRapFirmware standby targets: tool -> [target, line], the target None after a macro
+    bed_idle = [0.0, None]  # RepRapFirmware's standby bed target (M140 R): [target, line], None after a macro
+    # Bed-leveling compensation is known to be off only after M420 S0, and any G28, G29, G80, or
+    # macro may turn it on (Marlin's G28 can restore saved leveling). comp_unsure is the first move
+    # made while it may be on: its Z may be raised or lowered by a correction the script does not model.
+    comp_off, comp_unsure = a.bed_leveling_off, None
     first_extrude, extruding_moves, line_count = None, 0, 0
     home_events, home_fail, home_unknown = [], None, None
     prehome, last_prehome = Tally(), None
@@ -1140,6 +1148,13 @@ def check(read, a):
             bed["first"] = bed["first"] or (no, cmd, v)
         elif bed["ready"] is False:
             bed["why"] = "%s S%s at line %d sets the bed target without waiting for it" % (cmd, fmt(v), no)
+
+    def standby_bed(v, no):
+        """RepRapFirmware's standby bed target (M140 R): the bed stays at it after the file ends
+        unless the file sets it back to 0, and it is range-checked as the active target is."""
+        if v != 0 and not within(v, bed_rng):
+            bad_temps.add((no, "M140", "bed standby %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
+        bed_idle[:] = [v, no]
 
     def select(t, no, standby=True, why="", name=None):
         """Make tool t the active one, or, with None, an active tool whose number the script
@@ -1287,8 +1302,11 @@ def check(read, a):
     def unreadable(key, no):
         """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
-        nonlocal heat_opaque, unseen
+        nonlocal heat_opaque, unseen, comp_off
         heat_opaque = unseen = (no, clip(key, 40))
+        comp_off = False
+        if rrf:
+            bed_idle[:] = [None, no]
         flow_unknown(key, no)
         unresolved.add((no, "%s may move axes inside an unreadable macro" % clip(key, 40)))
         temps_unverified.add((no, "%s may change heater targets inside an unreadable macro" % clip(key, 40)))
@@ -1702,6 +1720,9 @@ def check(read, a):
             over_default = "after %s at line %d" % (key, no)
             bed["over"] = over_default
             heat_opaque = unseen = (no, key)
+            comp_off = False
+            if rrf:
+                bed_idle[:] = [None, no]
             flow_unknown(key, no)
             for st in tools.values():
                 st["target"] = None
@@ -1925,12 +1946,16 @@ def check(read, a):
         elif cmd == "G29" and rrf and words.get("S") == 0 and not a.plain_homing:
             unreadable("G29 S0 (probe files)", no)
         elif cmd in ("G29", "G80"):
+            comp_off = False
             unresolved.add((no, "%s may enable bed-leveling compensation whose physical Z limits the script does not check" % cmd))
             pos.update(dict.fromkeys("XYZ"))  # probing leaves the head where the last probe point was
             file_xy.update(dict.fromkeys("XY"))
             home_left.update("XYZ")
         elif cmd == "M420" and words.get("S", 0.0) != 0:
+            comp_off = False
             unresolved.add((no, "M420 enables bed-leveling compensation whose physical Z limits the script does not check"))
+        elif cmd == "M420" and "S" in words:
+            comp_off = True  # until the next G28, G29, or G80
         elif cmd == "G90":
             abs_xyz, marlin_rel = True, False
         elif cmd == "G91":
@@ -1959,6 +1984,7 @@ def check(read, a):
         elif cmd == "G28" and rrf and not a.plain_homing:
             unreadable("G28 (homing files)", no)
         elif cmd == "G28":
+            comp_off = a.bed_leveling_off  # Marlin's G28 can restore saved leveling; a flag says it stays off
             if dialect == "marlin" and "O" in rest.upper():
                 note_unknown("conditional G28 homing is not modeled", no)
                 continue
@@ -2075,10 +2101,18 @@ def check(read, a):
             # M190 R waits for the bed to cool as well.
             if dialect == "klipper":
                 v, both = words.get("S", 0.0), pid
+            elif rrf and cmd == "M140":
+                # M140 R sets the standby target, which the file must turn off (M140 R0). Alone, it
+                # leaves the active target as it was, so R is never a fallback for S.
+                v, both = words.get("S"), False
+                if "R" in words:
+                    standby_bed(words["R"], no)
             elif rrf and cmd == "M190":
                 v, both = words.get("R", words.get("S")), "R" in words
             else:
-                v = words.get("S") if dialect == "marlin" and cmd == "M140" else words.get("S", words.get("R"))
+                if dialect is None and cmd == "M140" and "R" in words:
+                    temps_unverified.add((no, "M140 R: other firmware may read R as the active or the standby bed target"))
+                v = words.get("S") if cmd == "M140" else words.get("S", words.get("R"))
                 both = cmd == "M190" and "S" not in words and "R" in words
             if v is not None:
                 set_bed(v, no, cmd, cmd == "M190", both)
@@ -2162,6 +2196,8 @@ def check(read, a):
                 if mm and m486_last is not None and (m486_last in m486_names or len(m486_names) < MAX_NAMES):
                     m486_names[m486_last] = clip(mm.group(1).strip())
         elif cmd in ("G0", "G1", "G2", "G3"):
+            if not comp_off and comp_unsure is None:
+                comp_unsure = no
             if dialect == "klipper" and "F" in words and words["F"] <= 0:
                 note_unknown("Klipper move F must be greater than zero", no)
                 continue
@@ -2494,6 +2530,12 @@ def check(read, a):
     elif bed["target"] > 0:
         bad_temps.add((bed["at"], bed["cmd"], "bed still at %s C when the file ends (end with M140 S0)"
                        % fmt(bed["target"])))
+    if bed_idle[0] is None:
+        if heat_opaque:
+            left_unknown.append("bed standby")
+    elif bed_idle[0] > 0:
+        bad_temps.add((bed_idle[1], "M140", "bed standby target still at %s C when the file ends (end with M140 R0)"
+                       % fmt(bed_idle[0])))
     # A macro may heat tools the file never names. Only Klipper's TURN_OFF_HEATERS, or
     # turning off each of the --extruders tools the printer has, shows that they end off.
     if unseen:
@@ -2523,8 +2565,9 @@ def check(read, a):
             "%s may leave the %s on, and nothing after it turns %s off (end with %s, or read the macro to "
             "check that it does)" % (
                 heat_opaque[1], " and ".join(left_unknown), "it" if len(left_unknown) == 1 else "them",
-                "G10 P<tool> S0 R0 for each tool and M140 S0" if any(st[0] is None for st in idle.values())
-                else "M104 S0 and M140 S0, or TURN_OFF_HEATERS on Klipper"))))
+                ("G10 P<tool> S0 R0 for each tool and M140 S0" if any(st[0] is None for st in idle.values())
+                 else "M104 S0 and M140 S0, or TURN_OFF_HEATERS on Klipper")
+                + (", and M140 R0 for the standby bed" if "bed standby" in left_unknown else "")))))
     for item in end_state.items:
         temps_unverified.add(item)
     temps_unverified.count += end_state.count - len(end_state.items)
@@ -2604,6 +2647,10 @@ def check(read, a):
     elif unresolved:
         add("bounds", "UNVERIFIED", "%s the script cannot place (first at line %d: %s); the rest stay inside %s"
             % (plural(unresolved.count, "move"), unresolved.first[0], unresolved.first[1], lim))
+    elif comp_unsure is not None:
+        add("bounds", "UNVERIFIED", "bed compensation may be on from line %d, which can raise or lower Z (Marlin's G28 "
+            "can restore saved leveling, and Klipper keeps a loaded mesh): state M420 S0 after the last G28, G29, or "
+            "G80, or check by hand that the printer's leveling is off" % comp_unsure)
     else:
         seen = ", ".join("%s %s to %s" % (ax, fmt(lo[ax]), fmt(hi[ax])) for ax in "XYZ" if lo[ax] <= hi[ax])
         add("bounds", "PASS", "%s, inside %s" % (seen or "no moves", lim))
@@ -2829,6 +2876,11 @@ def main(argv):
     ap.add_argument("--flow", type=parse_flows, action="append", default=[], metavar="PCT[,PCT]",
                     help="whole-number M221 flows that the printer profile's own G-code sets, which count as "
                     "100, such as 95 for Prusa's MK3 start G-code")
+    ap.add_argument("--bed-leveling-off", action="store_true",
+                    help="the printer's bed-leveling compensation is off, as the printer shows it: no leveling on "
+                    "Marlin, no mesh loaded on Klipper or RepRapFirmware. Without it, bounds is unverified until "
+                    "the file turns compensation off with M420 S0 after its last G28, G29, or G80, which only "
+                    "Marlin's M420 does (Klipper has no M420; BED_MESH_CLEAR is not modeled)")
     ap.add_argument("--plain-homing", action="store_true",
                     help="RepRapFirmware only: the printer's homing files (homeall.g, homex.g, homey.g, homez.g) "
                     "and probe files (deployprobe.g, retractprobe.g) were read, and they only home and probe. "

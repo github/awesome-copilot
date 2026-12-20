@@ -157,12 +157,24 @@ Every API call carries the key, which controls the printer, and an upload carrie
 
 Only when the user asks, and only a file that passed the checks in `printers-and-slicers.md`. Ask the user for the host's address, open the tunnel or use the HTTPS address (Protecting the Connection), and keep the key in an environment variable. Both hosts default the start option to false; the commands set it to false anyway, so a changed default cannot start a print.
 
+The upload is a copy, not the working file. Make the copy in a folder no other program writes to, check the copy, and upload that same copy. The host's stored file is then downloaded and compared with the copy's SHA-256 before anything starts it, because a checksum at upload time only covers the bytes as they arrived.
+
+```bash
+mkdir -p out/upload
+cp out/plate.gcode out/upload/plate.gcode
+chmod 444 out/upload/plate.gcode
+_sha=$(sha256sum out/upload/plate.gcode | cut -d " " -f 1)
+python scripts/check-gcode.py out/upload/plate.gcode --bed 220x220 --max-z 250 --nozzle 190-220 --bed-temp 50-70 --parts 2 --firmware marlin
+```
+
+Check the copy, not `out/plate.gcode`, and upload only if the check passed. On Windows, `attrib +R out\upload\plate.gcode` makes the copy read-only.
+
 OctoPrint (`local` is OctoPrint's own upload folder), through the tunnel. Upload to `local` only: `printer` (called `sdcard` before 2.0) is the printer's own storage, which OctoPrint writes through the printer's connection.
 
 ```bash
 printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
   curl --fail --noproxy '*' -H @- \
-  -F "file=@out/plate.gcode" -F "select=false" -F "print=false" \
+  -F "file=@out/upload/plate.gcode" -F "select=false" -F "print=false" \
   "http://127.0.0.1:15000/api/files/local"
 ```
 
@@ -174,10 +186,9 @@ printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
 Moonraker (Klipper), through the tunnel:
 
 ```bash
-_sha=$(sha256sum out/plate.gcode | cut -d " " -f 1)
 printf 'X-Api-Key: %s\n' "$_MOONRAKER_API_KEY" |
   curl --fail --noproxy '*' -H @- \
-  -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$_sha" -F "print=false" \
+  -F "file=@out/upload/plate.gcode" -F "root=gcodes" -F "checksum=$_sha" -F "print=false" \
   "http://127.0.0.1:17125/server/files/upload"
 ```
 
@@ -188,18 +199,30 @@ In PowerShell, call `curl.exe` (not the `curl` alias), pipe the header with the 
 
 ```powershell
 "X-Api-Key: $env:_OCTOPRINT_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' `
-  -F "file=@out/plate.gcode" -F "select=false" -F "print=false" `
+  -F "file=@out/upload/plate.gcode" -F "select=false" -F "print=false" `
   "http://127.0.0.1:15000/api/files/local"
 
-$sha = (Get-FileHash out\plate.gcode -Algorithm SHA256).Hash.ToLower()
+$sha = (Get-FileHash out\upload\plate.gcode -Algorithm SHA256).Hash.ToLower()
 "X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' `
-  -F "file=@out/plate.gcode" -F "root=gcodes" -F "checksum=$sha" -F "print=false" `
+  -F "file=@out/upload/plate.gcode" -F "root=gcodes" -F "checksum=$sha" -F "print=false" `
   "http://127.0.0.1:17125/server/files/upload"
 ```
 
-After the upload, compare the name and size the host reports with the local file: OctoPrint's `GET /api/files/local/<name>` (`size`), or the `item.size` in Moonraker's answer.
+After the upload, download the stored file and compare its SHA-256 with the copy's. OctoPrint serves an upload at `GET /downloads/files/local/<name>`, and Moonraker serves one at `GET /server/files/gcodes/<path>`. A stored file that differs from the checked copy must not be started; tell the user instead.
 
-The OctoPrint commands ran against OctoPrint 2.0.3 at `127.0.0.1:15000`, the address the tunnel gives, with no printer connected. The bash and PowerShell (Windows PowerShell 5.1) uploads answered 201 with `done` true with the key read from standard input, the key was also accepted as `Authorization: Bearer`, and the size from `GET /api/files/local/<name>` matched the file. A file copied into `watched` moved to `uploads` at the same size. With no printer connected, `GET /api/printer` and a `select` command with `print` true both answered 409. OctoPrint also reports `effectivePrint` false whenever no printer is connected, so these runs do not test the start option; leaving it off rests on the form value and the documented default. The `ssh` tunnel commands were checked with `ssh -G` (OpenSSH 9.5 for Windows) but not run against a host. The Moonraker commands come from Moonraker's documentation and were not run.
+```bash
+_stored=$(printf 'X-Api-Key: %s\n' "$_OCTOPRINT_API_KEY" |
+  curl --fail --noproxy '*' -H @- "http://127.0.0.1:15000/downloads/files/local/plate.gcode" | sha256sum | cut -d " " -f 1)
+[ "$_stored" = "$_sha" ] || echo "the stored file differs from the checked copy"
+```
+
+```powershell
+"X-Api-Key: $env:_MOONRAKER_API_KEY" | curl.exe --fail --noproxy '*' -H '@-' -o out\upload\stored.gcode `
+  "http://127.0.0.1:17125/server/files/gcodes/plate.gcode"
+if ((Get-FileHash out\upload\stored.gcode -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "the stored file differs from the checked copy" }
+```
+
+The OctoPrint commands ran against OctoPrint 2.0.3 at `127.0.0.1:15000`, the address the tunnel gives, with no printer connected. The bash and PowerShell (Windows PowerShell 5.1) uploads answered 201 with `done` true with the key read from standard input, the key was also accepted as `Authorization: Bearer`, and the size from `GET /api/files/local/<name>` matched the file. A file copied into `watched` moved to `uploads` at the same size. With no printer connected, `GET /api/printer` and a `select` command with `print` true both answered 409. OctoPrint also reports `effectivePrint` false whenever no printer is connected, so these runs do not test the start option; leaving it off rests on the form value and the documented default. The `ssh` tunnel commands were checked with `ssh -G` (OpenSSH 9.5 for Windows) but not run against a host. The Moonraker commands, and the stored-copy download checks for both hosts, come from the hosts' documentation and were not run.
 
 Read-only calls, for status when the user asks:
 
@@ -239,7 +262,7 @@ Start a print only when every item holds. Otherwise leave the uploaded file on t
 4. **The printer is idle.** If it is busy, disconnected, or in error, stop and report; do not connect it.
    - OctoPrint: `GET /api/printer` answers 200 with `state.flags.operational` and `state.flags.ready` true, and `state.flags.printing`, `paused`, and `error` false. It answers 409 when no printer is connected.
    - Moonraker: `GET /printer/info` shows `state` `ready`. `GET /printer/objects/query?print_stats&idle_timeout&pause_resume` shows `print_stats.state` `standby`, `complete`, or `cancelled`, `idle_timeout.state` not `Printing` (Klipper is running commands), and `pause_resume.is_paused` false. When the host has a job queue, `GET /server/job_queue/status` shows no `queued_jobs`, or `queue_state` `paused`.
-5. **One start call.** Upload with the start option off and compare the size. If the host can rewrite the file, such as through Moonraker's object processing or a plugin, leave starting to the user unless the exact stored content has been retrieved through an explicitly permitted read-only call and rechecked. Otherwise send the host's start call for the path it returned, through the same tunnel or HTTPS address (Protecting the Connection). Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
+5. **One start call.** Upload with the start option off, then compare the stored file's SHA-256 with the checked copy's (Uploading From a Script). If the host can rewrite the file, such as through Moonraker's object processing or a plugin, leave starting to the user unless the exact stored content has been retrieved through an explicitly permitted read-only call and rechecked. Otherwise send the host's start call for the path it returned, through the same tunnel or HTTPS address (Protecting the Connection). Send nothing else: no heating, moving, or G-code outside the file, and no second file. If the start call fails, report the answer and do not retry.
 
    ```bash
    # OctoPrint, through the tunnel
