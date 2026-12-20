@@ -1981,6 +1981,9 @@ def check(read, a):
                 heat_fail.add((no, "G11 unretract: " + (st["why"] or "no nozzle wait (M109) before it")))
                 g11_fail = True
         elif cmd in ("M140", "M190"):
+            if rrf and cmd == "M140" and "H" in rest.upper():
+                note_unknown("bed heater reassignment is not allowed", no)
+                continue
             if rrf and words.get("P", 0) != 0:
                 note_unknown("nonzero bed selector is not modeled", no)
                 continue
