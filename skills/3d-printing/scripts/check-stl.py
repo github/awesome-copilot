@@ -255,6 +255,7 @@ def read_ascii(fh, head, max_bytes, max_facets):
                     # A slicer reads STL coordinates as 32-bit numbers, which end at FLOAT32_MAX.
                     if not all(abs(x) <= FLOAT32_MAX for x in v):
                         raise ValueError(NOT_FINITE % (len(tris) + 1))
+                    v = struct.unpack("<9f", struct.pack("<9f", *v))
                     tris.append(((v[0], v[1], v[2]), (v[3], v[4], v[5]), (v[6], v[7], v[8])))
                     pos = m.end()
                     continue

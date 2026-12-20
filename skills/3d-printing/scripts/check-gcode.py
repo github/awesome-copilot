@@ -1800,6 +1800,8 @@ def check(read, a):
                 # RepRapFirmware runs a macro file for it or rejects it, and Klipper runs
                 # only a macro, so with --firmware other it may do anything its command can.
                 unreadable(key, no)
+            elif m and dialect == "marlin" and base_code(key) == "M600":
+                unreadable(key, no)
             elif m and (cmd.startswith("G") or base_code(key) == "M125"):
                 # Unmodeled G commands and M125 parking may move the head anywhere.
                 # Their paths are not checked, and the position is unknown after them.
