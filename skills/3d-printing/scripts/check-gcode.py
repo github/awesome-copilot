@@ -94,7 +94,12 @@ hand, and report it with the file):
              bed target is 0 or inside --bed-temp; a start macro's temperatures are
              read only from the parameters --start-macro names, and any others it
              may set are unverified until --macro-checked says its definition, and
-             every macro it calls, were read
+             every macro it calls, were read. The file must end with every heater it
+             set at 0: one still above 0 stays hot after the print until the
+             printer's idle timeout, if it has one, turns it off, so it fails. A
+             heater a macro may have set, with no M104 S0, M140 S0, or
+             TURN_OFF_HEATERS after it, is unverified, and so is a nozzle set while
+             the active tool was unknown when only named tools were turned off later
   commands   nothing that changes firmware settings or stops the machine, and every
              other command is one --firmware runs (the script's Marlin, Klipper, and
              RepRapFirmware lists) or one given with --allow. Marlin reads a
@@ -945,6 +950,7 @@ def check(read, a):
     bed_needed = bed_rng[0] > 0
     bed = {"target": None, "ready": False, "why": "no bed wait (M190) before it", "over": over_default,
            "first": None}
+    heat_opaque = None  # (line, name) of the last macro that may set heaters the script cannot see
     first_extrude, extruding_moves, line_count = None, 0, 0
     home_events, home_fail, home_unknown = [], None, None
     prehome, last_prehome = Tally(), None
@@ -1016,7 +1022,7 @@ def check(read, a):
         if not nozzle_ok(v):
             bad_temps.add((no, cmd, "nozzle %s C is outside %s-%s" % (fmt(v), fmt(noz[0]), fmt(noz[1]))))
         st = tools.setdefault(t, {"target": None, "ready": False, "why": ""})
-        st["target"], st["at"] = v, no
+        st["target"], st["at"], st["cmd"] = v, no, cmd
         st.setdefault("over", over_default)
         if v > noz[1]:
             st["over"] = "after %s S%s at line %d" % (cmd, fmt(v), no)
@@ -1069,7 +1075,7 @@ def check(read, a):
         note_temp("bed", v)
         if v != 0 and not within(v, bed_rng):
             bad_temps.add((no, cmd, "bed %s C is outside %s-%s" % (fmt(v), fmt(bed_rng[0]), fmt(bed_rng[1]))))
-        bed["target"] = v
+        bed["target"], bed["at"], bed["cmd"] = v, no, cmd
         if v > bed_rng[1]:
             bed["over"] = "after %s S%s at line %d" % (cmd, fmt(v), no)
         elif wait and both and v:
@@ -1233,6 +1239,8 @@ def check(read, a):
     def unreadable(key, no):
         """A macro or another command whose moves, heating, modes, and tool the script cannot see."""
         nonlocal abs_xyz, units, plane, xyz_why, units_why, plane_why, e_mode_why, e_pos_why, over_default
+        nonlocal heat_opaque
+        heat_opaque = (no, clip(key, 40))
         unresolved.add((no, "%s may move axes inside an unreadable macro" % clip(key, 40)))
         temps_unverified.add((no, "%s may change heater targets inside an unreadable macro" % clip(key, 40)))
         select(None, no, why="after %s at line %d" % (clip(key, 40), no))
@@ -1606,6 +1614,7 @@ def check(read, a):
             select(None, no, why="after %s at line %d" % (key, no))
             over_default = "after %s at line %d" % (key, no)
             bed["over"] = over_default
+            heat_opaque = (no, key)
             for st in tools.values():
                 st["target"] = None
                 st["ready"] = None
@@ -1701,7 +1710,8 @@ def check(read, a):
             elif key == "TURN_OFF_HEATERS":
                 for t in tools:
                     tools[t].update(target=0.0, ready=False, why="TURN_OFF_HEATERS at line %d" % no, at=no)
-                bed.update(target=0.0, ready=False, why="the bed was turned off (TURN_OFF_HEATERS at line %d)" % no)
+                bed.update(target=0.0, ready=False, why="the bed was turned off (TURN_OFF_HEATERS at line %d)" % no,
+                           at=no)
             elif key == "SET_GCODE_OFFSET":
                 # Klipper adds the change to the position offset at once and keeps the new
                 # value through homing; MOVE=1 also moves the head by the change. It reads
@@ -2310,6 +2320,55 @@ def check(read, a):
                 elif unplaced or has_xy_path:
                     st["unplaced"][cur] = st["unplaced"].get(cur, 0.0) + fresh
 
+    # A heater the file leaves on stays hot after the print, until the printer's idle
+    # timeout turns it off, if it has one. Each heater the file set must end at 0.
+    def heater(t):
+        return "nozzle" if t is None else "T%d nozzle" % t
+
+    left_unknown, end_state = [], Tally()
+    p = tools[None]
+    for t, st in tools.items():
+        v = st["target"]
+        if v is None:
+            if heat_opaque:
+                left_unknown.append(heater(t))
+            continue
+        if v <= 0:
+            continue
+        if t is None:
+            # Set while the active tool was unknown: a named tool turned off later may be that one.
+            later = sorted((o["at"], u) for u, o in tools.items()
+                           if u is not None and o["target"] == 0 and o.get("at", 0) > st["at"])
+            if later:
+                end_state.add((st["at"], (
+                    "%s set the active tool, unknown then, to %s C, and only T%s was turned off after it, which "
+                    "may not be that tool, so it may stay hot after the file ends (select the tool before heating "
+                    "it, or end with M104 S0 while it is active)" % (st.get("cmd", "M104"), fmt(v), ", T".join(
+                        "%d" % u for _, u in later[:4])))))
+                continue
+        elif p["target"] == 0 and p.get("at", 0) > st["at"]:
+            end_state.add((st["at"], (
+                "%s set T%d to %s C, and the only nozzle turned off after it was the active tool's (line %d), "
+                "which may not be T%d, so T%d may stay hot after the file ends (end with M104 T%d S0)" % (
+                    st.get("cmd", "M104"), t, fmt(v), p["at"], t, t, t))))
+            continue
+        bad_temps.add((st["at"], st.get("cmd", "M104"), "%s still at %s C when the file ends (end with M104%s S0)"
+                       % (heater(t), fmt(v), "" if t is None else " T%d" % t)))
+    if bed["target"] is None:
+        if heat_opaque:
+            left_unknown.append("bed")
+    elif bed["target"] > 0:
+        bad_temps.add((bed["at"], bed["cmd"], "bed still at %s C when the file ends (end with M140 S0)"
+                       % fmt(bed["target"])))
+    if left_unknown:
+        end_state.add((heat_opaque[0], (
+            "%s may leave the %s on, and nothing after it turns %s off (end with M104 S0 and M140 S0, or "
+            "TURN_OFF_HEATERS on Klipper, or read the macro to check that it does)" % (
+                heat_opaque[1], " and ".join(left_unknown), "it" if len(left_unknown) == 1 else "them"))))
+    for item in end_state.items:
+        temps_unverified.add(item)
+    temps_unverified.count += end_state.count - len(end_state.items)
+
     results = []
 
     def add(name, status, text):
@@ -2392,9 +2451,10 @@ def check(read, a):
     if bad_temps:
         add("temps", "FAIL", "; ".join("line %d %s: %s" % t for t in bad_temps.items))
     elif temps_unverified:
-        add("temps", "UNVERIFIED", "%s the script cannot check (first at line %d: %s); read the macro's "
-            "definition and name its parameters with --start-macro NAME:NOZZLE_PARAM:BED_PARAM"
-            % (plural(temps_unverified.count, "temperature"), temps_unverified.first[0], temps_unverified.first[1]))
+        add("temps", "UNVERIFIED", "%s the script cannot check (first at line %d: %s)%s"
+            % (plural(temps_unverified.count, "temperature"), temps_unverified.first[0], temps_unverified.first[1],
+               "" if temps_unverified.first in end_state.items else "; read the macro's definition and name its "
+               "parameters with --start-macro NAME:NOZZLE_PARAM:BED_PARAM"))
     else:
         ranges = "%s-%s" % (fmt(noz[0]), fmt(noz[1]))
         if standby:

@@ -237,6 +237,19 @@ class GcodeChecks(Base):
         self.assertEqual((code, status(out, "heat")), (1, "FAIL"), out)
         self.assertIn("the bed was turned off", out)
 
+    def test_heaters_left_on_fail_temps(self):
+        code, out = self.gcheck(gcode(end=["M140 S0", "M84"]))
+        self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
+        self.assertIn("nozzle still at 200 C when the file ends", out)
+        code, out = self.gcheck(gcode(end=["M104 S0", "M84"]))
+        self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
+        self.assertIn("bed still at 60 C when the file ends", out)
+        # The nozzle heated while the active tool was unknown may be another tool than T0.
+        start = START[:3] + HEAT + ["T0", "M109 S200"] + START[7:]
+        code, out = self.gcheck(gcode(start=start))
+        self.assertEqual((code, status(out, "temps")), (3, "UNVERIFIED"), out)
+        self.assertIn("only T0 was turned off after it", out)
+
     def test_long_g4_pauses_are_unverified(self):
         end = ["G4 P4294967295", "M104 S0", "M140 S0", "M84"]
         code, out = self.gcheck(gcode(end=end))
@@ -336,6 +349,20 @@ class StlChecks(Base):
         self.assertEqual((code, status(out, "shells")), (1, "FAIL"), out)
         code, out = self.scheck(binary_stl(tris), extra=["--shells", "2"])
         self.assertEqual(code, 0, out)
+
+    def test_touching_or_crossing_shells_fail(self):
+        inward = lambda tris: [(a, c, b) for a, b, c in tris]
+        # An inward-facing cube inside a larger one is an enclosed cavity.
+        cavity = cube() + inward(cube(5.0, (2.0, 2.0, 2.0)))
+        code, out = self.scheck(binary_stl(cavity), extra=["--shells", "2"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 of them enclosed cavity", out)
+        # Through the outer wall, across it, or touching it, a shell is no cavity and no separate part.
+        for tris in (cube() + inward(cube(5.0, (7.0, 2.0, 2.0))), cube() + cube(10.0, (5.0, 5.0, 5.0)),
+                     cube() + cube(5.0, (10.0, 2.0, 2.0))):
+            code, out = self.scheck(binary_stl(tris), extra=["--shells", "2"])
+            self.assertEqual((code, status(out, "shells"), status(out, "outward")), (1, "FAIL", "FAIL"), out)
+            self.assertIn("1 pair touch or cross", out)
 
     def test_read_errors_exit_2(self):
         truncated = binary_stl(cube())[:-50]
