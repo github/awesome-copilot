@@ -1423,10 +1423,11 @@ def check(read, a):
                 # capital G anywhere in a line (strchr, which tells case), M117 and M118
                 # text included, quoted or not.
                 if rrf and '"' in rest:
-                    pass
+                    pass  # retain commands outside the quoted message
+                elif dialect in ("marlin", None):
                     # Legacy Marlin treats G without a numeric suffix as G0 too.
-                    scan = "G0" if "G" in rest else ""
-                    scan = " ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
+                    scan = (" ".join("G" + n for n in re.findall(r"G\s*\+?(\d+(?:\.\d+)?)", rest))
+                            or ("G0" if "G" in rest else ""))
                 else:
                     scan = ""
             elif cmd == "M486":

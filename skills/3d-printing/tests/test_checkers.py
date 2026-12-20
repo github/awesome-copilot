@@ -285,7 +285,8 @@ class GcodeChecks(Base):
         self.assertEqual((code, status(out, "temps")), (1, "FAIL"), out)
         self.assertIn("T1 standby target still at 200 C", out)
         code, out = self.gcheck(gcode(start=start, end=["G10 P1 R0"] + end, flavor="reprapfirmware"), args=rrf)
-        self.assertEqual(code, 0, out)
+        self.assertEqual((code, status(out, "temps")), (3, "PASS"), out)
+        self.assertEqual(status(out, "bounds"), "UNVERIFIED", out)
 
     def test_long_g4_pauses_are_unverified(self):
         end = ["G4 P4294967295", "M104 S0", "M140 S0", "M84"]
