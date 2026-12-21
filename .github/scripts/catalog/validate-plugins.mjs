@@ -6,7 +6,7 @@ import { fileURLToPath } from "url";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
 import { readExternalPlugins } from "../external-plugins/external-plugin-validation.mjs";
 import { validateLicenseField } from "../lib/license.mjs";
-import { AGENT_PLUGIN_SCHEMA_URL, validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
+import { AGENT_PLUGIN_SCHEMA_1_0_URL, validateAgentPluginManifest, validateMcpConfig } from "../lib/agent-plugin-schema.mjs";
 import { validateExtensionManifest, validateExtensionManifestFile } from "../lib/extension-manifest.mjs";
 
 export { validateExtensionManifest, validateExtensionManifestFile, validateMcpConfig };
@@ -14,7 +14,7 @@ export { validateExtensionManifest, validateExtensionManifestFile, validateMcpCo
 const PLUGINS_DIR = path.join(ROOT_FOLDER, "plugins");
 const EXTENSIONS_DIR = path.join(ROOT_FOLDER, "extensions");
 
-const AGENT_PLUGINS_SCHEMA = AGENT_PLUGIN_SCHEMA_URL;
+const AGENT_PLUGINS_SCHEMA = AGENT_PLUGIN_SCHEMA_1_0_URL;
 const COPILOT_NAMESPACE = "com.github.copilot";
 const AWESOME_COPILOT_NAMESPACE = "com.github.awesome-copilot";
 
