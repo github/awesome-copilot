@@ -20,24 +20,27 @@ both in the session, it refuses the next call that can send data out, and tells 
 - Runs on `preToolUse`. Calls that aren't MCP tools pass through untouched.
 - Finds the server behind each MCP tool call: from `mcp__server__tool` and `mcp_server_tool` names, or
   `server-tool` names matched against the servers in `.vscode/mcp.json` and `~/.copilot/mcp-config.json`. It
-  identifies the server by package or URL, so a renamed server is still recognized.
-- Uses capability manifests for 13 common servers: filesystem, fetch, git, GitHub, Playwright, Postgres (two
-  servers), Slack, Context7, Brave Search, Firecrawl, Tavily and Desktop Commander. The manifests say which tools read private data, which bring in outside content,
-  and which can send data out. Other servers pass.
+  identifies the server by the package, image or URL that is launched, so a renamed server is still recognized.
+  Servers the host provides, such as Copilot's GitHub server, are recognized by name.
+- Uses capability manifests for 30 common servers, among them filesystem, fetch, git, GitHub, GitLab, Azure DevOps,
+  Atlassian, Notion, Google Workspace, Slack, Supabase, Postgres, Kubernetes, Playwright and Chrome DevTools. The
+  manifests say which tools read private data, which bring in outside content, and which can send data out. Other
+  servers pass.
 - Denies with `permissionDecision: deny` and a reason naming the earlier calls. On its own errors it denies (fail
   closed).
-- Writes a hash-chained decision log to the system temp folder (`raivana-hook/decisions.jsonl`). It holds tool
-  names and decisions only, never arguments or results.
+- Keeps session state and a hash-chained decision log in `~/.raivana/state`, readable only by you. They hold tool
+  names and decisions only, never arguments or results. The log rotates at 5 MB.
 
 The script is one standard-library Python file (Python 3.10+), with no network access and no dependencies. It is
-generated from [raivana](https://github.com/michaelcgood/raivana) (Apache-2.0), where the same check also runs as a
-config scanner and for other coding clients. Nothing in this hook installs or runs a package.
+generated from [raivana](https://github.com/michaelcgood/raivana) 0.3.6 (Apache-2.0; see `LICENSE` and `NOTICE` in
+this folder), where the same check also runs as a config scanner and for other coding clients. Nothing in this hook installs or runs a package.
 
 ## Installation
 
 1. Copy the hook folder to your repository:
 
    ```bash
+   mkdir -p your-repo/hooks
    cp -r hooks/mcp-trifecta-guard your-repo/hooks/
    ```
 
@@ -50,5 +53,8 @@ Requires `python3` on the `PATH` (`python` on Windows).
 
 - It enforces only what the agent does through MCP tools. Shell commands and built-in tools aren't tracked.
 - Copilot runs a hook that times out as if it allowed the call. The guard normally answers in well under a second.
+- Files on disk count as private data, not as outside content. If an agent reads a cloned repository that carries an
+  injection, the session is not marked as holding untrusted input.
+- Search queries sent to a search provider's own API are not counted as sending data out; fetching a URL is.
 - A server with no manifest is not classified. In a full raivana install, `raivana hook sync` classifies those
   servers from your configs.
