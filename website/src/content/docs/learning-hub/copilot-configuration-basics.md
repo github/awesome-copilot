@@ -3,7 +3,7 @@ title: 'Copilot Configuration Basics'
 description: 'Learn how to configure GitHub Copilot at user, workspace, and repository levels to optimize your AI-assisted development experience.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-09-22
+lastUpdated: 2026-12-21
 estimatedReadingTime: '10 minutes'
 tags:
   - configuration
@@ -389,6 +389,12 @@ Settings file: `.vscode/settings.json` or global user settings
   "editor.inlineSuggest.enabled": true
 }
 ```
+
+VS Code also offers these agent capabilities:
+
+- **Programmatic tool calling** (preview, off by default): enable `chat.copilot.programmaticToolCalling.enabled` to let Copilot chain tool calls in a short JavaScript program and return only the final result to the model. Your permissions, hooks, and sandbox settings still apply. See [programmatic tool calling](https://docs.github.com/copilot/concepts/prompting-and-context/programmatic-tool-calling).
+- **Image generation**: in a Copilot harness session, describe an image to generate or edit it. It is billed separately against your AI credits; set `chat.copilot.imageGeneration.model` to `off` to disable it. See [image generation](https://docs.github.com/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/image-generation).
+- **GitHub environments**: share your development machine to continue its agent sessions from another device. The host must stay online. See [remote agent sessions](https://code.visualstudio.com/docs/agents/run/remote-agent-sessions#_github-environments).
 
 ### Visual Studio
 
@@ -1004,6 +1010,7 @@ This section collects settings and behaviors that **changed or were renamed** in
 - **Ctrl+D no longer queues messages.** It now uses its default terminal behavior; use **Ctrl+Q** or **Ctrl+Enter** to queue a message instead.
 - **The CLI's command-line parser was rewritten** (moving off Commander to a Rust-based grammar). As a result, some error and help wording changed, `copilot login --host` now works correctly, and `--max-autopilot-continues` no longer accepts scientific notation as a value.
 - **Sandboxed `gh` config is always isolated.** `GH_CONFIG_DIR` is isolated on all platforms; if you relied on a readable config with `sandbox.auth.gh` off, set `sandbox.auth.gh: true` for GitHub CLI authentication.
+- **VS Code's Local harness is deprecated** and will be removed in February 2027. Move to an Agent Host-based harness, such as the Copilot harness.
 - **Model availability changes over time.** The model picker periodically retires older models; if a model you previously pinned in a custom agent or config disappears from `/model`, switch to a current model or a [family alias](#model-picker) instead.
 
 ## Common Questions
