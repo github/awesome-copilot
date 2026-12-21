@@ -36,6 +36,21 @@ def build_body(kind, prompt, model, aspect_ratio):
     return {"model": model or DEFAULT_MODELS[kind], "input": inputs}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects on authenticated API requests.
+
+    The default handler would forward the bearer key to the redirect
+    target, including over plain HTTP. Returning None makes urlopen
+    raise HTTPError for the 3xx instead, which request() reports.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def request(method, path, key, body=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
@@ -48,7 +63,7 @@ def request(method, path, key, body=None):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _OPENER.open(req, timeout=60) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace").strip()
@@ -235,21 +250,48 @@ def download(url, parent_fd, name):
         conn, resp = _open_pinned(url, deadline)
         try:
             length = resp.getheader("Content-Length")
-            if length is not None and int(length) > MAX_DOWNLOAD_BYTES:
-                raise ValueError("download exceeds the size limit")
+            expected = None
+            if length is not None:
+                try:
+                    expected = int(length)
+                except ValueError:
+                    raise ValueError("download has an invalid Content-Length") from None
+                if expected < 0:
+                    raise ValueError("download has an invalid Content-Length")
+                if expected > MAX_DOWNLOAD_BYTES:
+                    raise ValueError("download exceeds the size limit")
             total = 0
             with os.fdopen(fd, "wb") as target:
                 fd = None
                 while True:
-                    if time.monotonic() > deadline:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         raise ValueError("download deadline exceeded")
-                    chunk = resp.read(1024 * 256)
+                    # Bound the blocking read itself by the time left,
+                    # not just the gaps between reads: a slow-drip host
+                    # cannot hold one read past the deadline. read1
+                    # returns after a single socket read, so the timeout
+                    # is re-armed against fresh remaining time each loop.
+                    if conn.sock is not None:
+                        conn.sock.settimeout(remaining)
+                    try:
+                        chunk = resp.read1(1024 * 256)
+                    except (TimeoutError, socket.timeout):
+                        raise ValueError("download deadline exceeded") from None
                     if not chunk:
                         break
                     total += len(chunk)
                     if total > MAX_DOWNLOAD_BYTES:
                         raise ValueError("download exceeds the size limit")
                     target.write(chunk)
+            # A truncated 200 must not replace the existing asset:
+            # HTTPResponse.read can hit EOF short of Content-Length
+            # without raising, so verify the byte count ourselves.
+            if total == 0:
+                raise ValueError("download was empty")
+            if expected is not None and total != expected:
+                raise ValueError(
+                    f"download incomplete: got {total} of {expected} bytes")
         finally:
             resp.close(); conn.close()
         os.replace(tmp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
