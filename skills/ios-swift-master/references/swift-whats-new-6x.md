@@ -28,7 +28,9 @@ let prefs = try await withDeadline(clock.now.advanced(by: .seconds(5)), clock: c
   - Build performance traces for Perfetto (SE-0545, experimental flags).
 - **Swift Testing**: tag filtering on the command line (`swift test --filter tag:integration`, `--skip tag:uiTest`, ST-0025), a `.taskLocal($value, withValue:)` trait to bind a task-local for a test or suite (ST-0026), a public `#sourceLocation` macro (ST-0027), and richer JSON event-stream metadata (ST-0029).
 
-In review as of December 2026 (may change or be rejected): `Cell`/`MutableCell` (SE-0556), task cancellation scopes (SE-0568), `TopLevelEncoder`/`TopLevelDecoder` in the standard library (SE-0569), `@once` functions (SE-0571), dynamic casting of noncopyable values (SE-0572). SE-0554 (`#if deploymentTargetAtLeast`) was **rejected**; keep using `#available` and `@available`.
+Accepted in December 2026, not yet in a shipping toolchain: task cancellation scopes (SE-0568), `TopLevelEncoder`/`TopLevelDecoder` moved into the standard library (SE-0569), dynamic casting of noncopyable values (SE-0572). Check the dashboard for which release they land in before suggesting them.
+
+In review as of December 2026 (may change or be rejected): `Cell`/`MutableCell` (SE-0556), `@once` functions (SE-0571), importing C arrays as `InlineArray` instead of tuples (SE-0573), synchronous `withTaskCancellationHandler` and `withTaskPriorityEscalationHandler` (SE-0574). SE-0554 (`#if deploymentTargetAtLeast`) was **rejected**; keep using `#available` and `@available`.
 
 ## Swift 6.4 (Xcode 27, released September 2026)
 

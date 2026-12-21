@@ -32,6 +32,7 @@ final class Store {
     private(set) var accessChangesAt: Date?            // next time a period, grace period or pass ends
     static let groupID = "21430000"                     // your subscription group ID
     @ObservationIgnored private let ledger: ConsumableLedger
+    @ObservationIgnored private var refreshID = 0       // only the newest refresh may publish
 
     init(ledger: ConsumableLedger) { self.ledger = ledger }
 
@@ -145,6 +146,8 @@ For a multi-window app, start the listener once from the app delegate or a singl
 ## 4. Entitlements and subscription status
 ```swift
 func refreshEntitlements() async {
+    refreshID += 1
+    let id = refreshID
     var entitled: [Transaction] = []
     for await verification in Transaction.currentEntitlements {
         guard case .verified(let transaction) = verification,
@@ -184,6 +187,9 @@ func refreshEntitlements() async {
         }
         ids.insert(transaction.productID)
     }
+    // Refreshes overlap (launch, the listener, status changes, becoming active).
+    // A slower, older one must not put back access that a newer one removed.
+    guard id == refreshID else { return }
     purchasedIDs = ids
     accessChangesAt = nextChange
 }
@@ -195,6 +201,7 @@ func nonRenewingEnd(for transaction: Transaction) -> Date? {
     return Calendar.current.date(byAdding: term, to: transaction.purchaseDate)
 }
 ```
+- Several refreshes can run at once, and each one suspends while it reads StoreKit. Tag each run and publish only the newest, so an older run that started before a refund can't restore access after it.
 - `currentEntitlements` holds non-consumables, active auto-renewable subscriptions (subscribed or in grace period) and every non-renewing subscription, even finished ones. It never sets `expirationDate` for a non-renewing subscription, so compute the end date yourself (or on your server) and check it before granting access.
 - An on-device end-date check trusts the device clock. The floor (newest `signedDate`, and the latest time the app has seen) stops the clock going back past what the app already knows, but a reinstall resets it. When access must hold up (paid content, regulated features), have your server check the end date against server time with the App Store Server API, and decide what an offline user gets, for example the last server answer for a short grace window.
 - For one product, use `Transaction.currentEntitlements(for:)` (iOS 18.4). The single-value `Transaction.currentEntitlement(for:)` is deprecated because a customer can have more than one entitling transaction, such as their own plus Family Sharing.
