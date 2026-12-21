@@ -343,7 +343,7 @@ The six-month re-review window starts when an approved submission issue is **clo
 
 Maintainers complete the re-review on the **original approved submission issue** with one of these issue-comment commands:
 
-- `/re-review-keep` — renew the listing for another six months by reopening and reclosing the approved issue, which resets the `closed_at` review anchor and removes the due labels
+- `/re-review-keep` — for a matching current listing, renew it for another six months by reopening and reclosing the approved issue, which resets the `closed_at` review anchor and removes the due labels
 - `/re-review-needs-changes` — keep the listing in the due queue while adding `re-review-follow-up` so maintainers can track extra investigation or remediation work
 - `/re-review-remove` — open or update a PR against `main` that removes the plugin from `plugins/external.json` and regenerates marketplace outputs; the issue stays in the due queue until that removal lands
 
