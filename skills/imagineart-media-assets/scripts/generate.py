@@ -102,7 +102,10 @@ def prepare_destination(out):
             "secure --out handling needs POSIX dir_fd and O_NOFOLLOW; "
             "this platform is not supported"
         )
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Open "." rather than the resolved pathname: the descriptor stays
+    # anchored to the actual working directory even if an ancestor is
+    # renamed and replaced with a symlink after root was resolved.
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts[:-1]:
             try:
