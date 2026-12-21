@@ -31,7 +31,7 @@ both in the session, it refuses the next call that can send data out, and tells 
 
 The script is one standard-library Python file (Python 3.10+), with no network access and no dependencies. It is
 generated from [raivana](https://github.com/michaelcgood/raivana) (Apache-2.0), where the same check also runs as a
-config scanner (`uvx raivana scan`) and for other clients (`raivana guard install`).
+config scanner and for other coding clients. Nothing in this hook installs or runs a package.
 
 ## Installation
 
