@@ -8,7 +8,9 @@ import argparse
 import ipaddress
 import json
 import os
+import secrets
 import shutil
+import stat
 import socket
 import sys
 import time
@@ -62,31 +64,58 @@ def output_url(payload):
 
 
 def prepare_destination(out):
-    """Return an absolute path inside the cwd, rejecting every symlink.
+    """Anchor --out to a directory descriptor inside the cwd.
 
     Runs before any paid submission so a bad destination never spends
-    credits, and the download itself opens with O_NOFOLLOW.
+    credits. Parents are created and opened one by one with O_NOFOLLOW
+    relative to the previous descriptor, and the final parent descriptor
+    stays open across polling: replacing a parent with a symlink later
+    cannot redirect the download outside the project. Returns
+    (parent_fd, filename), or (None, absolute_path) where dir_fd is
+    unavailable.
     """
     root = os.path.realpath(os.getcwd())
     dest = os.path.normpath(os.path.join(root, out))
     if os.path.commonpath([root, dest]) != root or dest == root:
         raise ValueError("--out must be a file path inside the current project")
     parts = os.path.relpath(dest, root).split(os.sep)
-    current = root
-    for part in parts[:-1]:
-        current = os.path.join(current, part)
-        if os.path.islink(current):
-            raise ValueError(f"--out parent is a symlink: {current}")
-        if os.path.exists(current) and not os.path.isdir(current):
-            raise ValueError(f"--out parent is not a directory: {current}")
-        os.makedirs(current, exist_ok=True)
-        if os.path.islink(current):
-            raise ValueError(f"--out parent is a symlink: {current}")
-    if os.path.islink(dest):
-        raise ValueError(f"--out is a symlink: {dest}")
-    if os.path.isdir(dest):
-        raise ValueError(f"--out is a directory: {dest}")
-    return dest
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        current = root
+        for part in parts[:-1]:
+            current = os.path.join(current, part)
+            if os.path.islink(current):
+                raise ValueError(f"--out parent is a symlink: {current}")
+            os.makedirs(current, exist_ok=True)
+            if os.path.islink(current):
+                raise ValueError(f"--out parent is a symlink: {current}")
+        if os.path.islink(dest) or os.path.isdir(dest):
+            raise ValueError(f"--out is a symlink or directory: {dest}")
+        return None, dest
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            try:
+                os.mkdir(part, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            # O_NOFOLLOW makes a symlinked parent fail with ELOOP and a
+            # plain file fail with ENOTDIR, with no check-then-open gap.
+            next_fd = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+            )
+            os.close(fd)
+            fd = next_fd
+        try:
+            mode = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISLNK(mode) or stat.S_ISDIR(mode):
+                raise ValueError(f"--out is a symlink or directory: {dest}")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, parts[-1]
 
 
 def validate_download_url(url):
@@ -122,17 +151,46 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url, dest):
+def download(url, parent_fd, name):
+    """Download to a temporary sibling, then replace the destination.
+
+    The existing asset survives a failed transfer, and every filesystem
+    step stays anchored to parent_fd so a swapped-in symlink parent
+    cannot redirect the write.
+    """
     validate_download_url(url)
     opener = urllib.request.build_opener(_CheckedRedirects())
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(dest, flags, 0o644)
+    if parent_fd is None:
+        tmp = f"{name}.{secrets.token_hex(6)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    else:
+        for _ in range(10):
+            tmp = f".{name}.{secrets.token_hex(6)}.tmp"
+            try:
+                fd = os.open(
+                    tmp,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o644,
+                    dir_fd=parent_fd,
+                )
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OSError("could not create a temporary download file")
     try:
         with os.fdopen(fd, "wb") as target, opener.open(url, timeout=120) as resp:
             shutil.copyfileobj(resp, target)
+        if parent_fd is None:
+            os.replace(tmp, name)
+        else:
+            os.replace(tmp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
     except BaseException:
         try:
-            os.unlink(dest)
+            if parent_fd is None:
+                os.unlink(tmp)
+            else:
+                os.unlink(tmp, dir_fd=parent_fd)
         except OSError:
             pass
         raise
@@ -154,13 +212,15 @@ def main():
         return 0
 
     try:
-        dest = prepare_destination(args.out)
+        parent_fd, dest_name = prepare_destination(args.out)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
     key = os.environ.get("IMAGINE_API_KEY")
     if not key:
+        if parent_fd is not None:
+            os.close(parent_fd)
         print("IMAGINE_API_KEY is not set", file=sys.stderr)
         return 2
 
@@ -180,7 +240,7 @@ def main():
                 if not url:
                     print(f"completed without output url: {status}", file=sys.stderr)
                     return 1
-                download(url, dest)
+                download(url, parent_fd, dest_name)
                 print(args.out)
                 return 0
             if state == "failed":
@@ -190,6 +250,9 @@ def main():
     except (ApiError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
     print("timed out waiting for generation", file=sys.stderr)
     return 1
 
