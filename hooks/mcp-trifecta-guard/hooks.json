@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
+        "powershell": "python hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

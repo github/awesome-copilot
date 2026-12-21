@@ -1,0 +1,54 @@
+---
+name: 'MCP Trifecta Guard'
+description: 'Refuses the MCP tool call that would let a prompt injection leak data: once a session has read private data and taken in untrusted input, calls that can send data out are blocked'
+tags: ['security', 'mcp', 'preToolUse', 'prompt-injection', 'guardrails']
+---
+
+# MCP Trifecta Guard
+
+An agent that can read private data, take in content an outsider wrote, and send data out can be steered by one
+prompt injection into leaking that data. Simon Willison calls this the
+[lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/). With several MCP servers loaded,
+the three legs often come from different servers: a filesystem or database server, a web fetch or issue tracker,
+and anything that can make a request.
+
+This hook tracks, per session, which legs the MCP calls so far have used. Once private data and untrusted input are
+both in the session, it refuses the next call that can send data out, and tells the agent why.
+
+## How it works
+
+- Runs on `preToolUse`. Calls that aren't MCP tools pass through untouched.
+- Finds the server behind each MCP tool call: from `mcp__server__tool` and `mcp_server_tool` names, or
+  `server-tool` names matched against the servers in `.vscode/mcp.json` and `~/.copilot/mcp-config.json`. It
+  identifies the server by package or URL, so a renamed server is still recognized.
+- Uses capability manifests for 13 common servers: filesystem, fetch, git, GitHub, Playwright, Postgres (two
+  servers), Slack, Context7, Brave Search, Firecrawl, Tavily and Desktop Commander. The manifests say which tools read private data, which bring in outside content,
+  and which can send data out. Other servers pass.
+- Denies with `permissionDecision: deny` and a reason naming the earlier calls. On its own errors it denies (fail
+  closed).
+- Writes a hash-chained decision log to the system temp folder (`raivana-hook/decisions.jsonl`). It holds tool
+  names and decisions only, never arguments or results.
+
+The script is one standard-library Python file (Python 3.10+), with no network access and no dependencies. It is
+generated from [raivana](https://github.com/michaelcgood/raivana) (Apache-2.0), where the same check also runs as a
+config scanner (`uvx raivana scan`) and for other clients (`raivana guard install`).
+
+## Installation
+
+1. Copy the hook folder to your repository:
+
+   ```bash
+   cp -r hooks/mcp-trifecta-guard your-repo/hooks/
+   ```
+
+2. Register it in `.github/hooks/mcp-trifecta-guard.json` (the contents of `hooks.json`).
+3. Commit to the default branch.
+
+Requires `python3` on the `PATH` (`python` on Windows).
+
+## Limits
+
+- It enforces only what the agent does through MCP tools. Shell commands and built-in tools aren't tracked.
+- Copilot runs a hook that times out as if it allowed the call. The guard normally answers in well under a second.
+- A server with no manifest is not classified. In a full raivana install, `raivana hook sync` classifies those
+  servers from your configs.
