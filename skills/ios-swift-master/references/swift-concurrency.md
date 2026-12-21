@@ -106,13 +106,16 @@ Button("Sync") {
         updates?.cancel()
         updates = Task { [weak self] in
             for await position in PositionFeed.stream() {
-                self?.apply(position)
+                guard let self else { return }   // owner is gone: end the loop, don't idle on the stream
+                self.apply(position)
             }
         }
     }
     func stop() { updates?.cancel() }
+    isolated deinit { updates?.cancel() }   // Swift 6.2+; otherwise call stop() from the owner
 }
 ```
+- `[weak self]` alone doesn't end a loop over an endless stream: `self?.apply` just does nothing while the task keeps running. Exit the loop when `self` is gone, and cancel the stored task when the owner goes away.
 - In SwiftUI prefer `.task { }` / `.task(id:) { }`: automatic cancellation when the view disappears or the id changes.
 
 ## 6. Cancellation
@@ -215,12 +218,14 @@ func legacyFetch() async throws -> Report {
 ## 12. Observation outside SwiftUI
 - `Observations { model.value }` (6.2) yields an async sequence of transactional snapshots:
 ```swift
-Task {
+badgeTask = Task {   // keep the handle; this loop runs until it is cancelled
     for await count in Observations({ store.pendingCount }) {
         badge.update(count)
     }
 }
+// later, when the badge goes away: badgeTask?.cancel()
 ```
+- Store the task and cancel it when the observer goes away. In SwiftUI, loop inside `.task { }` instead, which cancels for you.
 - `withObservationTracking(_:onChange:)` for one-shot change notifications.
 - Advanced observation tracking (SE-0506, Swift 6.4) adds two lower-level tools. Reach for them in infrastructure code (stores, sync engines, UIKit bridges), not as a replacement for `@Observable` + SwiftUI or `Observations`:
   - `withObservationTracking(options:_:onChange:)` picks which events fire (`.willSet`, `.didSet`, `.deinit`) and passes a borrowed `ObservationTracking.Event` with `kind` (`.initial`, `.willSet`, `.didSet`, `.deinit`), `matches(\Model.property)` to see which property changed, and `cancel()`.

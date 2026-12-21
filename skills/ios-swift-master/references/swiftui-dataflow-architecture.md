@@ -94,7 +94,8 @@ final class RosterStore {
         } catch is CancellationError {
             if id == loadID { phase = .idle }
         } catch {
-            if id == loadID { phase = .failed(error.localizedDescription) }
+            // Raw error text can hold server messages or internal details: log it privately, show a fixed message.
+            if id == loadID { phase = .failed(String(localized: "Couldn't load the crew list.")) }
         }
     }
 }

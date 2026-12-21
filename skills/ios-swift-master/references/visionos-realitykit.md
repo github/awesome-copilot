@@ -121,6 +121,7 @@ func startTracking() async {
     }
 }
 ```
+- `anchorUpdates` never finishes on its own. Call `startTracking()` from `.task { }` on the immersive space's content so the loop is cancelled when the space closes, or keep the task handle and cancel it yourself.
 - Providers: `WorldTrackingProvider`, `HandTrackingProvider`, `PlaneDetectionProvider`, `SceneReconstructionProvider`, `ImageTrackingProvider`, `ObjectTrackingProvider`. Check `isSupported` before running.
 - Hand tracking and world sensing need usage descriptions: `NSHandsTrackingUsageDescription` and `NSWorldSensingUsageDescription`. Call `requestAuthorization(for:)` and handle denial.
 - Use `AnchorEntity` targets (for example `.hand(.left, location: .palm)`) when you only need to attach content, without running ARKit yourself.

@@ -88,6 +88,7 @@ actor APIClient {
 ```
 - One client per base URL, injected. Endpoints are values.
 - Map transport, HTTP and decoding errors to a domain error.
+- `DecodingError` descriptions include the coding path and can quote response values. Keep that string for private logs and debugging; never log it `.public` or show it to users.
 - Configure timeouts on `URLSessionConfiguration` (`timeoutIntervalForRequest`, `waitsForConnectivity = true`).
 - Use `URL.appending(path:)` and `URLComponents`, never string concatenation.
 - Consider swift-openapi-generator when the backend publishes an OpenAPI spec.

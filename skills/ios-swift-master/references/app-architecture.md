@@ -78,7 +78,7 @@ final class ScheduleStore {
             state = .idle   // never leave a spinner behind; .idle lets the view load again
         } catch {
             guard id == loadID else { return }
-            logger.error("Schedule load failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Schedule load failed: \(String(describing: type(of: error)), privacy: .public) \(error.localizedDescription, privacy: .private)")
             state = .failed(message: String(localized: "Could not load your schedule."))
         }
     }
@@ -167,10 +167,11 @@ extension Logger {
 }
 
 Logger.sync.info("Uploaded \(count) changes")
-Logger.sync.error("Upload failed for trip \(tripID, privacy: .private): \(error.localizedDescription, privacy: .public)")
+Logger.sync.error("Upload failed for trip \(tripID, privacy: .private): \(String(describing: type(of: error)), privacy: .public) \(error.localizedDescription, privacy: .private)")
 ```
 - Use `Logger` (unified logging), not `print`. Levels: `debug`, `info`, `notice`, `error`, `fault`.
 - Mark personal and sensitive values `privacy: .private` (default for dynamic strings) and never log tokens.
+- Keep error text private too. `localizedDescription` and `String(describing: error)` can hold URLs with query parameters, file paths, server messages or decoded values. Log the error's type or code as `.public` so field logs stay useful, and the description as `.private`.
 - Signposts for performance: `OSSignposter` intervals around expensive operations; visible in Instruments.
 - MetricKit (`MXMetricManager`) for crash, hang, launch and energy diagnostics from the field.
 - Retrieve logs from devices with `log collect` or `OSLogStore` for in-app diagnostic export (with consent).
