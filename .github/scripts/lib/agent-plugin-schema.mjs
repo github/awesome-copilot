@@ -3,10 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 // The 1.1 authoring schemas follow agentplugins/agent-plugins-spec at 68f7a78ff1fe9f6702832a286ceb378667224169.
-const namespaceExtensions = { type: "object", additionalProperties: { type: "object" } };
-
 export const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 export const AGENT_PLUGIN_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+export const AGENT_PLUGIN_SCHEMA_LATEST_URL = AGENT_PLUGIN_SCHEMA_1_1_URL;
 export const AGENT_PLUGIN_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: AGENT_PLUGIN_SCHEMA_URL,
@@ -18,7 +17,7 @@ export const AGENT_PLUGIN_SCHEMA = {
     author: { type: "object", properties: { name: { type: "string" }, email: { type: "string" }, url: { type: "string" } }, additionalProperties: false },
     homepage: { type: "string" }, repository: { type: "string" }, license: { type: "string" },
     keywords: { type: "array", items: { type: "string" } },
-    extensions: namespaceExtensions,
+    extensions: { type: "object", additionalProperties: { type: "object" } },
   },
   required: ["$schema", "name"],
   additionalProperties: false,
@@ -36,6 +35,7 @@ const validateManifest1_1 = manifestAjv.compile({
     displayName: { type: "string" },
     privacyPolicyUrl: { type: "string" },
     termsOfServiceUrl: { type: "string" },
+    extensions: { type: "object", additionalProperties: { type: "object" } },
   },
 });
 
@@ -71,7 +71,7 @@ const validateHooks = new Ajv2020({ allErrors: true }).compile({
         properties: {
           command: { type: "string", minLength: 1 },
           args: { type: "array", items: { type: "string" } },
-          extensions: namespaceExtensions,
+          extensions: { type: "object", additionalProperties: { type: "object" } },
         },
         required: ["command"],
         additionalProperties: false,
@@ -164,7 +164,10 @@ const MCP_SERVER_BRANCHES = {
 };
 const MCP_SERVER_TYPES = Object.keys(MCP_SERVER_BRANCHES);
 
-const mcpDefs1_1 = { ...AGENT_PLUGIN_MCP_SCHEMA.$defs, extensions: namespaceExtensions };
+const mcpDefs1_1 = {
+  ...AGENT_PLUGIN_MCP_SCHEMA.$defs,
+  extensions: { type: "object", additionalProperties: { type: "object" } },
+};
 for (const branch of Object.values(MCP_SERVER_BRANCHES)) {
   mcpDefs1_1[branch] = {
     ...mcpDefs1_1[branch],

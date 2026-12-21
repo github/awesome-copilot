@@ -5,11 +5,16 @@ import {
   AGENT_PLUGIN_MCP_SCHEMA_1_1_URL,
   AGENT_PLUGIN_MCP_SCHEMA_URL,
   AGENT_PLUGIN_SCHEMA_1_1_URL,
+  AGENT_PLUGIN_SCHEMA_LATEST_URL,
   AGENT_PLUGIN_SCHEMA_URL,
   validateAgentPluginHooksConfig,
   validateAgentPluginManifest,
   validateAgentPluginMcpConfig,
 } from "./agent-plugin-schema.mjs";
+
+test("latest plugin schema alias points to Agent Plugins 1.1", () => {
+  assert.equal(AGENT_PLUGIN_SCHEMA_LATEST_URL, AGENT_PLUGIN_SCHEMA_1_1_URL);
+});
 
 test("accepts portable metadata only in 1.1 manifests", () => {
   const manifest = {
