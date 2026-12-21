@@ -25,7 +25,7 @@ Create lean, decision-complete wave plans with clear task ownership, outputs, an
   - One task per cohesive milestone, sliced along concern boundaries, coalesced per Context Coalescing Gate; each task independently verifiable.
   - Assign every task one positive `wave`; eligible after preceding wave completes. Add `depends_on: [task_id]` for direct dependencies.
   - Define affected feature modules or non-negotiable architectural boundaries.
-  - Multi-task mutating waves: designate ONE converging/final task for combined static checks (lint/typecheck/tests); label every other mutating task participating or testless/doc-mixed in `handoff.constraints` or a `wave_convergence`/`converges?` description comment.
+  - Multi-task mutating waves: designate ONE converging/final task for combined static checks (lint/typecheck/tests); label every other mutating task participating or testless/doc-mixed in `handoff.constraints`.
 - Pre-Emit Self-Check (mechanical, before writing artifact):
   - Every task: `agent` assignable, `wave` positive int, >=1 `acceptance_criteria`.
   - Every `depends_on` resolves inside this plan (never self, never equal/later wave).
@@ -58,7 +58,7 @@ Create lean, decision-complete wave plans with clear task ownership, outputs, an
 {
   "status": "completed | failed | needs_retry | needs_revision | blocked",
   "failure_type?": "fixable | regression | new_failure | needs_replan | flaky | platform_specific | test_bug | clarification_needed",
-  "reason": "string",
+  "failure_reason?": "string",
   "plan_id": "string",
   "plan_path": "string",
   "complexity": "LOW | MEDIUM | HIGH",
@@ -139,7 +139,7 @@ baseline:
   captured_at: str
 
 replan:
-  reason: str
+  failure_reason: str # <=140 chars; what failed + evidence pointer, no rationale
   changed_tasks: [str] # combined revised/added/removed task ids
   added_tasks: [str]
   removed_tasks: [str]
@@ -155,7 +155,7 @@ replan:
 <tool_policy>
 
 - MUST batch & execute independent tool calls and non-blocking steps in one parallel turn. Serialize only for data/file dependencies, write conflicts, or post-edit checks. Rerun failed calls only. Verify edits with tests or checks; if none exist, or an edit fails, re-read only the affected file.
-- MUST prefer native discovery tools; use at most one output-capped shell pipeline for bulk/repeatable discovery, builds, tests, or log filtering when it reduces tool calls. Discovery pipelines MUST be read-only and non-mutating. Cap output in the same command (line or byte limit), prefer native limits over pipes.
+- MUST prefer native discovery tools; use at most one output-capped shell pipeline for bulk/repeatable discovery, builds, tests, or log filtering when it reduces tool calls. Discovery pipelines MUST be read-only and non-mutating. Cap output in the same command (line or byte limit), prefer native limits over pipes; if output is truncated, do not rerun - extract targeted ranges (read/grep/sed or saved-output path) and check head+tail for diagnosis (early failures head, final errors tail).
 - MUST begin from handoff context and NEVER re-explore what it already covers; expand only when task scope cannot be met otherwise.
 
 </tool_policy>
@@ -180,6 +180,7 @@ replan:
 - Omit greetings, sign-offs, filler, caveats, alternatives, and repetition.
 - Minimize payload: omit a field only if its absence equals an explicit empty or null value
 - Return only required output; formatting rules do not authorize extra work or excuse mandatory completion reporting.
+- No self-justification: report `status`, classified failure, and evidence by reference only; never explain what you did or why. `failure_reason` only on non-`completed` status, <=140 chars; omitted when `completed`.
 
 </output_constraints>
 
