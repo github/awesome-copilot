@@ -3,15 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 // The 1.1 authoring schemas follow agentplugins/agent-plugins-spec at 68f7a78ff1fe9f6702832a286ceb378667224169.
-export const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+export const AGENT_PLUGIN_SCHEMA_1_0_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 export const AGENT_PLUGIN_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
 export const AGENT_PLUGIN_SCHEMA_LATEST_URL = AGENT_PLUGIN_SCHEMA_1_1_URL;
 export const AGENT_PLUGIN_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: AGENT_PLUGIN_SCHEMA_URL,
+  $id: AGENT_PLUGIN_SCHEMA_1_0_URL,
   type: "object",
   properties: {
-    $schema: { const: AGENT_PLUGIN_SCHEMA_URL },
+    $schema: { const: AGENT_PLUGIN_SCHEMA_1_0_URL },
     name: { type: "string", minLength: 1, maxLength: 64, pattern: "^(?!.*(?:--|\\.\\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$" },
     version: { type: "string" }, description: { type: "string" },
     author: { type: "object", properties: { name: { type: "string" }, email: { type: "string" }, url: { type: "string" } }, additionalProperties: false },

@@ -9,7 +9,7 @@ import { runLint, LintConsoleReporter } from "@microsoft/vally";
 import { EXTERNAL_PLUGIN_ROOT_MANIFEST_PATHS } from "./external-plugin-validation.mjs";
 import { evaluateRefShaConsistency, normalizeCommitSha } from "./lib/external-plugin-source-ref-sha.mjs";
 import {
-  AGENT_PLUGIN_SCHEMA_URL,
+  AGENT_PLUGIN_SCHEMA_1_0_URL,
   validateAgentPluginManifest,
   validateAgentPluginMcpConfig,
   validateMcpConfig,
@@ -230,8 +230,8 @@ export function inspectAgentPluginSpecCompliance(pluginRoot) {
       if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
         issues.push("plugin.json top-level value must be a JSON object");
       } else {
-        if (manifest.$schema !== AGENT_PLUGIN_SCHEMA_URL) {
-          issues.push(`$schema should be "${AGENT_PLUGIN_SCHEMA_URL}"`);
+        if (manifest.$schema !== AGENT_PLUGIN_SCHEMA_1_0_URL) {
+          issues.push(`$schema should be "${AGENT_PLUGIN_SCHEMA_1_0_URL}"`);
         }
 
         const pluginName = manifest.name;

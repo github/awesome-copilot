@@ -6,7 +6,7 @@ import {
   AGENT_PLUGIN_MCP_SCHEMA_URL,
   AGENT_PLUGIN_SCHEMA_1_1_URL,
   AGENT_PLUGIN_SCHEMA_LATEST_URL,
-  AGENT_PLUGIN_SCHEMA_URL,
+  AGENT_PLUGIN_SCHEMA_1_0_URL,
   validateAgentPluginHooksConfig,
   validateAgentPluginManifest,
   validateAgentPluginMcpConfig,
@@ -25,7 +25,7 @@ test("accepts portable metadata only in 1.1 manifests", () => {
     termsOfServiceUrl: "https://example.com/terms",
   };
   assert.deepEqual(validateAgentPluginManifest(manifest), []);
-  assert.notEqual(validateAgentPluginManifest({ ...manifest, $schema: AGENT_PLUGIN_SCHEMA_URL }).length, 0);
+  assert.notEqual(validateAgentPluginManifest({ ...manifest, $schema: AGENT_PLUGIN_SCHEMA_1_0_URL }).length, 0);
   assert.match(validateAgentPluginManifest({ ...manifest, extensions: [] })[0], /\/extensions must be object/);
   assert.match(validateAgentPluginManifest({ ...manifest, name: "example\n" })[0], /\/name/);
 });
