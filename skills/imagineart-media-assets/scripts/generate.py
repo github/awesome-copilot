@@ -9,7 +9,8 @@ import ipaddress
 import json
 import os
 import secrets
-import shutil
+import http.client
+import ssl
 import stat
 import socket
 import sys
@@ -20,6 +21,8 @@ import urllib.request
 
 BASE = "https://api.imagine.art/v1"
 DEFAULT_MODELS = {"image": "imagineart-2.0", "video": "happy-wan"}
+MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+DOWNLOAD_DEADLINE_SECONDS = 600
 
 
 class ApiError(Exception):
@@ -70,9 +73,9 @@ def prepare_destination(out):
     credits. Parents are created and opened one by one with O_NOFOLLOW
     relative to the previous descriptor, and the final parent descriptor
     stays open across polling: replacing a parent with a symlink later
-    cannot redirect the download outside the project. Returns
-    (parent_fd, filename), or (None, absolute_path) where dir_fd is
-    unavailable.
+    cannot redirect the download outside the project. Platforms without
+    dir_fd/O_NOFOLLOW (including Windows junctions) are rejected before
+    any paid submission. Returns (parent_fd, filename).
     """
     root = os.path.realpath(os.getcwd())
     dest = os.path.normpath(os.path.join(root, out))
@@ -80,17 +83,10 @@ def prepare_destination(out):
         raise ValueError("--out must be a file path inside the current project")
     parts = os.path.relpath(dest, root).split(os.sep)
     if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
-        current = root
-        for part in parts[:-1]:
-            current = os.path.join(current, part)
-            if os.path.islink(current):
-                raise ValueError(f"--out parent is a symlink: {current}")
-            os.makedirs(current, exist_ok=True)
-            if os.path.islink(current):
-                raise ValueError(f"--out parent is a symlink: {current}")
-        if os.path.islink(dest) or os.path.isdir(dest):
-            raise ValueError(f"--out is a symlink or directory: {dest}")
-        return None, dest
+        raise ValueError(
+            "secure --out handling needs POSIX dir_fd and O_NOFOLLOW; "
+            "this platform is not supported"
+        )
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts[:-1]:
@@ -119,12 +115,14 @@ def prepare_destination(out):
 
 
 def validate_download_url(url):
-    """Only public HTTPS hosts: no file://, credentials, or private IPs."""
+    """Resolve once and return (parsed, public addresses) for pinning."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError("output URL must be https")
     if parsed.username or parsed.password:
         raise ValueError("output URL must not contain credentials")
+    if parsed.port not in (None, 443):
+        raise ValueError("output URL must use port 443")
     host = parsed.hostname.lower()
     if host == "localhost" or host.endswith(".localhost"):
         raise ValueError("output URL host is not public")
@@ -135,20 +133,77 @@ def validate_download_url(url):
     else:
         raise ValueError("output URL host must be a hostname, not an IP address")
     try:
-        addresses = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
     except socket.gaierror:
         raise ValueError(f"output URL host does not resolve: {host}") from None
-    for address in addresses:
-        ip = ipaddress.ip_address(address[4][0])
+    addresses = []
+    for family, _, _, _, sockaddr in infos:
+        ip = ipaddress.ip_address(sockaddr[0])
         if not ip.is_global:
             raise ValueError("output URL host resolves to a non-public address")
-    return url
+        item = (family, sockaddr)
+        if item not in addresses:
+            addresses.append(item)
+    if not addresses:
+        raise ValueError(f"output URL host does not resolve: {host}")
+    return parsed, addresses
 
 
-class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        validate_download_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Connect to a pre-validated IP; verify TLS against the hostname."""
+
+    def __init__(self, host, addresses, timeout):
+        super().__init__(host, 443, timeout=timeout,
+                         context=ssl.create_default_context())
+        self._addresses = addresses
+
+    def connect(self):
+        last = None
+        for family, sockaddr in self._addresses:
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            sock.settimeout(self.timeout)
+            try:
+                sock.connect(sockaddr)
+                # server_hostname drives SNI and certificate hostname
+                # checks, so pinning the IP cannot weaken TLS identity.
+                self.sock = self._context.wrap_socket(
+                    sock, server_hostname=self.host)
+                return
+            except OSError as exc:
+                last = exc
+                sock.close()
+        raise last or OSError("could not connect to output host")
+
+
+def _open_pinned(url, deadline):
+    """GET url (following <=5 redirects), each hop DNS-pinned."""
+    for _ in range(6):
+        parsed, addresses = validate_download_url(url)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("download deadline exceeded")
+        conn = _PinnedHTTPSConnection(
+            parsed.hostname, addresses, timeout=min(120, remaining))
+        path = urllib.parse.urlunsplit(("", "", parsed.path or "/",
+                                         parsed.query, ""))
+        conn.request("GET", path, headers={
+            "Host": parsed.hostname,
+            "User-Agent": "imagineart-media-assets",
+            "Accept-Encoding": "identity",
+        })
+        resp = conn.getresponse()
+        if resp.status in (301, 302, 303, 307, 308):
+            location = resp.getheader("Location")
+            resp.close(); conn.close()
+            if not location:
+                raise ValueError("redirect without a Location header")
+            url = urllib.parse.urljoin(url, location)
+            continue
+        if resp.status != 200:
+            resp.close(); conn.close()
+            raise ValueError(f"download failed with HTTP {resp.status}")
+        return conn, resp
+    raise ValueError("too many redirects")
 
 
 def download(url, parent_fd, name):
@@ -156,45 +211,56 @@ def download(url, parent_fd, name):
 
     The existing asset survives a failed transfer, and every filesystem
     step stays anchored to parent_fd so a swapped-in symlink parent
-    cannot redirect the write.
+    cannot redirect the write. The transfer is capped in bytes and
+    total time, and each connection (redirects included) is pinned to
+    an address validated as public, closing the DNS-rebinding gap
+    between validation and connect.
     """
-    validate_download_url(url)
-    opener = urllib.request.build_opener(_CheckedRedirects())
-    if parent_fd is None:
-        tmp = f"{name}.{secrets.token_hex(6)}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    else:
-        for _ in range(10):
-            tmp = f".{name}.{secrets.token_hex(6)}.tmp"
-            try:
-                fd = os.open(
-                    tmp,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o644,
-                    dir_fd=parent_fd,
-                )
-                break
-            except FileExistsError:
-                continue
-        else:
-            raise OSError("could not create a temporary download file")
-    try:
-        with os.fdopen(fd, "wb") as target, opener.open(url, timeout=120) as resp:
-            shutil.copyfileobj(resp, target)
-        if parent_fd is None:
-            os.replace(tmp, name)
-        else:
-            os.replace(tmp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-    except BaseException:
+    deadline = time.monotonic() + DOWNLOAD_DEADLINE_SECONDS
+    for _ in range(10):
+        tmp = f".{name}.{secrets.token_hex(6)}.tmp"
         try:
-            if parent_fd is None:
-                os.unlink(tmp)
-            else:
-                os.unlink(tmp, dir_fd=parent_fd)
+            fd = os.open(
+                tmp,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o644,
+                dir_fd=parent_fd,
+            )
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise OSError("could not create a temporary download file")
+    try:
+        conn, resp = _open_pinned(url, deadline)
+        try:
+            length = resp.getheader("Content-Length")
+            if length is not None and int(length) > MAX_DOWNLOAD_BYTES:
+                raise ValueError("download exceeds the size limit")
+            total = 0
+            with os.fdopen(fd, "wb") as target:
+                fd = None
+                while True:
+                    if time.monotonic() > deadline:
+                        raise ValueError("download deadline exceeded")
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_DOWNLOAD_BYTES:
+                        raise ValueError("download exceeds the size limit")
+                    target.write(chunk)
+        finally:
+            resp.close(); conn.close()
+        os.replace(tmp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(tmp, dir_fd=parent_fd)
         except OSError:
             pass
         raise
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -219,8 +285,7 @@ def main():
 
     key = os.environ.get("IMAGINE_API_KEY")
     if not key:
-        if parent_fd is not None:
-            os.close(parent_fd)
+        os.close(parent_fd)
         print("IMAGINE_API_KEY is not set", file=sys.stderr)
         return 2
 
@@ -251,8 +316,7 @@ def main():
         print(str(exc), file=sys.stderr)
         return 1
     finally:
-        if parent_fd is not None:
-            os.close(parent_fd)
+        os.close(parent_fd)
     print("timed out waiting for generation", file=sys.stderr)
     return 1
 
