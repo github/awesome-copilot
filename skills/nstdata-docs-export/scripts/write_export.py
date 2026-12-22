@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
@@ -64,7 +65,8 @@ def write_export(data, destination):
                 digest = hashlib.sha256(url.encode()).hexdigest()[:16]
                 path = articles / f"{slug}-{digest}.md"
                 entry["file"] = path.relative_to(stage).as_posix()
-                label = re.sub(r"([\\\[\]])", r"\\\1", title)
+                label = html.escape(title, quote=False)
+                label = re.sub(r"([\\\[\]`*_~])", r"\\\1", label)
                 note = f"> Partial export: {entry['reason']}\n\n" if status == "partial" else ""
                 with path.open("x", encoding="utf-8") as article:
                     article.write(f"Source: [{label}](<{url}>)\n\n{note}{body}")
