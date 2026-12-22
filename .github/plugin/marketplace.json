@@ -1884,7 +1884,7 @@
     {
       "name": "easybrandkit",
       "description": "Gets a product's real brand from its website before the agent designs anything for it. It opens the site in the Chrome, Chromium, Edge or Brave you already have and saves the logo files (PNG and SVG), colors by role, fonts, first screen and app store images as BRAND.md and brand.json.",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
@@ -1901,8 +1901,8 @@
       "source": {
         "source": "github",
         "repo": "MakersMCP/easybrandkit",
-        "ref": "v0.5.0",
-        "sha": "7066302b5761d04126ae3a1cd21cd4330abf81f8"
+        "ref": "v0.5.1",
+        "sha": "73edf0a327ac0b36767a4bf0b1234e92d2f852aa"
       }
     },
     {
@@ -2684,7 +2684,7 @@
     {
       "name": "launch-film",
       "description": "Makes a 20 to 40 second launch film for a product from its website or App Store page: an MP4 at 1920x1080 with music, using the product's real logo, colors, fonts and screens. Everything renders locally with Chrome and ffmpeg, with no account or API key.",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
@@ -2701,8 +2701,8 @@
       "source": {
         "source": "github",
         "repo": "MakersMCP/launch-film",
-        "ref": "v0.4.0",
-        "sha": "bb4edbb35b1ef777adff1d56bd5986ccc607607b"
+        "ref": "v0.4.1",
+        "sha": "ea5602dee8ef804d6ca78a3c078a8acf20134cbe"
       }
     },
     {
