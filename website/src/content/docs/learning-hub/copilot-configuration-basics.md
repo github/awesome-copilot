@@ -3,7 +3,7 @@ title: 'Copilot Configuration Basics'
 description: 'Learn how to configure GitHub Copilot at user, workspace, and repository levels to optimize your AI-assisted development experience.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-22
 estimatedReadingTime: '10 minutes'
 tags:
   - configuration
@@ -527,6 +527,8 @@ copilot --resume="auth-refactor"        # resume that session by name
 
 To list local or remote sessions without opening the interactive CLI, run `copilot sessions list`. Add `--json` for script-friendly output.
 
+To reopen all the local sessions you had loaded when you last quit in the current folder, run `copilot --resume-all` (requires v1.0.130 or later, currently in pre-release).
+
 To keep folder access across sessions in the same repository, run `/add-dir <dir> --save` (or accept the save option in an eligible permission prompt). Use `/list-dirs` to view saved folders and `/remove-dir` to revoke access.
 
 The `/session delete` command removes sessions you no longer need:
@@ -800,6 +802,8 @@ gh copilot --effort high "Refactor the authentication module"
 ```
 
 Accepted values are `low`, `medium`, and `high`. You can also set a default via the `effortLevel` config setting.
+
+For non-urgent scripted work, `--service-tier flex` lowers the cost of prompt mode (`-p`) requests on supported models, with a configurable timeout and optional fallback to the standard tier. It requires v1.0.130 or later, currently in pre-release.
 
 ### CLI Startup Flags
 
