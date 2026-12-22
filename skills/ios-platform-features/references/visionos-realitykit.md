@@ -31,7 +31,8 @@ Windows, volumes and immersive spaces on Apple Vision Pro, and RealityKit conten
 struct LaunchView: View {
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
-    @State private var isOpen = false
+    @State private var isOpen = false        // what the toggle asks for
+    @State private var isShowing = false     // what is actually open
 
     var body: some View {
         Toggle("Show globe", isOn: $isOpen)
@@ -39,12 +40,12 @@ struct LaunchView: View {
                 Task {
                     if open {
                         switch await openImmersiveSpace(id: "Globe") {
-                        case .opened: break
-                        case .userCancelled, .error: isOpen = false
-                        @unknown default: isOpen = false
+                        case .opened: isShowing = true
+                        default: isOpen = false      // runs this again with open == false; nothing to dismiss
                         }
-                    } else {
+                    } else if isShowing {
                         await dismissImmersiveSpace()
+                        isShowing = false
                     }
                 }
             }

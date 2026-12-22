@@ -136,7 +136,9 @@ descriptor.fetchOffset = page * 50
 descriptor.propertiesToFetch = [\.tripNumber, \.departure]
 descriptor.relationshipKeyPathsForPrefetching = [\.legs]
 let trips = try context.fetch(descriptor)
-let count = try context.fetchCount(descriptor)
+
+// fetchCount honors fetchLimit and fetchOffset, so count the total with a descriptor that has neither.
+let total = try context.fetchCount(FetchDescriptor<Trip>(predicate: descriptor.predicate))
 ```
 - `@Query(FetchDescriptor)` also works.
 - `@Query` re-runs when the store changes; keep predicates simple for large stores.

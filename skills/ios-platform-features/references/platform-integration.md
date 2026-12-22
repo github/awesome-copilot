@@ -117,7 +117,7 @@ import FoundationModels
 @Generable
 struct BriefingSummary {
     @Guide(description: "One sentence overview") var headline: String
-    @Guide(description: "Up to three key risks", .count(3)) var risks: [String]
+    @Guide(description: "Up to three key risks", .maximumCount(3)) var risks: [String]
 }
 
 func summarize(_ notes: String) async throws -> BriefingSummary {

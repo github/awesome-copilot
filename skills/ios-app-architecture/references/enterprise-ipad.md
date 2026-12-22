@@ -57,8 +57,8 @@ final class SyncEngine {
         do {
             try await pushOutbox()
             try await pullChanges()
-        } catch is CancellationError {
-            return
+        } catch let error where Task.isCancelled || error is CancellationError || (error as? APIError) == .cancelled {
+            return                             // cancelled, not failed: no retry, no error state
         } catch {
             // record failure state, schedule retry with backoff
         }

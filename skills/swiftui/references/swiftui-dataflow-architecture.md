@@ -74,6 +74,7 @@ final class RosterStore {
 
     @ObservationIgnored private let api: RosterAPI
     @ObservationIgnored private var loadID = 0
+    @ObservationIgnored private let logger = Logger(subsystem: "com.example.ops", category: "Roster")   // import os
 
     init(api: RosterAPI) { self.api = api }
 
@@ -91,11 +92,16 @@ final class RosterStore {
             guard id == loadID else { return }   // a newer load owns the state now
             crew = fetched
             phase = .loaded
-        } catch is CancellationError {
-            if id == loadID { phase = .idle }
         } catch {
+            guard id == loadID else { return }
+            // URLSession reports cancellation as URLError(.cancelled), so check that too.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                phase = .idle
+                return
+            }
             // Raw error text can hold server messages or internal details: log it privately, show a fixed message.
-            if id == loadID { phase = .failed(String(localized: "Couldn't load the crew list.")) }
+            logger.error("Crew load failed: \(error.localizedDescription, privacy: .private)")
+            phase = .failed(String(localized: "Couldn't load the crew list."))
         }
     }
 }
@@ -156,10 +162,10 @@ Regardless of pattern:
 ## 7. Passing data narrowly
 ```swift
 // Avoid: row depends on the whole store, re-evaluates on any change
-struct TripRow: View {
+struct StoreBackedTripRow: View {
     let store: TripStore
     let tripID: Trip.ID
-    var body: some View { Text(store.trip(tripID).title) }
+    var body: some View { Text(store.trip(tripID)?.title ?? "") }
 }
 
 // Prefer: row receives exactly what it shows

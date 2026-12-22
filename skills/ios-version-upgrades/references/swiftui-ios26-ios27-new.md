@@ -302,6 +302,7 @@ Works with `List`, `LazyVStack`, `LazyVGrid`, stacks and custom layouts on iOS, 
 ```swift
 struct WaypointList: View {
     @State private var waypoints: [Waypoint]
+    init(waypoints: [Waypoint]) { _waypoints = State(initialValue: waypoints) }
 
     var body: some View {
         ScrollView {
@@ -369,8 +370,8 @@ ScrollView {
 
 .alert("Sync failed", item: $syncError) { _ in
     Button("OK", role: .cancel) { }
-} message: { error in
-    Text(error.localizedDescription)
+} message: { _ in
+    Text("Your changes are still on this device. Try again when you're back online.")   // log the error itself privately
 }
 ```
 - One optional drives presentation and value; SwiftUI resets it to `nil` on dismissal. No `Identifiable` requirement.

@@ -88,13 +88,14 @@ func airportNames(icao: String, name: String) { }
 - `.serialized` on suites.
 - Custom scoping traits (`TestTrait` + `TestScoping`, Swift 6.1) for shared setup like task-local dependencies:
 ```swift
+// AppClock is your own type with `@TaskLocal static var current`. Don't name it Clock: that's a standard library protocol.
 struct MockClockTrait: TestTrait, TestScoping {
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
-        try await Clock.$current.withValue(.fixed) { try await function() }
+        try await AppClock.$current.withValue(.fixed) { try await function() }
     }
 }
 ```
-- Swift 6.5 toolchains (not in Xcode 27.2 or 27.3): the built-in `.taskLocal(Clock.$current, withValue: .fixed)` trait replaces simple scoping traits like the one above (ST-0026), and `swift test --filter tag:networking` / `--skip tag:uiTest` select tests by tag (ST-0025).
+- Swift 6.5 toolchains (not in Xcode 27.2 or 27.3): the built-in `.taskLocal(AppClock.$current, withValue: .fixed)` trait replaces simple scoping traits like the one above (ST-0026), and `swift test --filter tag:networking` / `--skip tag:uiTest` select tests by tag (ST-0025).
 
 ## 5. Async and concurrency testing
 - Test functions can be `async throws`. Mark suites or tests `@MainActor` when testing MainActor stores.

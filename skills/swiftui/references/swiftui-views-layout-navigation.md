@@ -54,8 +54,9 @@ List(selection: $selection) {
     Section("Upcoming") {
         ForEach(trips) { trip in
             TripRow(title: trip.title, departure: trip.departure)
-                .swipeActions(edge: .trailing) {
-                    Button("Delete", role: .destructive) { store.delete(trip.id) }
+                .swipeActions(edge: .leading) {   // a custom trailing swipe would replace the one .onDelete adds
+                    Button("Archive", systemImage: "archivebox") { store.archive(trip.id) }
+                        .tint(.indigo)
                 }
         }
         .onDelete { store.delete(at: $0) }

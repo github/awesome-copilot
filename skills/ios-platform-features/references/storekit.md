@@ -66,9 +66,13 @@ final class Store {
                 // Refunded: never credit it, and take back a credit already given.
                 try await ledger.revoke(transactionID: transaction.id)
             } else {
+                // Credit the account that bought it, which may not be the one signed in now
+                // (Ask to Buy can complete later). No token: leave it unfinished.
+                guard let account = transaction.appAccountToken else { throw StoreError.unknownAccount }
                 try await ledger.credit(transaction.productID,
                                         quantity: transaction.purchasedQuantity,
-                                        transactionID: transaction.id)
+                                        transactionID: transaction.id,
+                                        account: account)
             }
         }
         // Don't unlock anything else from this one transaction: it can be expired,
@@ -78,23 +82,27 @@ final class Store {
 }
 
 /// Durable, idempotent credits for consumables. Save the balance and each transaction
-/// ID's state (credited or revoked) in one write (SwiftData, a file or your server).
+/// ID's state (credited or revoked, and the account it belongs to) in one write
+/// (SwiftData, a file or your server).
 /// StoreKit can deliver a transaction again, and a refund arrives later as the same
 /// transaction with a `revocationDate`, so both calls must be safe to repeat.
 protocol ConsumableLedger: Sendable {
-    /// Adds the credit unless this ID was already credited or revoked.
-    func credit(_ productID: String, quantity: Int, transactionID: UInt64) async throws
+    /// Adds the credit to `account` unless this ID was already credited or revoked.
+    /// Throw if `account` doesn't map to one of your users, so the transaction stays unfinished.
+    func credit(_ productID: String, quantity: Int, transactionID: UInt64, account: UUID) async throws
     /// Marks this ID revoked and takes back its credit if it was given, following your
     /// refund policy (for example, the balance may go negative or be clamped at zero).
     func revoke(transactionID: UInt64) async throws
 }
+
+enum StoreError: Error { case unknownAccount }
 ```
 - `Product.products(for:)` returns only IDs that exist and are available in the storefront. A missing product is not an error; handle the empty case.
 - Show `product.displayPrice`, never a hard-coded price. Use `product.subscription?.subscriptionPeriod` for the period.
 - In SwiftUI, prefer `@Environment(\.purchase) private var purchase` and `try await purchase(product)` (iOS 17+), which presents the sheet in the right scene. From UIKit on iOS 18.2+, use the purchase API that takes the presenting `UIViewController` (an `NSWindow` on macOS).
 - Grant non-consumables and subscriptions only from `refreshEntitlements()` (section 4), at launch, after every transaction and when access is due to change, so expired, revoked and upgraded purchases drop out.
 - Consumables are the exception: `currentEntitlements` never includes them, so credit each one once in `deliver(_:)`, keyed by `transaction.id`, and finish only after that credit is saved. If saving throws, leave the transaction unfinished so StoreKit delivers it again.
-- `appAccountToken` must be a UUID you can map to your user. It comes back on the transaction for server reconciliation.
+- `appAccountToken` must be a UUID you can map to your user. It comes back on the transaction, so credit consumables to that account, never to whoever is signed in when the transaction arrives.
 
 ## 3. Listening for transactions
 ```swift
@@ -237,7 +245,7 @@ func nonRenewingEnd(for transaction: Transaction) -> Date? {
 - [ ] `Transaction.updates` listener starts at launch, once.
 - [ ] Only `.verified` transactions unlock content; `finish()` after delivery.
 - [ ] Access comes from current entitlements; refunds and revocations remove it.
-- [ ] Consumables credited once by `transaction.id`, saved before `finish()`; refunds (`revocationDate`) never credit and take back a credit already given.
+- [ ] Consumables credited once by `transaction.id` to the account in `appAccountToken`, saved before `finish()`; refunds (`revocationDate`) never credit and take back a credit already given.
 - [ ] Access rechecked when a period or grace period ends, on subscription status changes and when the app becomes active; server checks end dates where access must hold up.
 - [ ] `.pending` handled quietly; `.userCancelled` shows nothing.
 - [ ] Prices from `displayPrice`; no hard-coded prices or periods.
