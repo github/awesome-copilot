@@ -77,9 +77,16 @@ function readReport(file) {
   const settings = ['throttlingMethod', 'throttling', 'screenEmulation', 'emulatedUserAgent',
     'locale', 'disableStorageReset', 'clearStorageTypes', 'blockedUrlPatterns', 'extraHeaders',
     'onlyAudits', 'skipAudits', 'onlyCategories', 'channel', 'usePassiveGathering',
-    'ignoreStatusCode', 'precomputedLanternData', 'maxWaitForLoad', 'maxWaitForFcp'];
+    'ignoreStatusCode', 'precomputedLanternData', 'maxWaitForLoad', 'maxWaitForFcp',
+    'cpuQuietThresholdMs', 'networkQuietThresholdMs', 'pauseAfterFcpMs', 'pauseAfterLoadMs'];
+  // Lighthouse zeroes the weight of notApplicable audits at runtime, so their weight is
+  // unknown (null) and sameScoring() skips it. The audit ID must still be present.
+  const weights = new Map(categories.flatMap(id => r.categories[id].auditRefs.map(ref =>
+    [JSON.stringify([id, ref.id]),
+      r.audits[ref.id]?.scoreDisplayMode === 'notApplicable' ? null : ref.weight])));
   const signature = fingerprint([requested, final, device, r.lighthouseVersion,
-    r.environment?.hostUserAgent, sorted(categories), settings.map(k => c[k])]);
+    r.environment?.hostUserAgent, sorted(categories), settings.map(k => c[k]),
+    sorted(weights.keys())]);
   const review = [];
   if (c.onlyCategories?.length || c.onlyAudits?.length || c.skipAudits?.length) review.push('filtered audits');
   if (c.blockedUrlPatterns?.length) review.push('blocked requests');
@@ -88,7 +95,7 @@ function readReport(file) {
   if (c.ignoreStatusCode) review.push('ignored HTTP status');
   const crawl = r.audits['is-crawlable']?.score;
   const time = Date.parse(r.fetchTime);
-  return { device, signature, route: fingerprint(requested), review,
+  return { device, signature, weights, route: fingerprint(requested), review,
     version: r.lighthouseVersion, changedDestination: requested !== final,
     fetchTime: Number.isFinite(time) ? new Date(time).toISOString() : null,
     crawlCheck: crawl === 1 ? 'pass' : crawl === 0 ? 'fail' : 'unknown',
@@ -103,9 +110,19 @@ function stats(series) {
   return { median, min: ordered[0], max: ordered.at(-1), runs: series };
 }
 
+// True when every applicable occurrence of a category audit has the same weight.
+function sameScoring(runs) {
+  const seen = new Map();
+  return runs.every(run => [...run.weights].every(([key, weight]) => {
+    if (weight === null) return true;
+    if (!seen.has(key)) seen.set(key, weight);
+    return seen.get(key) === weight;
+  }));
+}
+
 function summarize(runs) {
   const first = runs[0];
-  if (runs.some(r => r.signature !== first.signature))
+  if (runs.some(r => r.signature !== first.signature) || !sameScoring(runs))
     fail('Incompatible runs. Check URLs, redirects, profiles, versions, categories and settings.');
   const aggregate = field => Object.fromEntries(Object.keys(first[field])
     .map(key => [key, stats(runs.map(r => r[field][key]))]));
@@ -159,7 +176,8 @@ function compare(before, after) {
   if (sorted(Object.keys(a)).join() !== sorted(Object.keys(b)).join())
     fail('Different sets of device profiles.');
   return Object.fromEntries(Object.keys(a).map(device => {
-    if (before[device][0].signature !== after[device][0].signature)
+    if (before[device][0].signature !== after[device][0].signature ||
+        !sameScoring([...before[device], ...after[device]]))
       fail('Incompatible ' + device + ' reports. Compare each environment separately.');
     const delta = field => Object.fromEntries(Object.entries(a[device][field]).map(([key, x]) => {
       const y = b[device][field][key];
