@@ -83,15 +83,18 @@ if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
   MAX_SEVERITY="0.0"
   for threat in "${THREATS_FOUND[@]}"; do
     IFS=$'\t' read -r category severity description evidence_encoded <<< "$threat"
-    local evidence
-    evidence=$(printf '%s' "$evidence_encoded" | base64 -d 2>/dev/null || echo "[redacted]")
+    if [[ "$category" == "credential_exposure" ]]; then
+      evidence="[redacted]"
+    else
+      evidence=$(printf '%s' "$evidence_encoded" | base64 -d 2>/dev/null || echo "[redacted]")
+    fi
 
     if [[ "$FIRST" != "true" ]]; then
       THREATS_JSON+=","
     fi
     FIRST=false
 
-    THREATS_JSON+=$(jq -Rn \
+    THREATS_JSON+=$(jq -cn \
       --arg cat "$category" \
       --arg sev "$severity" \
       --arg desc "$description" \
@@ -105,7 +108,7 @@ if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
   done
   THREATS_JSON+="]"
 
-  jq -Rn \
+  jq -cn \
     --arg timestamp "$TIMESTAMP" \
     --arg level "$LEVEL" \
     --arg max_severity "$MAX_SEVERITY" \
@@ -126,7 +129,7 @@ if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
     exit 1
   fi
 else
-  jq -Rn \
+  jq -cn \
     --arg timestamp "$TIMESTAMP" \
     --arg level "$LEVEL" \
     '{"timestamp":$timestamp,"event":"prompt_scanned","governance_level":$level,"status":"clean"}' \
