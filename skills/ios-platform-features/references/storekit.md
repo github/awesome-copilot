@@ -114,10 +114,8 @@ struct ShopApp: App {
         WindowGroup {
             ContentView()
                 .environment(store)
-                .task {
-                    await store.refreshEntitlements()   // access at launch
-                    await store.listen()                // lives as long as the window
-                }
+                .task { await store.listen() }               // own task, so a slow refresh can't delay purchases
+                .task { await store.refreshEntitlements() }  // access at launch
                 .subscriptionStatusTask(for: Store.groupID) { _ in
                     await store.refreshEntitlements()   // renewals, billing issues, grace ending
                 }
@@ -206,7 +204,10 @@ func refreshEntitlements() async {
 func nonRenewingEnd(for transaction: Transaction) -> Date? {
     let terms: [String: DateComponents] = ["com.example.season.pass": DateComponents(month: 6)]
     guard let term = terms[transaction.productID] else { return nil }
-    return Calendar.current.date(byAdding: term, to: transaction.purchaseDate)
+    // A fixed calendar and time zone, so the user's Settings can't move the end date.
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return calendar.date(byAdding: term, to: transaction.purchaseDate)
 }
 ```
 - Several refreshes can run at once, and each one suspends while it reads StoreKit. Tag each run and publish only the newest, so an older run that started before a refund can't restore access after it.

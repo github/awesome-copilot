@@ -33,17 +33,22 @@ struct LaunchView: View {
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @State private var isOpen = false        // what the toggle asks for
     @State private var isShowing = false     // what is actually open
+    @State private var isBusy = false        // an open or dismiss is in progress
 
     var body: some View {
         Toggle("Show globe", isOn: $isOpen)
+            .disabled(isBusy)                    // one change at a time, so a slow open can't outlast the toggle
             .onChange(of: isOpen) { _, open in
+                guard open != isShowing else { return }
+                isBusy = true
                 Task {
+                    defer { isBusy = false }
                     if open {
                         switch await openImmersiveSpace(id: "Globe") {
                         case .opened: isShowing = true
-                        default: isOpen = false      // runs this again with open == false; nothing to dismiss
+                        default: isOpen = false      // back to off; the guard skips the dismiss
                         }
-                    } else if isShowing {
+                    } else {
                         await dismissImmersiveSpace()
                         isShowing = false
                     }
