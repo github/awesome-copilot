@@ -211,7 +211,7 @@
   {
     "name": "aks-skills",
     "description": "AKS operational skills for troubleshooting, advanced cost-efficiency analysis, known issues, GPU inference, and packet capture.",
-    "version": "1.0.25",
+    "version": "1.0.27",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -233,7 +233,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/aks-skills",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
@@ -375,7 +375,7 @@
   {
     "name": "azure",
     "description": "Microsoft Azure MCP and Skills integration for cloud resource management, deployments, and Azure services. Manage your Azure infrastructure, monitor applications, and deploy resources directly from your development environment.",
-    "version": "1.2.149",
+    "version": "1.2.154",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -397,13 +397,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-skills",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
     "name": "azure-advisor",
     "description": "Azure Advisor recommendations, service-retirement impact, and customer-ready remediation guidance.",
-    "version": "1.0.23",
+    "version": "1.0.25",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -422,7 +422,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-advisor",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
@@ -455,7 +455,7 @@
   {
     "name": "azure-cost",
     "description": "Azure cost analysis, estimation, optimization, and governance workflows backed by Azure Resource Manager MCP.",
-    "version": "1.0.31",
+    "version": "1.0.33",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -477,7 +477,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-cost",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
@@ -562,7 +562,7 @@
   {
     "name": "azure-kusto-graph-skills",
     "description": "Kusto graph analysis, IRQL security hunting pipelines, and graph visualization skills for Azure Data Explorer.",
-    "version": "1.0.47",
+    "version": "1.0.49",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -582,13 +582,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-kusto-graph-skills",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
     "name": "azure-local-skills",
     "description": "Azure Local skills covering standard deployments (Azure Stack HCI, 1-16 node hyperconverged, rack-aware clusters) and multi-rack (rack scale) deployments built on Network Fabric Controller, Cluster Manager, and managed network fabric.",
-    "version": "1.0.36",
+    "version": "1.0.38",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -609,13 +609,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-local-skills",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
     "name": "azure-observability",
     "description": "Guide read-only Azure web/API and Foundry-agent troubleshooting, approved fixes, and evidence-based recovery validation.",
-    "version": "1.0.8",
+    "version": "1.0.10",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -634,13 +634,13 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/azure-observability",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
     "name": "azure-resiliency-agent",
-    "description": "Validate Azure application architectures and infrastructure-as-code for resiliency gaps, generate new resilient templates, and review existing templates.",
-    "version": "0.1.1",
+    "description": "Azure Resiliency Agent helps you understand Azure resiliency, assess application architectures, generate and review Bicep, ARM JSON, and Terraform, and inspect deployed zonal posture. It also supports application discovery, Service Groups, resiliency goals, Usage Plans, Azure Backup, resilience drills, and Recovery Plans.",
+    "version": "0.1.2",
     "author": {
       "name": "Microsoft Azure",
       "url": "https://azure.microsoft.com"
@@ -654,17 +654,17 @@
       "availability-zones",
       "zone-redundancy",
       "high-availability",
-      "architecture-assessment",
       "infrastructure-as-code",
-      "bicep",
-      "arm-templates",
-      "terraform"
+      "service-groups",
+      "application-discovery",
+      "azure-backup",
+      "drills-recovery-plans"
     ],
     "source": {
       "source": "github",
       "repo": "Azure/azure-resiliency-agent",
-      "ref": "v0.1.1",
-      "sha": "a2c4a112acbed372a8fcc7295c0bfca6811904c0"
+      "ref": "v0.1.2",
+      "sha": "b6290b4886fc0adaa55526cbb80d1572b5631012"
     }
   },
   {
@@ -1260,7 +1260,7 @@
   {
     "name": "copilot-log-player",
     "description": "Replay a GitHub Copilot session log (events.jsonl) as a step-by-step teaching player in the browser: the agent loop, the messages sent to the LLM on every call, context and token breakdown, prompt cache use and AI-credit cost. Type /replay in chat; no Python or Node needed.",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "author": {
       "name": "cnkbekir",
       "url": "https://github.com/cnkbekir"
@@ -1278,8 +1278,8 @@
     "source": {
       "source": "github",
       "repo": "cnkbekir/copilot-cli-log-player",
-      "ref": "v0.5.0",
-      "sha": "0f9d9a9b7c534b9aaaa13901796379b5df3eb8fe"
+      "ref": "v0.6.0",
+      "sha": "cda59ab911bfded7d9a4edb5c4f71c2e3144ab11"
     }
   },
   {
@@ -1871,7 +1871,7 @@
   {
     "name": "foundry-iq-skills",
     "description": "Create and retrieve from a Foundry IQ knowledge base using File, Azure Blob, or ADLS Gen2, then connect an existing Prompt or Hosted Agent.",
-    "version": "0.3.9",
+    "version": "0.3.11",
     "author": {
       "name": "Microsoft",
       "url": "https://www.microsoft.com"
@@ -1895,7 +1895,7 @@
       "source": "github",
       "repo": "microsoft/azure-skills",
       "path": ".github/plugins/foundry-iq-skills",
-      "sha": "6ba8673946c3571c5b0dcf51fe0422cc26d2ada6"
+      "sha": "c41c3addb1be8594bdc092ec192dfbafcfa67994"
     }
   },
   {
@@ -2243,6 +2243,32 @@
       "repo": "telerik/ai-plugins",
       "path": "plugins/kendo-react-plugin",
       "sha": "aebd6209849c2860bfd1bf949b1591e1059144e3"
+    }
+  },
+  {
+    "name": "kendo-vue-plugin",
+    "description": "Plugin and MCP server that bring Kendo UI for Vue capabilities into AI coding assistants, including component documentation, API references, code generation, accessibility guidance, theming, and layout utilities.",
+    "version": "1.1.1",
+    "author": {
+      "name": "Progress",
+      "url": "https://www.telerik.com/"
+    },
+    "repository": "https://github.com/telerik/ai-plugins",
+    "homepage": "https://www.telerik.com/kendo-vue-ui/components/ai-tools/agentic-ui-generator",
+    "license": "MIT",
+    "keywords": [
+      "kendo",
+      "vue",
+      "kendo-ui-for-vue",
+      "kendo-vue",
+      "mcp",
+      "progress-design-system"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "telerik/ai-plugins",
+      "path": "plugins/kendo-vue-plugin",
+      "sha": "ed0fb85376fad35a8ecf177a6c53a128a3b3f65a"
     }
   },
   {
@@ -2887,7 +2913,7 @@
   {
     "name": "outlook-assistant",
     "description": "Microsoft Outlook email, calendar and contacts for Copilot. 22 MCP tools via Microsoft Graph, with a safety skill, a hook that asks before anything reaches other people, dry-run previews, read-only mode, per-session send limits and recipient allowlists. Works with Outlook.com and Microsoft 365.",
-    "version": "3.14.2",
+    "version": "3.14.3",
     "author": {
       "name": "Little Bear Apps",
       "url": "https://littlebearapps.com"
@@ -2908,14 +2934,14 @@
       "source": "github",
       "repo": "littlebearapps/outlook-assistant",
       "path": "plugins/outlook-assistant",
-      "ref": "v3.14.2",
-      "sha": "18d266958b6628d3fdc7e4f337658f048607e689"
+      "ref": "v3.14.3",
+      "sha": "3da312603f5fdbddafc5f869b1f9b827e693f970"
     }
   },
   {
     "name": "pixelbolt",
     "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-    "version": "0.24.0",
+    "version": "0.26.0",
     "author": {
       "name": "skulitom",
       "url": "https://github.com/skulitom"
@@ -2936,8 +2962,8 @@
     "source": {
       "source": "github",
       "repo": "skulitom/Pixelbolt",
-      "ref": "v0.24.0",
-      "sha": "0bdf94590db9383b8e8640443c213f88c4a5f2f0"
+      "ref": "v0.26.0",
+      "sha": "3bbad61506189b4bfa3d41cb7323cb35892f1166"
     }
   },
   {
@@ -3135,7 +3161,7 @@
   {
     "name": "qodo",
     "description": "Qodo setup, code intelligence, and review workflows.",
-    "version": "2.4.2",
+    "version": "2.5.2",
     "author": {
       "name": "Qodo",
       "url": "https://www.qodo.ai"
@@ -3154,14 +3180,14 @@
       "source": "github",
       "repo": "qodo-ai/qodo-skills",
       "path": "copilot-plugins/qodo",
-      "ref": "v2.4.2",
-      "sha": "f3b3e0906d3bfd3834cc73853a106eae6ac3a651"
+      "ref": "v2.5.2",
+      "sha": "2c8c840420f5d1422cdbd5bd1e5ab5e9a7c52b58"
     }
   },
   {
     "name": "radius",
     "description": "Model, visualize, and deploy applications with Radius from the GitHub Copilot app and CLI.",
-    "version": "0.7.1",
+    "version": "0.8.1",
     "author": {
       "name": "Radius",
       "url": "https://radapp.io"
@@ -3182,8 +3208,8 @@
       "source": "github",
       "repo": "radius-project/ai-extensions",
       "path": "plugins/radius",
-      "ref": "radius@0.7.1",
-      "sha": "2c471a2f0596a6da2a15dd3eb0a0192d06c55b8b"
+      "ref": "radius@0.8.1",
+      "sha": "6c2709526944966e7b2ae10d001ca297c94afa2e"
     }
   },
   {
@@ -3214,12 +3240,12 @@
   },
   {
     "name": "remotion",
-    "description": "Make videos agentically.",
-    "version": "4.0.536",
+    "description": "Make videos programmatically",
+    "version": "4.0.551",
     "author": {
       "name": "Jonny Burger"
     },
-    "repository": "https://github.com/remotion-dev/cursor-plugin",
+    "repository": "https://github.com/remotion-dev/agent-plugin",
     "homepage": "https://remotion.dev/plugins",
     "license": "Remotion License",
     "keywords": [
@@ -3228,8 +3254,8 @@
     ],
     "source": {
       "source": "github",
-      "repo": "remotion-dev/cursor-plugin",
-      "sha": "a6efec03031ea8ec1e183539ff8df11d96e8f00d"
+      "repo": "remotion-dev/agent-plugin",
+      "sha": "d952c21a03729ad231ab113af6d3cdaeaa1d5ca6"
     }
   },
   {
@@ -3341,7 +3367,7 @@
   {
     "name": "searchplus",
     "description": "Deep-research and verification skill: every claim that can change (prices, rules, schedules, service status, versions) is checked with a refutation search and against its primary source before it reaches the answer.",
-    "version": "1.2.4",
+    "version": "1.2.5",
     "author": {
       "name": "Explor3Universe",
       "url": "https://github.com/Explor3Universe"
@@ -3359,8 +3385,8 @@
     "source": {
       "source": "github",
       "repo": "Explor3Universe/SearchPlus",
-      "ref": "v1.2.4",
-      "sha": "d0cab15a440160c99bdf0efb16ad8feff14b3772"
+      "ref": "v1.2.5",
+      "sha": "40ee0d6269e3d7e40a4d04f35c0c0bbcb55eabf9"
     }
   },
   {
@@ -3942,7 +3968,7 @@
   {
     "name": "ui5",
     "description": "SAPUI5 / OpenUI5 plugin for GitHub CoPilot. Create and validate UI5 projects, access API documentation, run UI5 linter, get development guidelines and best practices for UI5 development.",
-    "version": "0.1.9",
+    "version": "0.1.11",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -3963,13 +3989,13 @@
       "source": "github",
       "repo": "UI5/plugins-coding-agents",
       "path": "plugins/ui5",
-      "ref": "v0.1.9"
+      "ref": "v0.1.11"
     }
   },
   {
     "name": "ui5-modernization",
     "description": "Complete UI5 modernization toolkit with workflow and specialized fix patterns for modernizing SAPUI5/OpenUI5 applications",
-    "version": "0.1.9",
+    "version": "0.1.11",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -3989,13 +4015,13 @@
       "source": "github",
       "repo": "UI5/plugins-coding-agents",
       "path": "plugins/ui5-modernization",
-      "ref": "v0.1.9"
+      "ref": "v0.1.11"
     }
   },
   {
     "name": "ui5-typescript-conversion",
     "description": "SAPUI5 / OpenUI5 plugin for GitHub CoPilot. Convert JavaScript based UI5 projects to TypeScript.",
-    "version": "0.1.9",
+    "version": "0.1.11",
     "author": {
       "name": "SAP SE",
       "url": "https://www.sap.com"
@@ -4017,7 +4043,7 @@
       "source": "github",
       "repo": "UI5/plugins-coding-agents",
       "path": "plugins/ui5-typescript-conversion",
-      "ref": "v0.1.9"
+      "ref": "v0.1.11"
     }
   },
   {
@@ -4183,6 +4209,32 @@
       "path": "plugins/vulnerwise",
       "ref": "v0.3.0",
       "sha": "88678627b355b0ccf95886acfd79e6a01585a21c"
+    }
+  },
+  {
+    "name": "webmcp",
+    "description": "Teaches coding agents to use the WebMCP tools a web page registers (discover with getTools, call with executeTool on the page's modelContext object) instead of clicking through the page.",
+    "version": "0.2.2",
+    "author": {
+      "name": "hadarge",
+      "url": "https://github.com/hadarge"
+    },
+    "repository": "https://github.com/hadarge/webmcp-agent-skill",
+    "homepage": "https://hadarge.github.io/webmcp-agent-skill/",
+    "license": "MIT",
+    "keywords": [
+      "webmcp",
+      "browser",
+      "agents",
+      "chrome",
+      "skill"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "hadarge/webmcp-agent-skill",
+      "path": "plugin",
+      "ref": "v0.2.2",
+      "sha": "e5cf5b5dc2c6f63ebe525a01258d90620a92a891"
     }
   },
   {
