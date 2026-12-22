@@ -58,6 +58,9 @@ actor APIClient {
         request.httpMethod = endpoint.method
         request.httpBody = endpoint.body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if endpoint.body != nil {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         do {
             let token = try await tokens.validToken()

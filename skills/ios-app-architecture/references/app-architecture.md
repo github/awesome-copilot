@@ -73,11 +73,13 @@ final class ScheduleStore {
             let days = try await client.days(in: month)
             guard id == loadID else { return }   // a newer load started; its result wins
             state = days.isEmpty ? .empty : .loaded(days)
-        } catch is CancellationError {
-            guard id == loadID else { return }
-            state = .idle   // never leave a spinner behind; .idle lets the view load again
         } catch {
             guard id == loadID else { return }
+            // URLSession reports cancellation as URLError(.cancelled), and a client may wrap it, so check the task too.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                state = .idle   // never leave a spinner behind; .idle lets the view load again
+                return
+            }
             logger.error("Schedule load failed: \(String(describing: type(of: error)), privacy: .public) \(error.localizedDescription, privacy: .private)")
             state = .failed(message: String(localized: "Could not load your schedule."))
         }

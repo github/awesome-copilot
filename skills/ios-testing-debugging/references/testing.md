@@ -55,7 +55,7 @@ struct FuelCalculatorTests {
 - `#expect(condition)` records a failure and continues. `#require` throws and stops the test; also unwraps optionals.
 - `#expect(throws: SomeError.self)`, `#expect(throws: specificValue)`, `#expect(throws: Never.self)`. Newer toolchains return the thrown error from `#expect(throws:)` for further checks.
 - Suites are types (structs preferred). `init` is setup; `deinit` (classes/actors) is teardown.
-- Tests run in parallel by default. Avoid shared mutable state; use `.serialized` when order or exclusivity matters.
+- Tests run in parallel by default. Avoid shared mutable state; use `.serialized` when tests must not run at the same time. It runs them one at a time but doesn't promise an order, so don't let one test depend on another.
 - `Issue.record("message")` for custom failures.
 - `withKnownIssue { }` for known bugs without failing CI.
 - `confirmation("callback fires", expectedCount: 1) { confirm in ... }` for event-based code.

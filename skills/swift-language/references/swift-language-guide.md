@@ -254,7 +254,7 @@ enum LoadState<Value> {
 ## 25. Opaque and Boxed Protocol Types
 - `some P` (opaque): one concrete type chosen by the implementation, fully optimized, preserves type identity. Use for return types and parameters by default.
 - `any P` (existential box): dynamic type, dynamic dispatch, allocation cost. Use for heterogeneous collections or stored properties that must vary at runtime.
-- Swift 6 requires explicit `any` for existentials.
+- Write `any` explicitly for existentials. The compiler only requires it when the `ExistentialAny` upcoming feature is on; Swift 6 language mode alone doesn't.
 - Swift 6.4 lets you drop parentheses in some existential type positions, e.g. `any P?` instead of `(any P)?` where unambiguous.
 - Unboxing: pass `any P` to a function taking `some P` to open the existential implicitly.
 
