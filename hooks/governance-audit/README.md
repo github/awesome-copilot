@@ -89,11 +89,10 @@ Events are written to `logs/copilot/governance/audit.log` in JSON Lines format:
 
 - `jq` for JSON processing (pre-installed on most CI environments and macOS)
 - `grep` with `-E` (extended regex) support
-- `bc` for floating-point comparison (optional, gracefully degrades)
 
 ## Privacy & Security
 
-- Full prompts are **never** logged — only matched threat patterns (minimal evidence snippets) and metadata are recorded
+- Full prompts are **never** logged — only matched threat patterns (minimal evidence snippets; credential matches are fully redacted, and secret values such as tokens, passwords and authorization headers are masked in every other snippet) and metadata are recorded
 - Add `logs/` to `.gitignore` to keep audit data local
 - Set `SKIP_GOVERNANCE_AUDIT=true` to disable entirely
 - All data stays local — no external network calls
