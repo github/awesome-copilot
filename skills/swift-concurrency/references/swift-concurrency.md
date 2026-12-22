@@ -181,7 +181,7 @@ extension LocationService: CLLocationManagerDelegate {
 - `sending` parameters and results transfer ownership of a non-Sendable value into another region: the caller cannot use it afterwards.
 - Region-based isolation lets you create a non-Sendable value and pass it into a task if you never touch it again.
 - `~Sendable` (6.4) documents an intentionally non-Sendable type.
-- `@unchecked Sendable` only with internal locking (`Mutex`) and a comment.
+- `@unchecked Sendable` only as a last resort: with internal locking (`Mutex`), the user's OK, and a comment stating the invariant and why it holds.
 - SwiftData `@Model` instances and `ModelContext` are not Sendable. Pass `PersistentIdentifier` or value snapshots.
 
 ## 10. AsyncSequence and streams

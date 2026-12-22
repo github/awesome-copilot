@@ -67,7 +67,7 @@ HStack {
 - Swift Charts 3D (`Chart3D`).
 - Drag and drop improvements (`dragContainer`, multi-item drags on macOS).
 - `@Observable` works with `Observations` async sequence from Swift 6.2.
-- Foundation Models framework for on-device LLM features (see platform-integration.md).
+- Foundation Models framework for on-device LLM features (see the ios-platform-features skill).
 
 ---
 

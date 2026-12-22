@@ -217,7 +217,7 @@ struct FoldUITests {
 ```
 - Setting `angle` can switch the app between displays, and the angle alone does not tell you which layout the app shows. Assert on your own UI.
 - On a physical iPhone Duo, opening the hinge from closed in a test is not supported and fails the test. Cover closed-to-open flows on the simulator.
-- Tests may set the hinge angle; app code still lays out from `ArrangementView` and reserved regions, never from the angle (see swiftui-ios26-ios27-new.md Part C).
+- Tests may set the hinge angle; app code still lays out from `ArrangementView` and reserved regions, never from the angle (see Part C of the iOS 26 and 27 reference in the ios-version-upgrades skill).
 
 ## 12. Snapshot and performance
 - Performance: `measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) { }` in XCTest; set baselines per device.

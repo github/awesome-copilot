@@ -20,7 +20,7 @@ Mirrors the chapter order of *The Swift Programming Language* Language Guide. Ea
 15. Deinitialization
 16. Optional Chaining
 17. Error Handling
-18. Concurrency (summary, full detail in swift-concurrency.md)
+18. Concurrency (summary, full detail in the swift-concurrency skill)
 19. Macros
 20. Type Casting
 21. Nested Types
@@ -176,7 +176,7 @@ enum LoadState<Value> {
 - Classes: designated inits (`init`) must call a superclass designated init; convenience inits (`convenience init`) must call `self.init`.
 - `required init` forces subclasses to implement it.
 - Failable `init?` and throwing `init() throws`. Prefer throwing for rich errors.
-- Default property values reduce init boilerplate, but for SwiftUI `@State` in the 2027 SDK do not both default a `@State` property and assign it in `init` (see swiftui-ios26-ios27-new.md).
+- Default property values reduce init boilerplate, but for SwiftUI `@State` in the 2027 SDK do not both default a `@State` property and assign it in `init` (see the ios-version-upgrades skill).
 - Closures to set defaults: `let formatter: DateFormatter = { ... }()`.
 
 ## 15. Deinitialization
@@ -204,7 +204,7 @@ enum LoadState<Value> {
 - `actor` protects mutable state; `@MainActor` global actor for UI.
 - `Sendable` marks types safe to share across isolation domains.
 - Swift 6.2 approachable concurrency: optional default MainActor isolation per module, `nonisolated(nonsending)` default for async functions under the upcoming feature, `@concurrent` to run off-actor.
-- Full rules: swift-concurrency.md.
+- Full rules: the swift-concurrency skill.
 
 ## 19. Macros
 - Freestanding macros use `#`: `#Preview`, `#Predicate`, `#expect`, `#URL` style validators, `#warning`, `#error`.

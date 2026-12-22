@@ -121,7 +121,7 @@ enum LegStatus: String, Codable, Sendable {
 - Passkeys (`ASAuthorizationPlatformPublicKeyCredentialProvider`) and Sign in with Apple where applicable.
 - Enterprise SSO: Extensible Enterprise SSO via MDM, or the identity provider's SDK.
 - Store refresh tokens in Keychain; access tokens in memory.
-- Single-flight refresh inside an actor (see swift-concurrency.md TokenStore pattern). Retry the original request once after refresh; on failure, sign out cleanly.
+- Single-flight refresh inside an actor (see the TokenStore pattern in the swift-concurrency skill). Retry the original request once after refresh; on failure, sign out cleanly.
 - Biometrics: `LAContext` for local re-authentication; bind Keychain items to biometry with access control flags for high-value secrets.
 
 ## 5. Offline, retries, reachability

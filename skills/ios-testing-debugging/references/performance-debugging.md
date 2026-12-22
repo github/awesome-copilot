@@ -82,7 +82,7 @@ LLDB essentials:
   - Sheet opens twice or not at all: multiple `sheet` modifiers competing on same view or presentation from a disappearing view.
   - Navigation destination not found: `navigationDestination` inside a lazy container or not registered for that type.
   - Keyboard covers fields: use `ScrollView` + `scrollDismissesKeyboard`, `safeAreaInset`, focus-driven scroll.
-- Xcode 27 `@State` macro errors: see swiftui-ios26-ios27-new.md.
+- Xcode 27 `@State` macro errors: see the ios-version-upgrades skill.
 
 ## 7. Instruments cheat sheet
 | Instrument | Use for |

@@ -181,7 +181,7 @@ struct TripRow: View {
 ## 8. Persistence wrappers
 - `@AppStorage` for small user preferences only (Bool, Int, Double, String, URL, Data, RawRepresentable). Never secrets.
 - `@SceneStorage` for per-window UI restoration (selected tab, scroll anchor ID).
-- Keychain for tokens and credentials (see networking-security-privacy.md).
+- Keychain for tokens and credentials (see the ios-app-architecture skill).
 
 ## 9. Legacy ObservableObject interop
 - If the deployment target is below iOS 17: `ObservableObject` + `@Published` + `@StateObject` (owner) / `@ObservedObject` (non-owner) / `@EnvironmentObject`.

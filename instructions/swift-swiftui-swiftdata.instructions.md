@@ -5,7 +5,8 @@ description: Swift, SwiftUI and SwiftData coding rules applied to every Swift fi
 # Swift coding rules
 
 <!-- BEGIN GENERATED RULES: edit rules/rules.md, then run scripts/sync-rules.sh -->
-- No force unwraps (`!`), `try!` or `as!` in production paths. Only in tests, previews, or with a comment proving the invariant.
+- Never silence a diagnostic just to get past the compiler. Fix the design first. A new `@unchecked Sendable`, `nonisolated(unsafe)`, `@preconcurrency`, `try!`, `as!` or lint suppression goes in only as a last resort, with the user's OK and a comment at that line saying why it is safe, and the report explains each one. `try!` and `as!` in tests and previews need neither.
+- No force unwraps (`!`), `try!` or `as!` in production paths. A force unwrap needs a comment proving the invariant; a new `try!` or `as!` outside tests and previews follows the silencer rule.
 - Swift 6 language mode, complete concurrency checking. Check the deployment target, default actor isolation and approachable concurrency settings before adding annotations.
 - UI code and view models/stores are `@MainActor`. New projects may already default to MainActor isolation; don't add redundant annotations.
 - No `DispatchQueue`, `DispatchGroup`, `OperationQueue` or completion handlers in new code except to bridge legacy APIs. Use `async`/`await`, `TaskGroup`, `AsyncStream`.
@@ -31,4 +32,4 @@ description: Swift, SwiftUI and SwiftData coding rules applied to every Swift fi
 - Log with `Logger`, never `print`. Never log secrets; mark sensitive values `privacy: .private`.
 - New tests use Swift Testing (`import Testing`, `@Test`, `#expect`, `#require`, `@Suite`). From Xcode 27.3 UI tests can too, with `XCUIAutomation`; keep XCTest for performance tests and UI tests on earlier Xcode.
 <!-- END GENERATED RULES -->
-- For deeper guidance, read the ios-swift-master skill references if they are present in `.github/skills/` or `~/.copilot/skills/`.
+- For deeper guidance, load the matching iOS Swift Master skill (for example `swiftui`, `swiftdata` or `swift-concurrency`) if the skills are present in `.github/skills/` or `~/.copilot/skills/`.

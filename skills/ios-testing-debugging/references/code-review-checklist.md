@@ -33,7 +33,8 @@ Keep praise short and specific. Do not rewrite the whole PR; suggest the smalles
 - [ ] Unstructured tasks handle errors and are cancelled when their owner goes away.
 - [ ] `.task`/`.task(id:)` used instead of `onAppear` + `Task`.
 - [ ] Actor reentrancy considered around every `await` that precedes a state write.
-- [ ] No `@unchecked Sendable`, `nonisolated(unsafe)`, `@preconcurrency` without a comment proving safety.
+- [ ] No new `@unchecked Sendable`, `nonisolated(unsafe)`, `@preconcurrency` or lint suppression anywhere, tests and previews included, unless the user agreed and a comment proves it is safe.
+- [ ] No new `try!` or `as!` outside tests and previews unless the user agreed and a comment proves it is safe.
 - [ ] No semaphores or blocking waits on async work.
 - [ ] Continuations resumed exactly once on every path.
 - [ ] SwiftData models/contexts not crossing actors.

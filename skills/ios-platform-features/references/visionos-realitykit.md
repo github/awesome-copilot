@@ -1,6 +1,6 @@
 # visionOS, RealityKit and spatial SwiftUI
 
-Windows, volumes and immersive spaces on Apple Vision Pro, and RealityKit content inside SwiftUI. For plain SwiftUI layout, see swiftui-views-layout-navigation.md; for Liquid Glass, swiftui-ios26-ios27-new.md.
+Windows, volumes and immersive spaces on Apple Vision Pro, and RealityKit content inside SwiftUI. For plain SwiftUI layout, see the swiftui skill; for Liquid Glass, the ios-version-upgrades skill.
 
 ## Contents
 1. Scene types and when to use them

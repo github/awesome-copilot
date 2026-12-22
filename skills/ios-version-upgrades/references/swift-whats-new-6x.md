@@ -59,7 +59,7 @@ Current point releases: **Swift 6.4.2** ships in Xcode 27.2 (the current Xcode a
 - **Typed throws in `Task` initializers**: `Task<String, URLError>`.
 - **Async `Result` initializer** (SE-0530): `let result = await Result { try await fetch() }`.
 - **`~Sendable`** (SE-0518): declare that a type is intentionally not `Sendable` and suppress inference, without blocking a thread-safe subclass from conforming.
-- **Advanced observation tracking** (SE-0506): `withObservationTracking(options:_:onChange:)` and `withContinuousObservationTracking(options:_:)` returning an `ObservationTracking.Token`. See swift-concurrency.md section 12.
+- **Advanced observation tracking** (SE-0506): `withObservationTracking(options:_:onChange:)` and `withContinuousObservationTracking(options:_:)` returning an `ObservationTracking.Token`. See section 12 of the swift-concurrency skill.
 
 ### Interop and platforms
 - Better C interop, Swift-Java improvements, WebAssembly/JavaScriptKit work, Embedded Swift gains full metatype support.
