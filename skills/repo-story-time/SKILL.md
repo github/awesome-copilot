@@ -18,15 +18,19 @@ Transform any repository into a comprehensive analysis with two deliverables:
 
 ## Methodology
 
+Run only the commands for the active shell: use PowerShell on Windows or bash/POSIX shell on Linux and macOS. Commands marked **Any shell** work in both.
+
 ### Phase 1: Repository Exploration
 
 **EXECUTE these commands immediately** to understand the repository structure and purpose:
 
 1. Get repository overview by running:
-   `Get-ChildItem -Recurse -Include "*.md","*.json","*.yaml","*.yml" | Select-Object -First 20 | Select-Object Name, DirectoryName`
+   - PowerShell: `Get-ChildItem -Recurse -Include "*.md","*.json","*.yaml","*.yml" | Select-Object -First 20 | Select-Object Name, DirectoryName`
+   - POSIX: `find . -type d \( -name .git -o -name node_modules \) -prune -o -type f \( -name "*.md" -o -name "*.json" -o -name "*.yaml" -o -name "*.yml" \) -print | head -n 20`
 
 2. Understand project structure by running:
-   `Get-ChildItem -Recurse -Directory | Where-Object {$_.Name -notmatch "(node_modules|\.git|bin|obj)"} | Select-Object -First 30 | Format-Table Name, FullName`
+   - PowerShell: `Get-ChildItem -Recurse -Directory | Where-Object {$_.Name -notmatch "(node_modules|\.git|bin|obj)"} | Select-Object -First 30 | Format-Table Name, FullName`
+   - POSIX: `find . -type d \( -name node_modules -o -name .git -o -name bin -o -name obj \) -prune -o -type d -print | head -n 30`
 
 After executing these commands, use semantic search to understand key concepts and technologies. Look for:
 - Configuration files (package.json, pom.xml, requirements.txt, etc.)
@@ -48,24 +52,28 @@ Create comprehensive technical inventory:
 **EXECUTE these git commands systematically** to understand repository evolution:
 
 **Step 1: Basic Statistics** - Run these commands to get repository metrics:
-- `git rev-list --all --count` (total commit count)
-- `(git log --oneline --since="1 year ago").Count` (commits in last year)
+- **Any shell**: `git rev-list --all --count` (total commit count)
+- **Any shell**: `git rev-list --count --since="1 year ago" HEAD` (commits in last year)
 
 **Step 2: Contributor Analysis** - Run this command:
-- `git shortlog -sn --since="1 year ago" | Select-Object -First 20`
+- PowerShell: `git shortlog -sn --since="1 year ago" HEAD | Select-Object -First 20`
+- POSIX: `git shortlog -sn --since="1 year ago" HEAD | head -n 20`
 
 **Step 3: Activity Patterns** - Run this command:
-- `git log --since="1 year ago" --format="%ai" | ForEach-Object { $_.Substring(0,7) } | Group-Object | Sort-Object Count -Descending | Select-Object -First 12`
+- PowerShell: `git log --since="1 year ago" --format="%ai" | ForEach-Object { $_.Substring(0,7) } | Group-Object | Sort-Object Count -Descending | Select-Object -First 12`
+- POSIX: `git log --since="1 year ago" --format="%ai" | cut -c 1-7 | sort | uniq -c | sort -nr | head -n 12`
 
 **Step 4: Change Pattern Analysis** - Run these commands:
-- `git log --since="1 year ago" --oneline --grep="feat|fix|update|add|remove" | Select-Object -First 50`
-- `git log --since="1 year ago" --name-only --oneline | Where-Object { $_ -notmatch "^[a-f0-9]" } | Group-Object | Sort-Object Count -Descending | Select-Object -First 20`
+- **Any shell**: `git log --since="1 year ago" --oneline --extended-regexp --grep="feat|fix|update|add|remove" -n 50`
+- PowerShell: `git log --since="1 year ago" --name-only --format="" | Where-Object { $_.Length -gt 0 } | Group-Object | Sort-Object Count -Descending | Select-Object -First 20`
+- POSIX: `git log --since="1 year ago" --name-only --format="" | sed '/^$/d' | sort | uniq -c | sort -nr | head -n 20`
 
 **Step 5: Collaboration Patterns** - Run this command:
-- `git log --since="1 year ago" --merges --oneline | Select-Object -First 20`
+- **Any shell**: `git log --since="1 year ago" --merges --oneline -n 20`
 
 **Step 6: Seasonal Analysis** - Run this command:
-- `git log --since="1 year ago" --format="%ai" | ForEach-Object { $_.Substring(5,2) } | Group-Object | Sort-Object Name`
+- PowerShell: `git log --since="1 year ago" --format="%ai" | ForEach-Object { $_.Substring(5,2) } | Group-Object | Sort-Object Name`
+- POSIX: `git log --since="1 year ago" --format="%ai" | cut -c 6-7 | sort | uniq -c`
 
 **Important**: Execute each command and analyze the output before proceeding to the next step.
 **Important**: Use your best judgment to execute additional commands not listed above based on the output of previous commands or the repository's specific content.
