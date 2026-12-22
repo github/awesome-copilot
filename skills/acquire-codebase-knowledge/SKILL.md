@@ -89,6 +89,7 @@ Run this mandatory validation loop before finalizing:
   - Fix the document.
   - Re-run validation.
 4. Repeat until all seven docs pass.
+5. Remove the temporary `.codebase-scan.txt` from the project root after validation so it is not committed with the seven documents.
 
 Then present a summary of all seven documents, list every `[ASK USER]` item as a numbered question, and highlight any Intent vs. Reality divergences from Phase 1.
 
