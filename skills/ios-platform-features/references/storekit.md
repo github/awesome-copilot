@@ -185,7 +185,9 @@ func refreshEntitlements() async {
                graceEnd > (end ?? .distantPast) {
                 end = graceEnd
             }
-            if let end, end > now {
+            if let end {
+                // Same check as the passes: once the clock floor is past the end, no access.
+                guard end > now else { continue }
                 nextChange = min(nextChange ?? end, end)
             }
         default:
