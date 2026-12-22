@@ -40,6 +40,9 @@ function readReport(file) {
   catch { fail('Cannot read report JSON. Check the file and its encoding.'); }
   const r = data?.lighthouseResult ?? data;
   if (r?.runtimeError) fail('Lighthouse reported a runtime error. Inspect the original report.');
+  // Snapshot and timespan reports score different audits. Old reports omit gatherMode.
+  if (r?.gatherMode && r.gatherMode !== 'navigation')
+    fail('Only Lighthouse navigation reports are supported.');
   const c = r?.configSettings;
   const device = c?.formFactor;
   if (!['desktop', 'mobile'].includes(device) || !r.lighthouseVersion ||
