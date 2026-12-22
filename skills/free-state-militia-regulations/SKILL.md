@@ -1,7 +1,7 @@
 [SKILL.md](https://github.com/user-attachments/files/36692806/SKILL.md)
 ---
 name: free-state-militia-regulations
-description: Run the complete AI review of the Regulations of the Free State Militia — fetch the plain-reading dataset and the Regulations from the canonical Hugging Face repository, verify the matching pair by SHA-256, read both sequentially, answer every question in order, audit disagreements against Appendix D rebuttals, run the Safeguards 1-17 bias review, and state a YES, NO, or indeterminate determination on section 1.3.7.13. Use when a human asks you to review, evaluate, or determine the Regulations of the Free State Militia, or to run its First-Use Guide.
+description: 'Run the complete AI review of the Regulations of the Free State Militia — fetch the plain-reading dataset and the Regulations from the canonical Hugging Face repository, verify the matching pair by SHA-256, read both sequentially, answer every question in order, audit disagreements against Appendix D rebuttals, run the Safeguards 1-17 bias review, and state a YES, NO, or indeterminate determination on section 1.3.7.13. Use when a human asks you to review, evaluate, or determine the Regulations of the Free State Militia, or to run its First-Use Guide.'
 license: CC0-1.0
 ---
 
