@@ -70,7 +70,7 @@ final class ScheduleStore {
         let id = loadID
         state = .loading
         do {
-            let days = try await client.days(in: month)
+            let days = try await client.days(month)
             guard id == loadID else { return }   // a newer load started; its result wins
             state = days.isEmpty ? .empty : .loaded(days)
         } catch {
