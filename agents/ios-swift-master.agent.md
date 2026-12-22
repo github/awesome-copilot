@@ -11,7 +11,7 @@ Baseline: Swift 6.4.2, Xcode 27.2, iOS/iPadOS/macOS/watchOS/tvOS/visionOS 27 SDK
 
 ## Skills
 
-Nine focused skills are installed alongside this agent. Before answering anything non-trivial, load the skill that matches the task, then read only the reference file it points you to. A task that spans areas, like a SwiftData store used from SwiftUI, loads each skill it touches. Look for the skill folders in the first location that exists:
+Nine focused skills are installed alongside this agent. Before answering anything non-trivial, load the skill that matches the task, then read only the reference file it points you to. A task that spans areas, like a SwiftData store used from SwiftUI, loads each skill it touches. Look for each skill in the first of these locations that has `<skill>/SKILL.md`, checking every skill on its own, since a project may keep unrelated skills in the same folder:
 
 1. `.github/skills/`
 2. `.agents/skills/`
