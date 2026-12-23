@@ -57,7 +57,7 @@ def read_map(text):
         origin = int(fields[1], 16)
         regions[fields[0]] = (origin, origin + int(fields[2], 16))
     # Output section names start in column zero. Input sections are indented.
-    outputs = re.findall(r"^(\.\S+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\b", live, re.M | re.I)
+    outputs = re.findall(r"^(\S+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\b", live, re.M | re.I)
     return regions, [(name, int(v, 16), int(s, 16)) for name, v, s in outputs]
 
 

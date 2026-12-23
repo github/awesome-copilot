@@ -42,6 +42,7 @@ class CallbackTests(unittest.TestCase):
         build(cls.dir, "large", ["-DLARGE"], layout=large, assembly=True)
         build(cls.dir, "attrs", layout=layout.replace("(rx)", "", 1).replace("(rx)", "(r)"))
         build(cls.dir, "ram", layout=layout.replace("> mapped_code", "> internal_code"))
+        build(cls.dir, "plain", layout=layout.replace(".iram0.text", "iram_code"))
 
     def check(self, code, *expected, case="base", symbol="on_sent", labels=LABELS,
               elf=None, mapfile=None):
@@ -119,6 +120,9 @@ class CallbackTests(unittest.TestCase):
 
     def test_section_name_is_not_policy(self):
         self.check(0, ".flash.text internal_code", "RESULT INTERNAL", case="ram")
+
+    def test_output_section_without_dot(self):
+        self.check(0, "iram_code internal_code", "RESULT INTERNAL", case="plain", symbol="on_local")
 
     def test_mutable_dispatch(self):
         text = self.check(2, "callx8", "register target", "RESULT UNKNOWN", symbol="on_dynamic")
