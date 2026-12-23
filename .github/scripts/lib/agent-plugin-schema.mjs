@@ -2,13 +2,16 @@ import Ajv2020 from "ajv/dist/2020.js";
 import fs from "node:fs";
 import path from "node:path";
 
-export const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+// The 1.1 authoring schemas follow agentplugins/agent-plugins-spec at 68f7a78ff1fe9f6702832a286ceb378667224169.
+export const AGENT_PLUGIN_SCHEMA_1_0_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+export const AGENT_PLUGIN_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+export const AGENT_PLUGIN_SCHEMA_LATEST_URL = AGENT_PLUGIN_SCHEMA_1_1_URL;
 export const AGENT_PLUGIN_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: AGENT_PLUGIN_SCHEMA_URL,
+  $id: AGENT_PLUGIN_SCHEMA_1_0_URL,
   type: "object",
   properties: {
-    $schema: { const: AGENT_PLUGIN_SCHEMA_URL },
+    $schema: { const: AGENT_PLUGIN_SCHEMA_1_0_URL },
     name: { type: "string", minLength: 1, maxLength: 64, pattern: "^(?!.*(?:--|\\.\\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$" },
     version: { type: "string" }, description: { type: "string" },
     author: { type: "object", properties: { name: { type: "string" }, email: { type: "string" }, url: { type: "string" } }, additionalProperties: false },
@@ -20,13 +23,69 @@ export const AGENT_PLUGIN_SCHEMA = {
   additionalProperties: false,
 };
 
-const validate = new Ajv2020({ allErrors: true }).compile(AGENT_PLUGIN_SCHEMA);
+const manifestAjv = new Ajv2020({ allErrors: true });
+const validateManifest1_0 = manifestAjv.compile(AGENT_PLUGIN_SCHEMA);
+const validateManifest1_1 = manifestAjv.compile({
+  ...AGENT_PLUGIN_SCHEMA,
+  $id: AGENT_PLUGIN_SCHEMA_1_1_URL,
+  properties: {
+    ...AGENT_PLUGIN_SCHEMA.properties,
+    $schema: { const: AGENT_PLUGIN_SCHEMA_1_1_URL },
+    name: { type: "string", minLength: 1, maxLength: 64, pattern: "^[a-z0-9]", not: { pattern: "[^a-z0-9.-]|[.-]$|--|[.][.]" } },
+    displayName: { type: "string" },
+    privacyPolicyUrl: { type: "string" },
+    termsOfServiceUrl: { type: "string" },
+    extensions: { type: "object", additionalProperties: { type: "object" } },
+  },
+});
+
 export function validateAgentPluginManifest(manifest) {
+  const validate = manifest?.$schema === AGENT_PLUGIN_SCHEMA_1_1_URL ? validateManifest1_1 : validateManifest1_0;
   return validate(manifest) ? [] : (validate.errors ?? []).map((error) =>
     `${error.instancePath || "manifest"} ${error.message}`);
 }
 
+export const AGENT_PLUGIN_HOOKS_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json";
+const validateHooks = new Ajv2020({ allErrors: true }).compile({
+  $id: AGENT_PLUGIN_HOOKS_SCHEMA_1_1_URL,
+  type: "object",
+  properties: {
+    $schema: { const: AGENT_PLUGIN_HOOKS_SCHEMA_1_1_URL },
+    hooks: {
+      type: "object",
+      properties: Object.fromEntries(
+        ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
+          .map((event) => [event, { $ref: "#/$defs/handlers" }]),
+      ),
+      additionalProperties: false,
+    },
+  },
+  required: ["$schema", "hooks"],
+  additionalProperties: false,
+  $defs: {
+    handlers: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        properties: {
+          command: { type: "string", minLength: 1 },
+          args: { type: "array", items: { type: "string" } },
+          extensions: { type: "object", additionalProperties: { type: "object" } },
+        },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+});
+
+export function validateAgentPluginHooksConfig(config) {
+  return validateHooks(config) ? [] : (validateHooks.errors ?? []).map(formatConfigError);
+}
+
 export const AGENT_PLUGIN_MCP_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
+export const AGENT_PLUGIN_MCP_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
 export const AGENT_PLUGIN_MCP_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: AGENT_PLUGIN_MCP_SCHEMA_URL,
@@ -94,7 +153,7 @@ export const AGENT_PLUGIN_MCP_SCHEMA = {
 };
 
 const mcpAjv = new Ajv2020({ allErrors: true });
-const validateMcp = mcpAjv.compile(AGENT_PLUGIN_MCP_SCHEMA);
+const validateMcp1_0 = mcpAjv.compile(AGENT_PLUGIN_MCP_SCHEMA);
 
 // A bare oneOf failure reports every branch at once, so errors for a server whose
 // `type` is a known discriminator are re-derived from that branch alone.
@@ -104,6 +163,33 @@ const MCP_SERVER_BRANCHES = {
   sse: "sseServer",
 };
 const MCP_SERVER_TYPES = Object.keys(MCP_SERVER_BRANCHES);
+
+const mcpDefs1_1 = {
+  ...AGENT_PLUGIN_MCP_SCHEMA.$defs,
+  extensions: { type: "object", additionalProperties: { type: "object" } },
+};
+for (const branch of Object.values(MCP_SERVER_BRANCHES)) {
+  mcpDefs1_1[branch] = {
+    ...mcpDefs1_1[branch],
+    properties: { ...mcpDefs1_1[branch].properties, extensions: { $ref: "#/$defs/extensions" } },
+  };
+}
+mcpDefs1_1.stdioServer.properties.cwd = {
+  type: "string",
+  anyOf: [
+    { pattern: "^\\./" },
+    { const: "${PLUGIN_ROOT}" },
+    { pattern: "^\\$\\{PLUGIN_ROOT\\}/" },
+    { const: "${PLUGIN_DATA}" },
+    { pattern: "^\\$\\{PLUGIN_DATA\\}/" },
+  ],
+};
+const validateMcp1_1 = mcpAjv.compile({
+  ...AGENT_PLUGIN_MCP_SCHEMA,
+  $id: AGENT_PLUGIN_MCP_SCHEMA_1_1_URL,
+  properties: { ...AGENT_PLUGIN_MCP_SCHEMA.properties, $schema: { const: AGENT_PLUGIN_MCP_SCHEMA_1_1_URL } },
+  $defs: mcpDefs1_1,
+});
 
 function isBareExecutableOrRelativePath(command) {
   if (typeof command !== "string" || command.length === 0) {
@@ -255,7 +341,7 @@ function validateRemoteServer(server, name) {
   return errors;
 }
 
-function formatMcpError(error) {
+function formatConfigError(error) {
   const extra = error.params?.additionalProperty
     ? ` (${error.params.additionalProperty})`
     : "";
@@ -263,6 +349,8 @@ function formatMcpError(error) {
 }
 
 export function validateAgentPluginMcpConfig(config, pluginDir) {
+  const is1_1 = config?.$schema === AGENT_PLUGIN_MCP_SCHEMA_1_1_URL;
+  const validateMcp = is1_1 ? validateMcp1_1 : validateMcp1_0;
   if (validateMcp(config)) {
     const semanticErrors = [];
     const servers = config?.mcpServers;
@@ -299,7 +387,7 @@ export function validateAgentPluginMcpConfig(config, pluginDir) {
     if (hasServerObject && error.instancePath.startsWith("/mcpServers/")) {
       continue;
     }
-    messages.push(formatMcpError(error));
+    messages.push(formatConfigError(error));
   }
 
   if (hasServerObject) {
@@ -308,12 +396,13 @@ export function validateAgentPluginMcpConfig(config, pluginDir) {
         messages.push(`/mcpServers/${name} must be an object`);
         continue;
       }
-      const branch = MCP_SERVER_BRANCHES[server.type];
-      if (!branch) {
+      if (typeof server.type !== "string" || !Object.hasOwn(MCP_SERVER_BRANCHES, server.type)) {
         messages.push(`/mcpServers/${name}/type must be one of ${MCP_SERVER_TYPES.join(", ")}`);
         continue;
       }
-      const branchValidator = mcpAjv.getSchema(`${AGENT_PLUGIN_MCP_SCHEMA_URL}#/$defs/${branch}`);
+      const branch = MCP_SERVER_BRANCHES[server.type];
+      const schemaUrl = is1_1 ? AGENT_PLUGIN_MCP_SCHEMA_1_1_URL : AGENT_PLUGIN_MCP_SCHEMA_URL;
+      const branchValidator = mcpAjv.getSchema(`${schemaUrl}#/$defs/${branch}`);
       if (branchValidator(server)) {
         continue;
       }
@@ -323,7 +412,7 @@ export function validateAgentPluginMcpConfig(config, pluginDir) {
         }
         const suffix = error.keyword === "propertyNames"
           ? ` "${error.params?.propertyName}" is reserved`
-          : formatMcpError(error).slice(error.instancePath.length || "config".length);
+          : formatConfigError(error).slice(error.instancePath.length || "config".length);
         messages.push(`/mcpServers/${name}${error.instancePath}${suffix}`);
       }
 
