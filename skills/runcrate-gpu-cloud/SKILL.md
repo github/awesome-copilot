@@ -21,19 +21,13 @@ Practical workflow for launching and managing cloud GPU workloads on Runcrate us
 
 ### CLI Installation
 
-macOS / Linux:
+Install via Homebrew (macOS / Linux):
 
 ```bash
 brew install runcrateai/tap/runcrate
-# or:
-curl -sSL https://runcrate.ai/install.sh | sh
 ```
 
-Windows (PowerShell):
-
-```powershell
-irm https://runcrate.ai/install.ps1 | iex
-```
+Prebuilt binaries for Linux, macOS, and Windows are published on the [runcrate-cli releases page](https://github.com/runcrateai/runcrate-cli/releases).
 
 Authenticate via browser login:
 
