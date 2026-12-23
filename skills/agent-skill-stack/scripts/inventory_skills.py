@@ -64,8 +64,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             i += 1
             continue
         key, raw = match.group(1), match.group(2).strip()
-        if raw in {">", "|"}:
-            mode = raw
+        # Recognize optional chomping and indentation indicators. For indexing,
+        # preserve the existing whitespace normalization rather than full YAML semantics.
+        block_header = re.fullmatch(r"([>|])(?:[+-][1-9]?|[1-9][+-]?)?", raw)
+        if block_header or (key in {"name", "description"} and not raw):
+            mode = block_header.group(1) if block_header else ">"
             block: list[str] = []
             i += 1
             while i < end and (not lines[i].strip() or lines[i][:1].isspace()):
