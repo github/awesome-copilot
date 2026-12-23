@@ -39,7 +39,7 @@ def read_image(header):
             sections[index] = Section(name, int(vma, 16), int(offset, 16), int(size, 16), flags)
         fields = line.split()
         if len(fields) == 8 and fields[3] == "FUNC" and fields[6].isdigit():
-            functions.append((fields[7], int(fields[1], 16), int(fields[2]), fields[6]))
+            functions.append((fields[7], int(fields[1], 16), int(fields[2], 0), fields[6]))
     return sections, functions
 
 
@@ -51,19 +51,23 @@ def read_map(text):
     regions = {}
     for line in memory.splitlines():
         fields = line.split()
-        if len(fields) == 4 and "x" in fields[3].lower() and fields[1].startswith("0x"):
-            origin = int(fields[1], 16)
-            regions[fields[0]] = (origin, origin + int(fields[2], 16))
+        if len(fields) not in (3, 4) or fields[0] == "*default*" or not fields[1].startswith("0x"):
+            continue
+        # MEMORY attributes guide default placement. Explicit assignments can override them.
+        origin = int(fields[1], 16)
+        regions[fields[0]] = (origin, origin + int(fields[2], 16))
     # Output section names start in column zero. Input sections are indented.
     outputs = re.findall(r"^(\.\S+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\b", live, re.M | re.I)
     return regions, [(name, int(v, 16), int(s, 16)) for name, v, s in outputs]
 
 
-def placement(function, sections, regions, outputs):
+def placement(function, sections, regions, outputs, *, callee=False):
     name, address, size, index = function
     sec = sections.get(index)
-    if (not sec or not {"A", "X"}.issubset(sec.flags) or size <= 0 or
-            not sec.address <= address < address + size <= sec.address + sec.size):
+    if (not sec or not {"A", "X"}.issubset(sec.flags) or size < 0 or
+            (size == 0 and not callee) or
+            not sec.address <= address < sec.address + sec.size or
+            address + size > sec.address + sec.size):
         raise ValueError(f"invalid executable range for {name}")
     if [row for row in outputs if row[0] == sec.name] != [(sec.name, sec.address, sec.size)]:
         raise ValueError(f"ELF/map output range mismatch for {sec.name}")
@@ -82,11 +86,12 @@ def decode(text, start, end):
         if not match:
             continue
         pc, raw, opcode, operands = match.groups()
-        if int(pc, 16) != cursor or len(raw) not in (4, 6) or opcode.startswith("."):
-            return []
+        if (int(pc, 16) != cursor or len(raw) not in (4, 6) or opcode.startswith(".") or
+                cursor + len(raw) // 2 > end):
+            return instructions, False
         instructions.append((cursor, opcode, operands))
         cursor += len(raw) // 2
-    return instructions if cursor == end else []
+    return instructions, cursor == end
 
 
 def destination(insns, i, straight, sec, elf):
@@ -118,7 +123,7 @@ def inspect(args):
     regions, outputs = read_map(args.map.read_text(encoding="utf-8", errors="replace"))
     internal, flash = set(args.internal), set(args.mapped)
     if internal & flash or (internal | flash) - regions.keys():
-        raise ValueError("region labels must be distinct executable MEMORY names in this map")
+        raise ValueError("region labels must be distinct MEMORY names in this map")
     roots = [f for f in functions if f[0] == args.symbol]
     if len(roots) != 1:
         raise ValueError(f"expected one defined function named {args.symbol}, found {len(roots)}")
@@ -133,18 +138,23 @@ def inspect(args):
         print("UNKNOWN entry region")
     text = run(args.prefix + "objdump", "-dw", "-j", sec.name,
                f"--start-address={start:#x}", f"--stop-address={end:#x}", elf)
-    insns = decode(text, start, end)
+    insns, complete = decode(text, start, end)
     # No control-flow reconstruction. Restrict literal resolution to simple bodies.
-    flow = [op for _, op, _ in insns if op.startswith(("b", "j", "loop", "ret", "rf"))]
-    straight = bool(insns) and flow == [insns[-1][1]] and flow[0] in ("ret", "ret.n", "retw", "retw.n")
-    if not straight:
+    transfers = ("b", "j", "loop", "syscall", "ill")
+    flow = [op for _, op, _ in insns if op.startswith(transfers + ("ret", "rf"))]
+    straight = (complete and len(flow) == 1 and flow[0] == insns[-1][1] and
+                flow[0] in ("ret", "ret.n", "retw", "retw.n"))
+    if not complete:
         unknown = True
-        print("UNKNOWN branch, tail transfer, missing return or incomplete decoding")
+        print("UNKNOWN incomplete decoding (stopped at first gap)")
+    elif not straight:
+        unknown = True
+        print("UNKNOWN control transfer or missing return")
     by_address = {}
     for function in functions:
         by_address.setdefault(function[1], []).append(function)
     for i, (pc, opcode, operands) in enumerate(insns):
-        if opcode.startswith(("b", "j", "loop")):
+        if opcode.startswith(transfers):
             print(f"UNKNOWN {pc:#x} {opcode} {operands} (inspect control flow)")
         if not opcode.startswith("call"):
             continue
@@ -156,7 +166,9 @@ def inspect(args):
             unknown = True
             continue
         target = choices[0]
-        target_sec, target_region = placement(target, sections, regions, outputs)
+        target_sec, target_region = placement(target, sections, regions, outputs, callee=True)
+        if target[2] == 0:
+            print(f"{target[0]}: entry only (zero size)")
         kind = "MAPPED" if target_region in flash else "INTERNAL" if target_region in internal else "UNKNOWN"
         print(f"{kind} {site} -> {target[0]} {addr:#x} {target_sec.name} {target_region}")
         hit |= kind == "MAPPED"
@@ -166,8 +178,14 @@ def inspect(args):
     return 1 if hit else 2 if unknown else 0
 
 
+class ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("elf", type=Path)
     parser.add_argument("map", type=Path)
     parser.add_argument("symbol", help="Exact raw ELF function name")

@@ -11,14 +11,19 @@ PREFIX = "xtensa-esp32s3-elf-"
 LABELS = ("--internal", "internal_code", "--mapped", "mapped_code")
 
 
-def build(directory, name, extra=(), layout=None):
+def build(directory, name, extra=(), layout=None, assembly=False):
     layout = layout or (FIXTURES / "layout.ld").read_text()
     (directory / f"{name}.ld").write_text(layout, encoding="ascii")
     subprocess.run([PREFIX + "gcc", "-Os", "-mlongcalls", "-mtext-section-literals",
                     "-ffunction-sections", *extra, "-c", FIXTURES / "cases.c", "-o", name + ".o"],
                    cwd=directory, check=True)
+    objects = [name + ".o"]
+    if assembly:
+        objects.append(name + "-extra.o")
+        subprocess.run([PREFIX + "gcc", *extra, "-c", FIXTURES / "edge-cases.S", "-o", objects[-1]],
+                       cwd=directory, check=True)
     subprocess.run([PREFIX + "ld", "-T", name + ".ld", "-Map", name + ".map",
-                    name + ".o", "-o", name + ".elf"], cwd=directory, check=True)
+                    *objects, "-o", name + ".elf"], cwd=directory, check=True)
 
 
 class CallbackTests(unittest.TestCase):
@@ -31,7 +36,11 @@ class CallbackTests(unittest.TestCase):
         build(cls.dir, "base")
         build(cls.dir, "fixed", ["-DPLACE_HELPER_IRAM=1"])
         # Artificial proximity forces a direct call8 across output sections.
-        build(cls.dir, "near", layout=layout.replace("0x42000020", "0x40390000"))
+        near = layout.replace("0x42000020", "0x40390000")
+        build(cls.dir, "near", layout=near, assembly=True)
+        large = near.replace("0x40390000, LENGTH = 64K", "0x40390000, LENGTH = 128K")
+        build(cls.dir, "large", ["-DLARGE"], layout=large, assembly=True)
+        build(cls.dir, "attrs", layout=layout.replace("(rx)", "", 1).replace("(rx)", "(r)"))
         build(cls.dir, "ram", layout=layout.replace("> mapped_code", "> internal_code"))
 
     def check(self, code, *expected, case="base", symbol="on_sent", labels=LABELS,
@@ -44,6 +53,55 @@ class CallbackTests(unittest.TestCase):
         for token in expected:
             self.assertIn(token, text)
         return text
+
+    def test_exception_transfers(self):
+        for op in ("syscall", "ill", "ill.n"):
+            with self.subTest(op=op):
+                self.check(2, f" {op} ", "RESULT UNKNOWN", case="near", symbol="trap_" + op.replace(".", "_"))
+
+    def test_mapped_prefix_survives_decode_gap(self):
+        text = self.check(1, "UNKNOWN incomplete decoding", "call8", "helper", "RESULT MAPPED",
+                          case="near", symbol="partial")
+        self.assertNotIn("no_size", text)  # Do not resume after the gap.
+
+    def test_unrelated_large_symbol(self):
+        self.check(1, "helper", "RESULT MAPPED", case="large")
+
+    def test_explicit_regions_without_x(self):
+        self.check(1, "internal_code", "mapped_code", "RESULT MAPPED", case="attrs")
+
+    def test_unclassified_region_without_x(self):
+        self.check(2, "mapped_code", "RESULT UNKNOWN", case="attrs", labels=LABELS[:2])
+
+    def test_overlapping_regions(self):
+        original = (self.dir / "attrs.map").read_text()
+        overlap = original.replace("*default*", "other 0x40380000 0x10000 r\n*default*")
+        (self.dir / "overlap.map").write_text(overlap)
+        self.check(3, "ambiguous or missing executable region", case="attrs", mapfile="overlap.map")
+
+    def test_non_executable_section(self):
+        subprocess.run([PREFIX + "objcopy", "--set-section-flags",
+                        ".flash.text=alloc,load,readonly,data,contents", "attrs.elf", "data.elf"],
+                       cwd=self.dir, check=True)
+        self.check(3, "invalid executable range for helper", case="attrs", elf="data.elf")
+
+    def test_zero_size_outside_section(self):
+        self.check(3, "invalid executable range for end_label", case="near", symbol="call_end")
+
+    def test_zero_size_callee(self):
+        self.check(0, "no_size", "entry only", "RESULT INTERNAL", case="near", symbol="only_zero")
+        self.check(1, "helper", "no_size", "RESULT MAPPED", case="near", symbol="mixed")
+
+    def test_zero_size_root(self):
+        self.check(3, "invalid executable range", case="near", symbol="no_size")
+
+    def test_cli_exit_codes(self):
+        for args, expected in [([], 3), (["a", "b", "c", "--mappd", "flash"], 3), (["--help"], 0)]:
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-B", ROOT / "scripts" / "check.py", *args],
+                                        cwd=self.dir, capture_output=True)
+                self.assertEqual(result.returncode, expected)
+                self.assertNotIn(b"RESULT", result.stdout)
 
     def test_long_call(self):
         self.check(1, "callx8", "literal@", "=20000042", "helper 0x42000020", "RESULT MAPPED")

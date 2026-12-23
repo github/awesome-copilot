@@ -26,9 +26,11 @@ The helper supports little-endian ELF32 Xtensa executables and GNU ld maps. It d
 | Exit | Finding | Follow-up |
 | --- | --- | --- |
 | 1 | MAPPED entry or resolved code target | Cite the entry or site PC, instruction, symbol, VMA, section and confirmed mapped region. Retain any unknown sites too. |
-| 2 | UNKNOWN | Inspect branches, tail jumps, register targets, ambiguous symbols or missing labels. Request the possible runtime targets if needed. |
+| 2 | UNKNOWN | Inspect exceptions, decode gaps, branches, tail jumps, register targets, ambiguous symbols or missing labels. Request the possible runtime targets if needed. |
 | 0 | INTERNAL for the selected entry and resolved immediate calls | Repeat for each callee, tracking visited addresses. Review data separately before drawing a conclusion. |
-| 3 | Input or tool error | Check the build pair, symbol, machine, executable range, map format and tools. |
+| 3 | Input or tool error | Check arguments, build pair, symbol, machine, executable range, map format and tools. |
+
+A known mapped call before a decode gap still takes precedence (exit 1). Keep the remaining bytes unresolved. For a zero-sized callee the checker reports entry placement only. Obtain a bounded function before inspecting its body. A selected root needs a positive size. Explicitly labeled MEMORY regions may omit `x` if the ELF section is allocated and executable.
 
 Check `objdump -dw` and `objdump -s` with the same target prefix. For a direct `call8`, follow its numeric destination. For `l32r a8, ...` immediately followed by `callx8 a8` in a straight-line body, read the little-endian word at the literal address. Confirm it resolves to one function in the linked image. A further `l32i` through mutable storage changes the register value. Even an internal initial pointer leaves that call unresolved. The script does not reconstruct control flow, prove reachability or follow callees automatically.
 
@@ -38,4 +40,4 @@ Report the cache-off precondition, build identity, observed chain, unresolved pa
 
 ## Reproduce the distinction
 
-Run `python -B -m unittest discover -s tests -v` with the ESP32-S3 GNU tools on PATH. The [tests](tests/test_check.py) build [callbacks](tests/fixtures/cases.c) with a [freestanding layout](tests/fixtures/layout.ld) in a temporary directory. They exercise a mapped long call, a nearby direct call, an internal helper, a mutable pointer and invalid inputs. One control keeps the name `.flash.text` while moving it to internal memory. The addresses model placement only. No device, driver registration or bootable image is involved.
+Run `python -B -m unittest discover -s tests -v` with the ESP32-S3 GNU tools on PATH. The [tests](tests/test_check.py) build [callbacks](tests/fixtures/cases.c) and [assembly edge cases](tests/fixtures/edge-cases.S) with a [freestanding layout](tests/fixtures/layout.ld) in a temporary directory. They exercise a mapped long call, a nearby direct call, an internal helper, a mutable pointer and invalid inputs. One control keeps the name `.flash.text` while moving it to internal memory. The addresses model placement only. No device, driver registration or bootable image is involved.
