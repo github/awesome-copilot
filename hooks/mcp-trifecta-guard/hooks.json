@@ -4,8 +4,8 @@
     "preToolUse": [
       {
         "type": "command",
-        "bash": "python3 hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
-        "powershell": "python hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
+        "bash": "python3 .github/hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
+        "powershell": "python .github/hooks/mcp-trifecta-guard/raivana_guard.py --client copilot",
         "cwd": ".",
         "timeoutSec": 10
       }

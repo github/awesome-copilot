@@ -35,7 +35,8 @@ both in the session, it refuses the next call that can send data out, and tells 
   for age. If that folder cannot be written, MCP calls are refused; set `RAIVANA_HOOK_STATE_DIR` to a folder only
   you can write to.
 - Copilot does not send a session id, so the record covers the folder Copilot runs in, across chats. After a denial,
-  run `python3 hooks/mcp-trifecta-guard/raivana_guard.py --reset` in that folder to start over.
+  run `python3 .github/hooks/mcp-trifecta-guard/raivana_guard.py --reset` in that folder to start over. The denial
+  message prints this command with the script's full path.
 
 The script is one standard-library Python file (Python 3.10+), with no network access and no dependencies. It is
 generated from [raivana](https://github.com/michaelcgood/raivana) (Apache-2.0; see `LICENSE`, `NOTICE` and
@@ -44,30 +45,31 @@ Nothing in this hook installs or runs a package.
 
 ## Installation
 
-1. Copy the hook folder to your repository:
+1. Copy the script into `.github/hooks/mcp-trifecta-guard/` and the hook configuration directly into `.github/hooks/`
+   (Copilot reads repository hook configs from `.github/hooks/*.json`):
 
    ```bash
-   mkdir -p your-repo/hooks
-   cp -r hooks/mcp-trifecta-guard your-repo/hooks/
+   mkdir -p .github/hooks/mcp-trifecta-guard
+   cp hooks/mcp-trifecta-guard/raivana_guard.py .github/hooks/mcp-trifecta-guard/
+   cp hooks/mcp-trifecta-guard/hooks.json .github/hooks/mcp-trifecta-guard.json
    ```
 
-2. Register it in `.github/hooks/mcp-trifecta-guard.json` (the contents of `hooks.json`).
-3. Commit to the default branch.
+2. Commit to the default branch. The hook runs from the repository root, so the paths in `hooks.json` start with
+   `.github/hooks/`.
 
 Requires `python3` on the `PATH` (`python` on Windows).
 
 ## Checking or refreshing the script
 
-`raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` from raivana
-[0.3.9](https://pypi.org/project/raivana/0.3.9/), the release tagged
-[`v0.3.9`](https://github.com/michaelcgood/raivana/releases/tag/v0.3.9) (the file is also committed there as
-`integrations/guard/raivana_guard.py`). Its SHA-256 is `761bf156c916d9bae3f61b997c4c79f007008a8c57f12f9ae3d556d5314d9c78`.
+`raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` at raivana commit
+[`1308fb23e6c9`](https://github.com/michaelcgood/raivana/tree/1308fb23e6c9ace176e0c00b3c4edb1c57110e91) on `main` (the file is also committed there as
+`integrations/guard/raivana_guard.py`). Its SHA-256 is `baf1983b2a933a1722874377097dea2f8e194c8205379a1e84e01b9d81a98dd6`.
 
 To regenerate it and compare, in a throwaway virtual environment:
 
 ```bash
 python3 -m venv /tmp/raivana-check
-/tmp/raivana-check/bin/pip install raivana==0.3.9
+/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@1308fb23e6c9ace176e0c00b3c4edb1c57110e91"
 /tmp/raivana-check/bin/raivana guard print | diff - hooks/mcp-trifecta-guard/raivana_guard.py && echo identical
 ```
 
@@ -75,10 +77,14 @@ To refresh it, run the same `guard print` from a newer raivana release and repla
 
 ## Limits
 
-- It enforces only what the agent does through MCP tools. Shell commands and built-in tools aren't tracked.
+- **Sessions where the agent can run shell commands are not protected.** The hook enforces only what the agent does
+  through MCP tools; shell commands and built-in tools aren't tracked. An agent with a shell can send data out
+  directly, delete the state folder, or run `raivana_guard.py --reset` itself and then make the refused MCP call. The
+  reset is not authenticated. Use this hook where the agent's shell is disabled or every shell command needs your
+  approval.
 - Copilot runs a hook that times out as if it allowed the call. The guard normally answers in well under a second.
-- Files on disk count as private data, not as outside content. If an agent reads a cloned repository that carries an
-  injection, the session is not marked as holding untrusted input.
+- Files on disk and database query results count as private data, not as outside content. If an agent reads a
+  cloned repository or a table row that carries an injection, the session is not marked as holding untrusted input.
 - Search queries sent to a search provider's own API are not counted as sending data out; fetching a URL is.
 - A server with no manifest is not classified. In a full raivana install, `raivana hook sync` classifies those
   servers from your configs.

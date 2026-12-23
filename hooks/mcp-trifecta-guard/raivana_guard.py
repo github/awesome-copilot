@@ -7267,7 +7267,9 @@ CATALOG = [
    ],
    "send_album": [],
    "send_contact": [],
-   "send_file": [],
+   "send_file": [
+    "P"
+   ],
    "send_gif": [],
    "send_message": [],
    "send_reaction": [],
@@ -7275,7 +7277,9 @@ CATALOG = [
    "send_scheduled_messages_now": [],
    "send_sticker": [],
    "send_typing": [],
-   "send_voice": [],
+   "send_voice": [
+    "P"
+   ],
    "set_bot_commands": [],
    "set_contact_alias": [],
    "set_default_chat_permissions": [],
@@ -7298,7 +7302,9 @@ CATALOG = [
    "update_folder": [],
    "update_profile": [],
    "upgrade_group_to_supergroup": [],
-   "upload_file": [],
+   "upload_file": [
+    "P"
+   ],
    "view_video": [
     "P",
     "U"
@@ -7774,7 +7780,8 @@ CATALOG = [
     "E"
    ],
    "send_file": [
-    "E"
+    "E",
+    "P"
    ],
    "send_gif": [
     "E"
@@ -7798,7 +7805,8 @@ CATALOG = [
     "E"
    ],
    "send_voice": [
-    "E"
+    "E",
+    "P"
    ],
    "set_bot_commands": [
     "E"
@@ -7859,7 +7867,8 @@ CATALOG = [
     "E"
    ],
    "upload_file": [
-    "E"
+    "E",
+    "P"
    ],
    "view_video": [
     "P",
@@ -8238,23 +8247,53 @@ def pick_manifest(name, cfg, catalog):
     return None
 
 
+def container_args(argv):
+    """`docker run [options] IMAGE [args]` -> (args, names of the variables passed in with -e/--env). Options before
+    the image configure the container, not the server: `docker run --read-only` makes the container's filesystem
+    read-only and says nothing about what the server may do."""
+    prog, rest = program(argv[0]), argv[1:]
+    passed, i = set(), 0
+    while i < len(rest):
+        arg = rest[i]
+        flag, eq, value = arg.partition("=")
+        if arg.startswith("-") and arg != "--":
+            if flag in ("-e", "--env"):
+                given = value if eq else (rest[i + 1] if i + 1 < len(rest) else "")
+                passed.add(given)
+            if not eq and flag in VALUED[prog]:
+                i += 1
+        elif arg != "--" and arg not in LAUNCHERS[prog]:
+            return rest[i + 1:], passed
+        i += 1
+    return [], passed
+
+
 def switch_words(cfg):
     """Where a read-only switch can be set, one setting per word: each argument, each argument with the one after it
     (`--mode readonly`), each environment variable and header as NAME=value, the URL and each of its query
     parameters. A switch pattern must match a whole word, so `--read-only=false`, or a value that merely contains a
-    switch, does not count."""
+    switch, does not count. Only settings that reach the server count: for a container, the arguments after the
+    image and the variables passed in with -e; headers only for a remote server, environment only for a local one."""
     args = cfg.get("args") or []
     args = [args] if isinstance(args, str) else [str(a) for a in args]
     command = cfg.get("command")
     if isinstance(command, list):
-        args = [str(c) for c in command[1:]] + args
-    elif command and not args:
-        args = words(str(command))[1:]
+        argv = [str(c) for c in command] + args
+    elif command:
+        argv = (words(str(command)) or [str(command)]) + args
+    else:
+        argv = [""] + args
+    args, env_ok = argv[1:], None
+    if program(argv[0]) in ("docker", "podman"):
+        args, passed = container_args(argv)
+        env_ok = {p.partition("=")[0] for p in passed}
+        args += [p for p in passed if "=" in p]  # -e NAME=value sets it directly
     out = args + [a + " " + b for a, b in zip(args, args[1:], strict=False)]
-    for key in ("env", "headers", "http_headers"):
+    remote = any(cfg.get(k) for k in ("url", "serverUrl", "httpUrl"))
+    for key in ("headers", "http_headers") if remote else ("env",):
         values = cfg.get(key)
         if isinstance(values, dict):
-            out += [str(k) + "=" + str(v).strip() for k, v in values.items()]
+            out += [str(k) + "=" + str(v).strip() for k, v in values.items() if env_ok is None or str(k) in env_ok]
     for key in ("url", "serverUrl", "httpUrl"):
         if cfg.get(key):
             url = str(cfg[key])
@@ -8499,6 +8538,16 @@ def session_key(session, cwd):
     return session or "no-session:" + os.path.realpath(cwd or ".")
 
 
+def reset_command():
+    """The command that resets this folder's record, as the user would type it: this script's own path, since the
+    hook runs from the repository root and the script lives in a folder under it."""
+    import shlex
+    import sys
+    script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else "raivana_guard.py"
+    python = "python3" if os.name != "nt" else "python"
+    return python + " " + (shlex.quote(script) if os.name != "nt" else '"' + script + '"') + " --reset"
+
+
 def reset(cwd):
     """Remove the per-folder record of a client that sends no session id; return what was done."""
     folder = state_dir()
@@ -8543,7 +8592,7 @@ def decide(session, cwd, label, legs, finding):
                     "once a session holds both (lethal trifecta). "
                     + ("Start a new session for this step, or ask the user to change the policy." if session else
                        "This client sends no session id, so the record covers this folder: the user can run "
-                       "`python3 raivana_guard.py --reset` in " + os.path.abspath(cwd or ".") + " to start over."))
+                       "`" + reset_command() + "` in " + os.path.abspath(cwd or ".") + " to start over."))
         for k in ("P", "U"):
             if k in legs and label not in state.setdefault(k, []):
                 state[k].append(label)
