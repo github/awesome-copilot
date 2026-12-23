@@ -166,23 +166,6 @@ export class PegGame {
     }
     get bucketX() { return W / 2 + (W / 2 - BUCKET_HALF - 4) * Math.sin(this.phase); }
 
-    save() {
-        const { level, score, levelScore, ballsLeft, status, phase, orangeTotal, best } = this;
-        const pegs = this.pegs.map((p) => [p.x, p.y, p.kind, p.hp, p.shape]);
-        return { version: 1, level, score, levelScore, ballsLeft, status, phase, orangeTotal, best, pegs };
-    }
-
-    load(s) {
-        const numbers = [s?.level, s?.score, s?.levelScore, s?.ballsLeft, s?.phase, s?.orangeTotal, s?.best];
-        if (s?.version !== 1 || !numbers.every(Number.isFinite) || !Array.isArray(s.pegs)) return false;
-        if (!["aim", "won", "lost"].includes(s.status)) return false;
-        this.start(s.level, s.score);
-        const { levelScore, ballsLeft, status, phase, orangeTotal, best } = s;
-        Object.assign(this, { levelScore, ballsLeft, status, phase, orangeTotal, best });
-        this.pegs = s.pegs.map(([x, y, kind, hp, shape]) => ({ x, y, kind, hp: hp || 1, shape: shape || undefined, lit: false }));
-        return true;
-    }
-
     aim(angle) { this.angle = Math.max(-1.45, Math.min(1.45, angle)); }
 
     newBall() {

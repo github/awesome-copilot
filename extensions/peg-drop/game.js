@@ -4,11 +4,11 @@ import { colors, drawBoard } from "./art.js";
 const $ = (id) => document.getElementById(id);
 const canvas = $("table"), ctx = canvas.getContext("2d");
 const game = new PegGame();
-// ?preview=N opens any level without loading or saving progress.
-const preview = Number(new URLSearchParams(location.search).get("preview"));
+// ?level=N opens any level.
+const firstLevel = Math.max(1, Math.trunc(Number(new URLSearchParams(location.search).get("level"))) || 1);
 const fx = { sparks: [], labels: [], rings: [], trail: [] };
-let ready = false, muted = false, audio, running = false, last = 0;
-let view = { s: 1, x: 0, y: 0, pixels: 1 }, revision = 0, saving = Promise.resolve();
+let muted = false, audio, running = false, last = 0;
+let view = { s: 1, x: 0, y: 0, pixels: 1 };
 
 function tone(from, to, length, type = "triangle", volume = 0.07) {
     if (muted) return;
@@ -28,20 +28,6 @@ function tone(from, to, length, type = "triangle", volume = 0.07) {
 function label(text, x, y) {
     fx.labels.push({ text, x: Math.max(80, Math.min(W - 80, x)), y, life: 1.4 });
     wake();
-}
-
-function store() {
-    if (preview) return;
-    const state = game.save();
-    saving = saving.then(async () => {
-        const res = await fetch("/save", { method: "POST", body: JSON.stringify({ ...state, rev: revision }) });
-        const reply = await res.json();
-        if (res.ok) revision = reply.rev;
-        else if (res.status === 409 && game.load(reply)) {
-            revision = reply.rev || 0;
-            label("Loaded newer save", W / 2, 300);
-        } else throw new Error("Save rejected");
-    }).catch(() => label("Couldn't save", W / 2, 300));
 }
 
 function burst(e, count, speed) {
@@ -66,21 +52,17 @@ function handleEvents() {
         if (e.type === "bumper") { tone(220, 520, 0.12, "square", 0.04); ringAt(e, 30, 0.3, "#ffd3e6"); }
         if (e.type === "blast") { tone(190, 40, 0.45, "sawtooth"); burst({ ...e, kind: "bomb" }, 22, 220); ringAt(e, BLAST, 0.4, "#ffb13d"); }
         if (["split", "catch", "clear"].includes(e.type)) tone(420, 1300, 0.4);
-        if (e.type === "end") {
-            if (game.status === "lost") tone(300, 80, 0.6);
-            store();
-        }
+        if (e.type === "end" && game.status === "lost") tone(300, 80, 0.6);
         if (e.text) label(e.text, e.x, e.y);
     }
 }
 
 function act() {
-    if (!ready || game.status === "flying") return;
+    if (game.status === "flying") return;
     if (game.status === "aim") game.fire();
     else {
         game.advance();
         label(layoutName(game.level).toUpperCase(), W / 2, 110);
-        store();
     }
     wake();
 }
@@ -116,7 +98,6 @@ function disarmReset() {
     $("reset").classList.remove("confirm");
 }
 $("reset").onclick = (e) => {
-    if (!ready) return;
     if (!resetTimer) {
         $("reset").textContent = "Sure?";
         $("reset").classList.add("confirm");
@@ -129,8 +110,16 @@ $("reset").onclick = (e) => {
     game.start(game.level, game.levelScore);
     for (const key of Object.keys(fx)) fx[key] = [];
     label("BOARD RESET", W / 2, 110);
-    store();
 };
+
+// The board is a canvas, so its state is repeated as text for screen readers.
+function announce() {
+    if (game.status === "flying") return;
+    let message = `Level ${game.level}, ${layoutName(game.level)}. ${game.orangeLeft} orange left, ${game.ballsLeft} balls left.`;
+    if (game.status === "won") message = `Level ${game.level} clear! Score ${game.score}. Press Space or click for ${layoutName(game.level + 1)}.`;
+    if (game.status === "lost") message = `Out of balls. ${game.orangeLeft} orange left. Press Space or click to retry this level.`;
+    if ($("status").textContent !== message) $("status").textContent = message;
+}
 
 function draw() {
     const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -173,6 +162,7 @@ function frame(now) {
         game.update(close ? dt * 0.3 : dt);
     }
     handleEvents();
+    announce();
     for (const p of fx.sparks) { p.x += p.vx * dt; p.y += p.vy * dt; }
     for (const key of Object.keys(fx)) {
         for (const item of fx[key]) item.life -= dt;
@@ -184,12 +174,5 @@ function frame(now) {
 }
 new ResizeObserver(wake).observe(canvas);
 
-try {
-    if (preview) game.start(preview, 0);
-    else {
-        const saved = await (await fetch("/save")).json();
-        if (game.load(saved)) revision = saved.rev || 0;
-    }
-} catch {}
-ready = true;
+game.start(firstLevel, 0);
 wake();

@@ -5,10 +5,7 @@
     {
       "id": "peg-drop",
       "displayName": "Peg Drop",
-      "description": "A turn-based peg-bouncing game for the side panel: aim, fire, and clear the orange pegs. Progress saves after every shot.",
-      "actions": [
-        { "name": "get_progress", "description": "Get the saved level, score, balls left and best score." }
-      ]
+      "description": "A turn-based peg-bouncing game for the side panel: aim, fire, and clear the orange pegs."
     }
   ]
 }

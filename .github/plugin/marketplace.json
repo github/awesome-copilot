@@ -3419,7 +3419,7 @@
     {
       "name": "peg-drop",
       "source": "plugins/peg-drop",
-      "description": "Play a turn-based peg-bouncing game in the Copilot side panel, with progress saved after every shot.",
+      "description": "Play a turn-based peg-bouncing game in the Copilot side panel.",
       "version": "1.0.0"
     },
     {

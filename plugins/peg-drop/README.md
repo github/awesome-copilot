@@ -1,6 +1,6 @@
 # Peg Drop Plugin
 
-A turn-based peg-bouncing game for the Copilot side panel. Aim, fire, and clear the orange pegs. Nothing happens between shots, so it is easy to stop and pick up again.
+A turn-based peg-bouncing game for the Copilot side panel. Aim, fire, and clear the orange pegs. Nothing happens between shots, so it is easy to pause while you work.
 
 ![Four Peg Drop boards](../../extensions/peg-drop/assets/layouts.png)
 
@@ -22,9 +22,9 @@ Then ask Copilot to open Peg Drop.
 
 There are 12 layouts, which repeat with more orange pieces and armor as the levels go up.
 
-## Privacy and storage
+## Privacy
 
-The game runs from a local server on `127.0.0.1`, has no dependencies, and makes no external requests. Progress is saved to `~/.copilot/extensions/peg-drop/artifacts/save.json`.
+The game runs from a local server on `127.0.0.1`, has no dependencies, makes no external requests, and stores nothing. Progress is not saved, so closing or reloading the panel starts again at level 1.
 
 ## Source
 
