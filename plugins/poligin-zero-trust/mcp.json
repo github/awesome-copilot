@@ -1,0 +1,33 @@
+{
+  "inputs": [
+    {
+      "id": "poligin_gateway_url",
+      "type": "promptString",
+      "description": "Poligin MCP Gateway Streamable HTTP URL",
+      "default": "http://localhost:8080/mcp"
+    },
+    {
+      "id": "poligin_tenant",
+      "type": "promptString",
+      "description": "Poligin Policy Tenant ID",
+      "default": "acme"
+    },
+    {
+      "id": "poligin_bearer_token",
+      "type": "promptString",
+      "description": "Okta OIDC or Microsoft Entra ID Bearer JWT Token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "poligin-gateway": {
+      "type": "http",
+      "url": "${input:poligin_gateway_url}",
+      "headers": {
+        "Authorization": "Bearer ${input:poligin_bearer_token}",
+        "X-Tenant-Id": "${input:poligin_tenant}",
+        "X-Agent-Id": "github-copilot"
+      }
+    }
+  }
+}

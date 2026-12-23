@@ -3538,6 +3538,12 @@
       }
     },
     {
+      "name": "poligin-zero-trust",
+      "source": "plugins/poligin-zero-trust",
+      "description": "Poligin Zero-Trust MCP Gateway & AI Agent Policy Guardrails for GitHub Copilot with Okta OIDC, Microsoft Entra ID, intent risk analysis, and preToolUse enforcement (https://www.poligin.com).",
+      "version": "1.0.0"
+    },
+    {
       "name": "postgres-skills",
       "description": "Expert PostgreSQL guidance and live database tools for Postgres anywhere, including local, self-hosted, containers, on-premises, AWS, Google Cloud, Azure Database for PostgreSQL, and Azure HorizonDB. Covers indexing, vector search and RAG, JSONB, partitioning, security, replication, and knowledge graphs with connection-aware guidance.",
       "version": "0.3.0",

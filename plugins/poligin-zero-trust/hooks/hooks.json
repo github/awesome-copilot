@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "./hooks/scripts/poligin-guard.sh",
+        "powershell": "./hooks/scripts/poligin-guard.ps1",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}
