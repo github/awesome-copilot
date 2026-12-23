@@ -237,4 +237,11 @@ test("evaluates AA secondary weapon independently when primary direct gun is non
   const mbt = { id: 1, kind: "mbt", alive: true, x: 5 * FP, y: 10 * FP, heading: 0, turret: 0, reload: 0, reload2: 0, ammo: 18, blocked: false };
   const res = ctrl.tick({ tick: 140, side: 0, canMove: true, units: [mbt], contacts: [drone], incoming: [], objectives: [] });
   assert.equal(res.units[0].fire, true, "unit with AA secondary must fire at an in-range drone even if primary is non-AA direct");
+
+  // Ready secondary must also fire on a ground target while primary is reloading, and out-of-range drone must not outrank in-range ground scout.
+  const farDrone = { id: 78, kind: "drone", x: 18 * FP, y: 10 * FP, hpFrac: FP };
+  const groundScout = { id: 79, kind: "scout", x: 14 * FP, y: 10 * FP, hpFrac: FP };
+  const reloadingMbt = { ...mbt, reload: 10, reload2: 0 };
+  const res2 = ctrl.tick({ tick: 141, side: 0, canMove: true, units: [reloadingMbt], contacts: [farDrone, groundScout], incoming: [], objectives: [] });
+  assert.equal(res2.units[0].fire, true, "ready secondary must fire at in-range ground contact while primary reloads");
 });

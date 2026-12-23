@@ -60,10 +60,10 @@ curl -fsSLO https://api.battle.training/sdk/arena-sim.mjs
 curl -fsSLO https://api.battle.training/sdk/local-test.mjs
 sha256sum arena-sim.mjs local-test.mjs
 
-# 2. Run inside an isolated environment (no host credentials, read-only current directory)
-node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family nature --seeds 10 --vs house-starter,brawler,holder,hunter --profile
-node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family city   --seeds 10 --vs house-starter,brawler,holder,hunter --profile
-node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family bridge --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+# 2. Run inside an isolated environment (preserve scripts/controller.js layout, read-only current directory)
+node --permission --allow-fs-read=. local-test.mjs ./scripts/controller.js --rules s3 --family nature --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+node --permission --allow-fs-read=. local-test.mjs ./scripts/controller.js --rules s3 --family city   --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+node --permission --allow-fs-read=. local-test.mjs ./scripts/controller.js --rules s3 --family bridge --seeds 10 --vs house-starter,brawler,holder,hunter --profile
 ```
 
 Check four signals in the output before uploading:

@@ -343,8 +343,13 @@
 
   function pickTarget(u, spec, contacts) {
     if (!Array.isArray(contacts) || contacts.length === 0) return null;
-    const canHitAir = Boolean(spec?.gun?.antiAir || spec?.secondary?.antiAir);
-    const maxRange = Number(spec?.gun?.maxRange ?? spec?.secondary?.maxRange ?? FP * 18);
+    const gun = spec?.gun;
+    const sec = spec?.secondary;
+    const gunAirRange = gun?.antiAir ? Number(gun.maxRange ?? 0) : 0;
+    const secAirRange = sec?.antiAir ? Number(sec.maxRange ?? 0) : 0;
+    const canHitAir = gunAirRange > 0 || secAirRange > 0;
+    const airRange = Math.max(gunAirRange, secAirRange);
+    const groundRange = Math.max(Number(gun?.maxRange ?? 0), Number(sec?.maxRange ?? 0));
 
     let bestContact = null;
     let bestScore = -Infinity;
@@ -353,9 +358,11 @@
       if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
       const targetIsAir = Boolean(state.rules?.units?.[c.kind]?.air || c.kind === "drone");
       if (targetIsAir && !canHitAir) continue;
+      const effectiveRange = targetIsAir ? airRange : groundRange;
+      if (effectiveRange <= 0) continue;
       const d = dist(u.x, u.y, c.x, c.y);
       const hpBonus = Number.isFinite(c.hpFrac) ? (1 - c.hpFrac / FP) * 14 : 0;
-      const inRangeBonus = d <= maxRange ? 14 : 0;
+      const inRangeBonus = d <= effectiveRange ? 14 : 0;
       const threatBonus = c.kind === "mbt" || c.kind === "artillery" ? 3 : 0;
       const score = inRangeBonus + hpBonus + threatBonus - d / (FP * 5);
       if (score > bestScore) {
@@ -520,7 +527,6 @@
           const aimY = Math.round(target.y);
           const hasAmmo = u.ammo === undefined || u.ammo === -1 || u.ammo > 0;
 
-          let primaryFiredOrHandled = false;
           if (gun.mode === "direct" && (!targetIsAir || gun.antiAir)) {
             order.aimAt = [aimX, aimY];
             const tol = Number(gun.aimTolerance ?? 102);
@@ -528,7 +534,6 @@
             const aimed = Math.abs(angleDiff(u.turret, desiredAngle)) <= tol;
             const clear = targetIsAir ? Boolean(gun.antiAir) : hasClearDirectLine(u, target, o.units, state.rules);
             if (targetDist <= gun.maxRange && clear && hasAmmo) {
-              primaryFiredOrHandled = true;
               if (u.kind !== "scout" && (targetDist <= gun.maxRange * 0.85 || (u.reload ?? 0) <= 10)) {
                 haltToShoot = true;
               }
@@ -539,12 +544,10 @@
           } else if (gun.mode === "indirect" && !targetIsAir) {
             if (hasAmmo && (u.reload ?? 1) === 0 && targetDist >= gun.minRange && targetDist <= gun.maxRange) {
               order.fire = [aimX, aimY];
-              primaryFiredOrHandled = true;
             }
           } else if (gun.mode === "lock" || gun.mode === "guided") {
             if (Number.isInteger(target.id) && targetDist <= gun.maxRange) {
               order.target = target.id;
-              primaryFiredOrHandled = true;
               const lockNeeded = Number(gun.lockTicks ?? 50);
               if (hasAmmo && (u.reload ?? 1) === 0 && u.lockTarget === target.id && (u.lockTicks ?? 0) >= lockNeeded && targetDist >= (gun.minRange ?? 0)) {
                 order.fire = true;
@@ -552,8 +555,8 @@
             }
           }
 
-          // Evaluate secondary weapon independently when primary gun did not handle the target (e.g. AA secondary vs drone).
-          if (!primaryFiredOrHandled && spec.secondary && targetDist <= spec.secondary.maxRange) {
+          // Evaluate secondary weapon whenever the primary did not emit a fire order (e.g. AA secondary or primary reloading).
+          if (order.fire === undefined && spec.secondary && targetDist <= spec.secondary.maxRange) {
             const secAllowed = !targetIsAir || Boolean(spec.secondary.antiAir);
             const secClear = targetIsAir ? secAllowed : hasClearDirectLine(u, target, o.units, state.rules);
             if (secAllowed && secClear) {
