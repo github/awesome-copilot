@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "openapi-to-application-python-fastapi",
+  "displayName": "OpenAPI to Application - Python FastAPI Plugin",
   "description": "Generate production-ready FastAPI applications from OpenAPI specifications. Includes project scaffolding, route generation, dependency injection, and Python best practices for async APIs.",
   "version": "1.0.0",
   "author": {

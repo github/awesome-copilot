@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "site-studio",
+  "displayName": "Site Studio Plugin",
   "description": "Plan, draft, and track a personal website section by section — a shared canvas where you and your agent author content, watch progress, and review every change.",
   "version": "1.0.2",
   "author": {
@@ -16,9 +17,6 @@
     "site-builder"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/site-studio"

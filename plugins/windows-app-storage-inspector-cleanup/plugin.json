@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "windows-app-storage-inspector-cleanup",
+  "displayName": "Windows App Storage Inspector & Cleanup Plugin",
   "description": "Inspect Windows application storage, understand local disk usage, and safely move approved cleanup items to the Recycle Bin.",
   "version": "1.0.3",
   "author": {
@@ -16,9 +17,6 @@
   ],
   "license": "MIT",
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/windows-app-storage-inspector-cleanup"
