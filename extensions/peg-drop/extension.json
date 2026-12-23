@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "peg-drop",
+      "displayName": "Peg Drop",
+      "description": "A turn-based peg-bouncing game for the side panel: aim, fire, and clear the orange pegs."
+    }
+  ]
+}

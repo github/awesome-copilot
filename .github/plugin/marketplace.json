@@ -3417,6 +3417,12 @@
       "version": "1.0.0"
     },
     {
+      "name": "peg-drop",
+      "source": "plugins/peg-drop",
+      "description": "Play a turn-based peg-bouncing game in the Copilot side panel.",
+      "version": "1.0.0"
+    },
+    {
       "name": "phoenix",
       "source": "plugins/phoenix",
       "description": "Phoenix AI observability skills for LLM application debugging, evaluation, and tracing. Includes CLI debugging tools, LLM evaluation workflows, and OpenInference tracing instrumentation.",

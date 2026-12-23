@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Peg Drop</title>
+<style>
+:root { --status-bar-color: #0c1630; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; background: #0c1630; color: #eaf1ff; font: 12px var(--font-sans, system-ui, sans-serif); user-select: none; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; }
+#score { font: 700 24px/1 var(--font-mono, Consolas, monospace); color: #ffd76a; }
+.meta { color: #a9b9de; margin-top: 4px; }
+.buttons { display: flex; gap: 6px; flex-shrink: 0; }
+#reset.confirm { background: #a03a08; border-color: #ff9d5c; }
+button { background: #1b2b57; color: inherit; border: 1px solid #4562a8; border-radius: 6px; padding: 5px 8px; font: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid #ffd76a; }
+main { flex: 1; min-height: 0; touch-action: none; }
+canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+canvas:focus-visible { outline: 2px solid #ffd76a; outline-offset: -2px; }
+footer { padding: 6px 8px 8px; text-align: center; color: #a9b9de; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <div><div id="score">0</div><div class="meta" id="meta"></div></div>
+  <div class="buttons"><button id="reset" title="Restart this level with a fresh board">Reset</button><button id="mute" aria-pressed="false">Mute</button></div>
+</header>
+<main><canvas id="table" tabindex="0" role="application" aria-label="Peg Drop board. Left and right arrows aim, Space fires."></canvas></main>
+<div id="status" class="sr-only" role="status"></div>
+<footer><div id="tips"></div>Aim and click, or &larr; &rarr; and Space.</footer>
+<script type="module" src="/game.js"></script>
+</body>
+</html>
