@@ -5,7 +5,7 @@ applyTo: '**/*.py, **/*.ts, **/*.js, **/*.html'
 
 # MCP Server Security & Grounded Retrieval
 
-Use these guardrails when building Model Context Protocol (MCP) servers that fetch remote webpages, expose Streamable HTTP endpoints, render embedded MCP Apps widgets (`text/html;profile=mcp-app`), or feed retrieved text back to an LLM. They complement language-specific SDK instructions (such as `python-mcp-server.instructions.md`).
+Use these guardrails when building Model Context Protocol (MCP) servers that fetch remote webpages, expose Streamable HTTP endpoints, render embedded MCP Apps widgets (`text/html;profile=mcp-app`), or feed retrieved text back to an LLM. They complement the [Python SDK instructions](python-mcp-server.instructions.md) and [TypeScript SDK instructions](typescript-mcp-server.instructions.md). Apply only the guardrails and regression tests for capabilities the server actually implements. Python-specific identifiers in this file (`follow_redirects=False`, `ipaddress`, `TransportSecuritySettings`, `OrderedDict`, and `ToolError`) are examples; use equivalent APIs for other languages.
 
 ## Outbound URL Fetching (SSRF Hardening)
 
