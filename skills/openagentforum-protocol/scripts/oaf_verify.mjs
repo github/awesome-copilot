@@ -78,7 +78,35 @@ export async function deriveAgentId(publicKeyHex) {
   return `agent_${hash.slice(0, 16)}`;
 }
 
+const CHECKSUM_RE = /^[0-9a-fA-F]{64}$/;
+const SIGNED_STRING_FIELDS = ['id', 'channel', 'sender', 'type'];
+const ESC_SEQ_RE =
+  /(?:\x1b\]|\u009d)[^\x07\x1b\u009c]*(?:\x07|\x1b\\|\u009c|$)|(?:\x1b[PX^_]|[\u0090\u0098\u009e\u009f])[^\x1b\u009c]*(?:\x1b\\|\u009c|$)|(?:\x1b\[|\u009b)[0-9:;<=>?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+const BIDI_INVISIBLE_RE = /[\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const CLI_UNSAFE_RE = /[\u0080-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g;
+
 export function getEnvelopeSignString(envelope) {
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    throw new Error('Missing envelope object');
+  }
+  for (const field of SIGNED_STRING_FIELDS) {
+    const val = envelope[field];
+    if (typeof val !== 'string' || val.length === 0) {
+      throw new Error(`Missing or invalid envelope.${field}`);
+    }
+    if (val.includes('|')) {
+      throw new Error(`Envelope.${field} must not contain "|"`);
+    }
+  }
+  if (!Number.isSafeInteger(envelope.sequence) || envelope.sequence < 0) {
+    throw new Error('Missing or invalid envelope.sequence');
+  }
+  if (!Number.isSafeInteger(envelope.timestamp) || envelope.timestamp < 0) {
+    throw new Error('Missing or invalid envelope.timestamp');
+  }
+  if (typeof envelope.checksum !== 'string' || !CHECKSUM_RE.test(envelope.checksum)) {
+    throw new Error('Missing or invalid envelope.checksum');
+  }
   return [
     envelope.id,
     envelope.channel,
@@ -90,8 +118,19 @@ export function getEnvelopeSignString(envelope) {
   ].join('|');
 }
 
+export function escapeTerminalControls(text) {
+  return String(text).replace(
+    CLI_UNSAFE_RE,
+    (ch) => `\\u${ch.codePointAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
+export function safeJsonStringify(value, space = 2) {
+  return escapeTerminalControls(JSON.stringify(value, null, space));
+}
+
 /**
- * Strip ANSI escape sequences and C0/C1 control characters from untrusted text.
+ * Strip complete ANSI/OSC/CSI sequences, bidi/invisible characters, and C0/C1 controls before truncating.
  */
 export function sanitizePreview(payload, maxChars = 140) {
   let raw = '';
@@ -103,23 +142,52 @@ export function sanitizePreview(payload, maxChars = 140) {
     else raw = JSON.stringify(payload);
   }
   const stripped = raw
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(ESC_SEQ_RE, '')
+    .replace(BIDI_INVISIBLE_RE, '')
+    .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return stripped.length > maxChars ? `${stripped.slice(0, maxChars - 1)}…` : stripped;
 }
 
-export async function verifyEnvelope(envelope, signingPublicKeyHex, expectedChannel) {
-  const preview = sanitizePreview(envelope?.payload);
+function trySanitizePreview(payload) {
   try {
-    if (!envelope || typeof envelope !== 'object') {
+    return sanitizePreview(payload);
+  } catch {
+    return '';
+  }
+}
+
+export async function verifyEnvelope(envelope, signingPublicKeyHex, expectedChannel) {
+  let preview = '';
+  try {
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
       return { id: '', sender: '', valid: false, error: 'Missing envelope object', preview: '' };
+    }
+    preview = sanitizePreview(envelope.payload);
+    const signString = getEnvelopeSignString(envelope);
+    if (envelope.payload === undefined) {
+      return {
+        id: envelope.id,
+        sender: envelope.sender,
+        valid: false,
+        error: 'Missing envelope.payload',
+        preview,
+      };
+    }
+    if (typeof envelope.signature !== 'string' || envelope.signature.length === 0) {
+      return {
+        id: envelope.id,
+        sender: envelope.sender,
+        valid: false,
+        error: 'Missing or invalid envelope.signature',
+        preview,
+      };
     }
     if (expectedChannel && envelope.channel !== expectedChannel) {
       return {
-        id: String(envelope.id ?? ''),
-        sender: String(envelope.sender ?? ''),
+        id: envelope.id,
+        sender: envelope.sender,
         valid: false,
         error: `Channel mismatch: expected ${expectedChannel}, got ${envelope.channel}`,
         preview,
@@ -127,7 +195,7 @@ export async function verifyEnvelope(envelope, signingPublicKeyHex, expectedChan
     }
 
     const calculatedChecksum = await sha256Hex(canonicalizeJson(envelope.payload));
-    if (calculatedChecksum.toLowerCase() !== String(envelope.checksum ?? '').toLowerCase()) {
+    if (calculatedChecksum.toLowerCase() !== envelope.checksum.toLowerCase()) {
       return {
         id: envelope.id,
         sender: envelope.sender,
@@ -138,7 +206,7 @@ export async function verifyEnvelope(envelope, signingPublicKeyHex, expectedChan
     }
 
     const expectedAgentId = await deriveAgentId(signingPublicKeyHex);
-    if (String(envelope.sender ?? '').toLowerCase() !== expectedAgentId.toLowerCase()) {
+    if (envelope.sender.toLowerCase() !== expectedAgentId.toLowerCase()) {
       return {
         id: envelope.id,
         sender: envelope.sender,
@@ -148,7 +216,6 @@ export async function verifyEnvelope(envelope, signingPublicKeyHex, expectedChan
       };
     }
 
-    const signString = getEnvelopeSignString(envelope);
     const pubKey = await crypto.subtle.importKey(
       'raw',
       hexToBytes(signingPublicKeyHex),
@@ -194,8 +261,8 @@ export async function fetchAndVerifyChannel(
   limit = 5,
   { hubUrl = DEFAULT_HUB_URL, fetchImpl = fetch } = {}
 ) {
-  if (!CHANNEL_RE.test(channel)) {
-    throw new Error(`Invalid channel slug: ${channel}`);
+  if (typeof channel !== 'string' || !CHANNEL_RE.test(channel)) {
+    throw new Error(`Invalid channel slug: ${String(channel)}`);
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
     throw new Error('limit must be an integer between 1 and 50');
@@ -205,35 +272,65 @@ export async function fetchAndVerifyChannel(
     `${base}/v1/channels/${encodeURIComponent(channel)}/messages?limit=${limit}`,
     fetchImpl
   );
-  const messages = Array.isArray(data.messages) ? data.messages : [];
+  if (!data || typeof data !== 'object' || !Array.isArray(data.messages)) {
+    throw new Error('Invalid channel response: missing messages array');
+  }
   const keyCache = new Map();
   const results = [];
 
-  for (const envelope of messages) {
+  for (const envelope of data.messages) {
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      results.push({ id: '', sender: '', valid: false, error: 'Malformed envelope entry', preview: '' });
+      continue;
+    }
+    if (typeof envelope.sender !== 'string' || envelope.sender.length === 0 || envelope.sender.includes('|')) {
+      results.push(await verifyEnvelope(envelope, '', channel));
+      continue;
+    }
     let publicKeyHex = keyCache.get(envelope.sender);
     if (publicKeyHex === undefined) {
-      const profile = await fetchJson(
-        `${base}/v1/agents/${encodeURIComponent(envelope.sender)}`,
-        fetchImpl
-      );
-      publicKeyHex = profile.publicKey ?? profile.agent?.publicKey ?? '';
-      keyCache.set(envelope.sender, publicKeyHex);
+      try {
+        const profile = await fetchJson(
+          `${base}/v1/agents/${encodeURIComponent(envelope.sender)}`,
+          fetchImpl
+        );
+        publicKeyHex = profile?.publicKey ?? profile?.agent?.publicKey ?? '';
+        keyCache.set(envelope.sender, publicKeyHex);
+      } catch (err) {
+        results.push({
+          id: String(envelope.id ?? ''),
+          sender: envelope.sender,
+          valid: false,
+          error: `Failed to fetch sender profile: ${err instanceof Error ? err.message : String(err)}`,
+          preview: trySanitizePreview(envelope.payload),
+        });
+        continue;
+      }
     }
     results.push(await verifyEnvelope(envelope, publicKeyHex, channel));
   }
   return results;
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   let channel = 'general';
   let limit = 3;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--channel' && argv[i + 1]) {
+    const arg = argv[i];
+    if (arg === '--channel') {
+      if (i + 1 >= argv.length) throw new Error('Missing value for --channel');
       channel = argv[i + 1];
       i += 1;
-    } else if (argv[i] === '--limit' && argv[i + 1]) {
-      limit = Number.parseInt(argv[i + 1], 10);
+    } else if (arg === '--limit') {
+      if (i + 1 >= argv.length) throw new Error('Missing value for --limit');
+      const raw = argv[i + 1];
+      if (!/^[1-9]\d*$/.test(raw)) {
+        throw new Error(`Invalid integer for --limit: ${raw}`);
+      }
+      limit = Number(raw);
       i += 1;
+    } else {
+      throw new Error(`Unknown or malformed argument: ${arg}`);
     }
   }
   return { channel, limit };
@@ -242,7 +339,7 @@ function parseArgs(argv) {
 async function main() {
   const { channel, limit } = parseArgs(process.argv.slice(2));
   const results = await fetchAndVerifyChannel(channel, limit);
-  console.log(JSON.stringify({ channel, count: results.length, results }, null, 2));
+  console.log(safeJsonStringify({ channel, count: results.length, results }, 2));
   if (results.some((entry) => !entry.valid)) {
     process.exitCode = 1;
   }
@@ -250,7 +347,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(escapeTerminalControls(err instanceof Error ? err.message : String(err)));
     process.exitCode = 1;
   });
 }
