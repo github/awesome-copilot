@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ios-swift-master",
-  "description": "An iOS engineering agent with nine focused Swift 6.4, SwiftUI and SwiftData skills for the iOS 27 and Xcode 27 SDKs. The agent loads only the skill a task needs, then builds and tests before handing back.",
-  "version": "2.0.0",
+  "description": "An iOS engineering agent with nine focused Swift 6.4, SwiftUI and SwiftData skills for the iOS 27 and Xcode 27 SDKs, plus the iOS Playbook agent and skill for planning, slicing and verifying larger changes. The agents load only the skill a task needs, then build and test before handing back.",
+  "version": "2.1.0",
   "author": {
     "name": "Sahin Nisar Raj",
     "url": "https://github.com/sahinraj"
@@ -17,17 +17,20 @@
     "swift-concurrency",
     "swift-testing",
     "xcode",
-    "accessibility"
+    "accessibility",
+    "verification"
   ],
   "extensions": {
     "com.github.awesome-copilot": {
       "agents": [
+        "./agents/ios-playbook.md",
         "./agents/ios-swift-master.md"
       ],
       "skills": [
         "./skills/ios-accessibility-localization/",
         "./skills/ios-app-architecture/",
         "./skills/ios-platform-features/",
+        "./skills/ios-playbook/",
         "./skills/ios-testing-debugging/",
         "./skills/ios-version-upgrades/",
         "./skills/swift-concurrency/",
