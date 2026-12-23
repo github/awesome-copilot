@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "poligin-gateway": {
+      "type": "streamable-http",
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "X-Tenant-Id": "acme",
+        "X-Agent-Id": "github-copilot"
+      }
+    }
+  }
+}

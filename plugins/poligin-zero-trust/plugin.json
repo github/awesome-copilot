@@ -1,0 +1,38 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "poligin-zero-trust",
+  "description": "Poligin Zero-Trust MCP Gateway & AI Agent Policy Guardrails for GitHub Copilot with Okta OIDC, Microsoft Entra ID, intent risk analysis, and preToolUse enforcement (https://www.poligin.com).",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "homepage": "https://www.poligin.com",
+  "author": {
+    "name": "Poligin",
+    "url": "https://www.poligin.com"
+  },
+  "repository": "https://github.com/poligin",
+  "keywords": [
+    "poligin",
+    "mcp",
+    "mcp-gateway",
+    "mcp-security",
+    "ai-governance",
+    "zero-trust",
+    "okta",
+    "entra-id",
+    "rbac",
+    "hooks"
+  ],
+  "extensions": {
+    "com.github.awesome-copilot": {
+      "agents": [
+        "./agents/poligin-policy-architect.md"
+      ],
+      "hooks": [
+        "./hooks/poligin-zero-trust/"
+      ],
+      "skills": [
+        "./skills/poligin-governance/"
+      ]
+    }
+  }
+}
