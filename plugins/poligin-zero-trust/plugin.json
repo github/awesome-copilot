@@ -15,19 +15,24 @@
     "mcp",
     "mcp-gateway",
     "mcp-security",
-    "ai-agent-governance",
+    "ai-governance",
     "zero-trust",
     "okta",
-    "microsoft-entra-id",
+    "entra-id",
     "rbac",
-    "abac",
-    "hooks",
-    "copilot"
+    "hooks"
   ],
-  "agents": "agents/",
-  "skills": [
-    "skills/"
-  ],
-  "hooks": "hooks/hooks.json",
-  "mcpServers": "mcp.json"
+  "extensions": {
+    "com.github.awesome-copilot": {
+      "agents": [
+        "./agents/poligin-policy-architect.md"
+      ],
+      "hooks": [
+        "./hooks/poligin-zero-trust/"
+      ],
+      "skills": [
+        "./skills/poligin-governance/"
+      ]
+    }
+  }
 }
