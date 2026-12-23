@@ -3379,7 +3379,7 @@
     {
       "name": "outlook-assistant",
       "description": "Microsoft Outlook email, calendar and contacts for Copilot. 22 MCP tools via Microsoft Graph, with a safety skill, a hook that asks before anything reaches other people, dry-run previews, read-only mode, per-session send limits and recipient allowlists. Works with Outlook.com and Microsoft 365.",
-      "version": "3.14.4",
+      "version": "3.14.5",
       "author": {
         "name": "Little Bear Apps",
         "url": "https://littlebearapps.com"
@@ -3400,8 +3400,8 @@
         "source": "github",
         "repo": "littlebearapps/outlook-assistant",
         "path": "plugins/outlook-assistant",
-        "ref": "v3.14.4",
-        "sha": "c127dd8a9da22095fbd729c63ae787ffdf6d6bbf"
+        "ref": "v3.14.5",
+        "sha": "842cf508ad40388ac90240823e7e421c7c535c16"
       }
     },
     {
