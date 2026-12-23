@@ -3,7 +3,7 @@ title: '01 · First Steps'
 description: 'Experience your first GitHub Copilot CLI demos and learn the three main interaction modes.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-07-17
+lastUpdated: 2026-12-18
 ---
 
 ![Chapter 01: First Steps](/images/learning-hub/copilot-cli-for-beginners/01/chapter-header.png)
@@ -400,7 +400,7 @@ That's it for getting started! As you become comfortable, you can explore additi
 | `/env` | Show loaded environment details — what instructions, MCP servers, skills, agents, and plugins are active |
 | `/init` | Initialize Copilot instructions for your repository |
 | `/mcp` | Manage MCP server configuration |
-| `/settings` | Open an interactive dialog to browse and edit all user settings in one place |
+| `/settings` | Open an interactive dialog to browse and edit all user settings in one place (`/config` opens the same dashboard) |
 | `/skills` | Manage skills for enhanced capabilities |
 
 > 💡 Agents are covered in [Chapter 04](https://github.com/github/copilot-cli-for-beginners/blob/main/04-agents-custom-instructions/README.md), skills are covered in [Chapter 05](https://github.com/github/copilot-cli-for-beginners/blob/main/05-skills/README.md), and MCP servers are covered in [Chapter 06](https://github.com/github/copilot-cli-for-beginners/blob/main/06-mcp-servers/README.md).
@@ -445,7 +445,7 @@ That's it for getting started! As you become comfortable, you can explore additi
 | `/usage` | Display session usage metrics and statistics |
 | `/session` | Show session info and workspace summary |
 | `/compact` | Summarize conversation to reduce context usage |
-| `/share` | Export session as markdown file or GitHub gist |
+| `/share` | Export session as a markdown file, GitHub gist, or self-contained HTML file (works even while a response is still generating) |
 
 ### Help and Feedback
 
@@ -455,7 +455,7 @@ That's it for getting started! As you become comfortable, you can explore additi
 | `/help` | Show all available commands |
 | `/changelog` | Display changelog for CLI versions |
 | `/feedback` | Submit feedback to GitHub |
-| `/theme` | View or set terminal theme |
+| `/theme` | View or set terminal theme (`/settings theme` opens a picker with a live preview) |
 
 ### Quick Shell Commands
 
