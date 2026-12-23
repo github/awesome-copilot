@@ -91,6 +91,29 @@ function brickPath(c, p, inset) {
     }
     c.closePath();
 }
+// Symbols identify the special kinds without relying on color. Blue is plain, and bombs have a fuse.
+const symbols = {
+    orange: Array.from({ length: 10 }, (_, i) => {
+        const a = (i * Math.PI) / 5, r = i % 2 ? 2.4 : 5.4;
+        return [Math.sin(a) * r, -Math.cos(a) * r];
+    }),
+    green: [[-1.5, -4.5], [1.5, -4.5], [1.5, -1.5], [4.5, -1.5], [4.5, 1.5], [1.5, 1.5], [1.5, 4.5], [-1.5, 4.5], [-1.5, 1.5], [-4.5, 1.5], [-4.5, -1.5], [-1.5, -1.5]],
+    purple: [[0, -5], [4, 0], [0, 5], [-4, 0]],
+};
+function drawSymbol(c, p) {
+    const points = symbols[p.kind];
+    if (!points) return;
+    c.beginPath();
+    const size = p.shape ? 0.68 : 1;
+    for (const [x, y] of points) c.lineTo(p.x + x * size, p.y + y * size);
+    c.closePath();
+    c.lineJoin = "round";
+    c.lineWidth = 2 * size;
+    c.strokeStyle = colors[p.kind][0];
+    c.stroke();
+    c.fillStyle = "#ffffff";
+    c.fill();
+}
 function drawPeg(c, p) {
     const tone = colors[p.kind];
     if (p.lit) {
@@ -121,7 +144,8 @@ function drawPeg(c, p) {
         if (p.hp > 1) disc(c, p.x, p.y, PEG + 2, "#dfe6f2");
         orb(c, p.x, p.y, PEG, tone, p.lit);
     }
-    if (p.kind === "bomb" && !p.lit) {
+    drawSymbol(c, p);
+    if (p.kind === "bomb") {
         c.strokeStyle = "#e8c48a";
         c.lineWidth = 1.5;
         c.beginPath();

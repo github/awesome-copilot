@@ -15,8 +15,8 @@ Then ask Copilot to open Peg Drop.
 ## How to play
 
 - Aim with the mouse and click to fire, or use the left and right arrow keys and Space. Hold Shift for fine aiming.
-- Clear every orange piece before you run out of balls. Landing in the moving bucket returns your ball.
-- Green pegs add a second ball, and purple pegs are worth bonus points.
+- Clear every orange piece, marked with a star, before you run out of balls. Landing in the moving bucket returns your ball.
+- Green pieces, marked with a plus, add a second ball. Purple pieces, marked with a diamond, are worth bonus points.
 - Bombs clear nearby pieces, silver-rimmed pieces take two hits, and pink bumpers never break.
 - **Reset** restarts the current level.
 

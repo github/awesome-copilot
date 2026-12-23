@@ -87,7 +87,7 @@ $("mute").onclick = (e) => {
     muted = !muted;
     e.currentTarget.textContent = muted ? "Unmute" : "Mute";
     e.currentTarget.setAttribute("aria-pressed", muted);
-    e.currentTarget.blur();
+    canvas.focus();
 };
 
 let resetTimer;
@@ -97,7 +97,7 @@ function disarmReset() {
     $("reset").textContent = "Reset";
     $("reset").classList.remove("confirm");
 }
-$("reset").onclick = (e) => {
+$("reset").onclick = () => {
     if (!resetTimer) {
         $("reset").textContent = "Sure?";
         $("reset").classList.add("confirm");
@@ -105,7 +105,7 @@ $("reset").onclick = (e) => {
         return;
     }
     disarmReset();
-    e.currentTarget.blur();
+    canvas.focus();
     game.events = [];
     game.start(game.level, game.levelScore);
     for (const key of Object.keys(fx)) fx[key] = [];
@@ -142,7 +142,7 @@ function draw() {
     const tips = [];
     if (game.pegs.some((p) => p.kind === "bomb")) tips.push("Bombs clear nearby pegs");
     if (game.pegs.some((p) => p.hp > 1)) tips.push("Silver takes 2 hits");
-    $("tips").textContent = tips.join(" \u00b7 ") || "Clear all the orange pegs";
+    $("tips").textContent = tips.join(" \u00b7 ") || "Clear all the orange star pegs";
 }
 
 // Frames are only drawn while something is moving, so an idle game uses no CPU.

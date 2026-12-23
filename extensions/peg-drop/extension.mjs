@@ -9,7 +9,7 @@ const assets = {
     "/engine.js": ["engine.js", "text/javascript"],
     "/art.js": ["art.js", "text/javascript"],
 };
-const servers = new Map();
+const servers = new Map(); // instanceId -> promise, so overlapping opens share one server
 
 async function handle(req, res) {
     const asset = assets[req.url.split("?")[0]];
@@ -30,7 +30,10 @@ async function startServer() {
             res.end();
         });
     });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
     return { server, url: `http://127.0.0.1:${server.address().port}/` };
 }
 
@@ -41,19 +44,23 @@ await joinSession({
         createCanvas({
             ...declaration,
             open: async (ctx) => {
-                let entry = servers.get(ctx.instanceId);
-                if (!entry) {
-                    entry = await startServer();
-                    servers.set(ctx.instanceId, entry);
+                let starting = servers.get(ctx.instanceId);
+                if (!starting) {
+                    starting = startServer();
+                    servers.set(ctx.instanceId, starting);
+                    starting.catch(() => {
+                        if (servers.get(ctx.instanceId) === starting) servers.delete(ctx.instanceId);
+                    });
                 }
-                return { title: declaration.displayName, url: entry.url };
+                return { title: declaration.displayName, url: (await starting).url };
             },
             onClose: async (ctx) => {
-                const entry = servers.get(ctx.instanceId);
-                if (!entry) return;
+                const starting = servers.get(ctx.instanceId);
+                if (!starting) return;
                 servers.delete(ctx.instanceId);
-                entry.server.close();
-                entry.server.closeAllConnections();
+                const { server } = await starting;
+                server.close();
+                server.closeAllConnections();
             },
         }),
     ] },
