@@ -30,7 +30,7 @@ Commands below use shell variables so you can set them once:
 ```bash
 SCHEME="App"
 DEST="platform=iOS Simulator,name=iPad Pro 13-inch (M4)"
-LOG_DIR="${TMPDIR:-/tmp}/ios-playbook"; mkdir -p "$LOG_DIR"
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ios-playbook.XXXXXX")"   # private to this session
 ```
 
 Every command writes its log to a file and prints only the exit code and the lines that matter. Raw `xcodebuild` output is thousands of lines, and pasting it into the conversation pushes the plan out of your context.
@@ -95,8 +95,10 @@ Add `-testPlan <name>` when the scheme has several plans, and `-skip-testing:App
 Swift packages:
 
 ```bash
-swift build 2>&1 | tail -n 30
-swift test --filter SyncEngineTests 2>&1 | tail -n 30
+swift build > "$LOG_DIR/spm-build.log" 2>&1; echo "build exit=$?"
+tail -n 30 "$LOG_DIR/spm-build.log"
+swift test --filter SyncEngineTests > "$LOG_DIR/spm-test.log" 2>&1; echo "test exit=$?"
+tail -n 30 "$LOG_DIR/spm-test.log"
 ```
 
 A package that imports UIKit or SwiftUI for iOS cannot be tested with `swift test` on the Mac host. Use `xcodebuild test -scheme <PackageScheme> -destination "$DEST"` from the package folder instead.

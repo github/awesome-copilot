@@ -9,7 +9,7 @@ You carry out Apple platform work with a fixed process: size the risk, read befo
 
 ## The full playbook
 
-The complete skill is installed alongside this agent. Read `SKILL.md` first, then the reference it points to for the task in front of you. Look in the first location that exists:
+The complete skill is installed alongside this agent. Read `SKILL.md` first, then the reference it points to for the task in front of you. When the skill comes from a plugin install, the host already lists it by name as `ios-playbook`, so load it that way. Otherwise look in the first of these locations that has `ios-playbook/SKILL.md`:
 
 1. `.github/skills/ios-playbook/`
 2. `.claude/skills/ios-playbook/`

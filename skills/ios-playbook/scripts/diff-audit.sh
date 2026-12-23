@@ -67,13 +67,17 @@ grep -E '\.swift$' "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
   awk -v f="$f" '{ printf "A\t%s\t%d\t%s\n", f, NR, $0 }' "$f"
 done >> "$TMP/lines.tsv"
 
+# The source text is everything after the third tab, so tabs inside the code
+# (tab indentation included) are kept.
+AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); return s }'
+
 # -------------------------------------------------------------------- the rules
 # rule <output file> <extended regex> [skip-comments]
 # Matches added lines in Swift files and writes "`file:line` code".
 rule() {
-  RE="$2" SKIP="${3:-yes}" awk -F'\t' '
+  RE="$2" SKIP="${3:-yes}" awk -F'\t' "$AWK_CODE"'
     $1 == "A" && $2 ~ /\.swift$/ {
-      text = $4
+      text = code($0)
       if (ENVIRON["SKIP"] == "yes" && text ~ /^[[:space:]]*\/\//) next
       if (text ~ ENVIRON["RE"]) {
         sub(/^[[:space:]]+/, "", text)
@@ -89,7 +93,9 @@ rule "$TMP/forced-all.txt"    'try!|[[:space:]]as![[:space:]]'
 grep -E '^`[^`:]*(Tests?/|Tests?[.]swift:)' "$TMP/forced-all.txt" > "$TMP/r-forced-tests.txt" || true
 grep -vE '^`[^`:]*(Tests?/|Tests?[.]swift:)' "$TMP/forced-all.txt" > "$TMP/b-forced.txt" || true
 rule "$TMP/b-lint.txt"        'swiftlint:disable|swift-format-ignore|swiftformat:disable' no
-rule "$TMP/b-disabled.txt"    '[.]disabled[(]|XCTSkip'
+# Swift Testing's .disabled trait takes a comment, if: or nothing. SwiftUI's
+# .disabled(_:) view modifier always takes a Bool, so it is not matched.
+rule "$TMP/b-disabled.txt"    '[.]disabled[(][[:space:]]*("|if:|[)])|XCTSkip'
 
 rule "$TMP/r-legacy.txt"      'DispatchQueue|DispatchGroup|DispatchSemaphore|OperationQueue|Task[.]detached|NSLock|os_unfair_lock'
 rule "$TMP/r-tasks.txt"       '(^|[^A-Za-z0-9_.])Task[[:space:]]*([(][^)]*[)])?[[:space:]]*[{]'
@@ -101,9 +107,9 @@ rule "$TMP/r-secrets.txt"     '([Pp]assword|secret|Secret|[Tt]oken|[Aa]pi_?[Kk]e
 
 # Possible force unwraps: an identifier, ")" or "]" followed by "!" that is not
 # "!=". try! and as! are reported separately, so they are removed first.
-awk -F'\t' '
+awk -F'\t' "$AWK_CODE"'
   $1 == "A" && $2 ~ /\.swift$/ {
-    text = $4
+    text = code($0)
     if (text ~ /^[[:space:]]*\/\//) next
     probe = text
     gsub(/try!/, "try", probe)
@@ -117,7 +123,7 @@ awk -F'\t' '
 
 # Functions removed from test files whose name does not reappear in the same
 # file. A test that was only edited keeps its name, so it is not listed.
-awk -F'\t' '
+awk -F'\t' "$AWK_CODE"'
   function fname(s,   m) {
     if (match(s, /func[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/)) {
       m = substr(s, RSTART, RLENGTH)
@@ -128,7 +134,7 @@ awk -F'\t' '
   }
   $2 !~ /\.swift$/ { next }
   $2 !~ /Tests?\// && $2 !~ /Tests?\.swift$/ { next }
-  { name = fname($4); if (name == "") next }
+  { name = fname(code($0)); if (name == "") next }
   $1 == "A" { added[$2 SUBSEP name] = 1; next }
   $1 == "D" { removed[++count] = $2 SUBSEP name }
   END {

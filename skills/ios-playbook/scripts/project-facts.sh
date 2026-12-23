@@ -23,11 +23,14 @@ TMP="$(mktemp -d 2>/dev/null || mktemp -d -t iosplaybook)"
 trap 'rm -rf "$TMP"' EXIT
 
 # find_files <find expression>: paths relative to the root, build and
-# dependency folders skipped.
+# dependency folders skipped. The lists are one path per line, so a path with
+# a newline in it is skipped rather than split into two wrong paths.
+NL='
+'
 find_files() {
   find . \( -name .git -o -name .build -o -name DerivedData -o -name Pods \
             -o -name Carthage -o -name node_modules -o -name .swiftpm \
-            -o -name xcuserdata -o -name SourcePackages \) -prune \
+            -o -name xcuserdata -o -name SourcePackages -o -name "*$NL*" \) -prune \
          -o "$@" -print 2>/dev/null | sed 's|^\./||' | sort
 }
 
@@ -103,7 +106,7 @@ setting() {
   tr '\n' '\0' < "$TMP/settings.txt" \
     | xargs -0 grep -hE -- "^[[:space:]]*\"?$1\"?(\[[^]]*\])?[[:space:]]*=" /dev/null 2>/dev/null \
     | sed -E 's/[[:space:]]*\/\/.*$//; s/[[:space:]]*;[[:space:]]*$//' \
-    | sed -E 's/^[^=]*=[[:space:]]*//; s/^"//; s/"$//' \
+    | sed -E 's/^([^=[]*)\[[^]]*\]/\1/; s/^[^=]*=[[:space:]]*//; s/^"//; s/"$//' \
     | sort | uniq -c | sort -rn \
     | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "%s (%d)\n", $0, n }'
 }
