@@ -211,3 +211,30 @@ test("handles malformed observations safely without throwing or mutating inputs"
   const res = ctrl.tick(frozenObs);
   assert.deepEqual(JSON.parse(JSON.stringify(res)), { units: [] });
 });
+
+test("exact DDA grid traversal blocks direct shots clipping a building corner", () => {
+  const ctrl = loadController();
+  const terrain = new Array(20 * 20).fill(0);
+  // Building at tile (6, 5) clipped by diagonal ray from (5.5, 5.45) to (10.5, 10.45)
+  terrain[5 * 20 + 6] = 8;
+  const map = { width: 20, height: 20, terrain, heights: new Array(400).fill(10) };
+  ctrl.hello({ side: 0, rules: makeRules(), map, objectives: [] });
+
+  const shooter = { id: 1, kind: "mbt", alive: true, x: Math.round(5.5 * FP), y: Math.round(5.45 * FP), heading: 512, turret: 512, reload: 0, ammo: 18, blocked: false };
+  const enemy = { id: 2, kind: "mbt", x: Math.round(10.5 * FP), y: Math.round(10.45 * FP), hpFrac: FP };
+  const res = ctrl.tick({ tick: 130, side: 0, canMove: true, units: [shooter], contacts: [enemy], incoming: [], objectives: [] });
+  assert.equal(res.units[0].fire, undefined, "must not fire when a building tile is clipped near its corner");
+});
+
+test("evaluates AA secondary weapon independently when primary direct gun is non-AA", () => {
+  const ctrl = loadController();
+  const map = { width: 20, height: 20, terrain: new Array(400).fill(0), heights: new Array(400).fill(10) };
+  const rules = makeRules();
+  rules.units.mbt.secondary = { maxRange: FP * 12, antiAir: true, aimTolerance: 128 };
+  ctrl.hello({ side: 0, rules, map, objectives: [] });
+
+  const drone = { id: 77, kind: "drone", x: 12 * FP, y: 10 * FP, hpFrac: FP };
+  const mbt = { id: 1, kind: "mbt", alive: true, x: 5 * FP, y: 10 * FP, heading: 0, turret: 0, reload: 0, reload2: 0, ammo: 18, blocked: false };
+  const res = ctrl.tick({ tick: 140, side: 0, canMove: true, units: [mbt], contacts: [drone], incoming: [], objectives: [] });
+  assert.equal(res.units[0].fire, true, "unit with AA secondary must fire at an in-range drone even if primary is non-AA direct");
+});

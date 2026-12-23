@@ -192,24 +192,61 @@
     const d = dist(u.x, u.y, target.x, target.y);
     if (!Number.isFinite(d) || d <= 0) return false;
 
-    // Step along the direct shot ray in half-tile increments to detect ruins, buildings, and dense forest.
-    const steps = Math.min(256, Math.max(1, Math.ceil((d / FP) * 2)));
+    // Exact 2D DDA grid traversal visiting every tile crossed by the ray (no missed building corners).
+    const x0 = u.x / FP;
+    const y0 = u.y / FP;
+    const x1 = target.x / FP;
+    const y1 = target.y / FP;
+    let tx = Math.floor(x0);
+    let ty = Math.floor(y0);
+    const endTx = Math.floor(x1);
+    const endTy = Math.floor(y1);
+
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+    const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
+    let tMaxX = stepX > 0 ? ((tx + 1 - x0) * tDeltaX) : stepX < 0 ? ((x0 - tx) * tDeltaX) : Infinity;
+    let tMaxY = stepY > 0 ? ((ty + 1 - y0) * tDeltaY) : stepY < 0 ? ((y0 - ty) * tDeltaY) : Infinity;
+
     const forestStop = Number(rules?.forestStopsShellsAfter ?? 4);
     let forestTiles = 0;
-    let lastForestIdx = -1;
     const speedTable = rules?.terrainSpeed;
+    const maxSteps = Math.min(512, Math.abs(endTx - tx) + Math.abs(endTy - ty) + 2);
 
-    for (let s = 1; s < steps; s++) {
-      const frac = s / steps;
-      const sx = u.x + (target.x - u.x) * frac;
-      const sy = u.y + (target.y - u.y) * frac;
-      const idx = tileIndex(Math.floor(sx / FP), Math.floor(sy / FP));
+    for (let step = 0; step < maxSteps; step++) {
+      if (tx === endTx && ty === endTy) break;
+      if (tMaxX < tMaxY) {
+        tx += stepX;
+        tMaxX += tDeltaX;
+      } else if (tMaxY < tMaxX) {
+        ty += stepY;
+        tMaxY += tDeltaY;
+      } else {
+        // Exact corner crossing: check both adjacent tiles along the corner before stepping diagonally.
+        const adjA = tileIndex(tx + stepX, ty);
+        const adjB = tileIndex(tx, ty + stepY);
+        for (const aIdx of [adjA, adjB]) {
+          if (aIdx < 0 || aIdx >= terrain.length) return false;
+          const aCls = terrain[aIdx];
+          if (aCls === 6 || aCls === 8) return false;
+          if (speedTable && aCls > 7 && Number(speedTable[aCls] ?? 0) === 0) return false;
+        }
+        tx += stepX;
+        ty += stepY;
+        tMaxX += tDeltaX;
+        tMaxY += tDeltaY;
+      }
+      if (tx === endTx && ty === endTy) break;
+
+      const idx = tileIndex(tx, ty);
       if (idx < 0 || idx >= terrain.length) return false;
       const cls = terrain[idx];
       // Ruins (6) and buildings (8, or any non-water/non-rock impassable urban blocker) stop direct shells.
       if (cls === 6 || cls === 8) return false;
-      if (cls === 1 && idx !== lastForestIdx) {
-        lastForestIdx = idx;
+      if (cls === 1) {
         forestTiles++;
         if (forestTiles >= forestStop) return false;
       }
@@ -483,13 +520,15 @@
           const aimY = Math.round(target.y);
           const hasAmmo = u.ammo === undefined || u.ammo === -1 || u.ammo > 0;
 
-          if (gun.mode === "direct") {
+          let primaryFiredOrHandled = false;
+          if (gun.mode === "direct" && (!targetIsAir || gun.antiAir)) {
             order.aimAt = [aimX, aimY];
             const tol = Number(gun.aimTolerance ?? 102);
             const desiredAngle = angleTo(u.x, u.y, aimX, aimY);
             const aimed = Math.abs(angleDiff(u.turret, desiredAngle)) <= tol;
             const clear = targetIsAir ? Boolean(gun.antiAir) : hasClearDirectLine(u, target, o.units, state.rules);
             if (targetDist <= gun.maxRange && clear && hasAmmo) {
+              primaryFiredOrHandled = true;
               if (u.kind !== "scout" && (targetDist <= gun.maxRange * 0.85 || (u.reload ?? 0) <= 10)) {
                 haltToShoot = true;
               }
@@ -497,21 +536,33 @@
                 order.fire = true;
               }
             }
-          } else if (gun.mode === "indirect") {
+          } else if (gun.mode === "indirect" && !targetIsAir) {
             if (hasAmmo && (u.reload ?? 1) === 0 && targetDist >= gun.minRange && targetDist <= gun.maxRange) {
               order.fire = [aimX, aimY];
+              primaryFiredOrHandled = true;
             }
           } else if (gun.mode === "lock" || gun.mode === "guided") {
             if (Number.isInteger(target.id) && targetDist <= gun.maxRange) {
               order.target = target.id;
+              primaryFiredOrHandled = true;
               const lockNeeded = Number(gun.lockTicks ?? 50);
               if (hasAmmo && (u.reload ?? 1) === 0 && u.lockTarget === target.id && (u.lockTicks ?? 0) >= lockNeeded && targetDist >= (gun.minRange ?? 0)) {
                 order.fire = true;
               }
             }
-          } else if (spec.secondary && (u.reload2 ?? 1) === 0 && targetDist <= spec.secondary.maxRange) {
-            if (!targetIsAir || spec.secondary.antiAir) {
-              order.fire = true;
+          }
+
+          // Evaluate secondary weapon independently when primary gun did not handle the target (e.g. AA secondary vs drone).
+          if (!primaryFiredOrHandled && spec.secondary && targetDist <= spec.secondary.maxRange) {
+            const secAllowed = !targetIsAir || Boolean(spec.secondary.antiAir);
+            const secClear = targetIsAir ? secAllowed : hasClearDirectLine(u, target, o.units, state.rules);
+            if (secAllowed && secClear) {
+              order.aimAt = [aimX, aimY];
+              const secTol = Number(spec.secondary.aimTolerance ?? gun.aimTolerance ?? 128);
+              const secAimed = Math.abs(angleDiff(u.turret ?? u.heading, angleTo(u.x, u.y, aimX, aimY))) <= secTol;
+              if ((u.reload2 ?? 1) === 0 && secAimed) {
+                order.fire = true;
+              }
             }
           }
         }

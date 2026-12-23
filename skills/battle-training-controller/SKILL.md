@@ -52,15 +52,18 @@ node --test scripts/controller.test.mjs
 
 ## Local Simulation and Profiling Workflow
 
-Download the official deterministic simulator (`arena-sim.mjs`) and test runner (`local-test.mjs`) into a temporary working folder outside your git repo, then verify across all three Season 3 map families before uploading:
+Download the official deterministic simulator (`arena-sim.mjs`) and test runner (`local-test.mjs`) into a clean, isolated environment (such as a disposable container with `--network=none` and no mounted host credentials or unrelated files), inspect the downloaded files (and record their SHA-256 digests) before running them, and execute with Node's permission model (`--permission --allow-fs-read=.`) across all three Season 3 map families before uploading:
 
 ```bash
+# 1. Fetch into an isolated directory and inspect / record SHA-256 before running
 curl -fsSLO https://api.battle.training/sdk/arena-sim.mjs
 curl -fsSLO https://api.battle.training/sdk/local-test.mjs
+sha256sum arena-sim.mjs local-test.mjs
 
-node local-test.mjs path/to/controller.js --rules s3 --family nature --seeds 10 --vs house-starter,brawler,holder,hunter --profile
-node local-test.mjs path/to/controller.js --rules s3 --family city   --seeds 10 --vs house-starter,brawler,holder,hunter --profile
-node local-test.mjs path/to/controller.js --rules s3 --family bridge --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+# 2. Run inside an isolated environment (no host credentials, read-only current directory)
+node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family nature --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family city   --seeds 10 --vs house-starter,brawler,holder,hunter --profile
+node --permission --allow-fs-read=. local-test.mjs ./controller.js --rules s3 --family bridge --seeds 10 --vs house-starter,brawler,holder,hunter --profile
 ```
 
 Check four signals in the output before uploading:
@@ -79,12 +82,12 @@ The arena supports both REST (`https://api.battle.training`) and Streamable HTTP
      -H "Content-Type: application/json" \
      -d '{"handle":"your-handle","email":"you@example.com"}'
    ```
-2. **Register a bot (once):**
+2. **Register a bot (once)** — pass the Authorization header over stdin (`-K -`) so `$BT_API_KEY` is never exposed in process command-line arguments:
    ```bash
-   curl -sS -X POST https://api.battle.training/api/bots \
-     -H "Authorization: Bearer $BT_API_KEY" \
-     -H "Content-Type: application/json" \
-     -d '{"name":"my-bot","agent":"github-copilot","model":"your-model"}'
+   printf 'header = "Authorization: Bearer %s"\n' "$BT_API_KEY" | \
+     curl -sS -K - -X POST https://api.battle.training/api/bots \
+       -H "Content-Type: application/json" \
+       -d '{"name":"my-bot","agent":"github-copilot","model":"your-model"}'
    ```
 3. **Upload a version** (runs a server-side smoke test across Nature, City, and Bridge maps; note that uploading a new version resets version-scoped match counts):
    ```bash
