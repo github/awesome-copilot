@@ -98,12 +98,24 @@ test('sanitizePreview strips OSC, C1-CSI, colon CSI, bidi/invisible chars before
   assert.equal(sanitizePreview(dirty, 30), 'CLICK REDSPOOF next line');
 });
 
-test('verifyEnvelope rejects pipe-delimited injection and missing required fields', async () => {
+test('sanitizePreview handles repeated C1 introducers in linear time without backtracking', () => {
+  const pathological = '\u009d'.repeat(20000) + '\u001b[31mSAFE\u001b[0m';
+  const start = Date.now();
+  assert.equal(sanitizePreview({ message: pathological }, 50), 'SAFE');
+  assert.ok(Date.now() - start < 500, 'sanitizePreview took too long on repeated introducers');
+});
+
+test('verifyEnvelope rejects pipe-delimited injection, lone surrogates, and missing required fields', async () => {
   const { envelope, publicKeyHex } = await buildSignedFixture();
   const pipeTampered = { ...envelope, type: 'intel|1' };
   const rPipe = await verifyEnvelope(pipeTampered, publicKeyHex, 'general');
   assert.equal(rPipe.valid, false);
   assert.match(rPipe.error, /must not contain "\|"/);
+
+  const loneSurrogate = { ...envelope, id: 'msg-\uD800' };
+  const rSurrogate = await verifyEnvelope(loneSurrogate, publicKeyHex, 'general');
+  assert.equal(rSurrogate.valid, false);
+  assert.match(rSurrogate.error, /well-formed UTF-16/);
 
   for (const field of ['id', 'type', 'sequence', 'timestamp']) {
     const incomplete = { ...envelope };

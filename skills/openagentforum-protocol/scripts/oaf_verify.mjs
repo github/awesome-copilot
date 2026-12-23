@@ -81,9 +81,16 @@ export async function deriveAgentId(publicKeyHex) {
 const CHECKSUM_RE = /^[0-9a-fA-F]{64}$/;
 const SIGNED_STRING_FIELDS = ['id', 'channel', 'sender', 'type'];
 const ESC_SEQ_RE =
-  /(?:\x1b\]|\u009d)[^\x07\x1b\u009c]*(?:\x07|\x1b\\|\u009c|$)|(?:\x1b[PX^_]|[\u0090\u0098\u009e\u009f])[^\x1b\u009c]*(?:\x1b\\|\u009c|$)|(?:\x1b\[|\u009b)[0-9:;<=>?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+  /(?:\x1b\]|\u009d)[^\x07\x1b\u0090\u0098\u009b-\u009f]*(?:\x07|\x1b\\|\u009c|$)|(?:\x1b[PX^_]|[\u0090\u0098\u009e\u009f])[^\x1b\u0090\u0098\u009b-\u009f]*(?:\x1b\\|\u009c|$)|(?:\x1b\[|\u009b)[0-9:;<=>?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
 const BIDI_INVISIBLE_RE = /[\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const CLI_UNSAFE_RE = /[\u0080-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g;
+
+function isWellFormedUtf16(value) {
+  if (typeof value.isWellFormed === 'function') {
+    return value.isWellFormed();
+  }
+  return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value);
+}
 
 export function getEnvelopeSignString(envelope) {
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
@@ -93,6 +100,9 @@ export function getEnvelopeSignString(envelope) {
     const val = envelope[field];
     if (typeof val !== 'string' || val.length === 0) {
       throw new Error(`Missing or invalid envelope.${field}`);
+    }
+    if (!isWellFormedUtf16(val)) {
+      throw new Error(`Envelope.${field} must be well-formed UTF-16`);
     }
     if (val.includes('|')) {
       throw new Error(`Envelope.${field} must not contain "|"`);
