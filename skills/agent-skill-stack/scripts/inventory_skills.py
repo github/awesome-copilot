@@ -72,7 +72,10 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             block: list[str] = []
             i += 1
             while i < end and (not lines[i].strip() or lines[i][:1].isspace()):
-                block.append(lines[i].strip())
+                part = lines[i].strip()
+                # Comments are not plain scalar content, but are literal text in block scalars.
+                if block_header or not part.startswith("#"):
+                    block.append(part)
                 i += 1
             data[key] = (" " if mode == ">" else "\n").join(part for part in block if part)
             continue
