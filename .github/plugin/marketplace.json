@@ -2491,6 +2491,12 @@
       }
     },
     {
+      "name": "ios-swift-master",
+      "source": "plugins/ios-swift-master",
+      "description": "An iOS engineering agent with nine focused Swift 6.4, SwiftUI and SwiftData skills for the iOS 27 and Xcode 27 SDKs. The agent loads only the skill a task needs, then builds and tests before handing back.",
+      "version": "2.0.0"
+    },
+    {
       "name": "java-development",
       "source": "plugins/java-development",
       "description": "Comprehensive collection of prompts and instructions for Java development including Spring Boot, Quarkus, testing, documentation, and best practices.",
