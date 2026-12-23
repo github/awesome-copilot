@@ -1809,6 +1809,7 @@ async function main() {
   const pluginsData = generatePluginsData(gitDates, resourceIndex, commitSha);
   await loadExternalPluginReadmes(pluginsData.items);
   const plugins = pluginsData.items;
+  plugins.sort((a, b) => a.name.localeCompare(b.name));
   console.log(
     `✓ Generated ${plugins.length} plugins (${pluginsData.filters.tags.length} tags)`
   );
