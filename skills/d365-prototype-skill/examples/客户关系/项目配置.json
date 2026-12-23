@@ -1,0 +1,328 @@
+{
+  "app": { "name": "仙乐健康全球客户关系管理系统" },
+  "fields": "实体字段表.xlsx",
+
+  "areas": [
+    { "key": "sales", "label": "销售事业部", "badge": "XS",
+      "groups": [ { "title": "总览", "items": ["view-dashboard"] },
+                  { "title": "客户与销售", "items": ["view-accounts", "view-contacts", "view-leads", "view-opportunities"] },
+                  { "title": "市场与活动", "items": ["view-campaigns", "view-activities"] },
+                  { "title": "核价", "items": ["view-costingsheets"] } ] }
+  ],
+
+  "dashboards": [
+    { "id": "view-dashboard", "label": "销售仪表板", "icon": "dashboard", "cols": 3,
+      "cards": [
+        { "type": "stat", "span": 1, "label": "累计客户数",
+          "count": "accounts" },
+        { "type": "stat", "span": 1, "label": "在跟商机总金额",
+          "sum": { "entity": "opportunities", "field": "new_estimatedvalue" },
+          "trend": "+12.5%", "dir": "up", "caption": "较上季度" },
+        { "type": "stat", "span": 1, "label": "在跟线索数",
+          "count": "leads", "trend": "与上月持平" },
+
+        { "type": "funnel", "span": 2, "title": "商机阶段金额漏斗",
+          "entity": "opportunities", "groupBy": "new_opportunitystage",
+          "value": "new_estimatedvalue" },
+        { "type": "pie", "span": 1, "title": "客户地域分布",
+          "entity": "accounts", "groupBy": "new_geography" },
+
+        { "type": "stacked", "span": 2, "title": "近四月销售额（按区域）",
+          "categories": ["7月", "8月", "9月", "10月"],
+          "series": [
+            { "label": "中国", "values": [1800000, 2200000, 2600000, 3200000] },
+            { "label": "亚太", "values": [900000, 1100000, 1400000, 1800000] },
+            { "label": "欧洲", "values": [700000, 800000, 1000000, 1500000] },
+            { "label": "北美", "values": [600000, 900000, 1000000, 1500000] }
+          ] },
+        { "type": "table", "span": 1, "title": "重点客户",
+          "entity": "accounts", "columns": ["name", "new_terminalscale", "statuscode"],
+          "sort": "new_terminalscale", "order": "desc", "limit": 5 },
+
+        { "type": "bar", "span": 3, "title": "线索来源分布",
+          "entity": "leads", "groupBy": "new_leadsource" }
+      ] }
+  ],
+
+  "entities": {
+    "accounts": {
+      "sheet": "Account", "label": "客户", "primary": "name",
+      "activities": true, "icon": "building",
+
+      "list": {
+        "name": "我的活跃客户",
+        "columns": ["name", "new_geography", "new_customertype", "new_terminalscale", "statuscode"],
+        "rows": [
+          { "name": "仙乐健康科技股份有限公司", "new_geography": "中国", "new_customertype": "企业", "new_terminalscale": "50000000", "statuscode": "活动", "new_employeecount": "1200", "new_creditlimit": "2000000" },
+          { "name": "仙乐健康（香港）控股有限公司", "new_geography": "中国", "new_customertype": "企业", "new_terminalscale": "68000000", "statuscode": "活动", "new_employeecount": "260" },
+          { "name": "亚太营养控股有限公司", "new_geography": "亚太", "new_customertype": "企业", "new_parentaccount": "仙乐健康（香港）控股有限公司", "new_terminalscale": "18000000", "statuscode": "活动" },
+          { "name": "Nordic Health GmbH", "new_geography": "欧洲", "new_customertype": "企业", "new_terminalscale": "9000000", "statuscode": "非活动" },
+          { "name": "北美健康通路公司", "new_geography": "北美", "new_customertype": "企业", "new_terminalscale": "13500000", "statuscode": "活动" },
+          { "name": "康和药业集团", "new_geography": "中国", "new_customertype": "政府", "new_terminalscale": "22000000", "statuscode": "活动" },
+          { "name": "悦己营养工作室", "new_geography": "中国", "new_customertype": "个人", "new_terminalscale": "2600000", "statuscode": "活动" }
+        ]
+      },
+
+      "form": {
+        "record": {
+          "name": "仙乐健康科技股份有限公司", "new_geography": "中国", "new_customertype": "企业",
+          "new_parentaccount": "仙乐健康（香港）控股有限公司",
+          "new_terminalscale": "50000000", "statuscode": "活动", "new_statusreason": "在用",
+          "new_targetmargin": "24", "new_employeecount": "1200", "new_creditlimit": "2000000",
+          "new_credithold": "否", "new_vip": "是", "new_customerclass": "S级",
+          "new_notes": "全球三大生产基地，ODM 为主，2026 年起转向自有品牌。"
+        },
+        "header": [ { "field": "new_geography", "label": "归属地域" },
+                    { "field": "statuscode", "label": "状态" } ],
+        "buttons": [ { "id": "submit-approval", "label": "提交审批", "icon": "send" },
+                     { "id": "configure-customerclass", "label": "分类规则", "icon": "gear",
+                       "dialog": "custompage-customerclass" } ],
+
+        "uiRules": [
+          { "when": "new_customertype == 个人",
+            "hide": { "fields": ["new_creditlimit", "new_credithold"] } }
+        ],
+
+        "bpf": {
+          "name": "客户生命周期管理",
+          "duration": "当前阶段已开启 4 小时",
+          "activeStage": 3,
+          "stages": [
+            { "label": "准入评估", "fields": ["new_customertype", "new_geography"] },
+            { "label": "信用评估", "fields": ["new_creditlimit", "new_credithold"] },
+            { "label": "合作洽谈", "fields": ["new_targetmargin", "new_terminalscale"] },
+            { "label": "合同签署", "fields": ["new_parentaccount", "new_vip"] },
+            { "label": "持续服务", "fields": ["new_statusreason", "new_employeecount"] },
+            { "label": "续约评估", "fields": ["new_customerclass", "new_notes"] }
+          ]
+        },
+
+        "dialog": {
+          "id": "custompage-customerclass",
+          "title": "客户分类规则配置",
+          "fields": ["new_customerclass", "new_targetmargin"],
+          "cards": [
+            { "title": "按毛利率自动分级",
+              "desc": "毛利率不低于 35% 记为 S 级，25%~35% 记为 A 级，低于 15% 记为 F 级。" },
+            { "title": "按终端规模自动分级",
+              "desc": "终端规模每满 5000 万升一级，不足 300 万降一级，最终取两档中较高的一档。" }
+          ],
+          "confirm": "保存规则",
+          "confirmMsg": "客户分类规则已保存！"
+        },
+
+        "tabs": [
+          { "name": "摘要", "sections": [
+            { "title": "客户基本信息", "cols": 2,
+              "fields": ["name", "new_geography", "new_customertype", "new_parentaccount",
+                         "new_terminalscale", "new_targetmargin", "new_employeecount"] },
+            { "title": "信用与状态", "cols": 2,
+              "fields": ["new_creditlimit", "new_credithold", "new_vip", "new_statusreason"] },
+            { "type": "subgrid", "entity": "Contacts", "title": "关键联系人",
+              "parentField": "new_company",
+              "columns": ["new_fullname", "new_jobtitle", "new_company", "new_mobilephone"],
+              "rows": [
+                { "new_fullname": "陈立信", "new_jobtitle": "采购总监", "new_company": "仙乐健康科技股份有限公司", "new_email": "chen@xianle.com", "new_mobilephone": "138-0013-8001", "new_primarycontact": "是" },
+                { "new_fullname": "王珊", "new_jobtitle": "质量负责人", "new_company": "仙乐健康科技股份有限公司", "new_email": "wang@xianle.com", "new_mobilephone": "139-0013-8002", "new_primarycontact": "否" }
+              ],
+              "actions": [ { "label": "新建联系人", "icon": "plus", "msg": "即将打开新建联系人向导..." } ] },
+            { "type": "qvf", "target": "Account", "title": "关联母公司关键信息",
+              "fields": ["name", "new_geography", "new_employeecount"] },
+            { "type": "timeline", "title": "时间线", "items": [
+              { "icon": "phone", "title": "电话沟通", "date": "2026-10-12 15:20",
+                "desc": "与采购总监确认 Q4 订单排期，产能可覆盖。" },
+              { "icon": "mail", "title": "电子邮件", "date": "2026-10-09 09:05",
+                "desc": "发送新版质量协议，等待对方盖章回传。" }
+            ] }
+          ]},
+          { "name": "详细信息", "sections": [
+            { "title": "分类与备注", "cols": 1, "fields": ["new_customerclass", "new_notes"] }
+          ]},
+          { "name": "审计信息", "sections": [
+            { "title": "审计信息", "cols": 3, "readonly": true,
+              "fields": ["name", "new_geography", "statuscode"] }
+          ]}
+        ],
+
+        "rules": [
+          { "when": "new_targetmargin < 25 and new_creditlimit < 3000000",
+            "warn": "毛利率低于 25% 且信用额度不足 300 万，需上级审批后方可提交。",
+            "disable": ["submit-approval"] }
+        ]
+      }
+    },
+
+    "activities": {
+      "sheet": "Activities", "label": "活动", "primary": "name", "icon": "clock",
+      "list": {
+        "name": "我负责的活动",
+        "columns": ["name", "new_activitytype", "new_duedate"],
+        "rows": [
+          { "name": "Q4 订单排期确认", "new_activitytype": "电话呼叫", "new_duedate": "2026-10-20 10:00", "new_regarding": "仙乐健康科技股份有限公司" },
+          { "name": "质量协议盖章跟进", "new_activitytype": "任务", "new_duedate": "2026-10-24 17:00", "new_regarding": "仙乐健康科技股份有限公司" },
+          { "name": "新品配方评审会", "new_activitytype": "约会", "new_duedate": "2026-11-02 14:00", "new_regarding": "仙乐健康科技股份有限公司" },
+          { "name": "欧洲客户视频回访", "new_activitytype": "电话呼叫", "new_duedate": "2026-11-05 16:30", "new_regarding": "Nordic Health GmbH" },
+          { "name": "年度框架合同内部审批", "new_activitytype": "任务", "new_duedate": "2026-11-10 09:00", "new_regarding": "亚太营养控股有限公司" }
+        ]
+      },
+      "form": {
+        "record": { "name": "Q4 订单排期确认", "new_activitytype": "电话呼叫",
+                    "new_duedate": "2026-10-20 10:00", "new_regarding": "仙乐健康科技股份有限公司" },
+        "tabs": [
+          { "name": "常规", "sections": [
+            { "title": "活动信息", "cols": 2,
+              "fields": ["name", "new_activitytype", "new_duedate", "new_regarding"] }
+          ]}
+        ]
+      }
+    },
+
+    "contacts": {
+      "sheet": "Contacts", "label": "联系人", "primary": "new_fullname", "icon": "user",
+      "list": {
+        "name": "全部联系人",
+        "columns": ["new_fullname", "new_jobtitle", "new_company", "new_email"],
+        "rows": [
+          { "new_fullname": "陈立信", "new_jobtitle": "采购总监", "new_company": "仙乐健康科技股份有限公司", "new_email": "chen@xianle.com", "new_mobilephone": "138-0013-8001", "new_primarycontact": "是" },
+          { "new_fullname": "王珊", "new_jobtitle": "质量负责人", "new_company": "仙乐健康科技股份有限公司", "new_email": "wang@xianle.com", "new_mobilephone": "139-0013-8002", "new_primarycontact": "否" },
+          { "new_fullname": "李凯文", "new_jobtitle": "采购经理", "new_company": "Nordic Health GmbH", "new_email": "kevin.li@nordichealth.de", "new_mobilephone": "+49-151-2345-6789", "new_primarycontact": "是" },
+          { "new_fullname": "赵倩", "new_jobtitle": "供应链总监", "new_company": "亚太营养控股有限公司", "new_email": "zhao.qian@apac-nutrition.com", "new_mobilephone": "137-0013-8003", "new_primarycontact": "否" },
+          { "new_fullname": "佐藤健", "new_jobtitle": "商品开发部长", "new_company": "亚太营养控股有限公司", "new_email": "sato@apac-nutrition.com", "new_mobilephone": "+81-90-1234-5678", "new_primarycontact": "否" }
+        ]
+      },
+      "form": {
+        "record": { "new_fullname": "陈立信", "new_jobtitle": "采购总监",
+                    "new_company": "仙乐健康科技股份有限公司", "new_email": "chen@xianle.com",
+                    "new_mobilephone": "138-0013-8001", "new_primarycontact": "是" },
+        "header": [ "new_primarycontact" ],
+        "tabs": [
+          { "name": "摘要", "sections": [
+            { "title": "联系人信息", "cols": 2,
+              "fields": ["new_fullname", "new_jobtitle", "new_company",
+                         "new_email", "new_mobilephone", "new_primarycontact"] }
+          ]}
+        ]
+      }
+    },
+
+    "leads": {
+      "sheet": "Leads", "label": "线索", "primary": "name", "icon": "award",
+      "list": {
+        "name": "我的未结线索",
+        "columns": ["new_leadid", "name", "new_contactname", "new_dealer", "new_salesstage", "new_leadsource"],
+        "rows": [
+          { "new_leadid": "L-2026-0131", "name": "华南益生菌软糖代工意向", "new_contactname": "周敏", "new_dealer": "仙乐健康科技股份有限公司", "new_salesstage": "方案提案", "new_leadsource": "展会" },
+          { "new_leadid": "L-2026-0132", "name": "北美渠道商询价：维生素软糖", "new_contactname": "李凯文", "new_dealer": "Nordic Health GmbH", "new_salesstage": "资质确认", "new_leadsource": "官网" },
+          { "new_leadid": "L-2026-0133", "name": "连锁药房自有品牌代工", "new_contactname": "赵倩", "new_dealer": "亚太营养控股有限公司", "new_salesstage": "接触", "new_leadsource": "转介绍" },
+          { "new_leadid": "L-2026-0134", "name": "欧洲有机认证软糖询价", "new_contactname": "许文静", "new_dealer": "Nordic Health GmbH", "new_salesstage": "需求分析", "new_leadsource": "领英" },
+          { "new_leadid": "L-2026-0135", "name": "日本药妆连锁代工意向", "new_contactname": "佐藤健", "new_dealer": "亚太营养控股有限公司", "new_salesstage": "商务谈判", "new_leadsource": "展会" },
+          { "new_leadid": "L-2026-0136", "name": "国内电商品牌新品孵化", "new_contactname": "吴迪", "new_dealer": "仙乐健康科技股份有限公司", "new_salesstage": "已关闭", "new_leadsource": "其他" }
+        ]
+      },
+      "form": {
+        "record": { "new_leadid": "L-2026-0131", "name": "华南益生菌软糖代工意向",
+                    "new_contactname": "周敏", "new_dealer": "仙乐健康科技股份有限公司",
+                    "new_salesstage": "方案提案", "new_leadsource": "展会" },
+        "header": [ "new_salesstage", { "field": "new_leadsource", "label": "线索来源" } ],
+        "tabs": [
+          { "name": "线索概要", "sections": [
+            { "title": "线索信息", "cols": 2,
+              "fields": ["new_leadid", "name", "new_contactname", "new_dealer",
+                         "new_leadsource", "new_salesstage",
+                         { "field": "new_email", "placeholder": "姓名@公司域名" }] }
+          ]}
+        ]
+      }
+    },
+
+    "opportunities": {
+      "sheet": "Opportunities", "label": "商机", "primary": "name",
+      "activities": true, "icon": "currency",
+      "list": {
+        "name": "进行中的商机",
+        "columns": ["name", "new_customer", "new_opportunitystage", "new_estimatedvalue",
+                    "new_estimatedclosedate", "new_winrate"],
+        "rows": [
+          { "name": "益生菌软糖产线扩产项目", "new_customer": "仙乐健康科技股份有限公司", "new_opportunitystage": "方案报价", "new_estimatedvalue": "8600000", "new_estimatedclosedate": "2026-12-15", "new_winrate": "45" },
+          { "name": "北美渠道专供配方开发", "new_customer": "Nordic Health GmbH", "new_opportunitystage": "BOM核价中", "new_estimatedvalue": "4200000", "new_estimatedclosedate": "2026-11-30", "new_winrate": "60" },
+          { "name": "连锁药房自有品牌年度框架", "new_customer": "亚太营养控股有限公司", "new_opportunitystage": "初步洽谈", "new_estimatedvalue": "12500000", "new_estimatedclosedate": "2027-03-31", "new_winrate": "20" },
+          { "name": "香港控股供应链整合项目", "new_customer": "仙乐健康（香港）控股有限公司", "new_opportunitystage": "合同评审", "new_estimatedvalue": "6800000", "new_estimatedclosedate": "2026-12-28", "new_winrate": "75" },
+          { "name": "康和药业普药代工扩产", "new_customer": "康和药业集团", "new_opportunitystage": "审批签约", "new_estimatedvalue": "5400000", "new_estimatedclosedate": "2026-11-15", "new_winrate": "85" },
+          { "name": "欧洲有机认证软糖量产", "new_customer": "Nordic Health GmbH", "new_opportunitystage": "已赢得", "new_estimatedvalue": "3600000", "new_estimatedclosedate": "2026-10-10", "new_winrate": "100" },
+          { "name": "悦己营养自有品牌孵化", "new_customer": "悦己营养工作室", "new_opportunitystage": "已失去", "new_estimatedvalue": "2100000", "new_estimatedclosedate": "2026-09-30", "new_winrate": "0" }
+        ]
+      },
+      "form": {
+        "record": { "name": "益生菌软糖产线扩产项目", "new_customer": "仙乐健康科技股份有限公司",
+                    "new_opportunitystage": "方案报价", "new_estimatedvalue": "8600000",
+                    "new_estimatedclosedate": "2026-12-15", "new_winrate": "45" },
+        "header": [ "new_opportunitystage", { "field": "new_estimatedvalue", "label": "预估估值" } ],
+        "tabs": [
+          { "name": "商机概要", "sections": [
+            { "title": "商机信息", "cols": 2,
+              "fields": ["name", "new_customer", "new_opportunitystage",
+                         "new_estimatedvalue", "new_estimatedclosedate", "new_winrate"] },
+            { "type": "qvf", "target": "Account", "title": "客户关键信息",
+              "fields": ["name", "new_geography", "new_customertype", "new_employeecount"] },
+            { "type": "timeline", "title": "时间线", "items": [
+              { "icon": "doc_check", "title": "任务", "date": "2026-10-14 11:00",
+                "desc": "收到客户产线需求说明，转入 BOM 核价。" }
+            ] }
+          ]}
+        ]
+      }
+    },
+
+    "campaigns": {
+      "sheet": "Campaigns", "label": "市场活动", "primary": "name", "icon": "send",
+      "list": {
+        "name": "本季度市场活动",
+        "columns": ["name", "new_campaigntype", "new_budget", "new_startdate", "new_enddate"],
+        "rows": [
+          { "name": "2026 秋季营养健康展", "new_campaigntype": "展会", "new_budget": "800000", "new_startdate": "2026-10-08", "new_enddate": "2026-10-11" },
+          { "name": "第四季度客户答谢会", "new_campaigntype": "研讨会/会议", "new_budget": "260000", "new_startdate": "2026-12-12", "new_enddate": "2026-12-12" },
+          { "name": "冬季新品上市直播", "new_campaigntype": "社交媒体", "new_budget": "180000", "new_startdate": "2026-11-15", "new_enddate": "2026-11-20" },
+          { "name": "北美渠道商邮件推广", "new_campaigntype": "邮件营销", "new_budget": "95000", "new_startdate": "2026-11-01", "new_enddate": "2026-11-30" },
+          { "name": "华东区客户巡回研讨会", "new_campaigntype": "研讨会/会议", "new_budget": "320000", "new_startdate": "2026-12-05", "new_enddate": "2026-12-09" }
+        ]
+      },
+      "form": {
+        "record": { "name": "2026 秋季营养健康展", "new_campaigntype": "展会",
+                    "new_budget": "800000", "new_startdate": "2026-10-08", "new_enddate": "2026-10-11" },
+        "tabs": [
+          { "name": "常规", "sections": [
+            { "title": "活动信息", "cols": 2,
+              "fields": ["name", "new_campaigntype", "new_budget", "new_startdate", "new_enddate"] }
+          ]}
+        ]
+      }
+    },
+
+    "costingsheets": {
+      "sheet": "CostingSheets", "label": "核价单", "primary": "new_costingid", "icon": "file_text",
+      "list": {
+        "name": "待处理核价单",
+        "columns": ["new_costingid", "new_opportunityid", "new_plmrecipe", "new_costingstatus", "new_lastsynctime"],
+        "rows": [
+          { "new_costingid": "CS-2026-0088", "new_opportunityid": "益生菌软糖产线扩产项目", "new_plmrecipe": "PLM-R-10231", "new_costingstatus": "PLM核价中", "new_lastsynctime": "2026-10-15 08:30" },
+          { "new_costingid": "CS-2026-0089", "new_opportunityid": "北美渠道专供配方开发", "new_plmrecipe": "PLM-R-10244", "new_costingstatus": "已确认", "new_lastsynctime": "2026-10-14 19:05" },
+          { "new_costingid": "CS-2026-0090", "new_opportunityid": "连锁药房自有品牌年度框架", "new_plmrecipe": "PLM-R-10257", "new_costingstatus": "PLM核价中", "new_lastsynctime": "2026-10-16 10:20" },
+          { "new_costingid": "CS-2026-0091", "new_opportunityid": "香港控股供应链整合项目", "new_plmrecipe": "PLM-R-10263", "new_costingstatus": "已确认", "new_lastsynctime": "2026-10-12 15:40" },
+          { "new_costingid": "CS-2026-0092", "new_opportunityid": "康和药业普药代工扩产", "new_plmrecipe": "PLM-R-10270", "new_costingstatus": "已驳回", "new_lastsynctime": "2026-10-11 09:15" }
+        ]
+      },
+      "form": {
+        "record": { "new_costingid": "CS-2026-0088", "new_opportunityid": "益生菌软糖产线扩产项目",
+                    "new_plmrecipe": "PLM-R-10231", "new_costingstatus": "PLM核价中",
+                    "new_lastsynctime": "2026-10-15 08:30" },
+        "tabs": [
+          { "name": "常规", "sections": [
+            { "title": "核价信息", "cols": 2,
+              "fields": ["new_costingid", "new_opportunityid", "new_plmrecipe",
+                         "new_costingstatus", "new_lastsynctime"] }
+          ]}
+        ]
+      }
+    }
+  }
+}
