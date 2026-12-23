@@ -56,7 +56,7 @@ grep -E "(error|warning):" "$LOG_DIR/build.log" | sort -u | head -n 40
 Pass means exit 0 and no new warnings in files you touched:
 
 ```bash
-git diff --name-only HEAD | sed 's|.*/||' > "$LOG_DIR/touched.txt"
+{ git diff --name-only HEAD; git ls-files -o --exclude-standard; } | sed 's|.*/||' | sort -u > "$LOG_DIR/touched.txt"
 grep "warning:" "$LOG_DIR/build.log" | grep -F -f "$LOG_DIR/touched.txt" | sort -u
 ```
 
@@ -135,8 +135,10 @@ Build, install and launch in the simulator, then walk the path you changed.
 
 ```bash
 xcrun simctl boot "iPad Pro 13-inch (M4)" 2>/dev/null || true
+# A scheme can build several targets. Take the one whose product is an .app.
 APP_PATH="$(xcodebuild -scheme "$SCHEME" -destination "$DEST" -showBuildSettings 2>/dev/null \
-  | awk -F' = ' '/ TARGET_BUILD_DIR =/{d=$2} / WRAPPER_NAME =/{w=$2} END{print d "/" w}')"
+  | awk -F' = ' '/^Build settings for /{d=w=e=""} / TARGET_BUILD_DIR =/{d=$2} / WRAPPER_NAME =/{w=$2}
+      / WRAPPER_EXTENSION =/{e=$2} !p && e=="app" && d!="" && w!=""{print d "/" w; p=1}')"
 xcrun simctl install booted "$APP_PATH"
 xcrun simctl launch booted com.example.app          # the bundle identifier
 xcrun simctl io booted screenshot "$LOG_DIR/after.png"

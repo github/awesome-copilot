@@ -40,7 +40,7 @@ Vertical, thin first. Get one path working end to end before widening it.
 
 ### Bug fix
 
-1. A failing test or scripted reproduction that shows the bug. No fix yet.
+1. A failing test or scripted reproduction that shows the bug. No fix yet. This slice passes when the new test fails for the reason the bug describes and everything else still passes.
 2. The smallest fix that makes it pass.
 3. Only if needed: hardening nearby code that had the same flaw, as a separate slice.
 
@@ -67,9 +67,8 @@ Follow [concurrency-changes.md](concurrency-changes.md). In short: one module or
 
 ### Dependency update
 
-1. Update the one dependency, nothing else. Build and run the full suite.
-2. Fix compile errors with the smallest changes.
-3. Adopt new APIs in later slices, never in the update slice.
+1. Update the one dependency and fix only what it breaks, with the smallest changes, so the slice still builds. Build and run the full suite.
+2. Adopt new APIs in later slices, never in the update slice.
 
 Read the release notes for behavior changes before slice 1. They are the "Compiler will not catch" list for this task.
 

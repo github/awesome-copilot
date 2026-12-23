@@ -52,7 +52,7 @@ In `execute` mode the plan replaces your own steps 0 to 2, but not your judgment
 2. **Check the plan still matches the code.** Compare the commit hash with `git log -1`. Open each file the first slice names and confirm the quoted lines are there. Re-run the baseline. If anything differs, stop and report the difference. A plan written against different code is not a plan.
 3. **Work one slice at a time.** Do the slice, run its gates, record one line of evidence in the plan file, mark it `[x]`, then start the next.
 4. **Do not redesign.** If you think the plan is wrong, stop and say why. Do not quietly substitute your own approach, because the planner may have had a reason you cannot see, and the user approved the plan as written.
-5. **Do not skip ahead** to "fix it properly" in a later slice. Each slice must pass before the next begins.
+5. **Do not skip ahead** to "fix it properly" in a later slice. Each slice must pass before the next begins. For a bug's reproduction slice, passing means the new test fails for the reason the plan gives.
 6. **Honor the stop conditions** in the plan, and the general ones in the skill.
 7. **Finish with the full suite and the report**, as in steps 4 and 5 of the loop. Add what you learned to the plan file under "Changes to the plan".
 

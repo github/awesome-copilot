@@ -62,7 +62,9 @@ awk '
 ' "$TMP/diff.txt" > "$TMP/lines.tsv"
 
 # Untracked Swift files count as fully added.
+# A symlink is skipped, because it can point outside the repository.
 grep -E '\.swift$' "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
+  [ -L "$f" ] && continue
   [ -f "$f" ] || continue
   awk -v f="$f" '{ printf "A\t%s\t%d\t%s\n", f, NR, $0 }' "$f"
 done >> "$TMP/lines.tsv"
@@ -89,9 +91,38 @@ rule() {
 
 rule "$TMP/b-silencers.txt"   '@unchecked[[:space:]]+Sendable|nonisolated[(]unsafe[)]|@preconcurrency'
 rule "$TMP/forced-all.txt"    'try!|[[:space:]]as![[:space:]]'
-# try! and as! are allowed in tests, so there they are worth a look, not blockers.
-grep -E '^`[^`:]*(Tests?/|Tests?[.]swift:)' "$TMP/forced-all.txt" > "$TMP/r-forced-tests.txt" || true
-grep -vE '^`[^`:]*(Tests?/|Tests?[.]swift:)' "$TMP/forced-all.txt" > "$TMP/b-forced.txt" || true
+# try! and as! are allowed in tests and previews, so there they are worth a
+# look, not blockers. A preview is a #Preview or PreviewProvider block, or a
+# file under Preview Content.
+in_preview() {  # in_preview <file> <line>: prints 1 if the line is in a preview
+  [ -f "$1" ] && [ ! -L "$1" ] || { echo 0; return; }
+  awk -v t="$2" '
+    depth == 0 && /#Preview|PreviewProvider/ { start = 1 }
+    {
+      inside = (start || depth > 0)
+      if (NR == t) { print inside + 0; found = 1; exit }
+      if (inside) {
+        o = gsub(/[{]/, "{"); c = gsub(/[}]/, "}")
+        depth += o - c
+        if (o > 0) start = 0
+        if (depth < 0) depth = 0
+      }
+    }
+    END { if (!found) print 0 }
+  ' "$1"
+}
+: > "$TMP/r-forced-tests.txt"
+: > "$TMP/b-forced.txt"
+while IFS= read -r hit; do
+  f="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)` .*/\1/')"
+  n="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)` .*/\2/')"
+  if printf '%s\n' "$f" | grep -qE '(Tests?/|Tests?[.]swift$|Preview Content/)' \
+     || [ "$(in_preview "$f" "$n")" = 1 ]; then
+    printf '%s\n' "$hit" >> "$TMP/r-forced-tests.txt"
+  else
+    printf '%s\n' "$hit" >> "$TMP/b-forced.txt"
+  fi
+done < "$TMP/forced-all.txt"
 rule "$TMP/b-lint.txt"        'swiftlint:disable|swift-format-ignore|swiftformat:disable' no
 # Swift Testing's .disabled trait takes a comment, if: or nothing. SwiftUI's
 # .disabled(_:) view modifier always takes a Bool, so it is not matched.
@@ -147,15 +178,19 @@ awk -F'\t' "$AWK_CODE"'
   }
 ' "$TMP/lines.tsv" > "$TMP/b-removed-tests.txt"
 
-# Changed Swift files that declare @Model types.
+# Changed Swift files that declare @Model types, or did before this change.
+# A deleted file, or a removed @Model line, counts too.
 awk -F'\t' '$2 ~ /\.swift$/ { print $2 }' "$TMP/lines.tsv" | sort -u > "$TMP/changed-swift.txt"
-: > "$TMP/f-models.txt"
+awk -F'\t' "$AWK_CODE"'$2 ~ /\.swift$/ && code($0) ~ /@Model([^A-Za-z]|$)/ { print $2 }' \
+  "$TMP/lines.tsv" > "$TMP/models-raw.txt"
 while IFS= read -r f; do
+  [ -L "$f" ] && continue
   [ -f "$f" ] || continue
   if grep -qE '@Model([^A-Za-z]|$)' "$f" 2>/dev/null; then
-    printf '`%s`\n' "$f" >> "$TMP/f-models.txt"
+    printf '%s\n' "$f" >> "$TMP/models-raw.txt"
   fi
 done < "$TMP/changed-swift.txt"
+sort -u "$TMP/models-raw.txt" | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-models.txt"
 
 # Files where a mistake fails late: at signing, review or release.
 grep -E 'project[.]pbxproj$|[.]entitlements$|Info[.]plist$|PrivacyInfo[.]xcprivacy$|[.]xcconfig$|Package[.]swift$|Package[.]resolved$|[.]xcscheme$|[.]xctestplan$|(^|/)Podfile|[.]github/workflows/|(^|/)fastlane/|ExportOptions[.]plist$' \
@@ -227,7 +262,7 @@ fi
 if [ "$review" -gt 0 ]; then
   echo "## Worth a look"
   echo
-  section "Forced try or cast in tests" "$TMP/r-forced-tests.txt" "Allowed in tests. A failure here crashes the test run, so a thrown error is often clearer."
+  section "Forced try or cast in tests or previews" "$TMP/r-forced-tests.txt" "Allowed in tests and previews. A failure here crashes the test run or the preview, so a thrown error is often clearer."
   section "Possible force unwraps" "$TMP/r-unwrap.txt" "Pattern match only, so expect false positives such as text inside string literals."
   section "Legacy concurrency" "$TMP/r-legacy.txt" "New code should use structured concurrency unless it bridges an old API."
   section "Unstructured tasks" "$TMP/r-tasks.txt" "Check error handling, cancellation and whether ordering matters."
@@ -241,7 +276,7 @@ fi
 if [ "$filenotes" -gt 0 ]; then
   echo "## File notes"
   echo
-  section "Files with @Model types changed" "$TMP/f-models.txt" "If a stored property, relationship or attribute changed and the store has shipped, this needs a new schema version and a migration test."
+  section "Files with @Model types changed or removed" "$TMP/f-models.txt" "If a stored property, relationship or attribute changed and the store has shipped, this needs a new schema version and a migration test."
   section "Sensitive files changed" "$TMP/f-sensitive.txt" "Project, signing, privacy, dependency and CI files. Confirm each change was intended and is named in the plan."
 fi
 
