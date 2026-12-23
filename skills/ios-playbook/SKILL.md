@@ -107,7 +107,7 @@ If the plan turns out to be wrong partway through, stop, say what you learned, a
 
 ## Step 4: Verify each slice
 
-Run the gates that apply, in order, and stop at the first failure.
+Run the gates that apply, in order, and stop at the first failure. In a bug's reproduction slice, gate 2 passes when the new test fails for the reason the bug describes and every other targeted test passes.
 
 | # | Gate | Applies when | Pass means |
 |---|---|---|---|

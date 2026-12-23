@@ -103,6 +103,8 @@ tail -n 30 "$LOG_DIR/spm-test.log"
 
 A package that imports UIKit or SwiftUI for iOS cannot be tested with `swift test` on the Mac host. Use `xcodebuild test -scheme <PackageScheme> -destination "$DEST"` from the package folder instead.
 
+In a bug's reproduction slice the new test is meant to fail, so gate 2 passes when that test fails for the reason the bug describes and every other test in the run passes. Record the failure message as evidence.
+
 For gate 3, prove a new test can fail. For a bug fix, run the test before applying the fix and record the failure, or temporarily revert the fix, run, and restore. A test that has never failed has not been shown to test anything.
 
 ## Gate 4: Migration

@@ -51,10 +51,11 @@ cat "$TMP/untracked.txt" >> "$TMP/files.txt"
 sort -u "$TMP/files.txt" -o "$TMP/files.txt"
 
 # lines.tsv: kind (A added, D removed) <tab> file <tab> line <tab> text
+# git ends a ---/+++ path that has a space in it with a tab, which is dropped.
 awk '
   /^diff --git / { inhdr = 1; next }
-  inhdr && /^--- / { old = substr($0, 5); sub(/^a\//, "", old); next }
-  inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/^b\//, "", new); next }
+  inhdr && /^--- / { old = substr($0, 5); sub(/\t$/, "", old); sub(/^a\//, "", old); next }
+  inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/\t$/, "", new); sub(/^b\//, "", new); next }
   /^@@ / { inhdr = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0; next }
   inhdr { next }
   /^\+/ { printf "A\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
@@ -97,12 +98,20 @@ rule "$TMP/forced-all.txt"    'try!|[[:space:]]as![[:space:]]'
 in_preview() {  # in_preview <file> <line>: prints 1 if the line is in a preview
   [ -f "$1" ] && [ ! -L "$1" ] || { echo 0; return; }
   awk -v t="$2" '
-    depth == 0 && /#Preview|PreviewProvider/ { start = 1 }
+    {
+      # Braces inside string literals and comments are not scope.
+      s = $0
+      gsub(/\\./, "", s)
+      gsub(/"[^"]*"/, "\"\"", s)
+      gsub(/\/\*([^*]|\*[^\/])*\*\//, "", s)
+      sub(/\/\/.*$/, "", s)
+    }
+    depth == 0 && s ~ /#Preview|PreviewProvider/ { start = 1 }
     {
       inside = (start || depth > 0)
       if (NR == t) { print inside + 0; found = 1; exit }
       if (inside) {
-        o = gsub(/[{]/, "{"); c = gsub(/[}]/, "}")
+        o = gsub(/[{]/, "{", s); c = gsub(/[}]/, "}", s)
         depth += o - c
         if (o > 0) start = 0
         if (depth < 0) depth = 0
