@@ -1181,6 +1181,21 @@
   min-inline-size: 0;
 }
 
+.pluginIcon {
+  display: block;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--brand-borderRadius-medium);
+  object-fit: cover;
+}
+
+.policyLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-16);
+  font-size: var(--brand-text-size-100);
+}
+
 .metaChip {
   display: inline-flex;
   align-items: center;

@@ -17,7 +17,11 @@ import {
 import { clsx } from "clsx";
 import { useMemo, useState } from "react";
 
-import { externalRepoUrl, type ExternalSource } from "../../lib/external-source";
+import {
+  externalRepoUrl,
+  sanitizeHttpUrl,
+  type ExternalSource,
+} from "../../lib/external-source";
 import { buildVSCodePluginInstallUrl } from "../../lib/plugin-install";
 import { PageShell } from "./PageShell";
 import { CatalogSortControl, CATALOG_SORT_OPTIONS } from "./CatalogSortControl";
@@ -50,6 +54,9 @@ export type PluginItem = {
   description: string;
   path: string;
   version?: string | null;
+  iconUrl?: string | null;
+  privacyPolicyUrl?: string | null;
+  termsOfServiceUrl?: string | null;
   tags?: string[];
   itemCount: number;
   lastUpdated?: string;
@@ -349,63 +356,105 @@ export function PluginsCatalog({
                   rowGap="none"
                   enableGutters={false}
                 >
-                  {visiblePlugins.map((plugin) => (
-                    <Grid.Column
-                      key={plugin.id}
-                      span={{ xsmall: 12, medium: 6, large: 6 }}
-                      className={styles.col}
-                    >
-                      <Box className={clsx(styles.item, styles.itemHover)}>
-                        <Card
-                          href={pageHref(`plugin/${plugin.id}`)}
-                          fullWidth
-                          ctaVariant="none"
-                          backgroundColor="none"
-                          className={styles.card}
-                        >
-                          <Card.Heading as="h2">{plugin.name}</Card.Heading>
-                          <Card.Description>
-                            <span className={styles.cardDescText}>
-                              {plugin.description}
-                            </span>
-                          </Card.Description>
-                        </Card>
-                        <div className={styles.cardActions}>
-                          <Button
-                            as="a"
-                            href={buildVSCodePluginInstallUrl(plugin.name)}
-                            variant="primary"
-                            hasArrow={false}
-                            aria-label={`Install in VS Code: ${plugin.name}`}
+                  {visiblePlugins.map((plugin) => {
+                    const privacyPolicyUrl = sanitizeHttpUrl(plugin.privacyPolicyUrl);
+                    const termsOfServiceUrl = sanitizeHttpUrl(plugin.termsOfServiceUrl);
+                    const iconUrl = sanitizeHttpUrl(plugin.iconUrl);
+                    return (
+                      <Grid.Column
+                        key={plugin.id}
+                        span={{ xsmall: 12, medium: 6, large: 6 }}
+                        className={styles.col}
+                      >
+                        <Box className={clsx(styles.item, styles.itemHover)}>
+                          <Card
+                            href={pageHref(`plugin/${plugin.id}`)}
+                            fullWidth
+                            ctaVariant="none"
+                            backgroundColor="none"
+                            className={styles.card}
                           >
-                            Install in VS Code
-                          </Button>
-                          <Button
-                            as="a"
-                            href={sourceUrlOf(plugin)}
-                            variant="secondary"
-                            leadingVisual={MarkGithubIcon}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            View source
-                          </Button>
-                        </div>
-                        {plugin.author?.name ? (
-                          <Text
-                            as="p"
-                            size="100"
-                            className={clsx(
-                              styles.cardBadge,
-                              styles.cardBadgeAuthor,
-                            )}
-                          >
-                            {plugin.author.name}
-                          </Text>
-                        ) : null}
-                      </Box>
-                    </Grid.Column>
-                  ))}
+                            <Card.Heading as="h2">
+                              <span className={styles.pluginCardHeading}>
+                                {iconUrl !== "#" ? (
+                                  <img
+                                    className={styles.pluginCardIcon}
+                                    src={iconUrl}
+                                    alt=""
+                                    loading="lazy"
+                                  />
+                                ) : null}
+                                <span>{plugin.name}</span>
+                              </span>
+                            </Card.Heading>
+                            <Card.Description>
+                              <span className={styles.cardDescText}>
+                                {plugin.description}
+                              </span>
+                            </Card.Description>
+                          </Card>
+                          {privacyPolicyUrl !== "#" || termsOfServiceUrl !== "#" ? (
+                            <div
+                              className={styles.cardPolicies}
+                              aria-label={`${plugin.name} policies`}
+                            >
+                              {privacyPolicyUrl !== "#" ? (
+                                <a
+                                  href={privacyPolicyUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Privacy policy
+                                </a>
+                              ) : null}
+                              {termsOfServiceUrl !== "#" ? (
+                                <a
+                                  href={termsOfServiceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Terms of service
+                                </a>
+                              ) : null}
+                            </div>
+                          ) : null}
+                          <div className={styles.cardActions}>
+                            <Button
+                              as="a"
+                              href={buildVSCodePluginInstallUrl(plugin.id)}
+                              variant="primary"
+                              hasArrow={false}
+                              aria-label={`Install in VS Code: ${plugin.name}`}
+                            >
+                              Install in VS Code
+                            </Button>
+                            <Button
+                              as="a"
+                              href={sourceUrlOf(plugin)}
+                              variant="secondary"
+                              leadingVisual={MarkGithubIcon}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              View source
+                            </Button>
+                          </div>
+                          {plugin.author?.name ? (
+                            <Text
+                              as="p"
+                              size="100"
+                              className={clsx(
+                                styles.cardBadge,
+                                styles.cardBadgeAuthor,
+                              )}
+                            >
+                              {plugin.author.name}
+                            </Text>
+                          ) : null}
+                        </Box>
+                      </Grid.Column>
+                    );
+                  })}
                 </Grid>
               </Box>
             </Box>
