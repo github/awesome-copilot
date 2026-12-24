@@ -1,0 +1,15 @@
+{
+  "name": "latency",
+  "timeoutSeconds": 120,
+  "maxAttempts": 2,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "seed": { "type": "integer", "minimum": 1, "maximum": 2147483646 },
+      "trials": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+      "budgetMs": { "type": "integer", "minimum": 1, "maximum": 2000 }
+    },
+    "required": ["seed", "trials", "budgetMs"],
+    "additionalProperties": false
+  }
+}
