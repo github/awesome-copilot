@@ -3,7 +3,7 @@ title: '05 · Adding a Feature: Barcode Support'
 description: 'Plan and build a new feature end to end with /research, /plan, rubber-duck critique, /fleet, and a QA custom agent.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-08-26
+lastUpdated: 2026-12-24
 ---
 
 # Module 5 — Adding a new feature: barcode support
@@ -70,17 +70,12 @@ Two of those need help from outside the agent's own reasoning. Exploring the run
 Let's start by registering the Playwright MCP server for the quality assurance agent to be able to use later.
 
 > [!NOTE]
-> You'll start Copilot CLI with `--yolo`, which auto-approves every edit, command, and tool call so the work doesn't stop for permission on each step — useful once the `/fleet` build is running. That's appropriate here because a codespace is the kind of sandboxed, disposable container that [Module 1][m01] called out as the right home for YOLO mode. Treat it as the exception: on your own machine, or anywhere near real credentials or unreviewed code, start Copilot with plain `copilot` and approve actions deliberately.
+> `--yolo` lets Copilot read files, run commands, and call tools without pausing to ask. That's safe here because your codespace is a disposable container whose token only reaches this repository (or your fork), so anything Copilot does stays inside your copy of AssetTrack.
 
 1. Return to your codespace. If you closed it, navigate to your repository on GitHub.com, select **Code** > **Codespaces**, then reopen your existing codespace.
 2. Open a terminal window by selecting <kbd>Ctrl</kbd> + <kbd>`</kbd>.
 3. Create and switch to a feature branch with `git switch -c feat/barcode-support`.
-4. Start Copilot CLI in YOLO mode from the repository root:
-
-    ```bash
-    copilot --yolo
-    ```
-
+4. Run `copilot --yolo` from the repository root to start Copilot CLI.
 5. In Copilot CLI, run the command `/mcp add` to open the MCP registration panel.
 6. Fill out the form, using <kbd>Tab</kbd> to move between fields, with the following information:
     - **Server Name**: `playwright`
@@ -273,7 +268,6 @@ The throughline is the loop itself: research and planning make the parallel buil
 
 [previous-lesson]: ../04-lifecycle-hooks/
 [next-lesson]: ../06-modernize-apps/
-[m01]: ../01-working-with-copilot-cli/
 [m02]: ../02-building-ai-infrastructure/
 [m04]: ../04-lifecycle-hooks/
 [copilot-plan]: https://docs.github.com/copilot/how-tos/use-copilot-agents/use-copilot-cli
