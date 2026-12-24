@@ -62,14 +62,14 @@ Requires `python3` on the `PATH` (`python` on Windows).
 ## Checking or refreshing the script
 
 `raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` at raivana commit
-[`325085da6873`](https://github.com/michaelcgood/raivana/tree/325085da687300dcea9d259fc1270827f9ebc981) on `main` (the file is also committed there as
-`integrations/guard/raivana_guard.py`). Its SHA-256 is `a16c3db0dfb71f234de775e4743bf4294a20a1b76ce7f8b0eb6f73aaa03ca35b`.
+[`e3e5ecac4f95`](https://github.com/michaelcgood/raivana/tree/e3e5ecac4f95be92865a6fa675de80b54b62a62f) on `main` (the file is also committed there as
+`integrations/guard/raivana_guard.py`). Its SHA-256 is `8c0d1ff3ae0618ac821d0b689b97cda6490c53c2736655f6fd884d8f9494ab46`.
 
 To regenerate it and compare, in a throwaway virtual environment:
 
 ```bash
 python3 -m venv /tmp/raivana-check
-/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@325085da687300dcea9d259fc1270827f9ebc981"
+/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@e3e5ecac4f95be92865a6fa675de80b54b62a62f"
 /tmp/raivana-check/bin/raivana guard print | diff - hooks/mcp-trifecta-guard/raivana_guard.py && echo identical
 ```
 
@@ -85,6 +85,8 @@ To refresh it, run the same `guard print` from a newer raivana release and repla
 - Copilot runs a hook that times out as if it allowed the call. The guard normally answers in well under a second.
 - Files on disk count as private data, not as outside content. Postgres and MySQL query results count as both private data and outside content. If an agent reads a
   cloned repository that carries an injection, the session is not marked as holding untrusted input.
+- File writes through the official filesystem server, and `git_add` and `git_commit` through the official git server,
+  are allowed on ordinary local paths. Hidden, system, synced and remote paths are still refused.
 - Search queries sent to a search provider's own API are not counted as sending data out; fetching a URL is.
 - A server with no manifest is not classified. In a full raivana install, `raivana hook sync` classifies those
   servers from your configs.
