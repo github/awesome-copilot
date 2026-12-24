@@ -1,6 +1,6 @@
 ---
 name: runcrate-gpu-cloud
-description: Provision, manage, pause, run jobs on, and terminate on-demand cloud GPU instances via the Runcrate CLI and remote MCP server. Use when the user asks to check live GPU stock or hourly rates, launch a GPU VM or container for training, fine-tuning, RL, or vLLM/SGLang serving, run auto-stopping GPU jobs, attach persistent volumes, or connect an AI coding agent to Runcrate over MCP.
+description: Provision, manage, run jobs on, and terminate on-demand cloud GPU instances via the Runcrate CLI and remote MCP server. Use when the user asks to check live GPU stock or hourly rates, launch a GPU VM or container for training, fine-tuning, RL, or vLLM/SGLang serving, run auto-stopping GPU jobs, attach persistent volumes, or connect an AI coding agent to Runcrate over MCP.
 metadata:
   author: runcrateai
   version: "1.0"
@@ -14,8 +14,8 @@ Practical workflow for launching and managing cloud GPU workloads on Runcrate us
 
 - **Prepaid usage-based billing:** Runcrate has no free tier; instances and jobs bill against a prepaid workspace credit balance.
 - **Rotating live inventory:** On-demand GPU availability and hourly prices change continuously across regions. Always query live availability before choosing a GPU type or region.
-- **Stop billing explicitly:** Running instances bill until terminated (or paused, where supported). Always set `--max-runtime` and `--idle-stop` for unattended runs, or use `runcrate run` for jobs that terminate automatically on exit.
-- **Persistent storage:** Ephemeral root disks are deleted on instance termination. Attach a storage volume (`--volume <id>`, mounted at `/workspace`) to keep datasets and checkpoints between runs. Note that volumes and pause/resume apply to supported VM configurations and are not universal across every GPU SKU.
+- **Stop billing explicitly:** Running instances bill until terminated. Always set `--max-runtime` and `--idle-stop` for unattended runs, or use `runcrate run` for jobs that terminate automatically on exit.
+- **Persistent storage:** Ephemeral root disks are deleted on instance termination. Attach a storage volume (`--volume <id>`, mounted at `/workspace`) to keep datasets and checkpoints between runs. Note that volumes apply to supported VM configurations and are not universal across every GPU SKU.
 
 ## Setup
 
@@ -79,8 +79,8 @@ runcrate run --gpu A4000 -- nvidia-smi
 runcrate run --gpu H200 --volume <volume-id> --max-runtime 4h --env HF_TOKEN -- \
   'python train.py --output-dir /workspace/outputs'
 
-# Upload local project directory and retry on transient failure
-runcrate run --gpu H100,A100-80GB --code . --retries 2 --max-runtime 2h -- \
+# Upload a reviewed staging directory (never pass a repo root containing .env, keys, or private datasets)
+runcrate run --gpu H100,A100-80GB --code ./eval_src --retries 2 --max-runtime 2h -- \
   'python eval.py'
 
 # Detached run + log streaming
@@ -125,11 +125,11 @@ Request multi-GPU nodes with colon syntax (`--gpu H100:8`, `--gpu B300:8`, `--gp
 runcrate instances types --gpu H200 --json
 runcrate instances create --name node-8x --gpu H200:8 --max-runtime 8h --idle-stop 30m
 
-# Multi-node cluster workflow
+# Multi-node cluster workflow (register cleanup trap before create so interrupted runs never leave nodes billing)
 runcrate clusters offers --gpu H100:8 --nodes 4
+trap 'runcrate clusters delete train-cluster' EXIT
 runcrate clusters create --name train-cluster --offer <offer-id> --nodes 4 --stack slurm
 runcrate clusters test train-cluster
-runcrate clusters delete train-cluster
 ```
 
 ### 5. Monitor Spend and Guardrails
