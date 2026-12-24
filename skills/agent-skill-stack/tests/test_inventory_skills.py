@@ -74,6 +74,43 @@ class FrontmatterTests(unittest.TestCase):
             self.assertNotIn("dependencies", inventory["trigger_tokens"])
             self.assertNotIn("dependencies", index["capability_terms"])
 
+    def test_plain_continuation_comment_boundaries(self):
+        cases = [
+            ("\n# Internal comment\n  Analyze architecture.", "Analyze architecture."),
+            ("\n  Analyze architecture. # dependencies", "Analyze architecture."),
+            ("\n  Analyze issue#42.", "Analyze issue#42."),
+            ('\n  "Analyze # dependencies." # ignored', "Analyze # dependencies."),
+            ("\n  'Analyze # dependencies.' # ignored", "Analyze # dependencies."),
+            (">-\n  Analyze # dependencies.", "Analyze # dependencies."),
+            ("|-\n  Analyze # dependencies.", "Analyze # dependencies."),
+        ]
+        for scalar, expected in cases:
+            with self.subTest(scalar=scalar):
+                metadata, issues = parse_frontmatter(
+                    f"---\nname: example\ndescription: {scalar}\nlicense: MIT\n---"
+                )
+                self.assertEqual(metadata["description"], expected)
+                self.assertEqual(metadata["license"], "MIT")
+                self.assertEqual(issues, [])
+
+    def test_inline_comment_is_not_indexed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = root / "example" / "SKILL.md"
+            skill.parent.mkdir()
+            skill.write_text(
+                "---\nname: example\ndescription:\n# Internal comment\n"
+                "  Analyze architecture. # dependencies\n---\n",
+                encoding="utf-8",
+            )
+            inventory = skill_record(skill, root)
+            index = build_record(skill, root, None)
+            self.assertEqual(inventory["issues"], [])
+            self.assertIn("architecture", inventory["trigger_tokens"])
+            self.assertNotIn("dependencies", inventory["trigger_tokens"])
+            self.assertIn("architecture", index["capability_terms"])
+            self.assertNotIn("dependencies", index["capability_terms"])
+
     def test_quoted_indicator_is_text(self):
         metadata, issues = parse_frontmatter('---\nname: example\ndescription: ">-"\n---')
         self.assertEqual(metadata["description"], ">-")

@@ -71,13 +71,24 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             mode = block_header.group(1) if block_header else ">"
             block: list[str] = []
             i += 1
-            while i < end and (not lines[i].strip() or lines[i][:1].isspace()):
+            while i < end:
                 part = lines[i].strip()
-                # Comments are not plain scalar content, but are literal text in block scalars.
-                if block_header or not part.startswith("#"):
-                    block.append(part)
+                if not block_header and part.startswith("#"):
+                    i += 1
+                    continue
+                if part and not lines[i][:1].isspace():
+                    break
+                block.append(part)
                 i += 1
-            data[key] = (" " if mode == ">" else "\n").join(part for part in block if part)
+            value = (" " if mode == ">" else "\n").join(part for part in block if part)
+            if not block_header:
+                # A quoted continuation can contain hashes; only discard its trailing comment.
+                quoted = re.fullmatch(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?""", value)
+                if quoted:
+                    value = quoted.group(1)[1:-1]
+                elif not value.startswith(('"', "'")):
+                    value = re.split(r"\s+#", value, maxsplit=1)[0]
+            data[key] = value
             continue
         if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {'"', "'"}:
             raw = raw[1:-1]
