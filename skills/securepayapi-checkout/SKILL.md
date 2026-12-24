@@ -177,7 +177,7 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 - **A frozen order stays frozen.** The API cannot change an intent's amount or
   cancel it, so a page left open can still pay the old amount. If the cart must
   change, make a new order with its own intent and keep checking the old one. If
-  the old one is paid, honour that order or refund it in the dashboard; never
+  the old one is paid, honour that order or refund it; never
   drop it silently.
 - **A lost answer to a create call charges nothing.** An intent can be paid only
   with its `client_secret`, and that one never reached a page. Release the claim,
@@ -205,7 +205,7 @@ An expired intent has no status of its own: compare `expires_at` with the clock.
 ## Limits to tell the user about
 
 - USD only.
-- There is no public refund API: refunds are made in the dashboard.
+- Refunds, full or partial, are made from the server with the secret key: `POST /api/v1/payment-intents/{id}/refund` (https://doc.securepayapi.com/refunds).
 - API keys, sandbox included, work only after the merchant's account passes
   document review.
 
