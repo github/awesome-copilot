@@ -15,7 +15,9 @@ Use this when a server route spends most of its time calculating a result and a 
 
 ## Prove the calculation locally
 
-Review [the TypeScript calculation](assets/jobs/simulate.ts), [synthetic input](assets/input.json) and [test](scripts/check.mjs). From this skill directory with Node.js 24.20, run:
+Review [the TypeScript calculation](assets/jobs/simulate.ts), [synthetic input](assets/input.json) and [test](scripts/check.mjs). The [local module setting](package.json) lets the test run inside a CommonJS project without changing the app or installing dependencies.
+
+Run the test from this skill directory with a current Node.js 24.x release.
 
 ```sh
 node scripts/check.mjs
