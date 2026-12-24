@@ -62,14 +62,14 @@ Requires `python3` on the `PATH` (`python` on Windows).
 ## Checking or refreshing the script
 
 `raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` at raivana commit
-[`1308fb23e6c9`](https://github.com/michaelcgood/raivana/tree/1308fb23e6c9ace176e0c00b3c4edb1c57110e91) on `main` (the file is also committed there as
-`integrations/guard/raivana_guard.py`). Its SHA-256 is `baf1983b2a933a1722874377097dea2f8e194c8205379a1e84e01b9d81a98dd6`.
+[`325085da6873`](https://github.com/michaelcgood/raivana/tree/325085da687300dcea9d259fc1270827f9ebc981) on `main` (the file is also committed there as
+`integrations/guard/raivana_guard.py`). Its SHA-256 is `a16c3db0dfb71f234de775e4743bf4294a20a1b76ce7f8b0eb6f73aaa03ca35b`.
 
 To regenerate it and compare, in a throwaway virtual environment:
 
 ```bash
 python3 -m venv /tmp/raivana-check
-/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@1308fb23e6c9ace176e0c00b3c4edb1c57110e91"
+/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@325085da687300dcea9d259fc1270827f9ebc981"
 /tmp/raivana-check/bin/raivana guard print | diff - hooks/mcp-trifecta-guard/raivana_guard.py && echo identical
 ```
 
@@ -83,8 +83,8 @@ To refresh it, run the same `guard print` from a newer raivana release and repla
   reset is not authenticated. Use this hook where the agent's shell is disabled or every shell command needs your
   approval.
 - Copilot runs a hook that times out as if it allowed the call. The guard normally answers in well under a second.
-- Files on disk and database query results count as private data, not as outside content. If an agent reads a
-  cloned repository or a table row that carries an injection, the session is not marked as holding untrusted input.
+- Files on disk count as private data, not as outside content. Postgres and MySQL query results count as both private data and outside content. If an agent reads a
+  cloned repository that carries an injection, the session is not marked as holding untrusted input.
 - Search queries sent to a search provider's own API are not counted as sending data out; fetching a URL is.
 - A server with no manifest is not classified. In a full raivana install, `raivana hook sync` classifies those
   servers from your configs.
