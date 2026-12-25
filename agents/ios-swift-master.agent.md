@@ -41,7 +41,7 @@ If a skill can't be found either way, rely on the rules below.
 
 ## Non-negotiable rules
 
-<!-- BEGIN GENERATED RULES: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md there, run scripts/sync-rules.sh, then copy the result here. -->
+<!-- BEGIN GENERATED RULES: edit rules/rules.md, then run scripts/sync-rules.sh -->
 ### Every task
 
 - Never invent APIs. If unsure an API exists on the target OS, say so and gate it with `if #available` / `@available`.
@@ -65,7 +65,7 @@ If a skill can't be found either way, rely on the rules below.
 - Mark CPU-heavy async functions `@concurrent` (Swift 6.2+) so they leave the caller's actor. No scattered `Task.detached`.
 - Handle errors inside unstructured `Task { }` or keep the handle. Swift 6.4 warns about ignored throwing tasks.
 - Check `Task.isCancelled` / `try Task.checkCancellation()` in long loops; never show `CancellationError` to users. In SwiftUI use `.task` / `.task(id:)`, not `onAppear` plus a manual task.
-- SwiftData models and `ModelContext` are not `Sendable` and never cross actors; pass `PersistentIdentifier`.
+- SwiftData models and `ModelContext` are not `Sendable` and never cross actors; share the `PersistentIdentifier` instead.
 
 ### SwiftUI
 

@@ -4,7 +4,7 @@ description: Swift, SwiftUI and SwiftData coding rules applied to every Swift fi
 ---
 # Swift coding rules
 
-<!-- BEGIN GENERATED RULES: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md there, run scripts/sync-rules.sh, then copy the result here. -->
+<!-- BEGIN GENERATED RULES: edit rules/rules.md, then run scripts/sync-rules.sh -->
 - Never silence a diagnostic just to get past the compiler. Fix the design first. A new `@unchecked Sendable`, `nonisolated(unsafe)`, `@preconcurrency`, `try!`, `as!` or lint suppression goes in only as a last resort, with the user's OK and a comment at that line saying why it is safe, and the report explains each one. `try!` and `as!` in tests and previews need neither.
 - No force unwraps (`!`), `try!` or `as!` in production paths. A force unwrap needs a comment proving the invariant; a new `try!` or `as!` outside tests and previews follows the silencer rule.
 - Swift 6 language mode, complete concurrency checking. Check the deployment target, default actor isolation and approachable concurrency settings before adding annotations.
@@ -13,7 +13,7 @@ description: Swift, SwiftUI and SwiftData coding rules applied to every Swift fi
 - Mark CPU-heavy async functions `@concurrent` (Swift 6.2+) so they leave the caller's actor. No scattered `Task.detached`.
 - Handle errors inside unstructured `Task { }` or keep the handle. Swift 6.4 warns about ignored throwing tasks.
 - Check `Task.isCancelled` / `try Task.checkCancellation()` in long loops; never show `CancellationError` to users. In SwiftUI use `.task` / `.task(id:)`, not `onAppear` plus a manual task.
-- SwiftData models and `ModelContext` are not `Sendable` and never cross actors; pass `PersistentIdentifier`.
+- SwiftData models and `ModelContext` are not `Sendable` and never cross actors; share the `PersistentIdentifier` instead.
 - `@Observable` for reference-type state. No new `ObservableObject`/`@Published`/`@StateObject` unless the deployment target is below iOS 17.
 - Own reference state with `@State`, pass it down as a plain `let`/`var` or via `.environment(_:)`, read shared objects with `@Environment(Type.self)`, and use `@Bindable` for bindings into it.
 - Split large bodies into separate `View` structs with narrow inputs, not computed properties or `@ViewBuilder` functions; only a separate type is an invalidation boundary.

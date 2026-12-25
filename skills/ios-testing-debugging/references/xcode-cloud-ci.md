@@ -104,7 +104,7 @@ Custom variables from the workflow's Environment section reach scripts directly.
 
 - Public package dependencies work with no setup. Private ones need Xcode Cloud connected to their source control provider. The first failing build's report offers the fix.
 - Macros and build tool plugins need trust. On a developer Mac Xcode asks once. In CI the build fails with "must be enabled before it can be used".
-  - With `xcodebuild` in another CI: pass `-skipMacroValidation` and `-skipPackagePluginValidation`.
+  - With `xcodebuild` in another CI: add `-skipMacroValidation` and `-skipPackagePluginValidation`.
   - In Xcode Cloud, teams commonly add these to `ci_post_clone.sh`. The keys are not documented by Apple, and the plugin key really is spelled `Validatation`:
 
     ```sh

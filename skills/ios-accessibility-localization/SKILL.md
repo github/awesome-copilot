@@ -13,7 +13,13 @@ Read only the file the task needs; each is self-contained.
 
 | Task involves | Read |
 |---|---|
-| VoiceOver, Dynamic Type, reduce motion, String Catalogs, formatting | [references/accessibility-localization.md](references/accessibility-localization.md) |
+| Accessibility baseline, VoiceOver labels, traits, actions, rotors, announcements | [references/accessibility-voiceover.md](references/accessibility-voiceover.md) |
+| Dynamic Type text styles and scaled metrics | [references/accessibility-scaled-metrics.md](references/accessibility-scaled-metrics.md) |
+| Layouts that adapt at accessibility sizes, wrapping text | [references/accessibility-adaptive-layout.md](references/accessibility-adaptive-layout.md) |
+| Capping Dynamic Type for tab bars and badges | [references/accessibility-type-size-limits.md](references/accessibility-type-size-limits.md) |
+| Contrast, color without meaning alone, reduce motion and transparency | [references/accessibility-color-motion.md](references/accessibility-color-motion.md) |
+| Voice Control, keyboard and pointer input, accessibility audits and testing | [references/accessibility-input-testing.md](references/accessibility-input-testing.md) |
+| String Catalogs, plurals, FormatStyle for numbers, dates and measurements, right-to-left, pseudolocalization | [references/localization.md](references/localization.md) |
 
 <!-- rules: SwiftUI | Accessibility, localization and security -->
 <!-- BEGIN GENERATED: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md or rules/workflow.md there, run scripts/sync-rules.sh, then copy the result here. -->

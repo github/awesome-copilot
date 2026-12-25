@@ -58,7 +58,7 @@ struct OpsApp: App {
 
 Rules:
 - `@State` is always `private` and owned by the view that declares it.
-- Never pass `@State` values in through init expecting them to update; initial values are captured once.
+- Never hand `@State` values in through init expecting them to update; initial values are captured once.
 - Do not use `@Binding` when a view only reads. Pass a plain `let`.
 
 ## 3. Observation
