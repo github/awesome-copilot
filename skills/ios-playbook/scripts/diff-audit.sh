@@ -78,7 +78,7 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 # A line that assigns a string literal to a name like a password, secret, token
 # or API key may hold a real credential. Every rule reports such a line by file
 # and line only, so the value never reaches the output, a log or a model.
-SECRET_RE='([Pp]assword|secret|Secret|[Tt]oken|[Aa]pi_?[Kk]ey)[A-Za-z0-9_]*[[:space:]]*(:[[:space:]]*String[[:space:]]*)?=[[:space:]]*"[^"]'
+SECRET_RE='([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])[A-Za-z0-9_]*[[:space:]]*(:[[:space:]]*String[?!]?[[:space:]]*)?=[[:space:]]*#*"[^"]'
 AWK_SHOW='function show(file, line, text) {
   if (text ~ ENVIRON["SECRET_RE"]) return sprintf("`%s:%d` (line not shown, it may hold a secret)", file, line)
   sub(/^[[:space:]]+/, "", text)
