@@ -125,11 +125,20 @@ Request multi-GPU nodes with colon syntax (`--gpu H100:8`, `--gpu B300:8`, `--gp
 runcrate instances types --gpu H200 --json
 runcrate instances create --name node-8x --gpu H200:8 --max-runtime 8h --idle-stop 30m
 
-# Multi-node cluster workflow (register cleanup trap before create so interrupted runs never leave nodes billing)
+# Multi-node cluster workflow (run inside a script or subshell so cleanup deletes only the cluster ID created by this run on exit or interrupt)
 runcrate clusters offers --gpu H100:8 --nodes 4
-trap 'runcrate clusters delete train-cluster' EXIT
-runcrate clusters create --name train-cluster --offer <offer-id> --nodes 4 --stack slurm
-runcrate clusters test train-cluster
+(
+  set -euo pipefail
+  CLUSTER_ID=""
+  cleanup() {
+    if [ -n "${CLUSTER_ID}" ]; then
+      runcrate clusters delete "${CLUSTER_ID}" --yes
+    fi
+  }
+  trap cleanup EXIT INT TERM
+  CLUSTER_ID="$(runcrate clusters create --name train-cluster --offer <offer-id> --nodes 4 --stack slurm --json | jq -r '.id')"
+  runcrate clusters test "${CLUSTER_ID}"
+)
 ```
 
 ### 5. Monitor Spend and Guardrails
