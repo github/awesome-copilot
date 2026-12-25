@@ -2302,7 +2302,7 @@
   {
     "name": "launch-film",
     "description": "Makes a 20 to 40 second launch film for a product from its website or App Store page: an MP4 at 1920x1080 with music, using the product's real logo, colors, fonts and screens. Everything renders locally with Chrome and ffmpeg, with no account or API key.",
-    "version": "0.4.3",
+    "version": "0.4.4",
     "author": {
       "name": "Emin Budak",
       "url": "https://eminbudak.com"
@@ -2319,8 +2319,8 @@
     "source": {
       "source": "github",
       "repo": "MakersMCP/launch-film",
-      "ref": "v0.4.3",
-      "sha": "d686d31c7866c17868a1a363c3acbe312821d395"
+      "ref": "v0.4.4",
+      "sha": "ec424ce803b2548324edf7454f2301813f7d2d94"
     }
   },
   {
