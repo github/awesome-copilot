@@ -161,7 +161,7 @@ if onlyToday { parts.append(#Predicate { $0.departure >= startOfDay && $0.depart
 let filter = parts.isEmpty ? nil : Predicate(all: parts)   // AND. Use Predicate(any:) for OR
 _trips = Query(filter: filter, sort: \Trip.departure)
 ```
-  Earlier OS: `#Predicate { first.evaluate($0) && second.evaluate($0) }`.
+  Earlier OS: `#Predicate { trip in first.evaluate(trip) && second.evaluate(trip) }`.
 
 ## 7. Sectioned queries (iOS 27)
 ```swift
@@ -246,7 +246,7 @@ final class DashboardStore {
 ## 10. Persistent history and `HistoryObserver`
 History (iOS 18):
 - Every save records a transaction with changes (`.insert`, `.update`, `.delete`), author and token.
-- `context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>(predicate: #Predicate { $0.token > lastToken }))`.
+- `context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>(predicate: #Predicate { transaction in transaction.token > lastToken }))`.
 - Change types: `DefaultHistoryInsert<Model>`, `DefaultHistoryUpdate<Model>` (with `updatedAttributes`), `DefaultHistoryDelete<Model>` (tombstone values for `.preserveValueOnDeletion` attributes).
 - Set `context.author = "App"` / `"Widget"` / `"Server"` to filter by origin.
 - Persist the last processed `DefaultHistoryToken` (it is Codable) so you resume after relaunch.
@@ -378,7 +378,7 @@ enum OpsMigrationPlan: SchemaMigrationPlan {
 - Index properties used in predicates and sorts (`#Index`).
 - Limit fetched properties and prefetch relationships you will traverse.
 - Use `fetchCount` instead of fetching arrays to count.
-- Batch deletes: `try context.delete(model: Trip.self, where: #Predicate { $0.departure < cutoff })`.
+- Batch deletes: `try context.delete(model: Trip.self, where: #Predicate { trip in trip.departure < cutoff })`.
 - Do not store large blobs inline; use `.externalStorage` or files with URLs.
 - Avoid `@Query` in many rows; query once at the list level.
 - Profile with the Core Data instrument and `-com.apple.CoreData.SQLDebug 1` launch argument (SwiftData runs on Core Data).
@@ -410,7 +410,7 @@ enum PreviewData {
 
 ## 19. Pitfalls
 - Crash "Class property within Persisted Struct/Enum is not supported": use `@Attribute(.codable)` (iOS 27) or model the type differently.
-- Using models across actors: pass `PersistentIdentifier`.
+- Using models across actors: share the `PersistentIdentifier` instead.
 - Capturing a model object inside `#Predicate`: capture its ID or value instead.
 - Filtering on computed/transient properties in predicates: not supported; store the value.
 - Expecting array relationship order: add a sort index.

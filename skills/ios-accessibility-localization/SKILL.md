@@ -13,10 +13,16 @@ Read only the file the task needs; each is self-contained.
 
 | Task involves | Read |
 |---|---|
-| VoiceOver, Dynamic Type, reduce motion, String Catalogs, formatting | [references/accessibility-localization.md](references/accessibility-localization.md) |
+| Accessibility baseline, VoiceOver labels, traits, actions, rotors, announcements | [references/accessibility-voiceover.md](references/accessibility-voiceover.md) |
+| Dynamic Type text styles and scaled metrics | [references/accessibility-scaled-metrics.md](references/accessibility-scaled-metrics.md) |
+| Layouts that adapt at accessibility sizes, wrapping text | [references/accessibility-adaptive-layout.md](references/accessibility-adaptive-layout.md) |
+| Capping Dynamic Type for tab bars and badges | [references/accessibility-type-size-limits.md](references/accessibility-type-size-limits.md) |
+| Contrast, color without meaning alone, reduce motion and transparency | [references/accessibility-color-motion.md](references/accessibility-color-motion.md) |
+| Voice Control, keyboard and pointer input, accessibility audits and testing | [references/accessibility-input-testing.md](references/accessibility-input-testing.md) |
+| String Catalogs, plurals, FormatStyle for numbers, dates and measurements, right-to-left, pseudolocalization | [references/localization.md](references/localization.md) |
 
 <!-- rules: SwiftUI | Accessibility, localization and security -->
-<!-- BEGIN GENERATED: edit rules/rules.md or rules/workflow.md, then run scripts/sync-rules.sh -->
+<!-- BEGIN GENERATED: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md or rules/workflow.md there, run scripts/sync-rules.sh, then copy the result here. -->
 ## Baseline
 
 December 2026: Swift 6.4.2 (Xcode 27.2), iOS/iPadOS/macOS/watchOS/tvOS/visionOS 27 SDKs plus the iOS 27.1 additions for iPhone Duo, Swift language mode 6. Swift 6.5 is in development; use its features only on a toolchain that has them. Always check the project's deployment target and language mode before using new APIs.
