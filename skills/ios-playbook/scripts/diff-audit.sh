@@ -98,7 +98,9 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 #     GitHub, Slack, Stripe, OpenAI-style or Google key, a Slack webhook, a JWT, a
 #     bearer token, or a long quoted run of base64 or hex),
 #   - it continues a multi-line string literal that a secret-named line opened, or
-#   - it follows a secret-named line that ends in "=" or ":" (a value on the next line).
+#   - it continues an expression that a secret-named line started: a value after
+#     "=" or ":", a "+" or "??" at the end of a line or the start of the next, or
+#     an open "(" or "[", until the expression ends.
 # The diff holds only changed lines, so a line added inside a multi-line literal
 # whose opening line did not change is hidden only when it looks like a key
 # itself. Long quoted runs and long base64-like runs are hidden too, so a hash
@@ -132,23 +134,46 @@ AWK_SHOW='function longrun(t,   r, m) {
   }
   return 0
 }
-function hidden(file, line, text,   h, q, lc, t) {
-  if (file != hf || line != hl + 1) hstate = 0
+# A secret expression can run over several lines: "+" or "??" at the end of a
+# line or the start of the next, an open "(" or "[", or a value after "=" or
+# ":". Each line of it is hidden until the expression ends, comments included.
+function hdelta(s,   o, c) {
+  gsub(/"([^"\\]|\\.)*"/, "", s)
+  o = gsub(/[(\[]/, "", s); c = gsub(/[)\]]/, "", s)
+  return o - c
+}
+function hmore(t) {
+  if (hdepth < 0) hdepth = 0
+  return (hdepth > 0 || t ~ /([=:+*\/%|&(\[-]|[?][?])[[:space:]]*$/)
+}
+function hidden(file, line, text,   h, q, lc, t, blank) {
+  if (file != hf || line != hl + 1) { hstate = 0; hdepth = 0 }
   hf = file; hl = line; hcont = 0; h = 0
   t = text; q = gsub(/"""/, "", t)
+  sub(/[[:space:]]+\/\/.*$/, "", t)
   lc = tolower(text)
-  if (hstate == 2) { h = 1; if (q % 2 == 1) { hstate = 0; q = 0 } }
+  blank = (text ~ /^[[:space:]]*($|\/\/|\/\*|\*)/)
+  if (hstate == 2) { h = 1; if (q % 2 == 1) { hstate = 0; hdepth = 0; q = 0 } }
   else if (hstate == 1) {
     h = 1
-    if (text ~ /^[[:space:]]*($|\/\/|\/\*|\*)/) return h
-    hcont = 1; hstate = (q % 2 == 1) ? 2 : 0; q = 0
+    if (blank) return h
+    hcont = 1
+    if (q % 2 == 1) { hstate = 2; q = 0 }
+    else { hdepth += hdelta(t); hstate = hmore(t) ? 1 : 3 }
+  }
+  else if (hstate == 3 && !blank) {
+    if (text ~ /^[[:space:]]*([+*%.,?:|&-]|\/[^\/*])/) {
+      h = 1; hcont = 1
+      if (q % 2 == 1) { hstate = 2; q = 0 }
+      else { hdepth += hdelta(t); hstate = hmore(t) ? 1 : 3 }
+    }
+    else { hstate = 0; hdepth = 0 }
   }
   if (lc ~ ENVIRON["SECRET_KEY_RE"] || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text)) {
     h = 1
     if (q % 2 == 1) hstate = 2
-    else {
-      sub(/[[:space:]]+\/\/.*$/, "", t)
-      if (lc ~ ENVIRON["SECRET_KEY_RE"] && t ~ /([=:+(,[]|[?][?])[[:space:]]*$/) hstate = 1
+    else if (lc ~ ENVIRON["SECRET_KEY_RE"] && hstate != 1 && hstate != 2) {
+      hdepth = hdelta(t); hstate = hmore(t) ? 1 : 3
     }
   }
   return h
