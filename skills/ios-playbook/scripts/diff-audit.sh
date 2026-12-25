@@ -5,7 +5,8 @@
 #   diff-audit.sh <base>     everything since the merge base with <base>, plus the working tree
 #
 # Read-only. Prints Markdown with file and line for each hit. It is a list for
-# a reviewer, not a verdict: explain each hit in the report or fix it.
+# a reviewer, not a verdict: explain each hit in the report or fix it. A line
+# that may hold a secret is listed by file and line only, never its text.
 # Works with the bash 3.2 and BSD tools that ship with macOS.
 #
 # PLAYBOOK_AUDIT_MAX      hits shown per rule (default 15)
@@ -74,18 +75,27 @@ done >> "$TMP/lines.tsv"
 # (tab indentation included) are kept.
 AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); return s }'
 
+# A line that assigns a string literal to a name like a password, secret, token
+# or API key may hold a real credential. Every rule reports such a line by file
+# and line only, so the value never reaches the output, a log or a model.
+SECRET_RE='([Pp]assword|secret|Secret|[Tt]oken|[Aa]pi_?[Kk]ey)[A-Za-z0-9_]*[[:space:]]*(:[[:space:]]*String[[:space:]]*)?=[[:space:]]*"[^"]'
+export SECRET_RE
+AWK_SHOW='function show(file, line, text) {
+  if (text ~ ENVIRON["SECRET_RE"]) return sprintf("`%s:%d` (line not shown, it may hold a secret)", file, line)
+  sub(/^[[:space:]]+/, "", text)
+  return sprintf("`%s:%d` %s", file, line, substr(text, 1, 140))
+}'
+
 # -------------------------------------------------------------------- the rules
 # rule <output file> <extended regex> [skip-comments]
 # Matches added lines in Swift files and writes "`file:line` code".
 rule() {
-  RE="$2" SKIP="${3:-yes}" awk -F'\t' "$AWK_CODE"'
+  RE="$2" SKIP="${3:-yes}" awk -F'\t' "$AWK_CODE
+$AWK_SHOW"'
     $1 == "A" && $2 ~ /\.swift$/ {
       text = code($0)
       if (ENVIRON["SKIP"] == "yes" && text ~ /^[[:space:]]*\/\//) next
-      if (text ~ ENVIRON["RE"]) {
-        sub(/^[[:space:]]+/, "", text)
-        printf "`%s:%d` %s\n", $2, $3, substr(text, 1, 140)
-      }
+      if (text ~ ENVIRON["RE"]) print show($2, $3, text)
     }
   ' "$TMP/lines.tsv" > "$1"
 }
@@ -143,21 +153,19 @@ rule "$TMP/r-debug.txt"       '(^|[^A-Za-z0-9_.])(print|debugPrint|dump|NSLog)[(
 rule "$TMP/r-todo.txt"        'TODO|FIXME|HACK' no
 rule "$TMP/r-fatal.txt"       'fatalError[(]|preconditionFailure[(]'
 rule "$TMP/r-sleep.txt"       'Task[.]sleep|Thread[.]sleep|(^|[^A-Za-z0-9_.])u?sleep[(]'
-rule "$TMP/r-secrets.txt"     '([Pp]assword|secret|Secret|[Tt]oken|[Aa]pi_?[Kk]ey)[A-Za-z0-9_]*[[:space:]]*(:[[:space:]]*String[[:space:]]*)?=[[:space:]]*"[^"]'
+rule "$TMP/r-secrets.txt"     "$SECRET_RE"
 
 # Possible force unwraps: an identifier, ")" or "]" followed by "!" that is not
 # "!=". try! and as! are reported separately, so they are removed first.
-awk -F'\t' "$AWK_CODE"'
+awk -F'\t' "$AWK_CODE
+$AWK_SHOW"'
   $1 == "A" && $2 ~ /\.swift$/ {
     text = code($0)
     if (text ~ /^[[:space:]]*\/\//) next
     probe = text
     gsub(/try!/, "try", probe)
     gsub(/as!/, "as", probe)
-    if (probe ~ /[]A-Za-z0-9_)]!([^="]|$)/) {
-      sub(/^[[:space:]]+/, "", text)
-      printf "`%s:%d` %s\n", $2, $3, substr(text, 1, 140)
-    }
+    if (probe ~ /[]A-Za-z0-9_)]!([^="]|$)/) print show($2, $3, text)
   }
 ' "$TMP/lines.tsv" > "$TMP/r-unwrap.txt"
 
@@ -279,7 +287,7 @@ if [ "$review" -gt 0 ]; then
   section "TODO, FIXME, HACK" "$TMP/r-todo.txt" "Finish it, or move it to the Follow-ups list in the report."
   section "fatalError and preconditionFailure" "$TMP/r-fatal.txt" "Confirm this state is truly unreachable."
   section "Sleeps" "$TMP/r-sleep.txt" "In tests this makes them slow and flaky. Inject a clock or await the real condition."
-  section "String literal assigned to something named like a secret" "$TMP/r-secrets.txt" "Secrets belong in the Keychain or configuration, not in source."
+  section "String literal assigned to something named like a secret" "$TMP/r-secrets.txt" "Shown by file and line only. Secrets belong in the Keychain or configuration, not in source."
 fi
 
 if [ "$filenotes" -gt 0 ]; then
