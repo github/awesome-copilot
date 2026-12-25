@@ -19,7 +19,7 @@ Verify scholarly references deterministically against public Crossref and OpenAl
 
 ### 1. Extract and Normalize Identifiers
 
-1. Scan target files for DOIs (`10.\d{4,9}/[-._;()/:A-Za-z0-9]+`) inside BibTeX `doi = {...}` fields, LaTeX `\doi{...}` / `\url{...}` macros, YAML `references`, and Markdown links.
+1. Scan target files for DOIs (`10\.\d{4,9}/[-._;()/:A-Za-z0-9]+`) inside BibTeX `doi = {...}` fields, LaTeX `\doi{...}` / `\url{...}` macros, YAML `references`, and Markdown links.
 2. Skip fenced code blocks in Markdown unless the user explicitly asks to inspect code examples.
 3. Normalize each DOI by removing `https://doi.org/`, `http://dx.doi.org/`, `doi:`, and trailing punctuation (`.,;)]}`).
 4. Capture any claimed first-author surname and 4-digit publication year adjacent to the DOI for drift checking.
@@ -31,7 +31,7 @@ Query public, zero-key REST APIs (sending only the DOI string, never private man
 
 - **Crossref**: `GET https://api.crossref.org/works/{urlencoded_doi}`
   - Check `message.title`, `message.author`, and `message.published` / `message.issued` date parts.
-  - Check retraction indicators in `message.update-to`, `message.updated-by`, and `message.relation["is-retracted-by"]`.
+  - Check retraction indicators in `message.update-to` and `message.updated-by` (requiring `type == "retraction"`, so ordinary corrections or addenda are not misclassified), plus `message.relation["is-retracted-by"]`.
 - **OpenAlex**: `GET https://api.openalex.org/works/https://doi.org/{urlencoded_doi}`
   - Confirm resolution when Crossref lacks coverage (for example DataCite DOIs) and check `is_retracted` plus `open_access.oa_url`.
 
@@ -57,7 +57,7 @@ When a user wants repeatable local or CI enforcement rather than one-off checks:
 
 - **CLI**: `eye-verify-citations` (`https://github.com/lewis-hue/eye-verify-citations`)
   ```bash
-  pip install git+https://github.com/lewis-hue/eye-verify-citations.git
+  pip install git+https://github.com/lewis-hue/eye-verify-citations.git@v0.1.0
   verify-citations references.bib paper.md --fail-on-retracted --fail-on-mismatch
   ```
 - **Pre-commit hook**: `pre-commit-verify-citations` (`https://github.com/lewis-hue/pre-commit-verify-citations`)
