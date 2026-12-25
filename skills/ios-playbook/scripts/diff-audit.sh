@@ -46,12 +46,16 @@ count_lines() { wc -l < "$1" | tr -d ' '; }
 
 # ------------------------------------------------------------- collect the diff
 git -c core.quotePath=false diff --no-color --no-ext-diff -U0 "$BASE" -- . > "$TMP/diff.txt" 2>/dev/null
+# The changed Swift files again with every line as context, so the secret
+# redaction can follow a multi-line literal across lines this change kept.
+git -c core.quotePath=false diff --no-color --no-ext-diff -U1000000 "$BASE" -- '*.swift' > "$TMP/diff-full.txt" 2>/dev/null
 git -c core.quotePath=false diff --name-only "$BASE" -- . > "$TMP/files.txt" 2>/dev/null
 git -c core.quotePath=false ls-files -o --exclude-standard > "$TMP/untracked.txt" 2>/dev/null
 cat "$TMP/untracked.txt" >> "$TMP/files.txt"
 sort -u "$TMP/files.txt" -o "$TMP/files.txt"
 
-# lines.tsv: kind (A added, D removed) <tab> file <tab> line <tab> text
+# lines.tsv: kind (A added, D removed, C an unchanged line of a changed Swift
+# file) <tab> file <tab> line <tab> text. Only the redaction reads C lines.
 # git ends a ---/+++ path that has a space in it with a tab, which is dropped.
 awk '
   /^diff --git / { inhdr = 1; next }
@@ -62,6 +66,15 @@ awk '
   /^\+/ { printf "A\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
   /^-/  { printf "D\t%s\t0\t%s\n", old, substr($0, 2); next }
 ' "$TMP/diff.txt" > "$TMP/lines.tsv"
+awk '
+  /^diff --git / { inhdr = 1; next }
+  inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/\t$/, "", new); sub(/^b\//, "", new); next }
+  /^@@ / { inhdr = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0; next }
+  inhdr { next }
+  /^ / && new ~ /\.swift$/ { printf "C\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
+  /^\+/ { line++; next }
+' "$TMP/diff-full.txt" >> "$TMP/lines.tsv"
+LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -s "$TMP/lines.tsv" -o "$TMP/lines.tsv"
 
 # Untracked Swift files count as fully added.
 # A symlink is skipped, because it can point outside the repository.
@@ -135,7 +148,7 @@ function hidden(file, line, text,   h, q, lc, t) {
     if (q % 2 == 1) hstate = 2
     else {
       sub(/[[:space:]]+\/\/.*$/, "", t)
-      if (lc ~ ENVIRON["SECRET_KEY_RE"] && t ~ /[=:][[:space:]]*$/) hstate = 1
+      if (lc ~ ENVIRON["SECRET_KEY_RE"] && t ~ /([=:+(,[]|[?][?])[[:space:]]*$/) hstate = 1
     }
   }
   return h
@@ -160,9 +173,10 @@ secret_env() {  # secret_env <command...>: runs it with the secret patterns set
 rule() {
   RE="$2" SKIP="${3:-yes}" secret_env awk -F'\t' "$AWK_CODE
 $AWK_SHOW"'
-    $1 == "A" && $2 ~ /\.swift$/ {
+    ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
       text = code($0)
       h = hidden($2, $3, text)
+      if ($1 == "C") next
       if (ENVIRON["SKIP"] == "yes" && text ~ /^[[:space:]]*\/\//) next
       if (ENVIRON["RE"] == "SECRET") { if (secretdecl(text)) print show($2, $3, text, h) }
       else if (text ~ ENVIRON["RE"]) print show($2, $3, text, h)
@@ -229,9 +243,10 @@ rule "$TMP/r-secrets.txt"     SECRET no
 # "!=". try! and as! are reported separately, so they are removed first.
 secret_env awk -F'\t' "$AWK_CODE
 $AWK_SHOW"'
-  $1 == "A" && $2 ~ /\.swift$/ {
+  ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
     text = code($0)
     h = hidden($2, $3, text)
+    if ($1 == "C") next
     if (text ~ /^[[:space:]]*\/\//) next
     probe = text
     gsub(/try!/, "try", probe)
