@@ -55,7 +55,7 @@ Unsure between two levels? Take the higher one. If the task grows past its level
 A plan built on how iOS projects usually look fails on the first build. Collect facts, each with a file path.
 
 1. Read `.playbook/repo-map.md` and `.playbook/risk-map.md` if they exist. They hold the working build commands and the fragile areas of this repo.
-2. If there is no repo map, run `bash "${CLAUDE_SKILL_DIR}/scripts/project-facts.sh"` from the repo root. If your tool does not fill in that variable, the script is in `scripts/` inside this skill's folder. It prints deployment targets, Swift language mode, concurrency settings, schemes, test plans and SwiftData usage in one pass.
+2. If there is no repo map, run `bash "<skill-dir>/scripts/project-facts.sh"` from the repo root, where `<skill-dir>` is the folder that contains this skill's `SKILL.md` (Claude Code also provides it as `${CLAUDE_SKILL_DIR}`). It prints deployment targets, Swift language mode, concurrency settings, schemes, test plans and SwiftData usage in one pass.
 3. Run `git status`. Note changes that were already there so you never overwrite the user's work.
 4. Take a baseline: build, and run the tests that cover the area. Record what already fails. Without a baseline you cannot tell what you broke.
 5. Find the pattern in use near the change: who owns the state, how dependencies get in, how navigation is driven. Find two existing examples of the same kind of thing and match them. Do not bring in a new pattern.
@@ -118,7 +118,7 @@ Run the gates that apply, in order, and stop at the first failure. In a bug's re
 | 5 | Concurrency | isolation or `Sendable` changed | No new diagnostics, no new silencers the user did not agree to, and the tests pass under Thread Sanitizer. |
 | 6 | UI walk | anything visible changed | You ran it in the simulator and walked the path: largest Dynamic Type size, both orientations, a narrow window on iPad, dark mode, VoiceOver labels on new controls. |
 | 7 | Previews | a view changed | Previews for touched views compile, and render if a tool can render them. |
-| 8 | Diff audit | always | You ran `bash "${CLAUDE_SKILL_DIR}/scripts/diff-audit.sh"` and read your own diff top to bottom as a reviewer. |
+| 8 | Diff audit | always | You ran `bash "<skill-dir>/scripts/diff-audit.sh"` and read your own diff top to bottom as a reviewer. |
 | 9 | Full suite | once, before the report | The whole unit test plan passes, or its failures match the baseline. |
 
 Commands, log filtering and what to record as evidence: [references/verification-gates.md](references/verification-gates.md). Prefer a connected build tool (XcodeBuildMCP or Xcode's own MCP tools) over raw `xcodebuild` when one is available.

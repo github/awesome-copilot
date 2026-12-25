@@ -92,14 +92,14 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 # in a string can be listed as a possible secret.
 # Only added Swift lines are ever printed. Other files, such as plists, .xcconfig
 # and .env files, are listed by name only.
-SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secret|token|api[_-]?key|(access|private|signing|auth|client|encryption|master|session|license)[_-]?key|credential|authorization|bearer'
+SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secret|token|api[_-]?key|(access|private|signing|auth|client|encryption|master|session|license|account|app|consumer|subscription|service|webhook|shared[_-]?access)[_-]?key|connection[_-]?string|credential|authorization|bearer'
 # The secrets rule lists a secret-named key given a literal value: let, var,
 # static, typed (String, String?, String!), raw (#"..."#), multi-line ("""),
 # dictionary ("apiKey": "..."), a value on the next line, "KEY=value" text and
 # plist text (<key>Password</key><string>...).
 # It also lists any line with a value shaped like a credential.
 SECRET_DECL_RE="($SECRET_KEY_RE)"'[a-z0-9_-]*"?[[:space:]]*(:[[:space:]]*string[?!]?[[:space:]]*)?(=|:)[[:space:]]*#*"|('"$SECRET_KEY_RE"')[a-z0-9_-]*=[a-z0-9+/]|('"$SECRET_KEY_RE"')[a-z0-9_-]*</key>[[:space:]]*<string>[^<]'
-SECRET_VALUE_RE='-----BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]|gh[pousr]_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|github_pat_|xox[abprs]-|hooks[.]slack[.]com/services/|(sk|rk)_(live|test)_[A-Za-z0-9]|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|AIza[0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-]|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.]|[Bb]earer [A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-]|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]"@]+@'
+SECRET_VALUE_RE='-----BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]|gh[pousr]_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|github_pat_|xox[abprs]-|hooks[.]slack[.]com/services/|(sk|rk)_(live|test)_[A-Za-z0-9]|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|AIza[0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-]|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.]|[Bb]earer [A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-]|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]"@]+@|glpat-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|npm_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|SG[.][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]*[.]|[Bb]asic [A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=]'
 # hidden() keeps state per file, so every awk program calls it for each added
 # Swift line, in file order, before any rule decides to print.
 AWK_SHOW='function longrun(t,   r, m) {
