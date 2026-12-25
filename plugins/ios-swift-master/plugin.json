@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ios-swift-master",
   "description": "An iOS engineering agent with nine focused Swift 6.4, SwiftUI and SwiftData skills for the iOS 27 and Xcode 27 SDKs, plus the iOS Playbook agent and skill for planning, slicing and verifying larger changes. The agents load only the skill a task needs, then build and test before handing back.",
-  "version": "2.1.2",
+  "version": "2.1.6",
   "author": {
     "name": "Sahin Nisar Raj",
     "url": "https://github.com/sahinraj"

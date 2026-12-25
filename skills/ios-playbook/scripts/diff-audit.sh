@@ -100,7 +100,8 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 #   - it continues a multi-line string literal that a secret-named line opened, or
 #   - it continues an expression that a secret-named line started: a value after
 #     "=" or ":", a "+" or "??" at the end of a line or the start of the next, or
-#     an open "(" or "[", until the expression ends.
+#     an open "(" or "[", until the expression ends, or the body of a secret
+#     declared with braces (a computed property or a closure) to its "}".
 # The diff holds only changed lines, so a line added inside a multi-line literal
 # whose opening line did not change is hidden only when it looks like a key
 # itself. Long quoted runs and long base64-like runs are hidden too, so a hash
@@ -140,46 +141,99 @@ AWK_SHOW='function longrun(t,   r, m) {
 function hdelta(s,   o, c) {
   gsub(/"([^"\\]|\\.)*"/, "", s)
   o = gsub(/[(\[]/, "", s); c = gsub(/[)\]]/, "", s)
+  if (hbrace) { o += gsub(/[{]/, "", s); c += gsub(/[}]/, "", s) }
   return o - c
 }
-function hmore(t) {
+function hmore(t,   m) {
   if (hdepth < 0) hdepth = 0
-  return (hdepth > 0 || t ~ /([=:+*\/%|&(\[-]|[?][?])[[:space:]]*$/)
+  m = (hdepth > 0 || t ~ /([=:+*\/%|&(\[-]|[?][?])[[:space:]]*$/)
+  if (!m) hbrace = 0
+  return m
+}
+# A multi-line literal ends only at a matching delimiter: an unescaped """
+# for a plain literal, or """ followed by the same number of "#" as opened
+# a raw one (#"""). A """ inside a raw literal, or an escaped \""" in a plain
+# one, is string content. tq returns 1 when the line leaves the literal state
+# changed, and sets tqrest to the text after the last delimiter it read.
+function tqbs(s, p,   n) {
+  n = 0
+  while (p - n > 1 && substr(s, p - n - 1, 1) == "\\") n++
+  return n % 2
+}
+function tq(s, inside,   p, k, n, d, c) {
+  n = 0; tqrest = s
+  while (1) {
+    if (inside) {
+      if (hraw > 0) {
+        c = "\"\"\""; for (k = 0; k < hraw; k++) c = c "#"
+        p = index(s, c); if (!p) break
+        d = length(c)
+      } else {
+        p = 0; d = 3; c = s
+        while ((k = index(c, "\"\"\"")) > 0) {
+          if (!tqbs(s, p + k)) { p += k; break }
+          p += k; c = substr(s, p + 1)
+        }
+        if (!k) break
+      }
+      s = substr(s, p + d); inside = 0; n++; tqrest = s
+    } else {
+      if (!match(s, /#*"""/)) break
+      p = RSTART; k = RLENGTH
+      if (tqbs(s, p)) { s = substr(s, p + k); continue }
+      hraw = k - 3; s = substr(s, p + k); inside = 1; n++; tqrest = s
+    }
+  }
+  return n % 2
+}
+# When a literal closes inside a continued expression or a body, hiding goes
+# on until that expression or body ends.
+function tqclose(   r) {
+  r = tqrest; sub(/[[:space:]]+\/\/.*$/, "", r)
+  hdepth += hdelta(r)
+  hstate = hmore(r) ? 1 : 3
 }
 function hidden(file, line, text,   h, q, lc, t, blank) {
-  if (file != hf || line != hl + 1) { hstate = 0; hdepth = 0 }
+  if (file != hf || line != hl + 1) { hstate = 0; hdepth = 0; hbrace = 0; hraw = 0 }
   hf = file; hl = line; hcont = 0; h = 0
-  t = text; q = gsub(/"""/, "", t)
+  t = text; gsub(/"""/, "", t); q = tq(text, hstate == 2)
   sub(/[[:space:]]+\/\/.*$/, "", t)
   lc = tolower(text)
   blank = (text ~ /^[[:space:]]*($|\/\/|\/\*|\*)/)
-  if (hstate == 2) { h = 1; if (q % 2 == 1) { hstate = 0; hdepth = 0; q = 0 } }
+  if (hstate == 2) { h = 1; if (q) { tqclose(); q = 0 } }
   else if (hstate == 1) {
     h = 1
     if (blank) return h
     hcont = 1
-    if (q % 2 == 1) { hstate = 2; q = 0 }
-    else { hdepth += hdelta(t); hstate = hmore(t) ? 1 : 3 }
+    hdepth += hdelta(t)
+    if (q) { hstate = 2; q = 0 }
+    else hstate = hmore(t) ? 1 : 3
   }
   else if (hstate == 3 && !blank) {
     if (text ~ /^[[:space:]]*([+*%.,?:|&-]|\/[^\/*])/) {
       h = 1; hcont = 1
-      if (q % 2 == 1) { hstate = 2; q = 0 }
-      else { hdepth += hdelta(t); hstate = hmore(t) ? 1 : 3 }
+      hdepth += hdelta(t)
+      if (q) { hstate = 2; q = 0 }
+      else hstate = hmore(t) ? 1 : 3
     }
     else { hstate = 0; hdepth = 0 }
   }
   if (lc ~ ENVIRON["SECRET_KEY_RE"] || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text)) {
     h = 1
-    if (q % 2 == 1) hstate = 2
+    if (q) { hbrace = 0; hdepth = hdelta(t); hstate = 2 }
     else if (lc ~ ENVIRON["SECRET_KEY_RE"] && hstate != 1 && hstate != 2) {
+      # A secret declared with a body, such as a computed property or a
+      # closure ("var apiKey: String {", "let token = {"), is hidden to its "}".
+      # An assignment that opens a body ("password = switch mode {") counts too.
+      hbrace = ((lc ~ /(^|[^a-z0-9_])(var|let)[[:space:]]/ || t ~ /(^|[^=!<>])=([^=]|$)/) \
+        && t ~ /[{][[:space:]]*$/)
       hdepth = hdelta(t); hstate = hmore(t) ? 1 : 3
     }
   }
   return h
 }
 function secretdecl(text) {
-  return (tolower(text) ~ ENVIRON["SECRET_DECL_RE"] || (hcont && text ~ /^[[:space:]]*#*"/) \
+  return (tolower(text) ~ ENVIRON["SECRET_DECL_RE"] || (hcont && text ~ /^[[:space:]]*(return[[:space:]]+)?#*"/) \
     || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text))
 }
 function show(file, line, text, h) {
