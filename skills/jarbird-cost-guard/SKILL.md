@@ -1,91 +1,99 @@
 ---
 name: jarbird-cost-guard
-description: 'Read-only live pricing and routing comparison between OpenRouter and Jarbird: token spreads, prompt-cache break-even, top-up fee impact, context-tier checks, and evidence-backed ZDR verification. Use when comparing OpenRouter vs. Jarbird or auditing an API bill.'
+description: 'Read-only live pricing and routing comparison between OpenRouter and Jarbird: token spreads, cache-write-aware break-even, optional verified fee totals, context-tier checks, and dual-evidence ZDR verification.'
 ---
 
 # Jarbird Cost Guard
 
-A read-only workflow for comparing live OpenRouter list pricing against live Jarbird admitted relay pricing for the same model, auditing top-up fees and prompt-cache break-even, and verifying Zero Data Retention (ZDR) route eligibility with current evidence.
+A read-only workflow for comparing live OpenRouter list pricing against live Jarbird admitted relay pricing, computing cache-aware break-even on a consistent billed basis, and verifying Zero Data Retention (ZDR) eligibility with current evidence.
 
 ## Strict Safety & Non-Fabrication Rules
 
-- **Read-only only:** Perform only unauthenticated `GET` requests to the public endpoints below. Never send API keys, prompts, or customer data to any endpoint.
-- **Never invent numbers or policies:** If any HTTP request fails, times out, returns a non-200 status, omits a required field, or returns stale data, report that metric explicitly as `"unknown"` and stop rather than estimating or recalling prices from memory.
-- **Always report timestamps:** Every cost or ZDR result MUST include the source timestamp (`data.prices_as_of` from Jarbird and/or the UTC retrieval timestamp). Flag any snapshot older than 24 hours as stale.
+- **Read-only only:** Perform only unauthenticated `GET` requests to the public endpoints below. Never send API keys, prompts, or customer data.
+- **Exact HTTP 200 required:** Capture each `curl` HTTP status code into `http_status` before parsing. If any command fails, times out, returns any status other than exact `200`, or omits a required field, abort use of that source and report all dependent metrics as `"unknown"`. Never invent rates or policies from memory.
+- **Always report timestamps:** Include the snapshot timestamp (`data.prices_as_of`, when present) and UTC retrieval timestamps for every fetched source. Flag snapshots older than 24 hours as stale.
 
-## Step 1: Retrieve Live Pricing & Model Metadata (Read-Only)
+## Step 1: Retrieve Live Pricing & Model Metadata (HTTP 200 Only)
 
-Fetch the two keyless JSON feeds before performing any calculation:
-
-1. **Jarbird live sightings (admitted relay rates + OpenRouter list reference):**
+1. **Jarbird live sightings:**
    ```bash
-   curl -sS --max-time 15 https://jarbird.com/api/v1/sightings
+   http_status=$(curl -sS --max-time 15 -o /tmp/jarbird_sightings.json -w '%{http_code}' https://jarbird.com/api/v1/sightings)
+   [ "$http_status" = "200" ] || { echo "jarbird_sightings: unknown (HTTP $http_status)"; exit 1; }
    ```
-   Extract:
-   - `data.prices_as_of` — ISO-8601 UTC snapshot timestamp.
-   - `data.markup_rate` — decimal markup string (e.g. `"0"` during beta).
-   - `data.models[]` — match the requested canonical model `id` (e.g. `anthropic/claude-opus-5.6`). Ignore `:batch` SKUs when pricing synchronous chat.
-     - OpenRouter list rates (USD per token): `list_pricing.prompt`, `list_pricing.completion`, `list_pricing.input_cache_read`, `list_pricing.input_cache_write`.
-     - Candidate Jarbird relay routes: entries in `birds[]` where `status === "admitted"` and `pricing !== null`. Ignore `banned` or `quarantined` entries. Each admitted bird provides `pricing.prompt`, `pricing.completion`, `pricing.input_cache_read`, and `pricing.input_cache_write` (USD per token).
+   Extract `data.prices_as_of`, `data.markup_rate` (decimal string; if missing/non-numeric, report Jarbird billed totals as `"unknown"`), and the matching `data.models[]` entry by canonical `id` (e.g. `anthropic/claude-opus-5.6`; ignore `:batch` SKUs for synchronous chat):
+   - OpenRouter list rates (`list_pricing`, USD/token): `prompt`, `completion`, `input_cache_read`, `input_cache_write`.
+   - Candidate Jarbird routes: `birds[]` entries where `status === "admitted"` and `pricing !== null` (ignore `banned`/`quarantined`), reading `pricing.{prompt,completion,input_cache_read,input_cache_write}`.
 
-2. **OpenRouter public model catalog (cross-check list rates and context length):**
+2. **OpenRouter public model catalog:**
    ```bash
-   curl -sS --max-time 15 https://openrouter.ai/api/v1/models
+   http_status=$(curl -sS --max-time 15 -o /tmp/openrouter_models.json -w '%{http_code}' https://openrouter.ai/api/v1/models)
+   [ "$http_status" = "200" ] || { echo "openrouter_models: unknown (HTTP $http_status)"; exit 1; }
    ```
-   Match `data[].id` and extract `context_length`, `pricing.prompt`, `pricing.completion`, `pricing.input_cache_read`, and `pricing.input_cache_write`.
+   Match `data[].id` for `context_length` and `pricing.{prompt,completion,input_cache_read,input_cache_write}`. Multiply USD/token values by `1,000,000` for `$/1M`.
 
-Multiply per-token USD strings by `1,000,000` to display USD per 1M tokens (`$/1M`).
+## Step 2: Token Cost, Optional Verified Fees, and Piecewise Break-Even
 
-## Step 2: Calculate Spreads, Top-Up Fees, and Cache Break-Even
+Given `I > 0` input tokens, `O >= 0` output tokens, OpenRouter cache fractions `(h_or, w_or)` (`0 <= h_or, w_or`, `h_or + w_or <= 1`), and Jarbird cache fractions `(h_jb, w_jb)` (`0 <= h_jb, w_jb`, `h_jb + w_jb <= 1`):
 
-Given a workload of `I` input tokens, `O` output tokens, OpenRouter warm cache-read fraction `h_or` (`0 <= h_or <= 1`), and OpenRouter top-up fee rate `f_or` (default `0.055` for 5.5% standard card top-up, `0.05` for crypto, `0.08` for business card; Jarbird USDC/USDT top-up fee `f_jb = 0.0`):
+1. **Raw token cost per whole route (including cache writes):**
+   For any route `r` with per-token rates `(p_r, c_r, cr_r, cw_r)`:
+   ```text
+   C_r(h, w) = I * ((1 - h - w) * p_r + h * cr_r + w * cw_r) + O * c_r
+   ```
+   Never assume `w = 0` or `cw_r = 0` silently. If cache-adjusted totals are requested without a user-supplied `w` (or explicit confirmation of `w = 0` steady-state read-only caching), or if `w > 0` with missing `input_cache_write`, or `h > 0` with missing `input_cache_read`, report cache-adjusted totals as **`"unknown"`**.
 
-1. **OpenRouter effective cost (warm cache + top-up fee):**
-   - If `input_cache_read` is missing/null, set `h_or = 0` and note cache pricing is `"unknown"`.
-   - `or_input_cost = I * ((1 - h_or) * list_prompt + h_or * list_cache_read)`
-   - `or_total = (or_input_cost + O * list_completion) * (1 + f_or)`
+2. **Top-up / deposit fees (never hardcoded):**
+   Report **raw token cost** by default (`F_or = 1`, `F_jb = 1`). Apply fee multipliers (`F_or = 1 + f_or`, `F_jb = 1 + f_jb`) **only** when the user supplies or confirms current fee-schedule evidence for both `f_or` and `f_jb`; otherwise report fee-adjusted totals as **`"unknown"`**.
 
-2. **Lowest qualifying Jarbird whole-route cost:**
-   - For each `admitted` bird with non-null `pricing`, evaluate its full route cost on the same workload (`jb_cold` at `h_jb = 0`, and `jb_matched` at `h_jb = h_or` using that bird's `input_cache_read` if present).
-   - Apply `(1 + markup_rate)` and cap the billed route at OpenRouter list cost (`list_pricing * (1 + markup_rate)`). Never mix input from one bird and output from another.
-   - If no admitted bird beats list price, state explicitly that no below-list relay route is currently admitted and billing is capped at OpenRouter list price.
-
-3. **Prompt-cache break-even relay hit rate (`h_break_even`):**
-   - When `jb_cold <= or_total`, Jarbird beats warm OpenRouter even at `0%` relay cache hits (`h_break_even = 0%`).
-   - Otherwise, if the chosen bird provides `jb_cache_read < jb_prompt`, solve for the relay cache-read ratio needed to match `or_total`:
+3. **Consistent billed basis with markup and list-price cap:**
+   Let `M = 1 + markup_rate`. Using the same fee basis on both sides:
+   - OpenRouter billed cost: `B_or = F_or * C_list(h_or, w_or)`.
+   - Admitted Jarbird bird `b` billed cost (whole route, capped at OpenRouter list cost with markup):
      ```text
-     h_break_even = (jb_cold - or_total) / (I * (jb_prompt - jb_cache_read))
+     B_jb,b(h) = F_jb * min(M * C_list(h, w_jb), M * C_b(h, w_jb))
      ```
-     If `h_break_even > 1` (or `jb_cache_read` is absent), report that OpenRouter warm caching is cheaper for this workload.
+   - Best admitted route at `h`: `B_jb(h) = min_b B_jb,b(h)` (never mix input/output rates across birds). If no admitted bird beats list cost, state that no below-list route is admitted and billing caps at `M * C_list`.
 
-4. **Context-window cliffs:**
-   - Check `context_length` from `GET https://openrouter.ai/api/v1/models` and any explicit tiered-pricing fields returned by the live APIs.
-   - If the fetched JSON does not specify a tiered prompt-length breakpoint for the requested model, report context-cliff pricing as `"unknown"` and direct the user to verify the vendor's current pricing table rather than assuming a threshold.
+4. **Piecewise prompt-cache break-even (`h` in `[0, 1 - w_jb]`):**
+   For a selected bird `b`, `B_jb,b(h)` is piecewise linear across any cap crossover `h_cap` where `C_b(h_cap, w_jb) = C_list(h_cap, w_jb)`:
+   - Split `[0, 1 - w_jb]` at `h_cap` (when `0 < h_cap < 1 - w_jb`) into linear segments `[h_lo, h_hi]` with active slope `S = F_jb * M * I * (cr_active - p_active)`.
+   - On each segment with `S != 0`, solve `h* = h_lo + (B_or - B_jb,b(h_lo)) / S` and keep `h*` only if `h_lo <= h* <= h_hi`.
+   - Boundary and degenerate cases:
+     - `B_jb(h) <= B_or` for all `h in [0, 1 - w_jb]` (and `<` at `h = 0`): Jarbird is cheaper at all valid hit rates.
+     - `B_jb(h) > B_or` for all `h in [0, 1 - w_jb]`: OpenRouter is cheaper at all valid hit rates (unattainable).
+     - Flat/capped equality (`B_jb,b(h) == B_or` over an interval), ambiguous multiple roots, or missing fields: report `h_break_even` as **`"unknown"`**.
 
-## Step 3: Verify Zero Data Retention (ZDR) Eligibility with Current Evidence
+5. **Context-window cliffs:**
+   Read `context_length` and any explicit tiered-pricing fields from `/tmp/openrouter_models.json`. If no prompt-length price tier is present in the fetched JSON, report context-cliff pricing as **`"unknown"`**.
 
-**Never infer ZDR eligibility from `jarbird.com/api/v1/sightings` or a price table alone.** Pricing feeds do not certify data-retention policies.
+## Step 3: Verify ZDR Eligibility with Dual Live Evidence (HTTP 200 Only)
 
-1. Fetch OpenRouter's live public ZDR endpoints feed and record the UTC retrieval timestamp:
+**Never infer ZDR eligibility from `/api/v1/sightings`, and never infer Jarbird's ZDR routing solely from OpenRouter's ZDR list.** Both fetches below MUST return exact `HTTP 200`:
+
+1. **OpenRouter live ZDR endpoints:**
    ```bash
-   curl -sS --compressed --max-time 15 https://openrouter.ai/api/v1/endpoints/zdr
+   http_status=$(curl -sS --compressed --max-time 15 -o /tmp/openrouter_zdr.json -w '%{http_code}' https://openrouter.ai/api/v1/endpoints/zdr)
+   [ "$http_status" = "200" ] || { echo "openrouter_zdr: unknown (HTTP $http_status)"; exit 1; }
    ```
-2. Filter `data[]` for entries matching `model_id` with active `status === 0`.
-3. Report ZDR status using these strict rules:
-   - **Jarbird Spot relays (default):** NOT zero-data-retention. Ordinary discount relays can observe and may log prompts and completions (`https://jarbird.com/safety/`). Never send private PII, secrets, or regulated data without `provider: { "zdr": true }`.
-   - **Jarbird ZDR lane (`provider: { "zdr": true }`):** Routes off discount relays onto OpenRouter's ZDR endpoints at OpenRouter list price. Only report a model as ZDR-eligible when step 1 succeeds AND returns at least one active (`status === 0`) matching `model_id` in `/api/v1/endpoints/zdr`, citing the `provider_name` list and UTC retrieval timestamp.
-   - **Fallback when unverifiable:** If `https://openrouter.ai/api/v1/endpoints/zdr` is unreachable, times out, returns an error, or lists no active endpoint for `model_id`, report ZDR eligibility as **`"unknown"`** (do not reassure the user that prompts are zero-retention) and recommend verifying the provider's current ZDR policy directly before sending sensitive data.
+   Match `data[]` by `model_id` with `status === 0`; record `provider_name` and UTC retrieval timestamp.
+
+2. **Jarbird current routing & ZDR safety policy:**
+   ```bash
+   http_status=$(curl -sS --max-time 15 -o /tmp/jarbird_safety.html -w '%{http_code}' https://jarbird.com/safety/)
+   [ "$http_status" = "200" ] || { echo "jarbird_safety: unknown (HTTP $http_status)"; exit 1; }
+   ```
+   Confirm the fetched policy states ordinary discount relays may observe/log prompts and `"provider": { "zdr": true }` pins requests off discount relays onto OpenRouter's ZDR lane; record the UTC retrieval timestamp.
+
+3. **Reporting rules:**
+   - **Jarbird Spot relays (default):** NOT ZDR (prompts/completions may be observed or logged).
+   - **Jarbird ZDR lane (`provider: { "zdr": true }`):** Report ZDR-eligible **only** when BOTH Step 3.1 (active `status === 0` match) AND Step 3.2 (live Jarbird policy confirmation) succeed, citing `provider_name` and both UTC timestamps. Otherwise report Jarbird ZDR eligibility as **`"unknown"`**.
 
 ## Output Format
 
-Always present:
-1. Snapshot timestamp (`data.prices_as_of`) and UTC fetch timestamp.
-2. Live per-1M token comparison table (OpenRouter list vs. lowest admitted Jarbird route, or `"unknown"` on fetch failure).
-3. Effective workload total (including top-up fee rate and cache break-even `h_break_even`).
-4. Explicit ZDR verification status with active provider evidence + timestamp (or `"unknown"`).
+Report: (1) `data.prices_as_of` + UTC retrieval timestamps; (2) live `$/1M` table (`prompt`, `completion`, `input_cache_read`, `input_cache_write`, or `"unknown"`); (3) raw token total, fee-adjusted total (only if user-verified, else `"unknown"`), and piecewise `h_break_even` (or `"unknown"`); (4) dual-evidence ZDR status with timestamps (or `"unknown"`).
 
 ## Source
 
-Companion open-source CLI, MCP server, and verification tests: [elevenyellow/openrouter-vs-jarbird-live](https://github.com/elevenyellow/openrouter-vs-jarbird-live).
+Companion CLI, MCP server, and tests: [elevenyellow/openrouter-vs-jarbird-live](https://github.com/elevenyellow/openrouter-vs-jarbird-live).
 
 > Maintained by Jarbird (`elevenyellow`).
