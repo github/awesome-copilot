@@ -99,7 +99,7 @@ SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secre
 # plist text (<key>Password</key><string>...).
 # It also lists any line with a value shaped like a credential.
 SECRET_DECL_RE="($SECRET_KEY_RE)"'[a-z0-9_-]*"?[[:space:]]*(:[[:space:]]*string[?!]?[[:space:]]*)?(=|:)[[:space:]]*#*"|('"$SECRET_KEY_RE"')[a-z0-9_-]*=[a-z0-9+/]|('"$SECRET_KEY_RE"')[a-z0-9_-]*</key>[[:space:]]*<string>[^<]'
-SECRET_VALUE_RE='-----BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]|gh[pousr]_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|github_pat_|xox[abprs]-|hooks[.]slack[.]com/services/|(sk|rk)_(live|test)_[A-Za-z0-9]|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|AIza[0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-]|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.]|[Bb]earer [A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-]'
+SECRET_VALUE_RE='-----BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]|gh[pousr]_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|github_pat_|xox[abprs]-|hooks[.]slack[.]com/services/|(sk|rk)_(live|test)_[A-Za-z0-9]|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|AIza[0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-]|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.]|[Bb]earer [A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-]|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]"@]+@'
 # hidden() keeps state per file, so every awk program calls it for each added
 # Swift line, in file order, before any rule decides to print.
 AWK_SHOW='function longrun(t,   r, m) {
@@ -125,7 +125,11 @@ function hidden(file, line, text,   h, q, lc, t) {
   t = text; q = gsub(/"""/, "", t)
   lc = tolower(text)
   if (hstate == 2) { h = 1; if (q % 2 == 1) { hstate = 0; q = 0 } }
-  else if (hstate == 1) { h = 1; hcont = 1; hstate = (q % 2 == 1) ? 2 : 0; q = 0 }
+  else if (hstate == 1) {
+    h = 1
+    if (text ~ /^[[:space:]]*($|\/\/|\/\*|\*)/) return h
+    hcont = 1; hstate = (q % 2 == 1) ? 2 : 0; q = 0
+  }
   if (lc ~ ENVIRON["SECRET_KEY_RE"] || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text)) {
     h = 1
     if (q % 2 == 1) hstate = 2
