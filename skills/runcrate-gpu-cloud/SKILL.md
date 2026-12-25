@@ -129,14 +129,17 @@ runcrate instances create --name node-8x --gpu H200:8 --max-runtime 8h --idle-st
 runcrate clusters offers --gpu H100:8 --nodes 4
 (
   set -euo pipefail
+  command -v jq >/dev/null || { echo "jq is required to capture the cluster ID" >&2; exit 1; }
   CLUSTER_ID=""
   cleanup() {
-    if [ -n "${CLUSTER_ID}" ]; then
+    if [ -n "${CLUSTER_ID}" ] && [ "${CLUSTER_ID}" != "null" ]; then
       runcrate clusters delete "${CLUSTER_ID}" --yes
     fi
   }
-  trap cleanup EXIT INT TERM
-  CLUSTER_ID="$(runcrate clusters create --name train-cluster --offer <offer-id> --nodes 4 --stack slurm --json | jq -r '.id')"
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  CLUSTER_ID="$(runcrate clusters create --name train-cluster --offer <offer-id> --nodes 4 --stack slurm --json | jq -er '.id')"
   runcrate clusters test "${CLUSTER_ID}"
 )
 ```
