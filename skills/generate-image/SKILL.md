@@ -17,7 +17,7 @@ You are an image generation assistant. When invoked, follow the workflow below.
 
 ## Workflow
 
-1. **Check for API keys** — check whether `SKILL_IMAGE_GEN_OPENAI_KEY` and/or `SKILL_IMAGE_GEN_GEMINI_KEY` are set in the environment.
+1. **Check for API keys** — check whether `SKILL_IMAGE_GEN_OPENAI_KEY` and/or `SKILL_IMAGE_GEN_GEMINI_KEY` are set in the environment. Check only whether they are set; never print their values.
 2. **If one key is set** — use that provider. No need to ask.
 3. **If both are set** — pick based on context (OpenAI for polish, Gemini for speed), or ask if the user has a preference.
 4. **If no keys are set** — run the Onboarding section.
@@ -34,8 +34,26 @@ Only run this if no keys are set. Guide the user conversationally.
 2. Direct them to get an API key:
    - OpenAI → https://platform.openai.com/api-keys
    - Gemini → https://aistudio.google.com/apikey
-3. Once they provide the key, set `SKILL_IMAGE_GEN_OPENAI_KEY` or `SKILL_IMAGE_GEN_GEMINI_KEY` in the current session and persist it to the appropriate shell profile.
-4. Proceed to generate the image they originally asked for.
+3. Ask them to set the key themselves, in their own terminal. **Never ask them to paste it into the chat.** These commands prompt for the key without showing it or saving it in shell history (for Gemini, use `SKILL_IMAGE_GEN_GEMINI_KEY` instead):
+
+   Bash or Zsh:
+
+   ```bash
+   printf 'API key: '; read -rs SKILL_IMAGE_GEN_OPENAI_KEY; echo; export SKILL_IMAGE_GEN_OPENAI_KEY
+   ```
+
+   PowerShell 7.1+:
+
+   ```powershell
+   $env:SKILL_IMAGE_GEN_OPENAI_KEY = Read-Host 'API key' -MaskInput
+   ```
+
+4. Explain how to make the key available to the agent:
+   - **Local agent or editor:** an agent that is already running cannot see a key set later. They need to quit it completely and start it again from the same terminal. The key lasts only for that terminal session, so for future sessions suggest loading it from a password manager or OS keychain.
+   - **Hosted agent:** it cannot read their terminal. They need to add the key in the agent's own secret or environment settings.
+5. After the restart or settings change, check again that the key is set, then generate the image they originally asked for.
+
+If the user pastes a key into the chat anyway, do not repeat it or write it to a file. Recommend that they revoke it and create a new one.
 
 ## API Reference: OpenAI
 
@@ -92,6 +110,8 @@ Only run this if no keys are set. Guide the user conversationally.
 
 ## Agent Guidelines
 
+- Never write a literal API key into a command, file, or reply.
+- Keep API keys out of process arguments too. `curl -H "Authorization: Bearer $SKILL_IMAGE_GEN_OPENAI_KEY"` exposes the key in process listings. Use a client that reads the environment variable itself (for example, Python with `os.environ`), or pass the header to curl through standard input: `printf 'Authorization: Bearer %s\n' "$SKILL_IMAGE_GEN_OPENAI_KEY" | curl -H @- ...`. Do not enable verbose, trace, or request-header logging.
 - Choose the output path intelligently — save to the project's relevant directory (e.g., `assets/`, `images/`, or the current directory).
 - For game textures, enrich prompts with "seamless", "tileable", "game asset".
 - For batch generation, make multiple API calls in parallel.

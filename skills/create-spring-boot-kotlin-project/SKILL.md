@@ -75,6 +75,32 @@ dependencies {
 }
 ```
 
+- Insert `.env`, `redis_data`, `postgres_data` and `mongo_data` in `.gitignore` file before creating any of them
+
+- Run following command in the project root to create `.env` with a different random password for each service. It writes the values straight to the file (on macOS and Linux, only the current user can read it), and stops if `.env` already exists. Do not print or read back the file
+
+```shell
+(
+  umask 077
+  set -C
+  for name in REDIS_PASSWORD POSTGRES_PASSWORD MONGO_PASSWORD; do
+    value=$(openssl rand -hex 16) || exit 1
+    printf '%s=%s\n' "$name" "$value"
+  done > .env
+)
+```
+
+- If the user sets a password by hand, use only unquoted letters and digits. Docker Compose and Spring Boot parse characters such as `$`, `#` and quotes differently, so the database and the application could end up with different passwords
+
+- Create `.env.sample` with the same variable names and empty values. Commit `.env.sample`, never `.env`
+
+- Insert the `.env` import into `application.properties` file, so that Spring Boot can resolve the passwords. Environment variables with the same names take precedence, so CI and production can set them without a `.env` file
+
+```properties
+# Local secrets
+spring.config.import=optional:file:.env[.properties]
+```
+
 - Insert SpringDoc configurations into `application.properties` file
 
 ```properties
@@ -90,7 +116,7 @@ springdoc.swagger-ui.tags-sorter=alpha
 # Redis configurations
 spring.data.redis.host=localhost
 spring.data.redis.port=6379
-spring.data.redis.password=rootroot
+spring.data.redis.password=${REDIS_PASSWORD}
 ```
 
 - Insert R2DBC configurations into `application.properties` file
@@ -99,7 +125,7 @@ spring.data.redis.password=rootroot
 # R2DBC configurations
 spring.r2dbc.url=r2dbc:postgresql://localhost:5432/postgres
 spring.r2dbc.username=postgres
-spring.r2dbc.password=rootroot
+spring.r2dbc.password=${POSTGRES_PASSWORD}
 
 spring.sql.init.mode=always
 spring.sql.init.platform=postgres
@@ -114,27 +140,25 @@ spring.data.mongodb.host=localhost
 spring.data.mongodb.port=27017
 spring.data.mongodb.authentication-database=admin
 spring.data.mongodb.username=root
-spring.data.mongodb.password=rootroot
+spring.data.mongodb.password=${MONGO_PASSWORD}
 spring.data.mongodb.database=test
 ```
 
-- Create `docker-compose.yaml` at project root and add following services: `redis:6`, `postgresql:17` and `mongo:8`.
+- Create `docker-compose.yaml` at project root and add following services: `redis:6`, `postgresql:17` and `mongo:8`. Docker Compose reads `.env` from the project root automatically, so reference the variables below instead of writing literal passwords.
 
   - redis service should have
-    - password `rootroot`
+    - password `${REDIS_PASSWORD}`
     - mapping port 6379 to 6379
     - mounting volume `./redis_data` to `/data`
   - postgresql service should have
-    - password `rootroot`
+    - password `${POSTGRES_PASSWORD}`
     - mapping port 5432 to 5432
     - mounting volume `./postgres_data` to `/var/lib/postgresql/data`
   - mongo service should have
     - initdb root username `root`
-    - initdb root password `rootroot`
+    - initdb root password `${MONGO_PASSWORD}`
     - mapping port 27017 to 27017
     - mounting volume `./mongo_data` to `/data/db`
-
-- Insert `redis_data`, `postgres_data` and `mongo_data` directories in `.gitignore` file
 
 - Run gradle clean test command to check if the project is working
 
