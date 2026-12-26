@@ -1,6 +1,6 @@
 ---
 name: solana-token-safety
-description: Check a Solana token before trading or recommending it - mint and freeze authority, holder concentration, a 0-100 rug-pull risk score, DEX liquidity, and whether a ~$100 sell can actually go through. Use when asked about a Solana token's safety, rug risk, or whether it is a honeypot.
+description: Check a Solana token before trading or recommending it - mint and freeze authority, holder concentration, a 0-100 safety score (100 = cleanest), DEX liquidity, and whether a ~$100 sell can actually go through. Use when asked about a Solana token's safety, rug risk, or whether it is a honeypot.
 ---
 
 # Solana Token Safety
@@ -29,7 +29,7 @@ Without an MCP client, the same safety check is a plain HTTP GET: `https://strat
 
 ## Workflow
 
-1. Resolve the token: `resolve_solana_token` turns a ticker or name into mint addresses. Ticker and name matches are not unique: if more than one mint comes back, show the candidates and ask the user which one they mean (or ask for the mint address) before running any check, then use that same mint for every later step.
+1. Resolve the token: `resolve_solana_token` turns a ticker or name into mint addresses. Ticker and name matches are not unique: if more than one mint comes back, show the candidates and ask the user which one they mean (or ask for the mint address) before running any check, then use that same mint for every later step. If no candidate comes back, stop and ask the user for the mint address - do not guess a mint or fall back to the ticker.
 2. Run `check_solana_token_safety` for the 0-100 safety score, mint/freeze authority, Token-2022 extensions, holder concentration and plain-English flags.
 3. Run `simulate_solana_sell` to see whether a ~$100 sell routes and how big the gap is against the market price.
 4. Run `get_solana_token_market` for price, liquidity and 24h volume.
@@ -47,4 +47,5 @@ Without an MCP client, the same safety check is a plain HTTP GET: `https://strat
 
 - Read-only on-chain data; not financial advice and not a guarantee that a token is safe.
 - Free tier: 500 calls per IP per day. Beyond that, 0.01 USDC per call via x402; `premium_token_report` is a paid 0.01 USDC call.
+- Before any call that may be metered (after the free tier, or any `premium_token_report`), ask the user for consent and only continue if they agree. If a call returns a payment requirement (x402), stop and report the cost instead of paying.
 - Strata maintains this skill and operates the hosted MCP server.
