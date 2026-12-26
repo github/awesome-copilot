@@ -29,7 +29,7 @@ Without an MCP client, the same safety check is a plain HTTP GET: `https://strat
 
 ## Workflow
 
-1. Resolve the token: `resolve_solana_token` turns a ticker or name into mint addresses.
+1. Resolve the token: `resolve_solana_token` turns a ticker or name into mint addresses. Ticker and name matches are not unique: if more than one mint comes back, show the candidates and ask the user which one they mean (or ask for the mint address) before running any check, then use that same mint for every later step.
 2. Run `check_solana_token_safety` for the 0-100 safety score, mint/freeze authority, Token-2022 extensions, holder concentration and plain-English flags.
 3. Run `simulate_solana_sell` to see whether a ~$100 sell routes and how big the gap is against the market price.
 4. Run `get_solana_token_market` for price, liquidity and 24h volume.
@@ -40,7 +40,7 @@ Without an MCP client, the same safety check is a plain HTTP GET: `https://strat
 - The score runs 0-100 (100 = cleanest); read the flags, not just the number.
 - An active mint authority means more tokens can be minted. An active freeze authority means holders can be frozen.
 - A high top-10 holder share means the supply is concentrated.
-- No DEX route for a sell is the usual honeypot signature.
+- If `simulate_solana_sell` finds no route, call the result inconclusive: it can mean thin liquidity or an unsupported pool rather than a sell restriction. Say which failure the tool reported instead of calling the token a honeypot.
 - `authority_changes` lists authority changes since yesterday; `list_risky_tokens` lists the riskiest tokens the API has seen.
 
 ## Limitations and cost
