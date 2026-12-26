@@ -48,8 +48,10 @@ Only run this if no keys are set. Guide the user conversationally.
    $env:SKILL_IMAGE_GEN_OPENAI_KEY = Read-Host 'API key' -MaskInput
    ```
 
-4. Explain that the key lasts only for that terminal session, and that they need to start their agent from the same terminal so it can read the key. To keep the key for future sessions, suggest loading it from a password manager or OS keychain.
-5. Once the key is set, generate the image they originally asked for.
+4. Explain how to make the key available to the agent:
+   - **Local agent or editor:** an agent that is already running cannot see a key set later. They need to quit it completely and start it again from the same terminal. The key lasts only for that terminal session, so for future sessions suggest loading it from a password manager or OS keychain.
+   - **Hosted agent:** it cannot read their terminal. They need to add the key in the agent's own secret or environment settings.
+5. After the restart or settings change, check again that the key is set, then generate the image they originally asked for.
 
 If the user pastes a key into the chat anyway, do not repeat it or write it to a file. Recommend that they revoke it and create a new one.
 
@@ -108,7 +110,8 @@ If the user pastes a key into the chat anyway, do not repeat it or write it to a
 
 ## Agent Guidelines
 
-- Reference API keys through their environment variables in commands and scripts. Never write a literal key into a command, file, or reply.
+- Never write a literal API key into a command, file, or reply.
+- Keep API keys out of process arguments too. `curl -H "Authorization: Bearer $SKILL_IMAGE_GEN_OPENAI_KEY"` exposes the key in process listings. Use a client that reads the environment variable itself (for example, Python with `os.environ`), or pass the header to curl through standard input: `printf 'Authorization: Bearer %s\n' "$SKILL_IMAGE_GEN_OPENAI_KEY" | curl -H @- ...`. Do not enable verbose, trace, or request-header logging.
 - Choose the output path intelligently — save to the project's relevant directory (e.g., `assets/`, `images/`, or the current directory).
 - For game textures, enrich prompts with "seamless", "tileable", "game asset".
 - For batch generation, make multiple API calls in parallel.

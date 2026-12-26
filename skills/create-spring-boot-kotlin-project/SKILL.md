@@ -77,13 +77,20 @@ dependencies {
 
 - Insert `.env`, `redis_data`, `postgres_data` and `mongo_data` in `.gitignore` file before creating any of them
 
-- Create `.env` at project root with a different random password for each service. Generate each value locally (for example with `openssl rand -hex 16`) and do not print the values in chat
+- Run following command in the project root to create `.env` with a different random password for each service. It writes the values straight to the file (on macOS and Linux, only the current user can read it), and stops if `.env` already exists. Do not print or read back the file
 
-```properties
-REDIS_PASSWORD=<random value>
-POSTGRES_PASSWORD=<random value>
-MONGO_PASSWORD=<random value>
+```shell
+(
+  umask 077
+  set -C
+  for name in REDIS_PASSWORD POSTGRES_PASSWORD MONGO_PASSWORD; do
+    value=$(openssl rand -hex 16) || exit 1
+    printf '%s=%s\n' "$name" "$value"
+  done > .env
+)
 ```
+
+- If the user sets a password by hand, use only unquoted letters and digits. Docker Compose and Spring Boot parse characters such as `$`, `#` and quotes differently, so the database and the application could end up with different passwords
 
 - Create `.env.sample` with the same variable names and empty values. Commit `.env.sample`, never `.env`
 
