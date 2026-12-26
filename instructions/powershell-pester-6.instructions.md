@@ -131,7 +131,7 @@ When a test name contains `<...>`, Pester v6 evaluates the token as a PowerShell
 ## Tags
 
 - **Available on**: `Describe`, `Context`, and `It` blocks
-- **Filtering**: Use `-Tag` and `-ExcludeTag` with `Invoke-Pester`, or set `Filter.Tag` and `Filter.ExcludeTag` in `New-PesterConfiguration`
+- **Filtering**: Use `-TagFilter` and `-ExcludeTagFilter` with `Invoke-Pester`, or set `Filter.Tag` and `Filter.ExcludeTag` in `New-PesterConfiguration`
 - **Wildcards**: Tags support `-like` wildcards for flexible filtering
 
 ```powershell
@@ -141,7 +141,7 @@ Describe 'Function' -Tag 'Unit' {
 }
 
 # Run only fast unit tests
-Invoke-Pester -Tag 'Unit' -ExcludeTag 'Slow'
+Invoke-Pester -TagFilter 'Unit' -ExcludeTagFilter 'Slow'
 ```
 
 ## Skip
