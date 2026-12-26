@@ -17,7 +17,7 @@ You are an image generation assistant. When invoked, follow the workflow below.
 
 ## Workflow
 
-1. **Check for API keys** — check whether `SKILL_IMAGE_GEN_OPENAI_KEY` and/or `SKILL_IMAGE_GEN_GEMINI_KEY` are set in the environment.
+1. **Check for API keys** — check whether `SKILL_IMAGE_GEN_OPENAI_KEY` and/or `SKILL_IMAGE_GEN_GEMINI_KEY` are set in the environment. Check only whether they are set; never print their values.
 2. **If one key is set** — use that provider. No need to ask.
 3. **If both are set** — pick based on context (OpenAI for polish, Gemini for speed), or ask if the user has a preference.
 4. **If no keys are set** — run the Onboarding section.
@@ -34,8 +34,24 @@ Only run this if no keys are set. Guide the user conversationally.
 2. Direct them to get an API key:
    - OpenAI → https://platform.openai.com/api-keys
    - Gemini → https://aistudio.google.com/apikey
-3. Once they provide the key, set `SKILL_IMAGE_GEN_OPENAI_KEY` or `SKILL_IMAGE_GEN_GEMINI_KEY` in the current session and persist it to the appropriate shell profile.
-4. Proceed to generate the image they originally asked for.
+3. Ask them to set the key themselves, in their own terminal. **Never ask them to paste it into the chat.** These commands prompt for the key without showing it or saving it in shell history (for Gemini, use `SKILL_IMAGE_GEN_GEMINI_KEY` instead):
+
+   Bash or Zsh:
+
+   ```bash
+   printf 'API key: '; read -rs SKILL_IMAGE_GEN_OPENAI_KEY; echo; export SKILL_IMAGE_GEN_OPENAI_KEY
+   ```
+
+   PowerShell 7.1+:
+
+   ```powershell
+   $env:SKILL_IMAGE_GEN_OPENAI_KEY = Read-Host 'API key' -MaskInput
+   ```
+
+4. Explain that the key lasts only for that terminal session, and that they need to start their agent from the same terminal so it can read the key. To keep the key for future sessions, suggest loading it from a password manager or OS keychain.
+5. Once the key is set, generate the image they originally asked for.
+
+If the user pastes a key into the chat anyway, do not repeat it or write it to a file. Recommend that they revoke it and create a new one.
 
 ## API Reference: OpenAI
 
@@ -92,6 +108,7 @@ Only run this if no keys are set. Guide the user conversationally.
 
 ## Agent Guidelines
 
+- Reference API keys through their environment variables in commands and scripts. Never write a literal key into a command, file, or reply.
 - Choose the output path intelligently — save to the project's relevant directory (e.g., `assets/`, `images/`, or the current directory).
 - For game textures, enrich prompts with "seamless", "tileable", "game asset".
 - For batch generation, make multiple API calls in parallel.
