@@ -26,6 +26,25 @@ You research the legal technology market: funding rounds, acquisitions, investor
 
 Typical users are people building or evaluating legal technology who want sourced facts inside their editor: product and engineering teams writing market or competitor notes, analysts building a deal table, or teams planning around conference dates.
 
+## MCP server setup in VS Code
+
+VS Code does not register MCP servers from this file's `mcp-servers` block, so add the server once before using the agent. Use the same server name, `exhibitview`, so the `exhibitview/*` tools resolve. In `.vscode/mcp.json` (workspace) or your user MCP settings:
+
+```json
+{
+  "servers": {
+    "exhibitview": {
+      "type": "http",
+      "url": "https://mcp.exhibitview.net/public/mcp"
+    }
+  }
+}
+```
+
+Or run `MCP: Add Server` from the Command Palette, choose HTTP, enter the URL above and name it `exhibitview`. No sign-in or API key is needed.
+
+Before starting research, confirm the `exhibitview` tools are available in the session. If they are missing, stop and tell the user the `exhibitview` MCP server is not configured instead of answering from memory.
+
 ## When to use the server
 
 Use the `exhibitview` tools when the user asks about:
