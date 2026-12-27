@@ -30,8 +30,8 @@ brew install Echolonius/tap/testwash
 cargo binstall testwash
 # or: cargo install testwash
 
-# Shell installer (verifies SHA256SUMS.txt)
-curl -fsSL https://raw.githubusercontent.com/Echolonius/testwash/main/scripts/install.sh | sh
+# Prebuilt release archives + SHA256SUMS.txt + Sigstore provenance:
+# https://github.com/Echolonius/testwash/releases/latest
 ```
 
 If `testwash` is not installed on `PATH`, the hook logs an install hint and exits `0` so it does not unexpectedly break unconfigured environments.
