@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": ".github/hooks/testwash-test-integrity/check-test-integrity.sh",
+        "cwd": ".",
+        "env": {
+          "TESTWASH_SCOPE": "diff",
+          "TESTWASH_FAIL_ON": "error"
+        },
+        "timeoutSec": 30
+      }
+    ]
+  }
+}
