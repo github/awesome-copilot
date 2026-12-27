@@ -43,24 +43,28 @@ The privilege alone does not let a buyer approve any order they like, because wo
 If the business needs a real separation:
 
 1. Copy `PurchOrderMaintain` and remove the approval privileges from the copy, at header and line level.
-2. Give buyers a copied role that uses the reduced duty.
+2. Give buyers a copied role that uses the reduced duty, **in place of** the old one. Remove or replace every other role they hold that still grants `PurchOrderMaintain`, then check their combined access.
 3. Give approvers `PurchOrderApprove`.
-4. Create a rule between the **reduced duty** and `PurchOrderApprove`, then validate it. Consider a second rule against the original `PurchOrderMaintain`, so that nobody gets it back through another role.
+4. Create a rule between the **reduced duty** and `PurchOrderApprove`, then validate it. Consider a second rule between the **reduced duty** and the original `PurchOrderMaintain`, to flag a buyer who gets the original back through another role.
 5. Set **Disallow approval by submitter** to **Yes**.
-6. Test it by naming a buyer as an approver in a sandbox workflow. The buyer must not be able to approve. Workflow may refuse to assign the work item at all, which is also a pass.
+6. Test it in a sandbox workflow, with orders **submitted by someone else**. Otherwise step 5 can block the buyer and hide a permission that is still there.
+   - First confirm that a person with `PurchOrderApprove` can be assigned an order and approve it.
+   - Then change only the approver, to a buyer. The buyer must not be able to approve. If workflow refuses to assign the work item, that is a pass only because the first test worked.
 
 Otherwise, record it as an accepted risk with an owner and a compensating control.
 
-## Worked example: a standard approver role that can also enter
+## Worked example: conflicts in both the approving and the preparing role
 
-Same build. The preparing role is clean here, and the conflict is in the approving role.
+Same build. The main conflict is in the approving role, but the preparing role is not clean either.
 
 | Role | Duties | Meaning |
 |---|---|---|
-| `VendInvoiceAccountsPayableClerk` | `VendInvoiceVendorInvoicesMaintain` | Enter, submit and post vendor invoices, without the workflow approval |
+| `VendInvoiceAccountsPayableClerk` | `VendInvoiceVendorInvoicesMaintain`, plus the privilege `LedgerJournalTable4Maintain` assigned directly to the role | Enter, submit and post vendor invoices, and use the **Invoice approval** journal. No approval in vendor invoice workflow |
 | `VendInvoiceAccountsPayableManager` | `VendInvoiceVendorInvoicesMaintain` **and** `VendInvoiceVendorInvoiceApprove` | Enter **and** approve |
 
-Unlike the purchase order example, a rule between these two duties does detect this one, because they are separate duties in one role. Expect the rule to flag the standard manager role, and decide whether to copy and reduce it or accept the risk.
+**The manager.** Unlike the purchase order example, a rule between these two duties does detect this one, because they are separate duties in one role. Expect the rule to flag the standard manager role, and decide whether to copy and reduce it or accept the risk.
+
+**The clerk.** The same rule does not flag the clerk, because the journal access comes from a privilege assigned directly to the role. If the business uses invoice register and invoice approval journals, decide whether clerks should have it, and remove it from a copied role if not.
 
 ## Pairs to check first
 

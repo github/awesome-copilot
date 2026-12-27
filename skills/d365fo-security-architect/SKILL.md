@@ -34,15 +34,16 @@ Code and environment can differ, because administrators can change security in t
 
 ### 1. Decide whether security work is needed
 
-A change that only adds fields or logic to a page people already use normally inherits their access. Record one line, *"Security: none, inherits current access to <page>"*, and stop.
-
-Continue if the change does any of the following:
+Check this list first. Continue to step 2 if the change does any of the following:
 
 - adds a page, action, report, service operation or data entity
 - adds or changes a role, duty, privilege or access level
 - should be available to fewer or different people than today's page
 - touches approval, posting, payment, or master data that controls payment
 - gives an integration, app or AI agent access
+- shows or changes sensitive data, or uses a table or field that needs an explicit grant (`AOSAuthorization`, see `references/data-access.md`)
+
+If none of these applies, a change that only adds fields or logic to a page people already use normally inherits their access. Say first that no new role, duty or privilege is needed. Record one line, *"Security: none, inherits current access to <page>"*. Add one sentence on what would change that answer, such as fewer people being allowed to see or edit it, or a field permission you could not read. Then stop. Do not turn it into a longer design.
 
 ### 2. List the personas
 
@@ -50,7 +51,7 @@ For each one, record the job, what they do (**view, prepare, approve, administer
 
 ### 3. Read current access
 
-If the request involves a standard Microsoft role for purchasing, vendors, invoices, payments or journals, read `references/standard-roles.md` first. It lists which of them combine sensitive duties. Lead your answer with that finding, then say it must be confirmed in the target version.
+If the request involves a standard Microsoft role for purchasing, vendors, invoices, payments or journals, read `references/standard-roles.md` first. It lists which of them combine sensitive duties. Lead your answer with that finding. It was read from the builds named in that file, not from the user's environment, so give the build as the source and say it must be confirmed in the target version. Mark anything the file does not cover as `UNVERIFIED`.
 
 For each page, action or entity involved, trace **entry point > privilege > duty > role**, with the access level at each step. Then read the other way for each role a persona holds: what else does it already grant?
 

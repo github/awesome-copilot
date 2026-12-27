@@ -12,13 +12,17 @@ A data entity has two entry points, and each can be secured separately.
 
 Avoid **All** unless both are needed. It is simpler, but someone given access for one purpose also gets the other route.
 
-| Purpose | Privileges Microsoft recommends | Put them in |
+| Purpose | Privileges Microsoft recommends creating | Put them in |
 |---|---|---|
 | File import and export | `<Entity>Import`, `<Entity>Export`, mode Data management | The data management duties for that entity category |
 | Integration through OData | `<Entity>View`, `<Entity>Maintain`, mode Data services | New duties made for the integration |
 | Excel editing by page users | `<Entity>View`, `<Entity>Maintain`, mode Data services | The duties that already grant the page |
 
-`<Entity>Maintain` normally grants **Delete**, which includes create and update. If an integration should only add records, do not reuse it.
+Creating both privileges does not mean giving everyone both. Assign them by need:
+
+- **Only reads:** `<Entity>View`. This includes Excel users who have read-only access to the page.
+- **Only adds or updates:** a separate privilege limited to that access level. `<Entity>Maintain` normally grants **Delete**, which includes create and update.
+- **Also deletes:** `<Entity>Maintain`.
 
 ## Record-level restrictions (XDS)
 
