@@ -87,7 +87,9 @@ dependencies {
   redis=$(openssl rand -hex 16) || exit 1
   postgres=$(openssl rand -hex 16) || exit 1
   mongo=$(openssl rand -hex 16) || exit 1
-  printf 'REDIS_PASSWORD=%s\nPOSTGRES_PASSWORD=%s\nMONGO_PASSWORD=%s\n' "$redis" "$postgres" "$mongo" > .env
+  : > .env || exit 1
+  chmod 600 .env || exit 1
+  printf 'REDIS_PASSWORD=%s\nPOSTGRES_PASSWORD=%s\nMONGO_PASSWORD=%s\n' "$redis" "$postgres" "$mongo" >> .env
 )
 ```
 
