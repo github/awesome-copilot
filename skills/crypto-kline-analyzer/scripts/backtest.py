@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kline_analyzer import (  # noqa: E402
@@ -19,7 +20,8 @@ WARMUP = 60
 
 def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
     """rows: raw Binance kline dicts (open_time/open/high/low/close/volume/...)."""
-    rows = [dict(r) for r in rows]
+    now_ms = time.time() * 1000
+    rows = [dict(r) for r in rows if int(r.get("close_time", 0)) <= now_ms]
     add_indicators(rows)
     n = len(rows)
     if n <= WARMUP + 5:
@@ -49,7 +51,7 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
             if target == 1:
                 entry_idx, entry_price = i, rows[i]["close"]
             elif pos == 1 and entry_price:
-                trades.append(rows[i]["close"] / entry_price - 1 - 2 * fee)
+                trades.append(rows[i]["close"] / entry_price * (1 - fee) ** 2 - 1)
                 entry_idx = entry_price = None
         nxt = rows[i + 1]["close"] / rows[i]["close"] - 1
         equity *= 1 + target * nxt
@@ -61,7 +63,7 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
     if pos == 1 and entry_price:
         equity *= 1 - fee
         curve.append(equity)
-        trades.append(rows[-1]["close"] / entry_price - 1 - 2 * fee)
+        trades.append(rows[-1]["close"] / entry_price * (1 - fee) ** 2 - 1)
 
     peak = curve[0]
     max_dd = 0.0

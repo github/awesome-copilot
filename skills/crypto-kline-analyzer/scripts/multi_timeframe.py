@@ -6,7 +6,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kline_analyzer import VALID_INTERVALS, analyze_stock, clamp  # noqa: E402
+from kline_analyzer import (  # noqa: E402
+    VALID_INTERVALS, analyze_stock, clamp, format_futures_summary,
+)
 
 
 def format_vs_ma20(close, ma20, zh=False):
@@ -17,6 +19,12 @@ def format_vs_ma20(close, ma20, zh=False):
     if close < ma20:
         return "下方" if zh else "below"
     return "持平" if zh else "at"
+
+
+def format_candle_status(analysis, zh=False):
+    if analysis.get("unfinished"):
+        return "未收盘" if zh else "unfinished"
+    return "已收盘" if zh else "closed"
 
 
 def main():
@@ -60,9 +68,9 @@ def main():
     zh = args.lang == "zh"
     print(f"{args.symbol.upper()} — " + ("多周期技术面" if zh else "multi-timeframe view"))
     print("-" * 78)
-    head = "周期   收盘价       RSI    相对MA20  评分   倾向"
+    head = "周期   收盘价       RSI    相对MA20  评分   倾向  K线状态"
     if not zh:
-        head = "TF     Close        RSI    vs MA20   Score  Bias"
+        head = "TF     Close        RSI    vs MA20   Score  Bias       Candle"
     print(head)
     for a in results:
         ind = a["indicators"]
@@ -70,8 +78,20 @@ def main():
         rsi = f"{ind['rsi14']:.1f}" if ind["rsi14"] is not None else "N/A"
         vs20 = format_vs_ma20(ind["close"], ind["ma20"], zh=zh)
         bias = pred["bias_zh"] if zh else pred["bias"]
+        status = format_candle_status(a, zh=zh)
         print(f"{a['interval']:<5}  {ind['close']:<11,.6g}  {rsi:<5}  {vs20:<8}  "
-              f"{a['score']:+d}/5   {bias}")
+              f"{a['score']:+d}/5   {bias:<10} {status}")
+
+    if any(a.get("unfinished") for a in results):
+        print("注意：标记为未收盘的周期使用进行中 K 线，其评分是临时数据。"
+              if zh else "Note: timeframes marked unfinished use a forming candle; their scores are provisional.")
+    if args.futures:
+        print("\n合约数据：" if zh else "\nFutures context:")
+        for a in results:
+            summary = format_futures_summary(a.get("futures"), args.lang)
+            if not summary:
+                summary = "不可用" if zh else "unavailable"
+            print(f"  {a['interval']}: {summary}")
 
     if zh:
         print(f"\n综合评分: {combined:+d}/5 （{lean_zh}）")

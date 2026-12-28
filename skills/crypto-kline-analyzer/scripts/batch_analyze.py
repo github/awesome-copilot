@@ -6,7 +6,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kline_analyzer import INTERVAL_LABELS, analyze_stock  # noqa: E402
+from kline_analyzer import INTERVAL_LABELS, analyze_stock, format_futures_summary  # noqa: E402
 
 
 def main():
@@ -39,6 +39,20 @@ def main():
                       f"close {price}  score {a['score']:+d} ({bias})")
                 print(f"  signals: {names}")
                 print(f"  advice:  {advice}")
+                if args.lang == "zh":
+                    candle = ("未收盘（指标/评分为进行中数据）" if a.get("unfinished")
+                              else "已收盘")
+                    print(f"  K线状态: {candle}")
+                    if args.futures:
+                        summary = format_futures_summary(a.get("futures"), args.lang) or "不可用"
+                        print(f"  合约: {summary}")
+                else:
+                    candle = ("unfinished (indicators/score are provisional)" if a.get("unfinished")
+                              else "closed")
+                    print(f"  candle: {candle}")
+                    if args.futures:
+                        summary = format_futures_summary(a.get("futures"), args.lang) or "unavailable"
+                        print(f"  futures: {summary}")
                 print()
         except Exception as e:  # keep going on per-symbol errors
             failed.append((sym, str(e)))

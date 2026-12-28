@@ -135,8 +135,8 @@ def fetch_futures_context(symbol):
         if nft:
             out["next_funding_time"] = datetime.fromtimestamp(int(nft) / 1000, tz=timezone.utc).strftime(
                 "%Y-%m-%d %H:%M UTC")
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[futures] premiumIndex unavailable for {sym}: {e}", file=sys.stderr)
     try:
         hist = _request_json(
             hosts,
@@ -149,8 +149,8 @@ def fetch_futures_context(symbol):
             out["open_interest"] = last
             if first:
                 out["open_interest_change_24h_pct"] = (last - first) / first * 100
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[futures] openInterestHist unavailable for {sym}: {e}", file=sys.stderr)
     return out or None
 
 
@@ -256,9 +256,12 @@ def detect_patterns(rows, idx=None):
     if body / rng < 0.1:
         patterns.append(("Doji", "十字星", 0))
     if lower_shadow > body * 2 and upper_shadow < body * 0.5:
-        patterns.append(("Hammer", "锤子线", 1 if down_before else 0))
+        if up_before:
+            patterns.append(("Hanging man", "上吊线", -1))
+        else:
+            patterns.append(("Hammer", "锤子线", 1 if down_before else 0))
     if upper_shadow > body * 2 and lower_shadow < body * 0.5:
-        patterns.append(("Hanging man / shooting star", "上吊线/流星线", -1 if up_before else 0))
+        patterns.append(("Shooting star", "流星线", -1 if up_before else 0))
     if c > o and po > pc and c >= po and o <= pc and body > abs(pc - po):
         patterns.append(("Bullish engulfing", "看涨吞没", 1))
     if c < o and po < pc and c <= po and o >= pc and body > abs(pc - po):
@@ -482,6 +485,25 @@ def _fmt_price(v):
     if abs(v) >= 1000:
         return f"{v:,.2f}"
     return f"{v:.6g}"
+
+
+def format_futures_summary(fx, lang="en"):
+    """Compact one-line futures context for batch/multi-timeframe text output."""
+    if not fx:
+        return None
+    zh = lang == "zh"
+    parts = []
+    if fx.get("funding_rate") is not None:
+        parts.append(("资金费率" if zh else "funding") + f" {fx['funding_rate'] * 100:+.4f}%")
+    if fx.get("open_interest") is not None:
+        chg = fx.get("open_interest_change_24h_pct")
+        item = ("持仓量" if zh else "OI") + f" {fx['open_interest']:,.2f}"
+        if chg is not None:
+            item += f" (24h {chg:+.2f}%)"
+        parts.append(item)
+    if not parts:
+        return None
+    return " | ".join(parts)
 
 
 def print_report(a, lang="en"):
