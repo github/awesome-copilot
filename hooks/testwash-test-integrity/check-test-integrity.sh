@@ -49,9 +49,22 @@ case "$SCOPE" in
     run_scan "$PATCH"
     ;;
   diff)
-    if [[ -n "$BASE_REF" ]] && git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
-      # Includes committed changes since BASE_REF plus uncommitted tracked edits.
-      PATCH="$(git diff --text "$BASE_REF")"
+    if [[ -n "$BASE_REF" ]]; then
+      if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+        echo "testwash hook: TESTWASH_BASE='$BASE_REF' could not be resolved; aborting audit." >&2
+        exit 2
+      fi
+      if git rev-parse --verify HEAD >/dev/null 2>&1; then
+        if ! MERGE_BASE="$(git merge-base "$BASE_REF" HEAD)"; then
+          echo "testwash hook: could not compute merge-base between '$BASE_REF' and HEAD; aborting audit." >&2
+          exit 2
+        fi
+        # Includes committed branch changes since merge-base plus uncommitted tracked edits.
+        PATCH="$(git diff --text "$MERGE_BASE")"
+      else
+        # Unborn HEAD: diff against the empty tree so staged and unstaged files are scanned.
+        PATCH="$(git diff --text "$EMPTY_TREE")"
+      fi
     elif git rev-parse --verify HEAD >/dev/null 2>&1; then
       PATCH="$(git diff --text HEAD)"
     else

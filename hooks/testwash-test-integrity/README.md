@@ -82,7 +82,7 @@ For the **GitHub Copilot cloud coding agent**, install `testwash` in `.github/wo
 | Variable | Values | Default | Description |
 |----------|--------|---------|-------------|
 | `TESTWASH_SCOPE` | `diff`, `staged` | `diff` | `diff` scans tracked changes (plus untracked files); `staged` scans staged changes only |
-| `TESTWASH_BASE` | git ref | unset | Optional baseline ref (e.g. `origin/main`) so **committed** session changes are included |
+| `TESTWASH_BASE` | git ref | unset | Optional baseline ref (e.g. `origin/main`) compared via `merge-base` with `HEAD` so **committed** branch changes are included without reversing upstream commits; exits `2` if unresolvable |
 | `TESTWASH_FAIL_ON` | `error`, `warning`, `never` | `error` | Minimum severity reported as a finding |
 | `TESTWASH_PROFILE` | `fast`, `standard`, `strict` | unset (`standard`) | Override scan depth profile |
 | `SKIP_TESTWASH_CHECK` | `true` | unset | Temporarily disable the hook |
