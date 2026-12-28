@@ -29,53 +29,57 @@ fi
 
 collect_untracked_diff() {
   while IFS= read -r -d '' file; do
-    git diff --no-index --text -- /dev/null "$file" || true
+    git diff --no-index --text --no-textconv --no-ext-diff -- /dev/null "$file" || true
   done < <(git ls-files --others --exclude-standard -z)
 }
 
 run_scan() {
-  local patch="$1"
+  local label="$1"
+  local patch="$2"
   if [[ -z "$patch" ]]; then
-    exit 0
+    return 0
   fi
   if ! printf '%s' "$patch" | testwash "${ARGS[@]}" >&2; then
-    echo "testwash hook: findings detected above (advisory at sessionEnd; run testwash in CI or preToolUse to block)." >&2
+    echo "testwash hook ($label): findings detected above (advisory at sessionEnd; run testwash in CI or preToolUse to block)." >&2
   fi
 }
 
 case "$SCOPE" in
   staged)
-    PATCH="$(git diff --cached --text)"
-    run_scan "$PATCH"
+    PATCH="$(git diff --cached --text --no-textconv --no-ext-diff)"
+    run_scan "staged" "$PATCH"
     ;;
   diff)
+    BASELINE=""
     if [[ -n "$BASE_REF" ]]; then
       if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
         echo "testwash hook: TESTWASH_BASE='$BASE_REF' could not be resolved; aborting audit." >&2
         exit 2
       fi
       if git rev-parse --verify HEAD >/dev/null 2>&1; then
-        if ! MERGE_BASE="$(git merge-base "$BASE_REF" HEAD)"; then
+        if ! BASELINE="$(git merge-base "$BASE_REF" HEAD)"; then
           echo "testwash hook: could not compute merge-base between '$BASE_REF' and HEAD; aborting audit." >&2
           exit 2
         fi
-        # Includes committed branch changes since merge-base plus uncommitted tracked edits.
-        PATCH="$(git diff --text "$MERGE_BASE")"
       else
-        # Unborn HEAD: diff against the empty tree so staged and unstaged files are scanned.
-        PATCH="$(git diff --text "$EMPTY_TREE")"
+        BASELINE="$EMPTY_TREE"
       fi
     elif git rev-parse --verify HEAD >/dev/null 2>&1; then
-      PATCH="$(git diff --text HEAD)"
+      BASELINE="HEAD"
     else
-      # Unborn HEAD: diff against the empty tree so staged and unstaged files are scanned.
-      PATCH="$(git diff --text "$EMPTY_TREE")"
+      BASELINE="$EMPTY_TREE"
     fi
+
+    # Scan index vs baseline separately so unstaged reversals cannot hide staged changes.
+    STAGED_PATCH="$(git diff --cached --text --no-textconv --no-ext-diff "$BASELINE")"
+    run_scan "staged-vs-base" "$STAGED_PATCH"
+
+    PATCH="$(git diff --text --no-textconv --no-ext-diff "$BASELINE")"
     UNTRACKED="$(collect_untracked_diff)"
     if [[ -n "$UNTRACKED" ]]; then
       PATCH="${PATCH}"$'\n'"${UNTRACKED}"
     fi
-    run_scan "$PATCH"
+    run_scan "worktree-vs-base" "$PATCH"
     ;;
   *)
     echo "testwash hook: invalid TESTWASH_SCOPE='$SCOPE' (expected 'diff' or 'staged')" >&2

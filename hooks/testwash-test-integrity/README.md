@@ -91,7 +91,7 @@ For the **GitHub Copilot cloud coding agent**, install `testwash` in `.github/wo
 
 - **100% offline:** `testwash` makes zero network requests and sends no code to any external service or LLM.
 - **No runtime downloads:** the hook script never downloads or executes remote code; it only invokes a pre-installed `testwash` binary.
-- **Binary-attribute bypass protection:** passes `--text` to `git diff` so `.gitattributes` cannot mask edited test or workflow files.
+- **Binary-attribute & diff-driver bypass protection:** passes `--text --no-textconv --no-ext-diff` to every `git diff` call so `.gitattributes`, textconv filters, or external diff drivers cannot mask edited test or workflow files.
 
 ## Disabling
 
