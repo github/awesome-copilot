@@ -81,12 +81,13 @@ dependencies {
 
 ```shell
 (
+  set +x
   umask 077
   set -C
-  for name in REDIS_PASSWORD POSTGRES_PASSWORD MONGO_PASSWORD; do
-    value=$(openssl rand -hex 16) || exit 1
-    printf '%s=%s\n' "$name" "$value"
-  done > .env
+  redis=$(openssl rand -hex 16) || exit 1
+  postgres=$(openssl rand -hex 16) || exit 1
+  mongo=$(openssl rand -hex 16) || exit 1
+  printf 'REDIS_PASSWORD=%s\nPOSTGRES_PASSWORD=%s\nMONGO_PASSWORD=%s\n' "$redis" "$postgres" "$mongo" > .env
 )
 ```
 

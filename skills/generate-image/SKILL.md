@@ -111,7 +111,7 @@ If the user pastes a key into the chat anyway, do not repeat it or write it to a
 ## Agent Guidelines
 
 - Never write a literal API key into a command, file, or reply.
-- Keep API keys out of process arguments too. `curl -H "Authorization: Bearer $SKILL_IMAGE_GEN_OPENAI_KEY"` exposes the key in process listings. Use a client that reads the environment variable itself (for example, Python with `os.environ`), or pass the header to curl through standard input: `printf 'Authorization: Bearer %s\n' "$SKILL_IMAGE_GEN_OPENAI_KEY" | curl -H @- ...`. Do not enable verbose, trace, or request-header logging.
+- Keep API keys out of process arguments too. `curl -H "Authorization: Bearer $SKILL_IMAGE_GEN_OPENAI_KEY"` exposes the key in process listings. Use a client that reads the environment variable itself (for example, Python with `os.environ`), or pass the header to curl through standard input: `(set +x; printf 'Authorization: Bearer %s\n' "$SKILL_IMAGE_GEN_OPENAI_KEY" | curl -H @- ...)`. The `set +x` keeps the key out of shell traces. Do not enable verbose, trace, or request-header logging.
 - Choose the output path intelligently — save to the project's relevant directory (e.g., `assets/`, `images/`, or the current directory).
 - For game textures, enrich prompts with "seamless", "tileable", "game asset".
 - For batch generation, make multiple API calls in parallel.
