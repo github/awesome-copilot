@@ -362,7 +362,10 @@ def detect_patterns(rows, idx=None):
         else:
             patterns.append(("Hammer", "锤子线", 1 if down_before else 0))
     if upper_shadow > body * 2 and lower_shadow < body * 0.5:
-        patterns.append(("Shooting star", "流星线", -1 if up_before else 0))
+        if up_before:
+            patterns.append(("Shooting star", "流星线", -1))
+        else:
+            patterns.append(("Inverted hammer", "倒锤子线", 1 if down_before else 0))
     if c > o and po > pc and c >= po and o <= pc and body > abs(pc - po):
         patterns.append(("Bullish engulfing", "看涨吞没", 1))
     if c < o and po < pc and c <= po and o >= pc and body > abs(pc - po):
@@ -767,7 +770,7 @@ def plot_chart(rows, symbol, interval, out_path):
     x = list(range(n))
     fig, (ax, axv) = plt.subplots(2, 1, figsize=(12, 7), sharex=True,
                                   gridspec_kw={"height_ratios": [3, 1]})
-    up_color, down_color = "#d62728", "#2ca02c"
+    up_color, down_color = "#2ca02c", "#d62728"
     for i, r in enumerate(rows):
         o, h, l, c = r["open"], r["high"], r["low"], r["close"]
         color = up_color if c >= o else down_color
