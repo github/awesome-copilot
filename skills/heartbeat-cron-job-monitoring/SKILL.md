@@ -29,7 +29,7 @@ Never invent a monitor key. If the user has not created the monitor yet, tell th
 
 1. **Check in at the end, after success.** A check-in at the start only proves the job began. Chain it with `&&` (or an equivalent success condition) so a failed run sends nothing and counts as a missed check-in.
 2. **Never let the check-in break the job.** Give the request a short total timeout (`-m 10`) so a slow network does not hold the job open, and ignore a failure of the check-in itself, so a monitoring outage cannot fail or retry a job that succeeded.
-3. **Keep the key out of source control, logs and process arguments.** Anyone who has the URL can report for the job. Do not commit it or echo it. On Linux, other local users can read a running command's arguments through `ps` or `/proc`, so `curl "$HEARTBEAT_URL"` exposes the URL even when the variable's source is protected. Let curl read the URL from a config file (`-K`) or from stdin (`-K -`) instead.
+3. **Keep the key out of source control, logs and process arguments.** Anyone who has the URL can report for the job. Do not commit it or echo it. On Linux, other local users can read a running command's arguments through `ps` or `/proc`, so `curl "$HEARTBEAT_URL"` exposes the URL even when the variable's source is protected. Let curl read the URL from a config file (`-K`) or from stdin (`-K -`) instead. A curl config file can hold any option (`upload-file`, `output`, another `url`), so whoever can edit it controls what curl reads and sends. It must be owned by the account that runs curl and be writable by no other account.
 4. **Match the schedule.** The interval on the monitor must equal how often the job really runs. A daily job needs a 1 day interval, not 5 minutes.
 5. **Do not hide failures.** Do not wrap the job in `|| true` or send the check-in from a `finally` block. The point is that a failing job stays silent.
 
@@ -37,10 +37,10 @@ Never invent a monitor key. If the user has not created the monitor yet, tell th
 
 Replace the URL with the one the user copied.
 
-The Linux recipes (cron and systemd) read it from a curl config file that only the job's user can read. Create the file empty with a private mode, then paste the line into it with an editor, so the URL never appears in a shell command or its history:
+The Linux recipes (cron and systemd) read it from a curl config file. Run the job and the check-in as one unprivileged account (`backupjob` below), and make that account the owner of the file. Create the file empty with a private mode (`-D` also creates the root-owned directory), then paste the line into it with an editor, so the URL never appears in a shell command or its history:
 
 ```sh
-install -m 600 -o backup /dev/null /etc/backup/heartbeat.curl
+install -D -m 600 -o backupjob /dev/null /etc/backup/heartbeat.curl
 ```
 
 ```text
@@ -52,6 +52,7 @@ The GitHub Actions and Kubernetes recipes take the URL from a secret in the envi
 ### cron
 
 ```sh
+# crontab of the job's account: crontab -u backupjob -e
 0 2 * * * /opt/scripts/backup.sh && curl -fsS -m 10 -o /dev/null -K /etc/backup/heartbeat.curl
 ```
 
@@ -64,11 +65,12 @@ Add the check-in as a second step of the service, so it only runs when the first
 ```ini
 [Service]
 Type=oneshot
+User=backupjob
 ExecStart=/opt/scripts/backup.sh
 ExecStartPost=-/usr/bin/curl -fsS -m 10 -o /dev/null -K /etc/backup/heartbeat.curl
 ```
 
-`ExecStartPost` runs only after `ExecStart` exits successfully. The leading `-` tells systemd to ignore a failure of the check-in, so the unit is not marked failed after the backup worked. The config file must be readable by the user the service runs as (`User=`, root by default).
+`ExecStartPost` runs only after `ExecStart` exits successfully. The leading `-` tells systemd to ignore a failure of the check-in, so the unit is not marked failed after the backup worked. `User=` matters: a service runs as root by default, and root reading a file that another account can edit lets that account make curl send root-only files elsewhere. If the job really needs root, run it as root and create the file with `-o root` instead, so the account that can edit the file is the account that runs curl.
 
 ### GitHub Actions scheduled workflow
 
@@ -140,17 +142,18 @@ Any HTTP client works, and GET and POST are both accepted with an empty body:
 
 ```js
 try {
-  await fetch(process.env.HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(process.env.HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) console.warn("Heartbeat check-in rejected:", res.status);
 } catch (err) {
   console.warn("Heartbeat check-in failed:", err.name);
 }
 ```
 
-Call it after the unit of work has committed, and catch errors from the request itself so a monitoring outage cannot fail the job.
+Call it after the unit of work has committed, and catch errors from the request itself so a monitoring outage cannot fail the job. `fetch` does not throw on an HTTP error such as the 404 for a wrong key, so check `res.ok` too.
 
 ## Check that it works
 
-1. Run the job once by hand and confirm the heartbeat request returns a 2xx status (`curl -fsS -m 10 -i -K /etc/backup/heartbeat.curl`). The monitor should show a received check-in.
+1. Run the job once by hand and confirm the heartbeat request returns a 2xx status (as the job's account: `sudo -u backupjob curl -fsS -m 10 -i -K /etc/backup/heartbeat.curl`). The monitor should show a received check-in.
 2. Make the job fail on purpose (for example `false &&` in front of the check-in) and confirm that no request is sent.
 3. Wait past the interval plus the grace period and confirm the monitor reports the job as late and opens an incident. The next successful check-in resolves it.
 
