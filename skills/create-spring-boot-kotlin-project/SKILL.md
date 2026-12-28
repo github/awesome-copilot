@@ -145,19 +145,19 @@ spring.data.mongodb.password=${MONGO_PASSWORD}
 spring.data.mongodb.database=test
 ```
 
-- Create `docker-compose.yaml` at project root and add following services: `redis:6`, `postgresql:17` and `mongo:8`. Docker Compose reads `.env` from the project root automatically, so reference the variables below instead of writing literal passwords.
+- Create `docker-compose.yaml` at project root and add following services: `redis:6`, `postgresql:17` and `mongo:8`. Docker Compose reads `.env` from the project root automatically, so reference the variables below instead of writing literal passwords. Keep the `:?` part: it stops Compose when a password is missing or empty, which would otherwise start Redis without authentication.
 
   - redis service should have
-    - password `${REDIS_PASSWORD}`
+    - password `${REDIS_PASSWORD:?Set it in .env}`
     - mapping port 6379 to 6379
     - mounting volume `./redis_data` to `/data`
   - postgresql service should have
-    - password `${POSTGRES_PASSWORD}`
+    - password `${POSTGRES_PASSWORD:?Set it in .env}`
     - mapping port 5432 to 5432
     - mounting volume `./postgres_data` to `/var/lib/postgresql/data`
   - mongo service should have
     - initdb root username `root`
-    - initdb root password `${MONGO_PASSWORD}`
+    - initdb root password `${MONGO_PASSWORD:?Set it in .env}`
     - mapping port 27017 to 27017
     - mounting volume `./mongo_data` to `/data/db`
 
