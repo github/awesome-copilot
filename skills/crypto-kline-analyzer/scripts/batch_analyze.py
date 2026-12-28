@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Batch-analyze several Binance pairs: python3 batch_analyze.py BTCUSDT ETHUSDT SOLUSDT"""
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kline_analyzer import INTERVAL_LABELS, analyze_stock  # noqa: E402
+
+
+def main():
+    p = argparse.ArgumentParser(description="Batch crypto K-line analysis (Binance public data)")
+    p.add_argument("symbols", nargs="+", help="Trading pairs, e.g. BTCUSDT ETHUSDT SOLUSDT")
+    p.add_argument("--interval", default="1d", help="K-line interval (default 1d)")
+    p.add_argument("--limit", type=int, default=60, help="Number of candles (default 60)")
+    p.add_argument("--realtime", action="store_true", help="Include 24h ticker")
+    p.add_argument("--futures", action="store_true", help="Include funding / open interest")
+    p.add_argument("--json", action="store_true", help="Print JSON array")
+    p.add_argument("--lang", choices=["en", "zh"], default="en", help="Report language (default en)")
+    args = p.parse_args()
+
+    results, failed = [], []
+    for sym in args.symbols:
+        try:
+            a = analyze_stock(sym, args.interval, args.limit, args.realtime, args.futures)
+            results.append(a)
+            if not args.json:
+                pred = a["prediction"]
+                rt = a["realtime"]
+                price = f"{rt['price']:,.4g}" if rt else f"{a['indicators']['close']:,.4g}"
+                names = "; ".join(
+                    (s["name_zh"] if args.lang == "zh" else s["name"])
+                    for s in a["signals"] if s["direction"] != 0) or (
+                    "无明显信号" if args.lang == "zh" else "no clear signals")
+                bias = pred["bias_zh"] if args.lang == "zh" else pred["bias"]
+                advice = a["advice_zh"] if args.lang == "zh" else a["advice"]
+                print(f"{a['symbol']} [{INTERVAL_LABELS[args.lang][args.interval]}]  "
+                      f"close {price}  score {a['score']:+d} ({bias})")
+                print(f"  signals: {names}")
+                print(f"  advice:  {advice}")
+                print()
+        except Exception as e:  # keep going on per-symbol errors
+            failed.append((sym, str(e)))
+            print(f"FAILED {sym}: {e}", file=sys.stderr)
+    if failed:
+        print(f"Done: {len(results)} ok / {len(failed)} failed", file=sys.stderr)
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

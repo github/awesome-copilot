@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Multi-timeframe view: python3 multi_timeframe.py --symbol BTCUSDT --timeframes 1d,4h,1h"""
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kline_analyzer import VALID_INTERVALS, analyze_stock, clamp  # noqa: E402
+
+
+def main():
+    p = argparse.ArgumentParser(description="Compare a symbol across multiple timeframes")
+    p.add_argument("--symbol", default="BTCUSDT", help="Trading pair (default BTCUSDT)")
+    p.add_argument("--timeframes", default="1d,4h,1h", help="Comma-separated intervals (default 1d,4h,1h)")
+    p.add_argument("--limit", type=int, default=120, help="Candles per timeframe (default 120)")
+    p.add_argument("--futures", action="store_true", help="Include funding / open interest")
+    p.add_argument("--json", action="store_true", help="Print JSON")
+    p.add_argument("--lang", choices=["en", "zh"], default="en", help="Report language (default en)")
+    args = p.parse_args()
+
+    frames = [f.strip() for f in args.timeframes.split(",") if f.strip()]
+    bad = [f for f in frames if f not in VALID_INTERVALS]
+    if bad:
+        print(f"Invalid intervals: {','.join(bad)}", file=sys.stderr)
+        sys.exit(1)
+
+    results = []
+    for iv in frames:
+        try:
+            results.append(analyze_stock(args.symbol, iv, args.limit, futures=args.futures))
+        except Exception as e:
+            print(f"FAILED {iv}: {e}", file=sys.stderr)
+    if not results:
+        sys.exit(1)
+
+    combined = round(sum(a["score"] for a in results) / len(results))
+    combined = int(clamp(combined, -5, 5))
+    lean_en = "bullish lean" if combined >= 1 else "bearish lean" if combined <= -1 else "no clear lean"
+    lean_zh = "偏多" if combined >= 1 else "偏空" if combined <= -1 else "方向不明"
+
+    if args.json:
+        print(json.dumps({
+            "symbol": args.symbol.upper(),
+            "combined_score": combined,
+            "timeframes": results,
+        }, ensure_ascii=False, indent=2))
+        return
+
+    zh = args.lang == "zh"
+    print(f"{args.symbol.upper()} — " + ("多周期技术面" if zh else "multi-timeframe view"))
+    print("-" * 78)
+    head = ("周期   收盘价       RSI    MACD      评分   倾向")
+    if not zh:
+        head = ("TF     Close        RSI    vs MA20   Score  Bias")
+    print(head)
+    for a in results:
+        ind = a["indicators"]
+        pred = a["prediction"]
+        rsi = f"{ind['rsi14']:.1f}" if ind["rsi14"] is not None else "N/A"
+        vs20 = "above" if ind["ma20"] is not None and ind["close"] > ind["ma20"] else "below"
+        if zh:
+            vs20 = "上方" if vs20 == "above" else "下方"
+        bias = pred["bias_zh"] if zh else pred["bias"]
+        print(f"{a['interval']:<5}  {ind['close']:<11,.6g}  {rsi:<5}  {vs20:<8}  "
+              f"{a['score']:+d}/5   {bias}")
+
+    if zh:
+        print(f"\n综合评分: {combined:+d}/5 （{lean_zh}）")
+    else:
+        print(f"\nCombined score: {combined:+d}/5 ({lean_en})")
+    conflicts = [a["interval"] for a in results if a["score"] >= 1] and \
+                [a["interval"] for a in results if a["score"] <= -1]
+    if conflicts:
+        print("Timeframes disagree — read the timeframe that matches your holding period."
+              if not zh else "多周期信号不一致——以持仓周期对应的级别为主。")
+    print("Disclaimer: heuristic technical readout for research/education only; not investment advice."
+          if not zh else "免责声明：仅为程序化技术读数，仅供学习研究，不构成投资建议。")
+
+
+if __name__ == "__main__":
+    main()
