@@ -147,7 +147,11 @@ def fetch_futures_context(symbol):
             first = float(hist[0]["sumOpenInterest"])
             last = float(hist[-1]["sumOpenInterest"])
             out["open_interest"] = last
-            if first:
+            try:
+                span_ms = int(hist[-1]["timestamp"]) - int(hist[0]["timestamp"])
+            except (KeyError, TypeError, ValueError):
+                span_ms = None
+            if first and span_ms is not None and span_ms >= 24 * 3600 * 1000:
                 out["open_interest_change_24h_pct"] = (last - first) / first * 100
     except Exception as e:
         print(f"[futures] openInterestHist unavailable for {sym}: {e}", file=sys.stderr)
