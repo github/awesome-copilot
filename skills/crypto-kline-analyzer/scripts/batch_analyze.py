@@ -61,6 +61,10 @@ def main():
         print(f"Done: {len(results)} ok / {len(failed)} failed", file=sys.stderr)
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
+    elif results:
+        print("Disclaimer: heuristic technical readout for research/education only; not investment advice."
+              if args.lang != "zh" else
+              "免责声明：仅为程序化技术读数，仅供学习研究，不构成投资建议。")
     sys.exit(1 if failed else 0)
 
 

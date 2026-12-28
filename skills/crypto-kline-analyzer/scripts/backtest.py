@@ -104,6 +104,9 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
         "exposure_pct": round(held / steps * 100, 1) if steps else 0.0,
         "start": rows[WARMUP]["open_time"],
         "end": rows[-1]["open_time"],
+        "disclaimer": ("Simplified educational backtest (close-to-close, no slippage, no funding). "
+                       "Past performance does not imply future results; not investment advice."),
+        "disclaimer_zh": "免责声明：简化教学回测（收盘成交、未计滑点与资金费率），历史表现不代表未来，不构成投资建议。",
     }
 
 

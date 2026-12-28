@@ -43,14 +43,18 @@ def main():
         print(f"Invalid intervals: {','.join(bad)}", file=sys.stderr)
         sys.exit(1)
 
-    results = []
+    results, failed = [], []
     for iv in frames:
         try:
             results.append(analyze_stock(args.symbol, iv, args.limit, futures=args.futures))
         except Exception as e:
+            failed.append(iv)
             print(f"FAILED {iv}: {e}", file=sys.stderr)
     if not results:
         sys.exit(1)
+    if failed:
+        print(f"Partial result: {len(results)} ok / {len(failed)} failed ({','.join(failed)})",
+              file=sys.stderr)
 
     combined = round(sum(a["score"] for a in results) / len(results))
     combined = int(clamp(combined, -5, 5))
@@ -58,11 +62,18 @@ def main():
     lean_zh = "偏多" if combined >= 1 else "偏空" if combined <= -1 else "方向不明"
 
     if args.json:
-        print(json.dumps({
+        payload = {
             "symbol": args.symbol.upper(),
             "combined_score": combined,
             "timeframes": results,
-        }, ensure_ascii=False, indent=2))
+            "disclaimer": results[0].get("disclaimer"),
+            "disclaimer_zh": results[0].get("disclaimer_zh"),
+        }
+        if failed:
+            payload["failed_timeframes"] = failed
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        if failed:
+            sys.exit(1)
         return
 
     zh = args.lang == "zh"
@@ -104,6 +115,8 @@ def main():
               if not zh else "多周期信号不一致——以持仓周期对应的级别为主。")
     print("Disclaimer: heuristic technical readout for research/education only; not investment advice."
           if not zh else "免责声明：仅为程序化技术读数，仅供学习研究，不构成投资建议。")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
