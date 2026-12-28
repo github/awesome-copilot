@@ -31,6 +31,9 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
         raise ValueError("fee_bps must be >= 0 (a rebate is not a fee)")
     if fee_bps >= 10000:
         raise ValueError("fee_bps must be < 10000 (10000 bps = 100%)")
+    if enter <= exit_at:
+        raise ValueError(
+            f"enter threshold ({enter}) must be greater than exit threshold ({exit_at})")
     now_ms = time.time() * 1000
     rows = [dict(r) for r in rows if int(r.get("close_time", 0)) <= now_ms]
     add_indicators(rows)

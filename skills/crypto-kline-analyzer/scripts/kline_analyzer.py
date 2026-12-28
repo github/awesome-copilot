@@ -94,7 +94,7 @@ def _retry_after_seconds(headers):
         delay = (when - datetime.now(timezone.utc)).total_seconds()
     if not math.isfinite(delay) or delay <= 0:
         return None
-    return min(delay, MAX_RETRY_AFTER_SECONDS)
+    return delay
 
 
 def _read_bounded(resp, limit):
@@ -146,6 +146,11 @@ def _request_json(hosts, path, params):
                 has_next = idx + 1 < len(hosts)
                 if e.code in RETRYABLE_HTTP:
                     delay = _retry_after_seconds(e.headers)
+                    if delay is not None and delay > MAX_RETRY_AFTER_SECONDS:
+                        raise RuntimeError(
+                            f"Binance API request failed: {last_err} "
+                            f"(Retry-After {delay:g}s exceeds {MAX_RETRY_AFTER_SECONDS:g}s cap; not retrying)"
+                        )
                     if has_next:
                         if delay is None and e.code in (418, 429):
                             delay = DEFAULT_RETRY_DELAY_SECONDS
@@ -171,17 +176,29 @@ def fetch_klines(symbol, interval="1d", limit=60):
         "/api/v3/klines",
         {"symbol": symbol.upper(), "interval": interval, "limit": limit},
     )
-    return [{
-        "open_time": int(k[0]),
-        "open": float(k[1]),
-        "high": float(k[2]),
-        "low": float(k[3]),
-        "close": float(k[4]),
-        "volume": float(k[5]),
-        "close_time": int(k[6]),
-        "quote_volume": float(k[7]),
-        "trades": int(k[8]),
-    } for k in raw]
+    if not isinstance(raw, list):
+        raise RuntimeError("Binance API returned an invalid kline payload")
+    if not raw:
+        raise RuntimeError("Binance API returned no klines")
+    if len(raw) > limit:
+        raise RuntimeError(
+            f"Binance API returned {len(raw)} klines for requested limit {limit}")
+    rows = []
+    for k in raw:
+        if not isinstance(k, (list, tuple)) or len(k) < 9:
+            raise RuntimeError("Binance API returned a malformed kline record")
+        rows.append({
+            "open_time": int(k[0]),
+            "open": float(k[1]),
+            "high": float(k[2]),
+            "low": float(k[3]),
+            "close": float(k[4]),
+            "volume": float(k[5]),
+            "close_time": int(k[6]),
+            "quote_volume": float(k[7]),
+            "trades": int(k[8]),
+        })
+    return rows
 
 
 def fetch_realtime(symbol):

@@ -30,15 +30,16 @@ def main():
             if not args.json:
                 pred = a["prediction"]
                 rt = a["realtime"]
-                price = f"{rt['price']:,.4g}" if rt else f"{a['indicators']['close']:,.4g}"
+                close = f"{a['indicators']['close']:,.4g}"
                 names = "; ".join(
                     (s["name_zh"] if args.lang == "zh" else s["name"])
                     for s in a["signals"] if s["direction"] != 0) or (
                     "无明显信号" if args.lang == "zh" else "no clear signals")
                 bias = pred["bias_zh"] if args.lang == "zh" else pred["bias"]
                 advice = a["advice_zh"] if args.lang == "zh" else a["advice"]
+                ticker = f"  last {rt['price']:,.4g}" if rt else ""
                 print(f"{a['symbol']} [{INTERVAL_LABELS[args.lang][args.interval]}]  "
-                      f"close {price}  score {a['score']:+d} ({bias})")
+                      f"close {close}{ticker}  score {a['score']:+d} ({bias})")
                 print(f"  signals: {names}")
                 print(f"  advice:  {advice}")
                 if args.lang == "zh":
