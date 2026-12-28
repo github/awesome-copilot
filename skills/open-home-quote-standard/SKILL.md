@@ -1,18 +1,18 @@
 ---
 name: open-home-quote-standard
-description: 'Author, validate, and integrate Open Home Quote Standard (OHQS v1.7.0) bilingual residential scope forms, 5-module trade packs, municipal .gov permit overlays, and zero-pricing residential geometry calculators across web, mobile, and CI workflows. Use when building home-improvement quote builders, contractor bid sheets, HOA three-bid RFP tools, or validating *.ohqs.json files with ohqs-validate-action@v1.'
+description: 'Author, validate, and integrate Open Home Quote Standard (OHQS v1.8.0) bilingual residential scope forms, 5-module trade packs, municipal .gov permit overlays, and zero-pricing residential geometry calculators across web, mobile, and CI workflows. Use when building home-improvement quote builders, contractor bid sheets, HOA three-bid RFP tools, or validating *.ohqs.json files with ohqs-validate-action@v1.'
 ---
 
-# Open Home Quote Standard (OHQS v1.7.0)
+# Open Home Quote Standard (OHQS v1.8.0)
 
-Author, validate, and integrate structured residential home-project quote scopes using the open **Open Home Quote Standard (OHQS v1.7.0)** — covering 47 bilingual (EN/ES) residential trade packs, 45 full 5-module trade packs, 57 published municipal `.gov` permit overlays across 35 U.S. states + Washington, D.C., and pure-math residential sizing calculators.
+Author, validate, and integrate structured residential home-project quote scopes using the open **Open Home Quote Standard (OHQS v1.8.0)** — covering 50 bilingual (EN/ES) residential trade packs, 48 full 5-module trade packs, 57 published municipal `.gov` permit overlays across 35 U.S. states + Washington, D.C., and pure-math residential sizing calculators.
 
 ## When to Use This Skill
 
 - Author or edit OHQS v1 bilingual JSON scope forms (`*.ohqs.json`), 5-module trade packs (`scope_items`, `site_measurements`, `exclusions`, `photos`, `material_system_variants`), or municipal `.gov` permit overlays.
 - Implement RFC 0001 whole-word conditional branching (`when.question` + `when.any_of`) across English and Spanish user answers.
 - Add CI validation for OHQS files using `instabids/ohqs-validate-action@v1` or offline validators in TypeScript, Python, Go, Swift, Rust, PHP, C#, Java, Ruby, Dart, or Kotlin.
-- Embed keyless, cookie-free residential geometry/sizing calculators (`credit="off"` default) or install shadcn/ui calculator and scope components via `https://instabids.ai/us/r/registry.json`.
+- Embed keyless, cookie-free residential geometry/sizing calculators (`credit="off"` default) or reference the static shadcn/ui registry JSON at `https://instabids.ai/us/r/registry.json`.
 
 ## Core OHQS v1 Invariants
 
@@ -36,12 +36,13 @@ Author, validate, and integrate structured residential home-project quote scopes
     path: ./scopes/roof-replacement.json
 ```
 
-### Install shadcn/ui Calculator or OHQS Scope Form
+### Static shadcn/ui Registry Manifests
 
-```bash
-npx shadcn@latest add https://instabids.ai/us/r/home-calculator.json
-npx shadcn@latest add https://instabids.ai/us/r/ohqs-scope-form.json
-```
+Inspect or load component manifests directly over HTTPS JSON:
+
+- Registry index: `https://instabids.ai/us/r/registry.json`
+- Generic calculator component: `https://instabids.ai/us/r/home-calculator.json`
+- Offline OHQS scope form component: `https://instabids.ai/us/r/ohqs-scope-form.json`
 
 ### Keyless Cookie-Free Embed (`credit="off"` default)
 
@@ -56,7 +57,7 @@ npx shadcn@latest add https://instabids.ai/us/r/ohqs-scope-form.json
 
 ## Reference Specifications & Repositories
 
-- **OHQS v1.7.0 Schema & RFC 0001:** `https://github.com/instabids/open-home-quote-standard`
+- **OHQS v1.8.0 Schema & RFC 0001:** `https://github.com/instabids/open-home-quote-standard`
 - **CI Validator Action:** `https://github.com/instabids/ohqs-validate-action`
 - **CC BY 4.0 Open Home Datasets:** `https://github.com/instabids/open-home-datasets`
 - **Live shadcn/ui Registry:** `https://instabids.ai/us/r/registry.json`
