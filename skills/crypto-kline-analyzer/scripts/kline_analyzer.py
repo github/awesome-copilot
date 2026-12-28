@@ -55,6 +55,8 @@ def _env_hosts(var, defaults):
 
 RETRYABLE_HTTP = {408, 418, 429, 451}
 MAX_RETRY_AFTER_SECONDS = 5.0
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_ERROR_BYTES = 4096
 
 
 def _retry_after_seconds(headers):
@@ -75,6 +77,21 @@ def _retry_after_seconds(headers):
     return min(delay, MAX_RETRY_AFTER_SECONDS)
 
 
+def _read_bounded(resp, limit):
+    chunks = []
+    remaining = limit + 1
+    while remaining > 0:
+        chunk = resp.read(min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > limit:
+        raise ValueError(f"response body exceeds {limit} bytes")
+    return data
+
+
 def _request_json(hosts, path, params):
     query = urllib.parse.urlencode(params)
     last_err = None
@@ -89,10 +106,12 @@ def _request_json(hosts, path, params):
         )
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw = _read_bounded(resp, MAX_RESPONSE_BYTES)
+                return json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as e:
             try:
-                body = e.read().decode("utf-8", "ignore")[:300]
+                raw = _read_bounded(e, MAX_ERROR_BYTES)
+                body = raw.decode("utf-8", "ignore")[:300]
             except Exception:
                 body = ""
             try:
