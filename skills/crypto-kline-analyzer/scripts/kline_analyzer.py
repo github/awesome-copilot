@@ -832,7 +832,7 @@ def main():
     if args.plot:
         out = args.output or default_chart_path(args.symbol, args.interval)
         if plot_chart(rows, args.symbol, args.interval, out):
-            msg = f"Chart saved: {os.path.abspath(out)}"
+            msg = f"Chart saved: {sanitize_terminal(os.path.abspath(out))}"
             if args.json:
                 print(msg, file=sys.stderr)
             else:
