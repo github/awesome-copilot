@@ -259,10 +259,11 @@ def _mean(vals):
 
 
 def _stdev(vals):
-    if len(vals) < 2:
+    """Population standard deviation, matching the standard BOLL(20,2) definition."""
+    if not vals:
         return None
     m = _mean(vals)
-    return (sum((v - m) ** 2 for v in vals) / (len(vals) - 1)) ** 0.5
+    return (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
 
 
 def _ema_series(vals, span):
@@ -531,9 +532,12 @@ def build_analysis(rows, symbol, interval, realtime=None, futures=None):
         p_down = 95 - p_up
     p_flat = 100 - p_up - p_down
 
-    has_ma20 = last["ma20"] is not None
+    ma20 = last["ma20"]
+    has_ma20 = ma20 is not None
+    above_ma20 = has_ma20 and close > ma20
+    below_ma20 = has_ma20 and close < ma20
     if score >= 3:
-        if has_ma20:
+        if above_ma20:
             advice = "Strong bullish confluence: buy pullbacks or hold longs; keep a stop below MA20."
             advice_zh = "多头信号集中：可逢回调低吸或持有多单，跌破MA20止损"
         else:
@@ -547,7 +551,7 @@ def build_analysis(rows, symbol, interval, realtime=None, futures=None):
         advice = "Balanced: stay flat and wait for a directional break."
         advice_zh = "多空平衡：观望为主，等待方向选择"
     elif score > -3:
-        if has_ma20:
+        if below_ma20:
             advice = "Moderately bearish: trim longs or light shorts, exit above MA20."
             advice_zh = "偏空：反弹减仓或轻仓高空，升破MA20离场"
         else:
