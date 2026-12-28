@@ -14,7 +14,7 @@ def main():
     p.add_argument("symbols", nargs="+", help="Trading pairs, e.g. BTCUSDT ETHUSDT SOLUSDT")
     p.add_argument("--interval", default="1d", help="K-line interval (default 1d)")
     p.add_argument("--limit", type=int, default=60, help="Number of candles (default 60)")
-    p.add_argument("--realtime", action="store_true", help="Include 24h ticker")
+    p.add_argument("--realtime", action="store_true", help="Include a one-time snapshot of the 24h ticker")
     p.add_argument("--futures", action="store_true", help="Include funding / open interest")
     p.add_argument("--json", action="store_true", help="Print JSON array")
     p.add_argument("--lang", choices=["en", "zh"], default="en", help="Report language (default en)")

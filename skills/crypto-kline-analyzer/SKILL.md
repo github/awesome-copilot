@@ -37,7 +37,7 @@ python3 PATH/scripts/kline_analyzer.py --symbol BTCUSDT --interval 4h --futures
 # Several pairs at once
 python3 PATH/scripts/batch_analyze.py BTCUSDT ETHUSDT SOLUSDT --interval 1d
 
-# Backtest the technical score (next-bar execution, fees per side)
+# Backtest the technical score (fill at bar close, next-bar close-to-close return, fees per side)
 python3 PATH/scripts/backtest.py --symbol BTCUSDT --interval 4h --limit 1000 --fee-bps 10 --enter 2 --exit -1
 ```
 
@@ -55,8 +55,8 @@ Useful flags:
 1. For a general "what's the trend / should I look long or short" question, start with
    `multi_timeframe.py` (1d, 4h, 1h). Timeframes often disagree; the timeframe matching the
    user's holding period carries the most weight.
-2. Run `kline_analyzer.py` on that timeframe with `--realtime` and a chart output path.
-   If the user mentions perps or funding, add `--futures`.
+2. Run `kline_analyzer.py` on that timeframe with `--realtime` (a one-time 24h ticker
+   snapshot) and a chart output path. If the user mentions perps or funding, add `--futures`.
 3. If the user asks whether the signal is reliable, or asks to test it, run `backtest.py`
    and show fees and the rule used.
 4. Present the result concisely:
@@ -78,17 +78,22 @@ Useful flags:
   are unreachable from that network and mention `BINANCE_BASE_URL` / `BINANCE_FUTURES_BASE_URL`
   (comma-separated base URLs) for pointing at a reachable mirror. Do not fabricate data.
 - If the user writes in Chinese, add `--lang zh`. Otherwise keep the default English report.
+- `--realtime` fetches one snapshot of the 24h ticker at run time (latest price, 24h change,
+  high/low, volume); describe it as a snapshot, not a continuous live feed. Likewise, a
+  forming candle's indicators are provisional values from that snapshot.
 - Charts need matplotlib; if it is missing the script prints a note and the text report is
   still complete. Do not treat a missing chart as a failure.
-- Backtests are simplified close-to-close simulations without slippage or funding. Negative
-  results are valid results; present them honestly.
+- Backtests are simplified close-to-close simulations: a signal computed from bar *i*'s close
+  is filled at that same close and earns bar *i+1*'s close-to-close return (no next-open fill,
+  no slippage or funding). `--fee-bps` must be a non-negative finite number below 10000 and is
+  rejected otherwise. Negative results are valid results; present them honestly.
 
 ## Files
 
 - `scripts/kline_analyzer.py` — indicators, patterns, volume, score, report, JSON, chart
 - `scripts/multi_timeframe.py` — multi-timeframe table with combined score
 - `scripts/batch_analyze.py` — several symbols in one run
-- `scripts/backtest.py` — simple score backtest with fees
+- `scripts/backtest.py` — simple close-to-close score backtest with per-side fees
 - Standard library only; optional matplotlib for charts.
 
 Source: https://github.com/Qiu-LingYan/crypto-kline-analyzer

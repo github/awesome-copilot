@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Simple, honest backtest of the technical score (learning tool, not a profit promise).
 
-Signals are computed from bar i's close and applied to the next bar's return,
-so there is no look-ahead. Fees are charged on every position change.
+Signals are computed from bar i's close, filled at that same close, and earn bar i+1's
+close-to-close return, so there is no look-ahead. Fees are charged on every position change.
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -20,6 +21,16 @@ WARMUP = 60
 
 def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
     """rows: raw Binance kline dicts (open_time/open/high/low/close/volume/...)."""
+    try:
+        fee_bps = float(fee_bps)
+    except (TypeError, ValueError):
+        raise ValueError(f"fee_bps must be a number, got {fee_bps!r}")
+    if not math.isfinite(fee_bps):
+        raise ValueError("fee_bps must be finite")
+    if fee_bps < 0:
+        raise ValueError("fee_bps must be >= 0 (a rebate is not a fee)")
+    if fee_bps >= 10000:
+        raise ValueError("fee_bps must be < 10000 (10000 bps = 100%)")
     now_ms = time.time() * 1000
     rows = [dict(r) for r in rows if int(r.get("close_time", 0)) <= now_ms]
     add_indicators(rows)

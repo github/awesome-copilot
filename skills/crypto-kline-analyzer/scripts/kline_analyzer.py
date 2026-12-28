@@ -5,9 +5,11 @@ Standard library only (matplotlib is optional, for charts).
 """
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,10 +53,32 @@ def _env_hosts(var, defaults):
     return hosts or list(defaults)
 
 
+RETRYABLE_HTTP = {408, 418, 429, 451}
+MAX_RETRY_AFTER_SECONDS = 5.0
+
+
+def _retry_after_seconds(headers):
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("Retry-After")
+    except AttributeError:
+        return None
+    if raw is None:
+        return None
+    try:
+        delay = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(delay) or delay <= 0:
+        return None
+    return min(delay, MAX_RETRY_AFTER_SECONDS)
+
+
 def _request_json(hosts, path, params):
     query = urllib.parse.urlencode(params)
     last_err = None
-    for host in hosts:
+    for idx, host in enumerate(hosts):
         url = f"{host.rstrip('/')}{path}?{query}"
         req = urllib.request.Request(
             url,
@@ -71,13 +95,17 @@ def _request_json(hosts, path, params):
                 body = e.read().decode("utf-8", "ignore")[:300]
             except Exception:
                 body = ""
-            if 400 <= e.code < 500 and e.code not in (408, 418, 429, 451):
-                try:
-                    msg = json.loads(body).get("msg", body)
-                except Exception:
-                    msg = body
+            try:
+                msg = json.loads(body).get("msg", body)
+            except Exception:
+                msg = body
+            if 400 <= e.code < 500 and e.code not in RETRYABLE_HTTP:
                 raise RuntimeError(f"Binance API error HTTP {e.code}: {msg}")
-            last_err = f"HTTP {e.code}"
+            last_err = f"HTTP {e.code}" + (f": {msg}" if msg else "")
+            if e.code in (418, 429) and idx + 1 < len(hosts):
+                delay = _retry_after_seconds(e.headers)
+                if delay:
+                    time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
             last_err = str(e)
     raise RuntimeError(f"Binance API request failed: {last_err}")
@@ -539,7 +567,7 @@ def print_report(a, lang="en"):
             chg_s = f"  ({tr('24h change', '24h变化')} {chg:+.2f}%)" if chg is not None else ""
             print("  " + tr("Open interest", "持仓量") + f": {fx['open_interest']:,.2f}{chg_s}")
     print(tr("[Latest candle]", "【最新K线】") + f" {a['last_candle_time']}"
-          + (" " + tr("(unfinished — indicators use live data)", "（未收盘，指标为进行中数据）") if a["unfinished"] else ""))
+          + (" " + tr("(unfinished — indicators are provisional)", "（未收盘，指标为进行中数据）") if a["unfinished"] else ""))
     print()
     print(tr("[Trend — moving averages]", "【趋势指标 · 均线】"))
     for name in ("ma5", "ma10", "ma20", "ma60"):
@@ -696,7 +724,7 @@ def main():
     p.add_argument("--symbol", default="BTCUSDT", help="Trading pair (e.g. BTCUSDT)")
     p.add_argument("--interval", default="1d", help="K-line interval: 15m/1h/4h/1d/1w ...")
     p.add_argument("--limit", type=int, default=60, help="Number of candles, 1-1000 (default 60)")
-    p.add_argument("--realtime", action="store_true", help="Include 24h ticker")
+    p.add_argument("--realtime", action="store_true", help="Include a one-time snapshot of the 24h ticker")
     p.add_argument("--futures", action="store_true", help="Include funding rate / open interest (USDⓈ-M perpetual)")
     p.add_argument("--plot", action="store_true", default=True, help="Generate a candlestick chart (default: on)")
     p.add_argument("--no-plot", dest="plot", action="store_false", help="Do not generate a chart")
