@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kline_analyzer import (  # noqa: E402
-    add_indicators, clamp, compute_signals, fetch_klines, INTERVAL_LABELS,
+    add_indicators, clamp, compute_signals, fetch_klines, sanitize_terminal, INTERVAL_LABELS,
 )
 
 WARMUP = 60
@@ -59,6 +59,7 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
 
         if target != pos:
             equity *= 1 - abs(target - pos) * fee
+            curve.append(equity)
             if target == 1:
                 entry_idx, entry_price = i, rows[i]["close"]
             elif pos == 1 and entry_price:
@@ -126,7 +127,7 @@ def main():
         rows = fetch_klines(args.symbol, args.interval, args.limit)
         res = run_backtest(rows, args.fee_bps, args.enter, args.exit_at)
     except (RuntimeError, ValueError) as e:
-        print(f"Error: {e}", file=sys.stderr)
+        print(f"Error: {sanitize_terminal(e)}", file=sys.stderr)
         sys.exit(1)
 
     if args.json:
@@ -134,7 +135,7 @@ def main():
         return
 
     zh = args.lang == "zh"
-    print(f"{args.symbol.upper()} {INTERVAL_LABELS[args.lang][args.interval]} — "
+    print(f"{sanitize_terminal(args.symbol.upper())} {INTERVAL_LABELS[args.lang][args.interval]} — "
           + ("技术评分回测" if zh else "score backtest"))
     print("=" * 56)
     print("  " + ("K线数" if zh else "Candles") + f": {res['bars']} "

@@ -6,7 +6,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kline_analyzer import INTERVAL_LABELS, analyze_stock, format_futures_summary  # noqa: E402
+from kline_analyzer import (  # noqa: E402
+    INTERVAL_LABELS, analyze_stock, format_futures_summary, sanitize_terminal,
+)
 
 
 def main():
@@ -56,7 +58,7 @@ def main():
                 print()
         except Exception as e:  # keep going on per-symbol errors
             failed.append((sym, str(e)))
-            print(f"FAILED {sym}: {e}", file=sys.stderr)
+            print(f"FAILED {sanitize_terminal(sym)}: {sanitize_terminal(e)}", file=sys.stderr)
     if failed:
         print(f"Done: {len(results)} ok / {len(failed)} failed", file=sys.stderr)
     if args.json:

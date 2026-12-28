@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -14,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 VERSION = "1.1.0"
 
@@ -55,8 +57,19 @@ def _env_hosts(var, defaults):
 
 RETRYABLE_HTTP = {408, 418, 429, 451}
 MAX_RETRY_AFTER_SECONDS = 5.0
+DEFAULT_RETRY_DELAY_SECONDS = 1.0
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_ERROR_BYTES = 4096
+
+_UNSAFE_TERMINAL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def sanitize_terminal(value, limit=None):
+    """Remove control characters and bidi overrides from text shown in a terminal."""
+    text = _UNSAFE_TERMINAL_RE.sub(" ", str(value))
+    if limit is not None:
+        text = text[:limit]
+    return text
 
 
 def _retry_after_seconds(headers):
@@ -68,10 +81,17 @@ def _retry_after_seconds(headers):
         return None
     if raw is None:
         return None
+    raw_text = str(raw).strip()
     try:
-        delay = float(raw)
+        delay = float(raw_text)
     except (TypeError, ValueError):
-        return None
+        try:
+            when = parsedate_to_datetime(raw_text)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        delay = (when - datetime.now(timezone.utc)).total_seconds()
     if not math.isfinite(delay) or delay <= 0:
         return None
     return min(delay, MAX_RETRY_AFTER_SECONDS)
@@ -104,29 +124,41 @@ def _request_json(hosts, path, params):
                 "Accept": "application/json",
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                raw = _read_bounded(resp, MAX_RESPONSE_BYTES)
-                return json.loads(raw.decode("utf-8"))
-        except urllib.error.HTTPError as e:
+        for attempt in range(2):
             try:
-                raw = _read_bounded(e, MAX_ERROR_BYTES)
-                body = raw.decode("utf-8", "ignore")[:300]
-            except Exception:
-                body = ""
-            try:
-                msg = json.loads(body).get("msg", body)
-            except Exception:
-                msg = body
-            if 400 <= e.code < 500 and e.code not in RETRYABLE_HTTP:
-                raise RuntimeError(f"Binance API error HTTP {e.code}: {msg}")
-            last_err = f"HTTP {e.code}" + (f": {msg}" if msg else "")
-            if e.code in (418, 429) and idx + 1 < len(hosts):
-                delay = _retry_after_seconds(e.headers)
-                if delay:
-                    time.sleep(delay)
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
-            last_err = str(e)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    raw = _read_bounded(resp, MAX_RESPONSE_BYTES)
+                    return json.loads(raw.decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                try:
+                    raw = _read_bounded(e, MAX_ERROR_BYTES)
+                    body = raw.decode("utf-8", "ignore")[:300]
+                except Exception:
+                    body = ""
+                try:
+                    msg = json.loads(body).get("msg", body)
+                except Exception:
+                    msg = body
+                msg = sanitize_terminal(msg, 300)
+                if 400 <= e.code < 500 and e.code not in RETRYABLE_HTTP:
+                    raise RuntimeError(f"Binance API error HTTP {e.code}: {msg}")
+                last_err = f"HTTP {e.code}" + (f": {msg}" if msg else "")
+                has_next = idx + 1 < len(hosts)
+                if e.code in RETRYABLE_HTTP:
+                    delay = _retry_after_seconds(e.headers)
+                    if has_next:
+                        if delay is None and e.code in (418, 429):
+                            delay = DEFAULT_RETRY_DELAY_SECONDS
+                        if delay:
+                            time.sleep(delay)
+                        break
+                    if e.code in (418, 429) and delay is not None and attempt == 0:
+                        time.sleep(delay)
+                        continue
+                break
+            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
+                last_err = sanitize_terminal(e, 300)
+                break
     raise RuntimeError(f"Binance API request failed: {last_err}")
 
 
@@ -423,15 +455,21 @@ def compute_signals(rows, idx=None):
         elif close < boll_low:
             add("Bollinger Bands", "布林带", 1, "close below lower band — short-term oversold",
                 "价格跌破下轨，短线超卖")
+        elif close == boll_mid:
+            add("Bollinger Bands", "布林带", 0, "close at midline — neutral",
+                "价格持平中轨，中性")
+        elif close == boll_up:
+            add("Bollinger Bands", "布林带", 0, "close at upper band — neutral",
+                "价格触及上轨，中性")
+        elif close == boll_low:
+            add("Bollinger Bands", "布林带", 0, "close at lower band — neutral",
+                "价格触及下轨，中性")
         elif close > boll_mid:
             add("Bollinger Bands", "布林带", 1, "close above midline — relatively strong",
                 "价格运行于中轨上方，偏强")
-        elif close < boll_mid:
+        else:
             add("Bollinger Bands", "布林带", -1, "close below midline — relatively weak",
                 "价格运行于中轨下方，偏弱")
-        else:
-            add("Bollinger Bands", "布林带", 0, "close at midline — neutral",
-                "价格持平中轨，中性")
     patterns = detect_patterns(rows, idx)
     p_score = sum(b for _, _, b in patterns)
     if p_score:
@@ -506,7 +544,7 @@ def build_analysis(rows, symbol, interval, realtime=None, futures=None):
     last_time = datetime.fromtimestamp(last["open_time"] / 1000, tz=timezone.utc)
     unfinished = last["close_time"] > int(datetime.now(tz=timezone.utc).timestamp() * 1000)
     return {
-        "symbol": symbol.upper(),
+        "symbol": sanitize_terminal(symbol.upper()),
         "interval": interval,
         "bars": len(rows),
         "last_candle_time": last_time.strftime("%Y-%m-%d %H:%M UTC"),
@@ -644,12 +682,16 @@ def print_report(a, lang="en"):
             pos = ("above upper band", "上轨上方")
         elif close < ind["boll_low"]:
             pos = ("below lower band", "下轨下方")
+        elif close == ind["boll_mid"]:
+            pos = ("at midline", "位于中轨")
+        elif close == ind["boll_up"]:
+            pos = ("at upper band", "位于上轨")
+        elif close == ind["boll_low"]:
+            pos = ("at lower band", "位于下轨")
         elif close > ind["boll_mid"]:
             pos = ("above midline", "中轨上方")
-        elif close < ind["boll_mid"]:
-            pos = ("below midline", "中轨下方")
         else:
-            pos = ("at midline", "位于中轨")
+            pos = ("below midline", "中轨下方")
         print("  " + tr("Position", "当前位置") + f": {pos[1] if zh else pos[0]}")
         print()
     print(tr("[Candlestick patterns]", "【K线形态】"))
@@ -718,7 +760,7 @@ def plot_chart(rows, symbol, interval, out_path):
         if any(v is not None for v in series):
             ax.plot(x, series, linewidth=1.1, label=col.upper())
     ax.legend(loc="upper left")
-    ax.set_title(f"{symbol.upper()} {interval}")
+    ax.set_title(f"{sanitize_terminal(symbol.upper())} {sanitize_terminal(interval)}")
     ax.grid(alpha=0.3)
     axv.bar(x, [r["volume"] for r in rows],
             color=[up_color if r["close"] >= r["open"] else down_color for r in rows])
@@ -773,7 +815,7 @@ def main():
         fx = fetch_futures_context(args.symbol) if args.futures else None
         a = build_analysis(rows, args.symbol, args.interval, rt, fx)
     except (RuntimeError, ValueError) as e:
-        print(f"Error: {e}", file=sys.stderr)
+        print(f"Error: {sanitize_terminal(e)}", file=sys.stderr)
         sys.exit(1)
 
     if args.json:

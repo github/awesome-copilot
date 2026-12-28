@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kline_analyzer import (  # noqa: E402
-    VALID_INTERVALS, analyze_stock, clamp, format_futures_summary,
+    VALID_INTERVALS, analyze_stock, clamp, format_futures_summary, sanitize_terminal,
 )
 
 
@@ -40,7 +40,7 @@ def main():
     frames = [f.strip() for f in args.timeframes.split(",") if f.strip()]
     bad = [f for f in frames if f not in VALID_INTERVALS]
     if bad:
-        print(f"Invalid intervals: {','.join(bad)}", file=sys.stderr)
+        print(f"Invalid intervals: {sanitize_terminal(','.join(bad))}", file=sys.stderr)
         sys.exit(1)
 
     results, failed = [], []
@@ -49,7 +49,7 @@ def main():
             results.append(analyze_stock(args.symbol, iv, args.limit, futures=args.futures))
         except Exception as e:
             failed.append(iv)
-            print(f"FAILED {iv}: {e}", file=sys.stderr)
+            print(f"FAILED {iv}: {sanitize_terminal(e)}", file=sys.stderr)
     if not results:
         sys.exit(1)
     if failed:
@@ -63,7 +63,7 @@ def main():
 
     if args.json:
         payload = {
-            "symbol": args.symbol.upper(),
+            "symbol": sanitize_terminal(args.symbol.upper()),
             "combined_score": combined,
             "timeframes": results,
             "disclaimer": results[0].get("disclaimer"),
@@ -77,7 +77,7 @@ def main():
         return
 
     zh = args.lang == "zh"
-    print(f"{args.symbol.upper()} — " + ("多周期技术面" if zh else "multi-timeframe view"))
+    print(f"{sanitize_terminal(args.symbol.upper())} — " + ("多周期技术面" if zh else "multi-timeframe view"))
     print("-" * 78)
     head = "周期   收盘价       RSI    相对MA20  评分   倾向  K线状态"
     if not zh:
