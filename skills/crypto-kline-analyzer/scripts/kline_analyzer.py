@@ -673,9 +673,9 @@ def plot_chart(rows, symbol, interval, out_path):
     parent = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(parent, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix=".chart-", suffix=".png", dir=parent)
-    os.close(fd)
     try:
-        fig.savefig(tmp_path, dpi=150, format="png")
+        with os.fdopen(fd, "wb") as tmp_file:
+            fig.savefig(tmp_file, dpi=150, format="png")
         os.replace(tmp_path, out_path)
     finally:
         plt.close(fig)
