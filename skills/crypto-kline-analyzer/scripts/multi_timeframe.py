@@ -9,6 +9,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kline_analyzer import VALID_INTERVALS, analyze_stock, clamp  # noqa: E402
 
 
+def format_vs_ma20(close, ma20, zh=False):
+    if ma20 is None:
+        return "N/A"
+    if close > ma20:
+        return "上方" if zh else "above"
+    if close < ma20:
+        return "下方" if zh else "below"
+    return "持平" if zh else "at"
+
+
 def main():
     p = argparse.ArgumentParser(description="Compare a symbol across multiple timeframes")
     p.add_argument("--symbol", default="BTCUSDT", help="Trading pair (default BTCUSDT)")
@@ -50,17 +60,15 @@ def main():
     zh = args.lang == "zh"
     print(f"{args.symbol.upper()} — " + ("多周期技术面" if zh else "multi-timeframe view"))
     print("-" * 78)
-    head = ("周期   收盘价       RSI    MACD      评分   倾向")
+    head = "周期   收盘价       RSI    相对MA20  评分   倾向"
     if not zh:
-        head = ("TF     Close        RSI    vs MA20   Score  Bias")
+        head = "TF     Close        RSI    vs MA20   Score  Bias"
     print(head)
     for a in results:
         ind = a["indicators"]
         pred = a["prediction"]
         rsi = f"{ind['rsi14']:.1f}" if ind["rsi14"] is not None else "N/A"
-        vs20 = "above" if ind["ma20"] is not None and ind["close"] > ind["ma20"] else "below"
-        if zh:
-            vs20 = "上方" if vs20 == "above" else "下方"
+        vs20 = format_vs_ma20(ind["close"], ind["ma20"], zh=zh)
         bias = pred["bias_zh"] if zh else pred["bias"]
         print(f"{a['interval']:<5}  {ind['close']:<11,.6g}  {rsi:<5}  {vs20:<8}  "
               f"{a['score']:+d}/5   {bias}")

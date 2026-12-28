@@ -59,6 +59,8 @@ def run_backtest(rows, fee_bps=10.0, enter=2, exit_at=-1):
         curve.append(equity)
 
     if pos == 1 and entry_price:
+        equity *= 1 - fee
+        curve.append(equity)
         trades.append(rows[-1]["close"] / entry_price - 1 - 2 * fee)
 
     peak = curve[0]

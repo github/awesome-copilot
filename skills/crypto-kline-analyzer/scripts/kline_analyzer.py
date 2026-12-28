@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -140,7 +141,7 @@ def fetch_futures_context(symbol):
         hist = _request_json(
             hosts,
             "/futures/data/openInterestHist",
-            {"symbol": sym, "period": "1h", "limit": 24},
+            {"symbol": sym, "period": "1h", "limit": 25},
         )
         if hist:
             first = float(hist[0]["sumOpenInterest"])
@@ -335,16 +336,21 @@ def compute_signals(rows, idx=None):
     if ma20 is not None:
         if close > ma20:
             add("Price vs MA20", "价格vs MA20", 1, "close above MA20 — medium-term bullish", "收盘价站上MA20，中期偏多")
-        else:
+        elif close < ma20:
             add("Price vs MA20", "价格vs MA20", -1, "close below MA20 — medium-term bearish", "收盘价位于MA20下方，中期偏空")
+        else:
+            add("Price vs MA20", "价格vs MA20", 0, "close at MA20 — neutral", "收盘价持平MA20，中性")
     dif, dea = last["dif"], last["dea"]
     if dif is not None and dea is not None:
         if dif > dea:
             add("MACD", "MACD", 1, f"DIF({dif:.4g}) > DEA({dea:.4g}) — bullish momentum",
                 f"DIF({dif:.4g}) > DEA({dea:.4g})，金叉状态，多头动能")
-        else:
+        elif dif < dea:
             add("MACD", "MACD", -1, f"DIF({dif:.4g}) < DEA({dea:.4g}) — bearish momentum",
                 f"DIF({dif:.4g}) < DEA({dea:.4g})，死叉状态，空头动能")
+        else:
+            add("MACD", "MACD", 0, f"DIF({dif:.4g}) = DEA({dea:.4g}) — neutral momentum",
+                f"DIF({dif:.4g}) = DEA({dea:.4g})，动能中性")
     rsi = last["rsi14"]
     if rsi is not None:
         if rsi >= 70:
@@ -366,9 +372,12 @@ def compute_signals(rows, idx=None):
         elif close > boll_mid:
             add("Bollinger Bands", "布林带", 1, "close above midline — relatively strong",
                 "价格运行于中轨上方，偏强")
-        else:
+        elif close < boll_mid:
             add("Bollinger Bands", "布林带", -1, "close below midline — relatively weak",
                 "价格运行于中轨下方，偏弱")
+        else:
+            add("Bollinger Bands", "布林带", 0, "close at midline — neutral",
+                "价格持平中轨，中性")
     patterns = detect_patterns(rows, idx)
     p_score = sum(b for _, _, b in patterns)
     if p_score:
@@ -490,14 +499,15 @@ def print_report(a, lang="en"):
         print("  " + tr("Last price", "最新价") + f": {_fmt_price(rt['price'])}  "
               + tr("Change", "涨跌幅") + f": {rt['change_pct']:+.2f}%")
         print("  " + tr("24h high / low", "24h最高/最低") + f": {_fmt_price(rt['high'])} / {_fmt_price(rt['low'])}")
-        print("  " + tr("24h quote volume", "24h成交额") + f": {rt['quote_volume']:,.0f} USDT")
+        print("  " + tr("24h quote volume", "24h成交额") + f": {rt['quote_volume']:,.0f}")
     fx = a.get("futures")
     if fx:
         print(tr("[Futures context]", "【合约数据】"))
         if fx.get("mark_price"):
             print("  " + tr("Mark price", "标记价格") + f": {_fmt_price(fx['mark_price'])}")
-        print("  " + tr("Funding rate", "资金费率") + f": {fx.get('funding_rate', 0) * 100:+.4f}%"
-              + (f"  ({tr('next', '下次')} {fx['next_funding_time']})" if fx.get("next_funding_time") else ""))
+        if fx.get("funding_rate") is not None:
+            print("  " + tr("Funding rate", "资金费率") + f": {fx['funding_rate'] * 100:+.4f}%"
+                  + (f"  ({tr('next', '下次')} {fx['next_funding_time']})" if fx.get("next_funding_time") else ""))
         if fx.get("open_interest") is not None:
             chg = fx.get("open_interest_change_24h_pct")
             chg_s = f"  ({tr('24h change', '24h变化')} {chg:+.2f}%)" if chg is not None else ""
@@ -511,10 +521,13 @@ def print_report(a, lang="en"):
         label = name.upper()
         if v is None:
             print(f"  {label}: N/A (" + tr("not enough bars", "K线数量不足") + ")")
+            continue
         if zh:
-            print(f"  {label}: {_fmt_price(v)}  收盘价在{'上方' if close > v else '下方'}")
+            pos = "上方" if close > v else "下方" if close < v else "持平"
+            print(f"  {label}: {_fmt_price(v)}  收盘价在{pos}")
         else:
-            print(f"  {label}: {_fmt_price(v)}  price {'above' if close > v else 'below'}")
+            pos = "above" if close > v else "below" if close < v else "at"
+            print(f"  {label}: {_fmt_price(v)}  price {pos}")
     print()
     print(tr("[Momentum]", "【强弱指标】"))
     rsi = ind["rsi14"]
@@ -527,8 +540,11 @@ def print_report(a, lang="en"):
                    if rsi < 55 else "偏高" if rsi < 70 else "超买")
         print(f"  RSI(14): {rsi:.1f} ({zone_zh if zh else zone_en})")
     if ind["dif"] is not None:
-        cross = ("金叉" if ind["dif"] > ind["dea"] else "死叉") if zh else (
-            "bullish cross" if ind["dif"] > ind["dea"] else "bearish cross")
+        if zh:
+            cross = "金叉" if ind["dif"] > ind["dea"] else "死叉" if ind["dif"] < ind["dea"] else "持平"
+        else:
+            cross = ("bullish cross" if ind["dif"] > ind["dea"] else
+                     "bearish cross" if ind["dif"] < ind["dea"] else "flat")
         print("  MACD: " + f"DIF={ind['dif']:.4g}  DEA={ind['dea']:.4g}  "
               + tr("hist", "柱") + f"={ind['macd']:.4g} ({cross})")
     print()
@@ -543,8 +559,10 @@ def print_report(a, lang="en"):
             pos = ("below lower band", "下轨下方")
         elif close > ind["boll_mid"]:
             pos = ("above midline", "中轨上方")
-        else:
+        elif close < ind["boll_mid"]:
             pos = ("below midline", "中轨下方")
+        else:
+            pos = ("at midline", "位于中轨")
         print("  " + tr("Position", "当前位置") + f": {pos[1] if zh else pos[0]}")
         print()
     print(tr("[Candlestick patterns]", "【K线形态】"))
@@ -564,7 +582,7 @@ def print_report(a, lang="en"):
         print("  " + tr("ratio (5 bars)", "量比(5期)") + f": {v['ratio5']:.2f}   "
               + tr("ratio (20 bars)", "量比(20期)") + f": {r20}")
     print("  " + tr("Read", "判读") + f": {v['verdict_zh'] if zh else v['verdict']}")
-    print("  " + tr("Latest quote volume", "最新成交额") + f": {v['quote_volume']:,.0f} USDT")
+    print("  " + tr("Latest quote volume", "最新成交额") + f": {v['quote_volume']:,.0f}")
     print()
     print(tr("[Signals]", "【信号汇总】"))
     dir_en = {1: "bullish", -1: "bearish", 0: "neutral"}
@@ -628,8 +646,18 @@ def plot_chart(rows, symbol, interval, out_path):
     fig.tight_layout()
     parent = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(parent, exist_ok=True)
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
+    fd, tmp_path = tempfile.mkstemp(prefix=".chart-", suffix=".png", dir=parent)
+    os.close(fd)
+    try:
+        fig.savefig(tmp_path, dpi=150, format="png")
+        os.replace(tmp_path, out_path)
+    finally:
+        plt.close(fig)
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return True
 
 
@@ -668,7 +696,11 @@ def main():
     if args.plot:
         out = args.output or default_chart_path(args.symbol, args.interval)
         if plot_chart(rows, args.symbol, args.interval, out):
-            print(f"\nChart saved: {os.path.abspath(out)}")
+            msg = f"Chart saved: {os.path.abspath(out)}"
+            if args.json:
+                print(msg, file=sys.stderr)
+            else:
+                print(f"\n{msg}")
 
 
 if __name__ == "__main__":
