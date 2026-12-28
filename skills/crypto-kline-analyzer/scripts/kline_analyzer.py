@@ -790,8 +790,15 @@ def plot_chart(rows, symbol, interval, out_path):
     return True
 
 
+def _safe_filename_component(value, fallback):
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", str(value)).strip("_")
+    return cleaned or fallback
+
+
 def default_chart_path(symbol, interval):
-    return os.path.join(os.getcwd(), "charts", f"{symbol.upper()}_{interval}.png")
+    sym = _safe_filename_component(symbol.upper(), "SYMBOL")
+    itv = _safe_filename_component(interval, "INTERVAL")
+    return os.path.join(os.getcwd(), "charts", f"{sym}_{itv}.png")
 
 
 def main():
