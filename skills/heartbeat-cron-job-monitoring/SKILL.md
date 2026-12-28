@@ -28,22 +28,34 @@ Never invent a monitor key. If the user has not created the monitor yet, tell th
 ## Rules that make the check meaningful
 
 1. **Check in at the end, after success.** A check-in at the start only proves the job began. Chain it with `&&` (or an equivalent success condition) so a failed run sends nothing and counts as a missed check-in.
-2. **Never let the check-in break the job.** Give the request a short timeout (`-m 10`) so a slow network does not hold the job open.
-3. **Keep the key out of source control and logs.** Anyone who has the URL can report for the job. Read it from an environment variable, a secret store or a CI secret instead of committing it. Do not echo it.
+2. **Never let the check-in break the job.** Give the request a short total timeout (`-m 10`) so a slow network does not hold the job open, and ignore a failure of the check-in itself, so a monitoring outage cannot fail or retry a job that succeeded.
+3. **Keep the key out of source control, logs and process arguments.** Anyone who has the URL can report for the job. Do not commit it or echo it. On Linux, other local users can read a running command's arguments through `ps` or `/proc`, so `curl "$HEARTBEAT_URL"` exposes the URL even when the variable's source is protected. Let curl read the URL from a config file (`-K`) or from stdin (`-K -`) instead.
 4. **Match the schedule.** The interval on the monitor must equal how often the job really runs. A daily job needs a 1 day interval, not 5 minutes.
 5. **Do not hide failures.** Do not wrap the job in `|| true` or send the check-in from a `finally` block. The point is that a failing job stays silent.
 
 ## Recipes
 
-Replace the URL with the one the user copied. The examples read it from `HEARTBEAT_URL`.
+Replace the URL with the one the user copied.
+
+The Linux recipes (cron and systemd) read it from a curl config file that only the job's user can read. Create the file empty with a private mode, then paste the line into it with an editor, so the URL never appears in a shell command or its history:
+
+```sh
+install -m 600 -o backup /dev/null /etc/backup/heartbeat.curl
+```
+
+```text
+url = "https://app.getuptimely.com/heartbeat/YOUR-MONITOR-KEY"
+```
+
+The GitHub Actions and Kubernetes recipes take the URL from a secret in the environment and pass it to curl on stdin. The Windows and application-code recipes make the request inside the process, so the URL is not in any argument list.
 
 ### cron
 
 ```sh
-0 2 * * * /opt/scripts/backup.sh && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"
+0 2 * * * /opt/scripts/backup.sh && curl -fsS -m 10 -o /dev/null -K /etc/backup/heartbeat.curl
 ```
 
-`-f` makes curl exit non-zero on an HTTP error (a wrong key answers 404, which then shows in the job's own logs), `-s` silences progress output, `-S` still prints errors and `-m 10` caps the request at ten seconds. Cron does not read your shell profile, so define `HEARTBEAT_URL` at the top of the crontab or in the script.
+`-K` reads the URL from the config file, so it is not in the process list and the crontab needs no variable. `-f` makes curl exit non-zero on an HTTP error (a wrong key answers 404, which then shows in cron's output), `-s` silences progress output, `-S` still prints errors and `-m 10` caps the request at ten seconds. Cron ignores the exit status of the line, so a failed check-in cannot change the job's result.
 
 ### systemd timer
 
@@ -52,12 +64,11 @@ Add the check-in as a second step of the service, so it only runs when the first
 ```ini
 [Service]
 Type=oneshot
-EnvironmentFile=/etc/backup/heartbeat.env
 ExecStart=/opt/scripts/backup.sh
-ExecStartPost=/usr/bin/curl -fsS -m 10 -o /dev/null ${HEARTBEAT_URL}
+ExecStartPost=-/usr/bin/curl -fsS -m 10 -o /dev/null -K /etc/backup/heartbeat.curl
 ```
 
-`ExecStartPost` runs only after `ExecStart` exits successfully.
+`ExecStartPost` runs only after `ExecStart` exits successfully. The leading `-` tells systemd to ignore a failure of the check-in, so the unit is not marked failed after the backup worked. The config file must be readable by the user the service runs as (`User=`, root by default).
 
 ### GitHub Actions scheduled workflow
 
@@ -72,10 +83,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./scripts/nightly.sh
       - name: Check in
-        run: curl -fsS -m 10 -o /dev/null "${{ secrets.HEARTBEAT_URL }}"
+        continue-on-error: true
+        env:
+          HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+        run: printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K -
 ```
 
-A step runs only if the earlier steps passed, so the check-in is skipped on failure. Scheduled workflows in a repository with no activity for 60 days are disabled by GitHub, and the missing check-in is how you find out.
+A step runs only if the earlier steps passed, so the check-in is skipped on failure. The secret goes in through `env` instead of being pasted into the script text, and `printf` is a shell builtin, so the URL is never an argument of another process. `continue-on-error` keeps a failed check-in from failing a run whose work succeeded. Scheduled workflows in a repository with no activity for 60 days are disabled by GitHub, and the missing check-in is how you find out.
 
 ### Kubernetes CronJob
 
@@ -86,7 +100,12 @@ containers:
   - name: nightly
     image: registry.example.com/nightly:1.4
     command: ["/bin/sh", "-c"]
-    args: ['/app/run-nightly && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"']
+    args:
+      - |
+        /app/run-nightly && {
+          printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K - ||
+            echo "heartbeat check-in failed" >&2
+        }
     env:
       - name: HEARTBEAT_URL
         valueFrom:
@@ -95,30 +114,43 @@ containers:
             key: url
 ```
 
-The image must contain `curl`. If it does not, use `wget -q -T 10 -O /dev/null "$HEARTBEAT_URL"` or make the request from the application code.
+If the work fails, the container exits with that status and no check-in is sent. If only the check-in fails, the group still exits 0, so Kubernetes does not retry a job that already finished. The URL comes from the Secret through the environment and reaches curl on stdin, not in its arguments.
+
+The image must contain `curl`. If it does not, add it or make the request from the application code. Avoid a `wget` fallback: it has no total deadline (`-T` limits each network wait, not the whole request) and GNU wget retries failed requests up to 20 times by default.
 
 ### Windows Task Scheduler (PowerShell)
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+$global:LASTEXITCODE = 0
 & C:\scripts\backup.ps1
-if ($LASTEXITCODE -eq 0 -and $?) {
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+try {
     Invoke-WebRequest -Uri $env:HEARTBEAT_URL -Method Get -TimeoutSec 10 -UseBasicParsing | Out-Null
+} catch {
+    Write-Warning 'Heartbeat check-in failed; the job result is unchanged.'
 }
 ```
+
+This assumes `backup.ps1` reports failure by throwing an error or by ending with `exit <non-zero>`. A script made only of cmdlets sets no `$LASTEXITCODE`, so it is reset to 0 first (otherwise a value left by an earlier native command can skip the check-in), and `$ErrorActionPreference = 'Stop'` turns the script's errors into a failed run. Set `HEARTBEAT_URL` as an environment variable of the account that runs the task, not in the task's arguments.
 
 ### From application code
 
 Any HTTP client works, and GET and POST are both accepted with an empty body:
 
 ```js
-await fetch(process.env.HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) });
+try {
+  await fetch(process.env.HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) });
+} catch (err) {
+  console.warn("Heartbeat check-in failed:", err.name);
+}
 ```
 
 Call it after the unit of work has committed, and catch errors from the request itself so a monitoring outage cannot fail the job.
 
 ## Check that it works
 
-1. Run the job once by hand and confirm the heartbeat request returns a 2xx status (`curl -fsS -m 10 -i "$HEARTBEAT_URL"`). The monitor should show a received check-in.
+1. Run the job once by hand and confirm the heartbeat request returns a 2xx status (`curl -fsS -m 10 -i -K /etc/backup/heartbeat.curl`). The monitor should show a received check-in.
 2. Make the job fail on purpose (for example `false &&` in front of the check-in) and confirm that no request is sent.
 3. Wait past the interval plus the grace period and confirm the monitor reports the job as late and opens an incident. The next successful check-in resolves it.
 
@@ -128,9 +160,9 @@ A new monitor is timed from the moment it is created, so a job that was never wi
 
 - Putting the check-in before the work, or in `finally`, so a failing job still reports in.
 - Setting the interval shorter than the real schedule and getting false alerts, or longer and finding out late.
-- Committing the heartbeat URL to a public repository.
+- Committing the heartbeat URL to a public repository, or passing it as a command-line argument where other users can read it.
 - Using one monitor for several jobs. Each job needs its own monitor, otherwise one healthy job hides another that stopped.
-- Expecting the monitor to probe a service on a private address. It cannot. Run a check from inside the network and have it report to the heartbeat URL, for example `curl -fsS -m 10 http://192.168.1.20/health && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"`.
+- Expecting the monitor to probe a service on a private address. It cannot. Run a check from inside the network and have it report to the heartbeat URL, for example `curl -fsS -m 10 http://192.168.1.20/health && curl -fsS -m 10 -o /dev/null -K /etc/backup/heartbeat.curl`.
 
 ## Costs and limits
 
