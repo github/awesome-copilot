@@ -2,7 +2,7 @@
 name: remmap-agent-config-audit
 description: Audit a repository's MCP server configs, agent skills, and instruction files (AGENTS.md, CLAUDE.md, .cursorrules, editor rules) with the RemMap CLI, explain each finding, and propose fixes. Use when asked to check whether a project's MCP servers, skills, or agent setup are safe, or before trusting third-party skills or MCP configs. Defaults to a read-only audit; for explicitly requested MCP hardening changes, use remmap-harden-mcp-config.
 license: MIT
-compatibility: Requires the remmap CLI 0.17.0 or later (Python 3.10+) or uvx. Scans run offline.
+compatibility: Requires the remmap CLI 0.17.1 or later (Python 3.10+) or uvx. Scans run offline.
 metadata:
   author: remmapai
   homepage: https://remmap.com
@@ -23,10 +23,10 @@ Statically inspect the MCP configs and agent instruction files in a repository, 
 1. Make sure the CLI is available:
 
    ```bash
-   remmap --version || uvx remmap==0.17.0 --version
+   remmap --version || uvx remmap==0.17.1 --version
    ```
 
-   If `remmap` is not on `PATH`, replace the leading `remmap` executable in every command below with `uvx remmap==0.17.0`. For example, run `uvx remmap==0.17.0 mcp . --no-config --no-inline-ignore --no-custom-rules`, not `uvx remmap==0.17.0 remmap mcp . --no-config --no-inline-ignore --no-custom-rules`.
+   If `remmap` is not on `PATH`, replace the leading `remmap` executable in every command below with `uvx remmap==0.17.1`. For example, run `uvx remmap==0.17.1 mcp . --no-config --no-inline-ignore --no-custom-rules`, not `uvx remmap==0.17.1 remmap mcp . --no-config --no-inline-ignore --no-custom-rules`.
 
 2. Scan MCP server configs (`mcp.json` in the project root or under `.cursor` or `.vscode`, `.codex/config.toml`, Claude Desktop configs, and similar):
 
@@ -40,7 +40,7 @@ Statically inspect the MCP configs and agent instruction files in a repository, 
    remmap skill . --no-config --no-inline-ignore --no-custom-rules
    ```
 
-   Copilot coverage in RemMap 0.17.0: a directory scan with `remmap skill` automatically includes `.github/copilot-instructions.md` (and any file named `copilot-instructions.md`). It does not automatically include `*.instructions.md`, `*.agent.md`, or `*.prompt.md` under `.github`, unless the file also matches another included location, such as a `skills/` directory. Find those files and pass each one explicitly, for example:
+   Copilot coverage in RemMap 0.17.1: a directory scan with `remmap skill` automatically includes `.github/copilot-instructions.md` (and any file named `copilot-instructions.md`). It does not automatically include `*.instructions.md`, `*.agent.md`, or `*.prompt.md` under `.github`, unless the file also matches another included location, such as a `skills/` directory. Find those files and pass each one explicitly, for example:
 
    ```bash
    remmap skill .github/instructions/example.instructions.md --no-config --no-inline-ignore --no-custom-rules
@@ -78,13 +78,103 @@ Common findings and what to propose:
 
 ## Optional deterministic fixes
 
+A fix diff shows lines from the original file. RemMap 0.17.1 and later redact credential values in fix previews, but treat every fix diff as sensitive. Capture the output internally and show only the summary below. Never print, quote, or share the raw diff from a fix preview or an applied fix, and do not run a separate manual `git diff` to display it.
+
 ```bash
-remmap fix . --dry-run
+python3 -I - . preview <<'PY'
+import json
+import shutil
+import subprocess
+import sys
+
+target, mode = sys.argv[1], sys.argv[2]
+if mode not in ("preview", "apply"):
+    sys.exit("Unknown mode")
+exe = shutil.which("remmap")
+if exe:
+    command = [exe]
+else:
+    uvx = shutil.which("uvx")
+    if not uvx:
+        sys.exit("RemMap is unavailable")
+    command = [uvx, "remmap==0.17.1"]
+command += ["fix", target, "--apply" if mode == "apply" else "--dry-run", "-f", "json"]
+proc = subprocess.run(command, capture_output=True, text=True)
+try:
+    data = json.loads(proc.stdout)
+    changes = data["changes"]
+    errors = data["errors"]
+    summary = []
+    for change in changes:
+        summary.append({
+            "path": change["path"],
+            "fix_id": change["fix_id"],
+            "description": change["description"],
+            "applied": change["applied"],
+            "backup_path": change["backup_path"],
+        })
+except (ValueError, KeyError, TypeError):
+    sys.exit("RemMap fix did not return a usable result; raw output withheld. Check the selected files before retrying.")
+print(json.dumps({
+    "changes": summary,
+    "error_count": len(errors),
+    "exit_code": proc.returncode,
+}, indent=2))
+if proc.returncode or errors:
+    sys.exit(1)
+PY
 ```
 
-This previews safe rewrites (for example, templating hardcoded MCP secrets and upgrading `http://` MCP URLs to `https://`) as a unified diff. It does not pin package versions or narrow filesystem roots. Show the diff to the user; apply with `remmap fix . --apply` only on request (it writes `.remmap.bak` backups).
+The summary lists each file and the proposed rewrite, for example replacing hardcoded MCP secrets with environment references or upgrading `http://` MCP URLs to `https://`. It does not pin package versions or narrow filesystem roots. Show this summary to the user. If it reports errors or fails, report the preview as incomplete. Apply only if the user explicitly approves:
 
-**Credential references.** RemMap 0.17.0 always generates `${VAR_NAME}` for MCP secret replacements. That syntax is not universal. Check every generated or proposed reference against the client that reads the file before applying it, and never put a secret in a default value:
+```bash
+python3 -I - . apply <<'PY'
+import json
+import shutil
+import subprocess
+import sys
+
+target, mode = sys.argv[1], sys.argv[2]
+if mode not in ("preview", "apply"):
+    sys.exit("Unknown mode")
+exe = shutil.which("remmap")
+if exe:
+    command = [exe]
+else:
+    uvx = shutil.which("uvx")
+    if not uvx:
+        sys.exit("RemMap is unavailable")
+    command = [uvx, "remmap==0.17.1"]
+command += ["fix", target, "--apply" if mode == "apply" else "--dry-run", "-f", "json"]
+proc = subprocess.run(command, capture_output=True, text=True)
+try:
+    data = json.loads(proc.stdout)
+    changes = data["changes"]
+    errors = data["errors"]
+    summary = []
+    for change in changes:
+        summary.append({
+            "path": change["path"],
+            "fix_id": change["fix_id"],
+            "description": change["description"],
+            "applied": change["applied"],
+            "backup_path": change["backup_path"],
+        })
+except (ValueError, KeyError, TypeError):
+    sys.exit("RemMap fix did not return a usable result; raw output withheld. Check the selected files before retrying.")
+print(json.dumps({
+    "changes": summary,
+    "error_count": len(errors),
+    "exit_code": proc.returncode,
+}, indent=2))
+if proc.returncode or errors:
+    sys.exit(1)
+PY
+```
+
+Applying writes `.remmap.bak` backups. Manually inspect the client compatibility described below without copying credential values into the conversation.
+
+**Credential references.** RemMap 0.17.1 always generates `${VAR_NAME}` for MCP secret replacements. That syntax is not universal. Check every generated or proposed reference against the client that reads the file before applying it, and never put a secret in a default value:
 
 - Cursor (`.cursor/mcp.json`): use `${env:VAR_NAME}`.
 - VS Code editor-managed configs (top-level `servers`, such as `.vscode/mcp.json`): use `${env:VAR_NAME}`, `${input:INPUT_ID}` with a matching input definition, or `envFile`. Note that `${input:...}` is not forwarded to every Copilot runtime.

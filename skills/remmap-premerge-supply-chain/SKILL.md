@@ -2,7 +2,7 @@
 name: remmap-premerge-supply-chain
 description: Run a pre-merge AI supply-chain check on the changes in a branch or the git staging area with the RemMap CLI. Covers dependency manifests and lockfiles, install scripts, MCP configs, agent skills, CI workflows, and secrets in recent git history, then proposes fixes before merge. Use before merging a pull request, before committing, or when reviewing changes that add packages, MCP servers, skills, or workflows.
 license: MIT
-compatibility: Requires the remmap CLI 0.17.0 or later (Python 3.10+) or uvx, and git. Offline by default; `--live` adds passive OSV.dev lookups.
+compatibility: Requires the remmap CLI 0.17.1 or later (Python 3.10+) or uvx, and git. Offline by default; `--live` adds passive OSV.dev lookups.
 metadata:
   author: remmapai
   homepage: https://remmap.com
@@ -20,10 +20,10 @@ Check only what a branch or commit changes, so existing findings elsewhere in th
 
 ## Steps
 
-1. Check the CLI (if missing, use `uvx remmap==0.17.0` in place of `remmap`):
+1. Check the CLI (if missing, use `uvx remmap==0.17.1` in place of `remmap`):
 
    ```bash
-   remmap --version || uvx remmap==0.17.0 --version
+   remmap --version || uvx remmap==0.17.1 --version
    ```
 
 Run this workflow from the repository root in the same Bash or Zsh session. On Windows, use Git Bash or adapt the variable syntax for PowerShell. Choose branch or staged-only scope first.
@@ -56,6 +56,45 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
    Diff and staged filters select files by name, and RemMap reads their current working-tree contents. Deleted files are not included by these filters. For a staged check, compare the staged file list (`git diff --cached --name-only`) with unstaged edits (`git diff --name-only`). If a file appears in both, report the check as inconclusive unless the user resolves the difference or provides a separate checkout containing the staged contents. Do not unstage or overwrite the user's work.
 
    For a branch or pull request, list committed changed files with `git diff --name-only --no-renames "$MERGE_BASE" HEAD` and compare them with all local differences from `git status --porcelain --untracked-files=all`. A dependent file can also affect the result: for example, a locally added lockfile changes the dependency check of a committed manifest. Therefore, require `git status --porcelain --untracked-files=all` to succeed and print nothing before scanning the branch. If the working tree or index differs from HEAD, scan a separate, clean checkout of the same HEAD commit only if one is available and contains the required history, or ask the user to provide one. Otherwise report the check as inconclusive. Run the checks again after scanning to make sure the contents did not change meanwhile. Do not stash, reset, or overwrite the user's work.
+
+   The default `git status` output does not show ignored files. Before every branch scan, including scans after deleted lockfiles, and again after scanning, run this check from the repository root:
+
+   ```bash
+   python3 -I -  <<'PY'
+   import os
+   import re
+   import subprocess
+   import sys
+   
+   names = {
+       "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
+       "pnpm-lock.yaml", "bun.lock", "bun.lockb", ".npmrc", "pyproject.toml",
+       "uv.lock", "poetry.lock", "pdm.lock", "pipfile", "pipfile.lock",
+       "setup.py", "setup.cfg", "pip.conf", "pip.ini", "uv.toml",
+       "cargo.toml", "cargo.lock", "go.mod", "go.sum",
+   }
+   p = subprocess.run(
+       ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+       capture_output=True,
+   )
+   if p.returncode:
+       sys.exit("inconclusive: could not list ignored files")
+   count = 0
+   for raw in p.stdout.split(b"\0")[:-1]:
+       name = os.path.basename(os.fsdecode(raw)).lower()
+       if (
+           name in names
+           or name.endswith(".lock")
+           or re.match(r"^(?:requirements[\w.-]*\.txt|[\w.-]*-requirements\.txt)$", name)
+       ):
+           count += 1
+   if count:
+       sys.exit(f"inconclusive: {count} ignored local dependency files are absent from HEAD")
+   print("ignored dependency-file check ok")
+   PY
+   ```
+
+   If it fails, use an existing separate checkout of the same HEAD commit with the required history and no ignored dependency files, or ask the user to provide one. Otherwise mark the check inconclusive. Do not delete or move the user's ignored files. If any other ignored local file could affect a scanner, apply the same rule.
 
 4. Run the additional dependency pass with the same scope:
 
@@ -123,6 +162,33 @@ PY
    This command also scans the current working tree. Take only history findings from this output: findings whose `scanner` is `secrets` and whose `metadata` contains `commit`. Include a history finding in the change's counts only if its abbreviated commit ID is a prefix of a full commit ID printed by `git rev-list "$MERGE_BASE..HEAD"`. List history findings from other commits separately as outside the change; they must not affect the change's severity counts or block the recommendation. If a history finding cannot be attributed to a commit, mark the result inconclusive.
 
    RemMap scans at most 500 recent commits, and merge traversal can include commits outside the change. It examines added lines in the patches printed by `git log -p`; merge commits may not show patches by default. Filtering the returned findings does not extend coverage. Never mark history coverage complete unless every introduced commit is within the scanned depth.
+
+   The history scan does not cover patches introduced by merge commits. Before declaring history coverage complete, run:
+
+   ```bash
+   python3 -I - "$MERGE_BASE" <<'PY'
+   import subprocess
+   import sys
+   
+   p = subprocess.run(
+       ["git", "rev-list", "--merges", sys.argv[1] + "..HEAD"],
+       capture_output=True, text=True,
+   )
+   if p.returncode:
+       print("inconclusive: could not list merge commits")
+       sys.exit(1)
+   merges = p.stdout.splitlines()
+   if merges:
+       print("incomplete: introduced merge commits were not covered by the history scan")
+       for commit in merges:
+           print(commit)
+       sys.exit(1)
+   print("merge-history check ok")
+   PY
+   ```
+
+   If this command fails or lists any merge commit, mark history coverage incomplete and the final recommendation inconclusive. A secret added during a merge and removed in a later commit would otherwise be absent from both the current tree and the reported history. Do not print historical patches into the conversation.
+
 
 6. Optional gate for CI or a scripted check: add `--fail-on high` to the selected scans. Exit code `1` means at least one finding in that command's output is high or critical. Exit code `0` means the command completed without such a finding, subject to the error checks below. Any other exit code is an error. Without `--fail-on`, findings do not change the exit code.
 

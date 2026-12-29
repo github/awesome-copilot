@@ -2,7 +2,7 @@
 name: remmap-harden-mcp-config
 description: Harden the MCP server configuration of a project or editor with the RemMap CLI. Finds hardcoded secrets, plain-HTTP transports, unpinned packages launched by npx or uvx, shell wrappers, wildcard auto-approve, and over-broad filesystem roots, previews deterministic fixes, and proposes the remaining manual changes. Use only when the user explicitly asks to harden, fix, or apply security changes to an MCP config such as a project mcp.json or a Codex config.toml. For a read-only review or audit, use remmap-agent-config-audit instead.
 license: MIT
-compatibility: Requires the remmap CLI 0.17.0 or later (Python 3.10+) or uvx. Scans run offline.
+compatibility: Requires the remmap CLI 0.17.1 or later (Python 3.10+) or uvx. Scans run offline.
 metadata:
   author: remmapai
   homepage: https://remmap.com
@@ -20,10 +20,10 @@ Use this workflow when the user wants to change an MCP client configuration to m
 
 ## Steps
 
-1. Check the CLI (if missing, use `uvx remmap==0.17.0` in place of `remmap`):
+1. Check the CLI (if missing, use `uvx remmap==0.17.1` in place of `remmap`):
 
    ```bash
-   remmap --version || uvx remmap==0.17.0 --version
+   remmap --version || uvx remmap==0.17.1 --version
    ```
 
 2. Choose one scope and keep it for every step. Use the repository (`.`) only when the user asked to harden the whole repository. Otherwise, select the specific MCP config file. Typical locations: `.mcp.json` (Claude Code, project), `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`, and plugin `mcp.json` files. If the intended scope is unclear, ask the user.
@@ -43,13 +43,56 @@ Use this workflow when the user wants to change an MCP client configuration to m
 
 3. Preview deterministic fixes for that same scope:
 
+   A fix diff shows lines from the original file. RemMap 0.17.1 and later redact credential values in fix previews, but treat every fix diff as sensitive. Capture the output internally and show only the summary below. Never print, quote, or share the raw diff from a fix preview or an applied fix, and do not run a separate manual `git diff` to display it.
+
    ```bash
-   remmap fix "$TARGET" --dry-run
+   python3 -I - "$TARGET" preview <<'PY'
+   import json
+   import shutil
+   import subprocess
+   import sys
+   
+   target, mode = sys.argv[1], sys.argv[2]
+   if mode not in ("preview", "apply"):
+       sys.exit("Unknown mode")
+   exe = shutil.which("remmap")
+   if exe:
+       command = [exe]
+   else:
+       uvx = shutil.which("uvx")
+       if not uvx:
+           sys.exit("RemMap is unavailable")
+       command = [uvx, "remmap==0.17.1"]
+   command += ["fix", target, "--apply" if mode == "apply" else "--dry-run", "-f", "json"]
+   proc = subprocess.run(command, capture_output=True, text=True)
+   try:
+       data = json.loads(proc.stdout)
+       changes = data["changes"]
+       errors = data["errors"]
+       summary = []
+       for change in changes:
+           summary.append({
+               "path": change["path"],
+               "fix_id": change["fix_id"],
+               "description": change["description"],
+               "applied": change["applied"],
+               "backup_path": change["backup_path"],
+           })
+   except (ValueError, KeyError, TypeError):
+       sys.exit("RemMap fix did not return a usable result; raw output withheld. Check the selected files before retrying.")
+   print(json.dumps({
+       "changes": summary,
+       "error_count": len(errors),
+       "exit_code": proc.returncode,
+   }, indent=2))
+   if proc.returncode or errors:
+       sys.exit(1)
+   PY
    ```
 
-   Review the diff and confirm that every changed file is within the selected scope. In 0.17.0 it templates hardcoded MCP `env` secrets as `${VAR_NAME}` and rewrites remote `http://` MCP URLs to `https://`. It may also reformat JSON arrays, which is cosmetic. It does not pin versions, remove shell wrappers, or narrow filesystem roots.
+   Review the summary and confirm that every changed file is within the selected scope. In 0.17.1 it templates hardcoded MCP `env` secrets as `${VAR_NAME}` and rewrites remote `http://` MCP URLs to `https://`. It may also reformat JSON arrays, which is cosmetic. It does not pin versions, remove shell wrappers, or narrow filesystem roots.
 
-   **Credential references.** RemMap 0.17.0 always generates `${VAR_NAME}` for MCP secret replacements. That syntax is not universal. Check every generated or proposed reference against the client that reads the file before applying it, and never put a secret in a default value:
+   **Credential references.** RemMap 0.17.1 always generates `${VAR_NAME}` for MCP secret replacements. That syntax is not universal. Check every generated or proposed reference against the client that reads the file before applying it, and never put a secret in a default value:
 
    - Cursor (`.cursor/mcp.json`): use `${env:VAR_NAME}`.
    - VS Code editor-managed configs (top-level `servers`, such as `.vscode/mcp.json`): use `${env:VAR_NAME}`, `${input:INPUT_ID}` with a matching input definition, or `envFile`. Note that `${input:...}` is not forwarded to every Copilot runtime.
@@ -76,7 +119,48 @@ Use this workflow when the user wants to change an MCP client configuration to m
 5. If the user approves the deterministic fixes, apply them to the same scope:
 
    ```bash
-   remmap fix "$TARGET" --apply
+   python3 -I - "$TARGET" apply <<'PY'
+   import json
+   import shutil
+   import subprocess
+   import sys
+   
+   target, mode = sys.argv[1], sys.argv[2]
+   if mode not in ("preview", "apply"):
+       sys.exit("Unknown mode")
+   exe = shutil.which("remmap")
+   if exe:
+       command = [exe]
+   else:
+       uvx = shutil.which("uvx")
+       if not uvx:
+           sys.exit("RemMap is unavailable")
+       command = [uvx, "remmap==0.17.1"]
+   command += ["fix", target, "--apply" if mode == "apply" else "--dry-run", "-f", "json"]
+   proc = subprocess.run(command, capture_output=True, text=True)
+   try:
+       data = json.loads(proc.stdout)
+       changes = data["changes"]
+       errors = data["errors"]
+       summary = []
+       for change in changes:
+           summary.append({
+               "path": change["path"],
+               "fix_id": change["fix_id"],
+               "description": change["description"],
+               "applied": change["applied"],
+               "backup_path": change["backup_path"],
+           })
+   except (ValueError, KeyError, TypeError):
+       sys.exit("RemMap fix did not return a usable result; raw output withheld. Check the selected files before retrying.")
+   print(json.dumps({
+       "changes": summary,
+       "error_count": len(errors),
+       "exit_code": proc.returncode,
+   }, indent=2))
+   if proc.returncode or errors:
+       sys.exit(1)
+   PY
    ```
 
    If the generated credential references do not match the client, prefer approved manual edits using the correct syntax. If you applied the automatic rewrite, adapt the references with the user's approval before the user restarts the server. Restrict manual edits to the selected files.
