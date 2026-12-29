@@ -86,11 +86,18 @@ export function parseDateRange(text) {
   }
 
   // explicit like "Apr 1 - Apr 5" or "Apr 1 to Apr 5"
-  if ((match = text.match(/([A-Za-z]{3,}\s+\d{1,2}(?:,\s*\d{4})?)(?:\s*-\s*|\s+to\s+)([A-Za-z]{3,}\s+\d{1,2}(?:,\s*\d{4})?)/))) {
-    const s = new Date(match[1]);
-    const e = new Date(match[2]);
-    if (!isNaN(s) && !isNaN(e)) {
-      return { start: dateToYMD(s), end: dateToYMD(e), label: `${match[1]} → ${match[2]}` };
+  if ((match = text.match(/([A-Za-z]{3,}\s+\d{1,2}(?:,\s*(\d{4}))?)(?:\s*-\s*|\s+to\s+)([A-Za-z]{3,}\s+\d{1,2}(?:,\s*(\d{4}))?)/i))) {
+    const [, from, fromYear, to, toYear] = match;
+    const year = Number(fromYear || toYear || now.getFullYear());
+    let start = new Date(fromYear ? from : from + ', ' + year);
+    let end = new Date(toYear ? to : to + ', ' + year);
+    // For a range crossing New Year, keep the explicit year on its own endpoint.
+    if (end.getMonth() < start.getMonth()) {
+      if (!fromYear && toYear) start = new Date(from + ', ' + (year - 1));
+      else if (!toYear) end = new Date(to + ', ' + (year + 1));
+    }
+    if (!isNaN(start) && !isNaN(end)) {
+      return { start: dateToYMD(start), end: dateToYMD(end), label: `${from} → ${to}` };
     }
   }
 
