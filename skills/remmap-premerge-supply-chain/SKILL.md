@@ -55,6 +55,127 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
 
    Diff and staged filters select files by name, and RemMap reads their current working-tree contents. Deleted files are not included by these filters. For a staged check, compare the staged file list (`git diff --cached --name-only`) with unstaged edits (`git diff --name-only`). If a file appears in both, report the check as inconclusive unless the user resolves the difference or provides a separate checkout containing the staged contents. Do not unstage or overwrite the user's work.
 
+   For a staged-only check, run the following before scanning. RemMap reads the working tree, so a local lockfile that is not in the index can suppress a missing-lockfile finding such as `DEP008`. This check compares every staged path and every dependency file with the index, and reports untracked or ignored dependency files.
+
+   ```bash
+   remmap_check_staged() {
+     python3 -I - <<'PY'
+   import hashlib
+   import os
+   import re
+   import stat
+   import subprocess
+   import sys
+
+   def fail(message):
+       sys.exit("inconclusive: " + message)
+
+   def git(*args):
+       p = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True)
+       if p.returncode:
+           fail("could not verify staged inputs with git " + args[0])
+       return p.stdout
+
+   def split(data):
+       return [x for x in data.split(b"\0") if x]
+
+   names = {
+       "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
+       "pnpm-lock.yaml", "bun.lock", "bun.lockb", ".npmrc", "pyproject.toml",
+       "uv.lock", "poetry.lock", "pdm.lock", "pipfile", "pipfile.lock",
+       "setup.py", "setup.cfg", "pip.conf", "pip.ini", "uv.toml",
+       "cargo.toml", "cargo.lock", "go.mod", "go.sum",
+   }
+
+   def dependency(raw):
+       name = os.path.basename(os.fsdecode(raw)).lower()
+       return (
+           name in names
+           or name.endswith(".lock")
+           or re.match(r"^(?:requirements[\w.-]*\.txt|[\w.-]*-requirements\.txt)$", name)
+       )
+
+   try:
+       if os.path.realpath(".") != os.path.realpath(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n"))):
+           fail("run this check from the repository root")
+       before = git("ls-files", "--stage", "-v", "-z")
+       staged = set(split(git("diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "-z")))
+       unstaged = set(split(git("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")))
+       untracked = split(git("ls-files", "--others", "-z"))
+       algorithm = git("rev-parse", "--show-object-format").strip().decode("ascii")
+       if algorithm not in ("sha1", "sha256"):
+           fail("unsupported Git object format")
+
+       problems = set()
+       index = {}
+       for entry in split(before):
+           meta, path = entry.split(b"\t", 1)
+           tag, mode, oid, stage = meta.split(b" ")
+           if stage != b"0":
+               fail("the index contains unresolved merge conflicts")
+           index[path] = (tag, mode, oid.decode("ascii"))
+
+       for path in untracked:
+           if dependency(path):
+               problems.add(path)
+           # A nested repository can prevent Git from listing the files inside it.
+           if path.endswith(b"/"):
+               fail("an untracked nested repository prevents checking all local inputs")
+
+       relevant = staged | {p for p in index if dependency(p)} | {p for p in unstaged if dependency(p)}
+       for path in relevant:
+           if path in unstaged or path in untracked:
+               problems.add(path)
+               continue
+           if path not in index:
+               if os.path.lexists(path):
+                   problems.add(path)
+               continue
+           tag, mode, oid = index[path]
+           if mode == b"160000":
+               # The diff checks above already cover staged and unstaged submodule changes.
+               if tag != b"H":
+                   problems.add(path)
+               continue
+           try:
+               info = os.lstat(path)
+               if mode == b"120000" and stat.S_ISLNK(info.st_mode):
+                   content = os.fsencode(os.readlink(path))
+               elif mode in (b"100644", b"100755") and stat.S_ISREG(info.st_mode):
+                   with open(path, "rb") as f:
+                       content = f.read()
+               else:
+                   problems.add(path)
+                   continue
+           except OSError:
+               problems.add(path)
+               continue
+           blob = b"blob " + str(len(content)).encode("ascii") + b"\0" + content
+           if hashlib.new(algorithm, blob).hexdigest() != oid:
+               problems.add(path)
+
+       if problems:
+           fail(f"{len(problems)} staged or dependency files differ from the index or are absent from it")
+       if git("ls-files", "--stage", "-v", "-z") != before:
+           fail("the index changed during verification")
+       print(hashlib.sha256(before).hexdigest())
+   except (OSError, ValueError, UnicodeError):
+       fail("could not verify staged inputs")
+   PY
+   }
+   STAGED_INDEX=$(remmap_check_staged) && echo "staged input check ok: $STAGED_INDEX"
+   ```
+
+   If the check fails, mark every staged scan inconclusive unless the user provides a separate checkout matching the index. Do not stage, unstage, delete, move, or overwrite the user's files. If any other local file could affect a scanner, apply the same rule.
+
+   Run the same check again after every staged scan, including the additional dependency pass and scans of deleted lockfiles, and before giving the final recommendation:
+
+   ```bash
+   STAGED_AFTER=$(remmap_check_staged) && test -n "$STAGED_INDEX" && test "$STAGED_INDEX" = "$STAGED_AFTER" && echo "staged inputs unchanged"
+   ```
+
+   If this does not print `staged inputs unchanged`, report the staged check as inconclusive.
+
    For a branch or pull request, list committed changed files with `git diff --name-only --no-renames "$MERGE_BASE" HEAD` and compare them with all local differences from `git status --porcelain --untracked-files=all`. A dependent file can also affect the result: for example, a locally added lockfile changes the dependency check of a committed manifest. Therefore, require `git status --porcelain --untracked-files=all` to succeed and print nothing before scanning the branch. If the working tree or index differs from HEAD, scan a separate, clean checkout of the same HEAD commit only if one is available and contains the required history, or ask the user to provide one. Otherwise report the check as inconclusive. Run the checks again after scanning to make sure the contents did not change meanwhile. Do not stash, reset, or overwrite the user's work.
 
    The default `git status` output does not show ignored files. Before every branch scan, including scans after deleted lockfiles, and again after scanning, run this check from the repository root:
@@ -136,7 +257,7 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
    If either git command fails, report the check as inconclusive. If `COUNT` is zero, skip the history scan. If the repository is shallow or `COUNT` exceeds 500, report the history check as incomplete. Otherwise determine a depth that includes every introduced commit in RemMap's traversal order:
 
    ```bash
-   DEPTH=$(python3 - "$MERGE_BASE" <<'PY'
+   DEPTH=$(python3 -I - "$MERGE_BASE" <<'PY'
 import subprocess, sys
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).splitlines()
