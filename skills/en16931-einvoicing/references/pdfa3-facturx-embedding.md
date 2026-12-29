@@ -40,10 +40,10 @@ The XMP metadata inside the PDF must match the `<ram:GuidelineSpecifiedDocumentC
 
 ## 3. Complete Compliant XMP Metadata Packet (EN 16931 Profile)
 
-Replace the dynamic title, creator, producer, and UTC timestamps while keeping all namespaces and `pdfaExtension:schemas` definitions verbatim. Notice that `begin` in `<?xpacket ...?>` contains a **literal UTF-8 BOM (`U+FEFF`)** — never write `&#xFEFF;`, because XML parsers do not expand character references inside processing instructions:
+Replace the dynamic title, creator, producer, and UTC timestamps while keeping all namespaces and `pdfaExtension:schemas` definitions verbatim. For UTF-8 XMP packets, `ISO 16684-1` §7.3.2 (and XMP Specification Part 3) permits either an empty `begin=""` (used below so the template stays copy-paste-safe in Markdown without an invisible mid-file BOM) or a programmatically emitted literal `U+FEFF` (`\uFEFF`, UTF-8 bytes `EF BB BF`) — never write an XML numeric character reference inside `<?xpacket ...?>`, because XML parsers do not expand character references inside processing instructions:
 
 ```xml
-<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description rdf:about=""

@@ -39,10 +39,10 @@ XRechnung 3.0.2 (`itplr-kosit/xrechnung-schematron` `v2.5.0`) layers stricter Ge
 | `BR-DE-22` | Embedded binary attachment filenames (`BT-125` `@filename`) must be unique | Deduplicate attachment filenames across `BG-24` entries |
 | `BR-DE-23-a/b` | Credit transfers (`BT-81` = `30` or `58`) must include `BG-17` (`CREDIT TRANSFER`) and omit `BG-18`/`BG-19` | Emit `PayeePartyCreditorFinancialAccount` / `cac:PayeeFinancialAccount` without card/direct-debit groups |
 | `BR-DE-24-a/b` | Payment cards (`BT-81` = `48`, `54`, `55`) must include `BG-18` (`PAYMENT CARD INFORMATION`) and omit `BG-17`/`BG-19` | Emit only card details when using card payment codes |
-| `BR-DE-25-a/b` | SEPA direct debit (`BT-81` = `59`) must include `BG-19` (`DIRECT DEBIT`) and omit `BG-17`/`BG-18` | Emit direct debit group without credit-transfer/card groups |
+| `BR-DE-25-a/b` | SEPA direct debit (`BT-81` = `59` only — XRechnung 3.0.2 / `v2.5.0` does not include non-SEPA code `49` in `BR-DE-25`) must include `BG-19` (`DIRECT DEBIT`) and omit `BG-17`/`BG-18` (while `BG-19` is prohibited for `30`/`58` by `BR-DE-23-b` and `48`/`54`/`55` by `BR-DE-24-b`) | Emit `BG-19` without credit-transfer (`BG-17`, including `BT-86`) or card (`BG-18`) elements |
 | `BR-DE-26` | Corrected invoice (`BT-3` = `384`) must include at least one `BG-3` (`PRECEDING INVOICE REFERENCE`) | Populate `BG-3` with `BT-25` referencing the corrected invoice |
 | `BR-DE-27` / `BR-DE-28` | Seller contact phone (`BT-42`) must contain at least 3 digits; email (`BT-43`) must have one `@` flanked by >= 2 non-space/non-dot characters | Validate `BT-42` and `BT-43` formats before XML serialization |
-| `BR-DE-30` / `BR-DE-31` | Whenever `BG-19` (`DIRECT DEBIT`) is present, `BT-90` (creditor ID, `BR-DE-30`) and `BT-91` (debited account ID, `BR-DE-31`) must be transmitted | Always populate `BT-90` and `BT-91` alongside `BG-19` |
+| `BR-DE-30` / `BR-DE-31` (+ `PEPPOL-EN16931-R061`) | Whenever `BG-19` (`DIRECT DEBIT`) is present (for `59` or non-SEPA `49`), `BT-89` (mandate reference, `R061`, replacing `BR-DE-29`), `BT-90` (creditor ID, `BR-DE-30`), and `BT-91` (debited account ID, `BR-DE-31`) must be transmitted | Always populate `BT-89`, `BT-90`, and `BT-91` alongside `BG-19` |
 | `PEPPOL-EN16931-R010` / `R020` | Buyer (`BT-49`) and Seller (`BT-34`) Electronic Addresses mandatory in XRechnung 3.0 and Peppol | Always supply `URIID[@schemeID]` (CII) or `EndpointID[@schemeID]` (UBL) |
 
 ## 3. Common Electronic Address Schemes (EAS for `BT-34` / `BT-49`)
