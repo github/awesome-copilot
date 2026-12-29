@@ -87,8 +87,17 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
        "cargo.toml", "cargo.lock", "go.mod", "go.sum",
    }
 
+   installed_trees = {
+       "node_modules", "bower_components", "vendor", ".venv", "venv",
+       "site-packages", ".tox", ".nox", "__pycache__",
+   }
+
    def dependency(raw):
-       name = os.path.basename(os.fsdecode(raw)).lower()
+       parts = os.fsdecode(raw).replace("\\", "/").split("/")
+       # Installed dependency trees are not review inputs; a lockfile beside a manifest still is.
+       if any(part.lower() in installed_trees for part in parts[:-1]):
+           return False
+       name = parts[-1].lower()
        return (
            name in names
            or name.endswith(".lock")
@@ -202,7 +211,11 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
        sys.exit("inconclusive: could not list ignored files")
    count = 0
    for raw in p.stdout.split(b"\0")[:-1]:
-       name = os.path.basename(os.fsdecode(raw)).lower()
+       parts = os.fsdecode(raw).replace("\\", "/").split("/")
+       # Skip installed dependency trees, but keep ignored companion lockfiles next to manifests.
+       if any(part.lower() in {"node_modules", "bower_components", "vendor", ".venv", "venv", "site-packages", ".tox", ".nox", "__pycache__"} for part in parts[:-1]):
+           continue
+       name = parts[-1].lower()
        if (
            name in names
            or name.endswith(".lock")
