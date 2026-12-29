@@ -22,6 +22,7 @@ Two scripts are bundled in `scripts/`:
 
 - **`scripts/validate_tour.py`** — run after writing any tour. Checks JSON validity, file/directory existence, line numbers within bounds, pattern matches, nextTour cross-references, and narrative arc. Run it: `python ~/.agents/skills/code-tour/scripts/validate_tour.py .tours/<name>.tour --repo-root .`
 - **`scripts/generate_from_docs.py`** — when the user asks to generate from README/docs, run this first to extract a skeleton, then fill it in. Run it: `python ~/.agents/skills/code-tour/scripts/generate_from_docs.py --persona new-joiner --output .tours/skeleton.tour`
+- **`tests/test_generate_from_docs.py`** — regression tests for the generator. Run them from the skill folder after changing it: `python -B -m unittest discover -s tests`
 
 Two reference files are bundled:
 
