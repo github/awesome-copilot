@@ -45,19 +45,19 @@ EN 16931 allows at most **2 decimal places** on monetary totals (`EUR`, `USD`, `
 When converting gross (tax-inclusive) order lines into net EN 16931 lines:
 1. Back-calculate net cents per line: `netCents = round(grossCents * 10000 / (10000 + rateBps))`.
 2. Recompute `BT-117` from each bucket's summed net `BT-116`.
-3. If `BT-109 + BT-110` differs from the buyer's paid gross total by `±1` cent due to basket-level rounding, adjust a single net line or emit a documented `BT-114` (`RoundingAmount`) — never emit an invoice where `BT-109 + BT-110 != BT-112`.
+3. If `BT-109 + BT-110` differs from the buyer's paid gross total due to basket-level rounding — including accumulated discrepancies larger than `±1` cent across multiple low-value gross lines (for example, three `€0.03` gross lines at 19% each round to `€0.03` net, giving `€0.09` net + `€0.02` VAT = `€0.11` vs `€0.09` paid) — reconcile using a policy-approved adjustment (such as a documented `BT-114` `RoundingAmount` or an explicit document allowance/charge) or surface a reconciliation error for review. Never emit an invoice where `BT-109 + BT-110 != BT-112`.
 
 ## 2. UNCL5305 VAT Category Matrix
 
 | Code | Meaning | Rate (`BT-119`) | Seller / Buyer VAT IDs | Mandatory Exemption (`BT-120` / `BT-121`) | Key Rules |
 |---|---|---|---|---|---|
-| `S` | Standard rate (incl. reduced rates like 7% / 10%) | `> 0.00` | Seller `BT-31` or `BT-32` | None (must omit exemption reason) | `BR-S-01`..`BR-S-10` |
-| `Z` | Zero-rated goods | `0.00` | Seller `BT-31` or `BT-32` | None required | `BR-Z-01`..`BR-Z-10` |
-| `E` | Exempt from VAT (e.g., small business / medical / education) | `0.00` | Seller `BT-31` or `BT-32` | **Required** (`BT-120` text and/or `BT-121` code, e.g., `VATEX-EU-O` or national clause) | `BR-E-01`..`BR-E-10` |
-| `AE` | VAT Reverse Charge (cross-border EU B2B services / domestic reverse charge) | `0.00` | **Both** Seller (`BT-31`) AND Buyer (`BT-48`) required | **Required** (`BT-121`: `VATEX-EU-AE`, `BT-120`: "Reverse charge") | `BR-AE-01`..`BR-AE-10` |
-| `K` | Intra-Community supply of goods (EU B2B) | `0.00` | **Both** Seller (`BT-31`) AND Buyer (`BT-48`) in **two different** EU states | **Required** (`BT-121`: `VATEX-EU-IC`) | `BR-IC-01`..`BR-IC-12` |
-| `G` | Free export item (outside EU) | `0.00` | Seller `BT-31` or `BT-32` | **Required** (`BT-121`: `VATEX-EU-G`) | `BR-G-01`..`BR-G-10` |
-| `O` | Services outside scope of VAT | **OMIT element** | Not required (`BR-O-02`) | **Required** (`BT-121`: `VATEX-EU-O`) | `BR-O-01`..`BR-O-14` |
+| `S` | Standard rate (incl. reduced rates like 7% / 10%) | `> 0.00` | Seller `BT-31`, `BT-32`, and/or `BT-63` | Prohibited (must omit `BT-120` and `BT-121`) | `BR-S-01`..`BR-S-10` |
+| `Z` | Zero-rated goods | `0.00` | Seller `BT-31`, `BT-32`, and/or `BT-63` | **Prohibited** — must omit `BT-120` and `BT-121` (`BR-Z-10`) | `BR-Z-01`..`BR-Z-10` |
+| `E` | Exempt from VAT (e.g., small business / medical / education) | `0.00` | Seller `BT-31`, `BT-32`, and/or `BT-63` | **Required** (`BT-120` exemption reason text and/or a category-`E` `BT-121` code such as `VATEX-EU-132-*` or national clause; do **not** use `VATEX-EU-O`) | `BR-E-01`..`BR-E-10` |
+| `AE` | VAT Reverse Charge (cross-border EU B2B services / domestic reverse charge) | `0.00` | Seller `BT-31`, `BT-32`, and/or `BT-63` **and** Buyer `BT-48` and/or `BT-47` | **Required** (`BT-121`: `VATEX-EU-AE`, `BT-120`: "Reverse charge") | `BR-AE-01`..`BR-AE-10` |
+| `K` | Intra-Community supply of goods (EU B2B) | `0.00` | Seller `BT-31` or `BT-63` **and** Buyer `BT-48` in **two different** EU states | **Required** (`BT-121`: `VATEX-EU-IC`) | `BR-IC-01`..`BR-IC-12` |
+| `G` | Free export item (outside EU) | `0.00` | Seller `BT-31` or `BT-63` | **Required** (`BT-121`: `VATEX-EU-G`) | `BR-G-01`..`BR-G-10` |
+| `O` | Services outside scope of VAT | **OMIT element** | **Prohibited** — must omit `BT-31`, `BT-63`, and `BT-48` (`BR-O-02`..`BR-O-04`) | **Required** (`BT-121`: `VATEX-EU-O`) | `BR-O-01`..`BR-O-14` |
 
 > **Critical Trap (`BR-O-05`):** For category `O`, do **not** emit `<ram:RateApplicablePercent>0.00</ram:RateApplicablePercent>` or `<cbc:Percent>0.00</cbc:Percent>`. The rate element must be omitted completely on both lines and `BG-23`.
 
@@ -73,8 +73,8 @@ When converting gross (tax-inclusive) order lines into net EN 16931 lines:
 | `875` / `876` / `877` | Partial/final construction invoices | German construction billing (permitted in XRechnung 3.0) |
 
 ### Credit Note (`381`) Engineering Rules
-1. Always populate `BG-3` (`Preceding Invoice Reference`): `BT-25` (original invoice number) and `BT-26` (original issue date). In CII, remember `<ram:FormattedIssueDateTime><qdt:DateTimeString format="102">YYYYMMDD</qdt:DateTimeString></ram:FormattedIssueDateTime>`.
-2. **Sign convention:** In EN 16931 / Peppol UBL `CreditNote` (`381`), line quantities (`CreditedQuantity`), line totals (`LineExtensionAmount`), tax totals, and `PayableAmount` are expressed as **positive numbers** because the document type `381` carries the credit semantic. Item net price (`BT-146`) must **never** be negative (`BR-27`).
+1. **Preceding Invoice Reference (`BG-3`):** Include `BG-3` when the credit note adjusts a specific prior invoice or when required by the target profile (note that XRechnung `BR-DE-26` requires `BG-3` for `384` corrected invoices, while unallocated credit notes may omit `BG-3`). Whenever `BG-3` is emitted, `BT-25` (original invoice number) is mandatory (`BR-55`) and `BT-26` (original issue date) is optional — omit `BT-26` rather than inventing an unavailable date. In CII, remember `<ram:FormattedIssueDateTime><qdt:DateTimeString format="102">YYYYMMDD</qdt:DateTimeString></ram:FormattedIssueDateTime>`.
+2. **Sign convention:** In EN 16931 / Peppol UBL `CreditNote` (`381`), credited line quantities (`CreditedQuantity`), line totals (`LineExtensionAmount`), tax totals, and `PayableAmount` are typically positive because TypeCode `381` carries the credit semantic — however, EN 16931 does **not** prohibit negative quantities, line amounts, or totals (for example, an offsetting restocking fee on a credit note). Preserve legitimate signed quantities and amounts instead of forcing everything positive, while always keeping Item net price (`BT-146`) non-negative (`BR-27`).
 3. If reversing a prior invoice for German GoBD compliance, never overwrite or delete the original invoice record; issue a new immutable `381` document with a fresh gapless sequence number referencing `BT-25`.
 
 ## 4. KoSIT Leitweg-ID Validation (ISO 7064 Mod 97-10)
@@ -97,14 +97,15 @@ Regex: `^(\d{2,12})(?:-([A-Za-z0-9]{1,30}))?-(\d{2})$`
 - `gross="04011000"`, `fine="1234512345"` -> numeric `"04011000123451234500"` -> `mod 97 = 92` -> `98 - 92 = 06` -> **`04011000-1234512345-06`**
 - `gross="991"`, `fine="12345AB"` -> numeric `"99112345101100"` -> `mod 97 = 57` -> `98 - 57 = 41` -> **`991-12345AB-41`**
 
-## 5. ISO 13616 IBAN Mod-97 Validation
+## 5. ISO 13616 IBAN Validation (National BBAN Structure + Mod-97)
 
-Required for SEPA credit transfers (`BT-81` = `30` or `58`) in `BT-84`:
-1. Strip whitespace and uppercase (`^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$`; verify country-specific length such as `DE = 22`, `FR = 27`, `AT = 20`, `NL = 18`).
-2. Move the first 4 characters to the end: `rearranged = iban.slice(4) + iban.slice(0, 4)`.
-3. Replace `A`–`Z` with `10`–`35` (`charCode - 55`).
-4. Valid if and only if `BigInt(numeric) % 97n === 1n`.
-5. Verified test vector: `DE89370400440532013000` -> `370400440532013000131489 % 97 = 1` (valid).
+Mandatory in XRechnung 3.0.2 for SEPA credit transfers (`BT-81` = `58` -> `BT-84`, `BR-DE-19`) and SEPA direct debits (`BT-81` = `59` -> `BT-91`, `BR-DE-20`). Non-SEPA credit transfers (`BT-81` = `30`) may use a non-IBAN account identifier in `BT-84`:
+1. Strip whitespace and uppercase (`^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$`).
+2. Validate both the **country-specific length** and the **full national BBAN character-class structure** from the official ISO 13616 IBAN Registry (length + Mod-97 alone falsely accepts invalid IBANs such as `DE58A00000000000000000`, which has 22 chars and remainder 1 but violates Germany's 18-digit numeric BBAN `^DE\d{2}\d{18}$`; similarly `^FR\d{2}\d{10}[A-Z0-9]{11}\d{2}$`, `^AT\d{2}\d{16}$`, `^NL\d{2}[A-Z]{4}\d{10}$`).
+3. Move the first 4 characters to the end: `rearranged = iban.slice(4) + iban.slice(0, 4)`.
+4. Replace `A`–`Z` with `10`–`35` (`charCode - 55`).
+5. Valid if and only if the national BBAN regex matches **and** `BigInt(numeric) % 97n === 1n`.
+6. Verified test vector: `DE89370400440532013000` -> matches `^DE\d{20}$` and `370400440532013000131489 % 97 = 1` (valid).
 
 ## 6. EU VAT ID Syntax and VIES Fail-Safe Rules
 

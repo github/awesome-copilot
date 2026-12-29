@@ -40,10 +40,10 @@ The XMP metadata inside the PDF must match the `<ram:GuidelineSpecifiedDocumentC
 
 ## 3. Complete Compliant XMP Metadata Packet (EN 16931 Profile)
 
-Replace the dynamic title, creator, producer, and UTC timestamps while keeping all namespaces and `pdfaExtension:schemas` definitions verbatim:
+Replace the dynamic title, creator, producer, and UTC timestamps while keeping all namespaces and `pdfaExtension:schemas` definitions verbatim. Notice that `begin` in `<?xpacket ...?>` contains a **literal UTF-8 BOM (`U+FEFF`)** — never write `&#xFEFF;`, because XML parsers do not expand character references inside processing instructions:
 
 ```xml
-<?xpacket begin="&#xFEFF;" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description rdf:about=""
@@ -127,6 +127,6 @@ Replace the dynamic title, creator, producer, and UTC timestamps while keeping a
 After generating a ZUGFeRD 2.3 / Factur-X PDF/A-3B artifact, test all four guarantees automatically:
 
 1. **Byte-Exact Extraction:** Extract `factur-x.xml` from `/Names/EmbeddedFiles` and `/AF`, verify UTF-8 decoding, and confirm the extracted bytes match the input XML SHA-256 hash.
-2. **XML Conformance:** Validate the extracted XML against CII D16B XSD + EN 16931 Schematron.
+2. **XML Conformance:** Validate the extracted XML against the CII D16B XSD and the Schematron artifact matching the declared `BT-24` profile (for example, the Factur-X `MINIMUM`, `BASIC WL`, `BASIC`, `EN 16931`, or `EXTENDED` Schematron — do **not** run full EN 16931 or XRechnung CIUS rules against `MINIMUM` or `BASIC WL` payloads).
 3. **PDF/A-3B Conformance:** Run `verapdf --flavour 3b` and verify zero failed clauses.
 4. **Visual-vs-XML Parity:** Confirm the rendered human-readable invoice number, issue date, line net totals, VAT buckets, grand total, and payment IBAN match the structured XML with zero discrepancy.
