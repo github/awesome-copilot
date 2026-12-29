@@ -32,7 +32,7 @@ XRechnung 3.0.2 (`itplr-kosit/xrechnung-schematron` `v2.5.0`) layers stricter Ge
 | `BR-DE-15` | Buyer Reference (`BT-10`) is mandatory | For B2G use a Leitweg-ID (and separately validate its ISO 7064 Mod 97-10 check digits for portal routing); for B2B use buyer's reference, PO, or agreed fallback |
 | `BR-DE-16` | When VAT category `S`, `Z`, `E`, `AE`, `K`, `G`, `L`, or `M` is used, at least one of `BT-31`, `BT-32`, or `BG-11` (Seller Tax Representative) must exist | Include `schemeID="VA"` (`USt-IdNr.`), `schemeID="FC"` (`Steuernummer`), or `BG-11` |
 | `BR-DE-17` | `BT-3` TypeCode restricted to `326`, `380`, `384`, `389`, `381`, `875`, `876`, `877` | Reject non-compliant TypeCodes before export |
-| `BR-DE-18` | Structured Skonto (early-payment discount) syntax in `BT-20` when used | Follow the KoSIT `BR-DE-18` `#SKONTO#TAGE=...#PROZENT=...#` (optional `#BASISBETRAG=...#`) line format |
+| `BR-DE-18` | Structured Skonto (early-payment discount) syntax in `BT-20` when used | Follow the KoSIT `BR-DE-18` `#SKONTO#` line format (days, percentage, and optional basis amount per the XRechnung 3.0.2 specification) |
 | `BR-DE-19` | SEPA credit transfer (`BT-81` = `58`) requires `BT-84` to be a valid IBAN | Validate ISO 13616 national BBAN + Mod-97 for `58`; generic credit transfer (`30`) may use a non-IBAN account identifier |
 | `BR-DE-20` | SEPA direct debit (`BT-81` = `59`) requires `BT-91` (Debited account identifier) to be a valid IBAN | Validate ISO 13616 national BBAN + Mod-97 on `BT-91` |
 | `BR-DE-21` | `BT-24` must syntactically match the XRechnung specification identifier | Use `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0` |
