@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "gh-workflows",
+  "description": "Browse, dispatch, monitor, cancel, and re-run GitHub Actions workflows from a repository-aware Copilot canvas.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Yossi Eisenbach",
+    "url": "https://github.com/ye9380_ATT"
+  },
+  "repository": "https://github.com/github/awesome-copilot",
+  "license": "MIT",
+  "keywords": [
+    "canvas",
+    "copilot",
+    "github-actions",
+    "workflow-dispatch",
+    "workflows"
+  ],
+  "extensions": {
+    "com.github.copilot": {
+      "logo": "assets/preview.png"
+    },
+    "com.github.awesome-copilot": {
+      "extensions": [
+        "./extensions/gh-workflows"
+      ]
+    }
+  }
+}
