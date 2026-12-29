@@ -47,7 +47,7 @@ install -D -m 600 -o backupjob /dev/null /etc/backup/heartbeat.curl
 url = "https://app.getuptimely.com/heartbeat/YOUR-MONITOR-KEY"
 ```
 
-The GitHub Actions and Kubernetes recipes take the URL from a secret in the environment and pass it to curl on stdin. The Windows and application-code recipes make the request inside the process, so the URL is not in any argument list.
+The GitHub Actions and Kubernetes recipes take the URL from a secret in the environment and pass it to curl on stdin. The value becomes a line of curl config, so a `case` check first allows only an `https://` URL made of URL characters. A value holding a quote and a newline could otherwise add options such as `upload-file`. The Windows and application-code recipes make the request inside the process, so the URL is not in any argument list.
 
 ### cron
 
@@ -88,10 +88,15 @@ jobs:
         continue-on-error: true
         env:
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
-        run: printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K -
+        run: |
+          case $HEARTBEAT_URL in
+            *[!-[:alnum:]._~:/?\&=%+@]*) false ;;
+            https://?*) printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K - ;;
+            *) false ;;
+          esac
 ```
 
-A step runs only if the earlier steps passed, so the check-in is skipped on failure. The secret goes in through `env` instead of being pasted into the script text, and `printf` is a shell builtin, so the URL is never an argument of another process. `continue-on-error` keeps a failed check-in from failing a run whose work succeeded. Scheduled workflows in a repository with no activity for 60 days are disabled by GitHub, and the missing check-in is how you find out.
+A step runs only if the earlier steps passed, so the check-in is skipped on failure. The secret goes in through `env` instead of being pasted into the script text, and `printf` is a shell builtin, so the URL is never an argument of another process. An invalid value fails the step before curl runs. `continue-on-error` keeps a failed check-in from failing a run whose work succeeded. Scheduled workflows in a repository with no activity for 60 days are disabled by GitHub, and the missing check-in is how you find out.
 
 ### Kubernetes CronJob
 
@@ -105,8 +110,11 @@ containers:
     args:
       - |
         /app/run-nightly && {
-          printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K - ||
-            echo "heartbeat check-in failed" >&2
+          case $HEARTBEAT_URL in
+            *[!-[:alnum:]._~:/?\&=%+@]*) false ;;
+            https://?*) printf 'url = "%s"\n' "$HEARTBEAT_URL" | curl -fsS -m 10 -o /dev/null -K - ;;
+            *) false ;;
+          esac || echo "heartbeat check-in failed" >&2
         }
     env:
       - name: HEARTBEAT_URL
@@ -116,7 +124,7 @@ containers:
             key: url
 ```
 
-If the work fails, the container exits with that status and no check-in is sent. If only the check-in fails, the group still exits 0, so Kubernetes does not retry a job that already finished. The URL comes from the Secret through the environment and reaches curl on stdin, not in its arguments.
+If the work fails, the container exits with that status and no check-in is sent. If only the check-in fails, the group still exits 0, so Kubernetes does not retry a job that already finished. The URL comes from the Secret through the environment and reaches curl on stdin, not in its arguments. A Secret that fails the check is reported the same way as a failed request.
 
 The image must contain `curl`. If it does not, add it or make the request from the application code. Avoid a `wget` fallback: it has no total deadline (`-T` limits each network wait, not the whole request) and GNU wget retries failed requests up to 20 times by default.
 
