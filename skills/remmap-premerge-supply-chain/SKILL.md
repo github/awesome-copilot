@@ -2,7 +2,7 @@
 name: remmap-premerge-supply-chain
 description: Run a pre-merge AI supply-chain check on the changes in a branch or the git staging area with the RemMap CLI. Covers dependency manifests and lockfiles, install scripts, MCP configs, agent skills, CI workflows, and secrets in recent git history, then proposes fixes before merge. Use before merging a pull request, before committing, or when reviewing changes that add packages, MCP servers, skills, or workflows.
 license: MIT
-compatibility: Requires the remmap CLI 0.15.2 or later (Python 3.10+) or uvx, and git. Offline by default; `--live` adds passive OSV.dev lookups.
+compatibility: Requires the remmap CLI 0.17.0 or later (Python 3.10+) or uvx, and git. Offline by default; `--live` adds passive OSV.dev lookups.
 metadata:
   author: remmapai
   homepage: https://remmap.com
@@ -20,47 +20,73 @@ Check only what a branch or commit changes, so existing findings elsewhere in th
 
 ## Steps
 
-1. Check the CLI (if missing, use `uvx remmap==0.15.2` in place of `remmap`):
+1. Check the CLI (if missing, use `uvx remmap==0.17.0` in place of `remmap`):
 
    ```bash
-   remmap --version || uvx remmap==0.15.2 --version
+   remmap --version || uvx remmap==0.17.0 --version
    ```
 
-2. Identify the base branch (usually `main` or `master`):
+Run this workflow from the repository root in the same Bash or Zsh session. On Windows, use Git Bash or adapt the variable syntax for PowerShell. Choose branch or staged-only scope first.
+
+2. For a staged-only pre-commit check, skip base-branch lookup and go to the staged commands in step 3.
+
+   For a branch or pull request, choose the actual target ref once. Use the pull request's target branch and the remote that holds it (for example, `upstream/master` or `origin/release/2.0`). If no target is known, check the remote's default branch with `git symbolic-ref --quiet --short refs/remotes/origin/HEAD`; if that is unavailable, ask the user. Do not assume `origin/main`.
 
    ```bash
-   git merge-base HEAD origin/main >/dev/null && echo base ok
+   BASE_REF='origin/release/2.0'   # replace with the actual target ref
+   MERGE_BASE=$(git merge-base HEAD "$BASE_REF") && test -n "$MERGE_BASE" && echo base ok
    ```
 
-3. Scan files changed on the branch compared with the base:
+   If the base cannot be resolved, report the check as inconclusive. Fetching the base requires the user's permission to use the network. Reuse the resolved merge base in every branch scan.
+
+3. Scan changed files without applying the target repository's suppression policy:
 
    ```bash
-   remmap scan . --diff origin/main
+   # Branch or pull request
+   remmap scan . --diff "$MERGE_BASE" --no-config --no-inline-ignore --no-custom-rules -f json
+
+   # Staged-only check: use this instead
+   remmap scan . --staged --no-config --no-inline-ignore --no-custom-rules -f json
    ```
 
-   For a pre-commit check of staged files only, use this instead:
+   Run only the command for the selected scope. `remmap scan` auto-detects and runs the applicable scanners, including MCP configs, agent skills and instruction files, dependency manifests and lockfiles, and CI workflows.
+
+   `--no-config` disables the target's `.remmap.toml` and `.remmapignore`; `--no-inline-ignore` disables inline `remmap-ignore` comments; `--no-custom-rules` disables auto-discovered custom rules. Do not pass a baseline supplied by the change. If the user explicitly wants a trusted organizational policy applied, record that policy and any suppressed findings. Never treat a change under review as trusted approval for its own suppressions.
+
+   Diff and staged filters select files by name, and RemMap reads their current working-tree contents. Deleted files are not included by these filters. For a staged check, compare the staged file list (`git diff --cached --name-only`) with unstaged edits (`git diff --name-only`). If a file appears in both, report the check as inconclusive unless the user resolves the difference or provides a separate checkout containing the staged contents. Do not unstage or overwrite the user's work.
+
+4. Run the additional dependency pass with the same scope:
 
    ```bash
-   remmap scan . --staged
+   # Branch or pull request
+   remmap deps . --diff "$MERGE_BASE" --no-config --no-inline-ignore --no-custom-rules -f json
+
+   # Staged-only check: use this instead
+   remmap deps . --staged --no-config --no-inline-ignore --no-custom-rules -f json
    ```
 
-   `remmap scan` auto-detects and runs the applicable scanners, including MCP configs, agent skills and instruction files, dependency manifests and lockfiles, and CI workflows.
+   Add `--live` only if the user allows a network lookup against OSV.dev, keeping the same scope and policy flags.
 
-4. Focus on dependency supply chain in the same changed files:
+5. For a branch or pull request, check recent commit history separately. For a staged-only check, skip commit history and rely on the staged scans in steps 3 and 4. If the user separately requests a history audit, report it as a separate, broader audit.
 
    ```bash
-   remmap deps . --diff origin/main
+   git rev-parse --is-shallow-repository
+   COUNT=$(git rev-list --count "$MERGE_BASE..HEAD") && git rev-list "$MERGE_BASE..HEAD"
    ```
 
-   Add `--live` only if the user allows a network lookup of package versions against OSV.dev (`remmap deps . --diff origin/main --live`).
-
-5. Check recent commits for leaked secrets (output is always redacted):
+   If either git command fails, report the check as inconclusive. If `COUNT` is zero, skip the history scan. If the repository is shallow, report the history check as incomplete. Otherwise run:
 
    ```bash
-   remmap scan . --git-history
+   remmap scan . --git-history --git-history-depth "$COUNT" --no-config --no-inline-ignore --no-custom-rules -f json
    ```
 
-6. Optional gate for CI or a scripted check: add `--fail-on high`. The command then exits `1` when any finding is high or critical, and `0` otherwise. Without `--fail-on`, findings do not change the exit code.
+   This command also scans the current working tree. Take only history findings from this output: findings whose `scanner` is `secrets` and whose `metadata` contains `commit`. Include a history finding in the change's counts only if its abbreviated commit ID is a prefix of a full commit ID printed by `git rev-list "$MERGE_BASE..HEAD"`. List history findings from other commits separately as outside the change; they must not affect the change's severity counts or block the recommendation. If a history finding cannot be attributed to a commit, mark the result inconclusive.
+
+   RemMap scans at most 500 recent commits, and merge traversal can include commits outside the change. If the introduced history exceeds 500 commits, report the history check as incomplete.
+
+6. Optional gate for CI or a scripted check: add `--fail-on high` to the selected scans. Exit code `1` means at least one finding in that command's output is high or critical. Exit code `0` means the command completed without such a finding, subject to the error checks below. Any other exit code is an error. Without `--fail-on`, findings do not change the exit code.
+
+   Record each RemMap command's exit code directly, not the exit code of a pipeline. For JSON output, inspect the `errors` array as well, because some errors can be reported with a zero exit code. Determine the history gate result from the filtered in-scope findings, and still treat any error as incomplete.
 
 ## Interpreting findings
 
@@ -83,4 +109,10 @@ Run `remmap explain <RULE-ID>` for details on any rule. Findings marked as suspe
 
 ## Report format
 
-State the base ref and scope (`--diff` or `--staged`), counts by severity, then each finding as `severity | rule | file:line | issue | proposed fix`. End with a recommendation: ready to merge, or merge after the listed fixes. Separate confirmed problems from items that need human verification.
+State the chosen base ref and merge base, or the staged scope, and list the checks that ran and their status. Give counts by severity for in-scope findings, then each finding as `severity | rule | file:line | issue | proposed fix`. List out-of-scope history findings separately. Separate confirmed problems from items that need human verification.
+
+End with exactly one recommendation:
+
+- **Inconclusive — do not approve based on this check:** the base ref could not be resolved, a required scan failed or reported errors, or the required scope could not be checked completely. Name the missing or failed checks, and list any fixes already identified.
+- **Fix before merge:** in-scope problems were found, or findings need human verification. List the required fixes or reviews.
+- **No blocking issues found in this scan:** every required check completed and reported no unresolved in-scope problems requiring a fix or review. State that this conclusion covers only the reported scope and checks; it is not a guarantee that the change has no security issues.

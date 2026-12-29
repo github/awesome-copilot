@@ -1,8 +1,8 @@
 ---
 name: remmap-agent-config-audit
-description: Audit a repository's MCP server configs, agent skills, and instruction files (AGENTS.md, CLAUDE.md, .cursorrules, editor rules) with the RemMap CLI, explain each finding, and propose fixes. Use when asked to check whether a project's MCP servers, skills, or agent setup are safe, or before trusting third-party skills or MCP configs.
+description: Audit a repository's MCP server configs, agent skills, and instruction files (AGENTS.md, CLAUDE.md, .cursorrules, editor rules) with the RemMap CLI, explain each finding, and propose fixes. Use when asked to check whether a project's MCP servers, skills, or agent setup are safe, or before trusting third-party skills or MCP configs. Defaults to a read-only audit; for explicitly requested MCP hardening changes, use remmap-harden-mcp-config.
 license: MIT
-compatibility: Requires the remmap CLI 0.15.2 or later (Python 3.10+) or uvx. Scans run offline.
+compatibility: Requires the remmap CLI 0.17.0 or later (Python 3.10+) or uvx. Scans run offline.
 metadata:
   author: remmapai
   homepage: https://remmap.com
@@ -23,10 +23,10 @@ Statically inspect the MCP configs and agent instruction files in a repository, 
 1. Make sure the CLI is available:
 
    ```bash
-   remmap --version || uvx remmap==0.15.2 --version
+   remmap --version || uvx remmap==0.17.0 --version
    ```
 
-   If `remmap` is not on `PATH`, prefix every command below with `uvx remmap==0.15.2`.
+   If `remmap` is not on `PATH`, replace the leading `remmap` executable in every command below with `uvx remmap==0.17.0`. For example, run `uvx remmap==0.17.0 mcp . --no-config`, not `uvx remmap==0.17.0 remmap mcp . --no-config`.
 
 2. Scan MCP server configs (`mcp.json` in the project root or under `.cursor` or `.vscode`, `.codex/config.toml`, Claude Desktop configs, and similar):
 
@@ -39,6 +39,16 @@ Statically inspect the MCP configs and agent instruction files in a repository, 
    ```bash
    remmap skill . --no-config
    ```
+
+   Copilot coverage in RemMap 0.17.0: a directory scan with `remmap skill` automatically includes `.github/copilot-instructions.md` (and any file named `copilot-instructions.md`). It does not automatically include `*.instructions.md`, `*.agent.md`, or `*.prompt.md` under `.github`, unless the file also matches another included location, such as a `skills/` directory. Find those files and pass each one explicitly, for example:
+
+   ```bash
+   remmap skill .github/instructions/example.instructions.md --no-config
+   remmap skill .github/agents/example.agent.md --no-config
+   remmap skill .github/prompts/example.prompt.md --no-config
+   ```
+
+   The skill scanner's directory scan skips test fixture directories such as `fixtures`, `testdata`, and `expected`, as well as common dependency and build directories. Record which Copilot customization files were checked, and name any that were not checked. An empty result applies only to the files scanned.
 
    `--no-config` ignores any `.remmap.toml` or `.remmapignore` in the target, so a repository cannot hide findings from the audit. Drop it only if the user wants the project's own policy applied.
 
@@ -57,7 +67,7 @@ Common findings and what to propose:
 
 | Rule | Meaning | Proposed fix |
 | :--- | :--- | :--- |
-| `MCP001`, `SKL010` | Hardcoded credential in a config or skill | Replace the value with an environment reference such as `${VAR_NAME}`; rotate the exposed credential |
+| `MCP001`, `SKL010` | Hardcoded credential in a config or skill | Replace the value with a reference supported by the target client (see Credential references below); rotate the exposed credential |
 | `MCP002` | Remote MCP server over plain HTTP | Use an HTTPS URL with a valid certificate |
 | `MCP007`, `SKL011` | `npx`/`uvx`/`pipx` runs an unpinned or `@latest` package | Pin an exact reviewed version, e.g. `pkg@1.2.3` |
 | `MCP008` | MCP server launched through a shell interpreter with an inline command string | Call the binary directly with an argument array |
@@ -73,6 +83,18 @@ remmap fix . --dry-run
 
 This previews safe rewrites (for example, templating hardcoded MCP secrets and upgrading `http://` MCP URLs to `https://`) as a unified diff. It does not pin package versions or narrow filesystem roots. Show the diff to the user; apply with `remmap fix . --apply` only on request (it writes `.remmap.bak` backups).
 
+**Credential references.** RemMap 0.17.0 always generates `${VAR_NAME}` for MCP secret replacements. That syntax is not universal. Check every generated or proposed reference against the client that reads the file before applying it, and never put a secret in a default value:
+
+- Cursor (`.cursor/mcp.json`): use `${env:VAR_NAME}`.
+- VS Code editor-managed configs (top-level `servers`, such as `.vscode/mcp.json`): use `${env:VAR_NAME}`, `${input:INPUT_ID}` with a matching input definition, or `envFile`. Note that `${input:...}` is not forwarded to every Copilot runtime.
+- Portable Copilot configs (top-level `mcpServers`) and Claude Code: `${VAR_NAME}` is supported.
+- Codex (`.codex/config.toml`): forward the variable with `env_vars`, or use `bearer_token_env_var` / `env_http_headers` for HTTP servers.
+- Other clients: check that client's documentation. If the client is unknown, ask the user before applying.
+
+Use the same client-specific syntax for manual `MCP001` and `SKL010` fixes. A clean re-scan shows that the literal credential is gone; it does not confirm that the client expands the reference.
+
+Backups can retain the original credentials. Never commit or print `.remmap.bak` files or other copies made during manual edits. With the user's permission, exclude them from git (for example, by adding `*.remmap.bak` to `.gitignore`) and restrict their permissions (`chmod 600 <file>.remmap.bak` on macOS/Linux). After the user verifies the edits, ask permission to delete or securely store the backups. If a backup was already committed or pushed, recommend rotating the credential; adding an ignore rule does not remove a file from git.
+
 ## Report format
 
-Summarize in this order: counts by severity, then each finding as `severity | rule | file:line | what is wrong | proposed fix`, then anything that needs the user's decision. If there are no findings, say which scanners ran and that they reported none.
+Summarize in this order: counts by severity, then each finding as `severity | rule | file:line | what is wrong | proposed fix`, then anything that needs the user's decision. If there are no findings, say which scanners ran and that they reported none. Also list any Copilot customization files or other requested files that were not checked.
