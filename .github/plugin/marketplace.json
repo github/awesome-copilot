@@ -4152,7 +4152,7 @@
     {
       "name": "speckit-companion",
       "description": "A live board of every spec in your repo, next to the chat: each spec's specify → plan → tasks → implement pipeline, its documents, task progress and run history, and a button that runs the next step. Works with stock Spec Kit and with SpecKit Companion.",
-      "version": "0.44.0",
+      "version": "0.45.0",
       "author": {
         "name": "Alfredo Perez",
         "url": "https://github.com/alfredoperez"
@@ -4172,8 +4172,8 @@
         "source": "github",
         "repo": "alfredoperez/speckit-companion",
         "path": "apps/copilot-canvas",
-        "ref": "canvas-v0.44.0",
-        "sha": "e51d043e56ec359e66875ff161150df8dc678d38"
+        "ref": "canvas-v0.45.0",
+        "sha": "288bbd30bd6ddabbc0e045370297b22855b43e4c"
       }
     },
     {
