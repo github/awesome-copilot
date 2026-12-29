@@ -10,13 +10,15 @@ GENERATOR = Path(__file__).resolve().parents[1] / "scripts" / "generate_from_doc
 
 
 class GenerateFromDocsTests(unittest.TestCase):
-    def generate_steps(self, paths, references):
+    def generate_steps(self, paths, references, links=()):
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
             for name in paths:
                 file_path = repo / name
                 file_path.parent.mkdir(parents=True, exist_ok=True)
                 file_path.touch()
+            for name, target in links:
+                (repo / name).symlink_to(target)
 
             (repo / "README.md").write_text(
                 f"# Project structure\n{references}\n",
@@ -73,6 +75,19 @@ class GenerateFromDocsTests(unittest.TestCase):
             "See `.git/config` and `vendor/.git/config`.",
         )
         self.assertEqual([step["file"] for step in steps if "file" in step], [])
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need POSIX")
+    def test_skips_dot_links_to_private_paths(self):
+        steps = self.generate_steps(
+            (".env", ".git/config", ".config/settings.yml"),
+            "See `.env.example`, `.metadata`, `.metadata/config` and `.settings.yml`.",
+            links=((".env.example", ".env"), (".metadata", ".git"),
+                   (".settings.yml", ".config/settings.yml")),
+        )
+        self.assertEqual(
+            [path for step in steps if (path := step.get("file") or step.get("directory"))],
+            [".settings.yml"],
+        )
 
     def test_skips_dot_path_outside_repository(self):
         steps = self.generate_steps(

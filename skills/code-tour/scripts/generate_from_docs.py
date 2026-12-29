@@ -66,10 +66,12 @@ def _extract_paths_from_text(text: str, repo_root: Path) -> list[str]:
             continue
         if not _LOOKS_LIKE_PATH.match(c) and "/" not in c and "." not in c:
             continue
-        # Confine newly preserved dot paths to the repository.
+        # Confine newly preserved dot paths to public paths in the repository.
         full = repo_root / c
         if full.exists() and (
-            not c.startswith(".") or full.resolve().is_relative_to(repo_root)
+            not c.startswith(".")
+            or (target := full.resolve()).is_relative_to(repo_root)
+            and not _is_private_path(target.relative_to(repo_root))
         ):
             found.append(c)
     return found
