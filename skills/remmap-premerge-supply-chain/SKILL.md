@@ -55,6 +55,8 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
 
    Diff and staged filters select files by name, and RemMap reads their current working-tree contents. Deleted files are not included by these filters. For a staged check, compare the staged file list (`git diff --cached --name-only`) with unstaged edits (`git diff --name-only`). If a file appears in both, report the check as inconclusive unless the user resolves the difference or provides a separate checkout containing the staged contents. Do not unstage or overwrite the user's work.
 
+   For a branch or pull request, list committed changed files with `git diff --name-only --no-renames "$MERGE_BASE" HEAD` and compare them with all local differences from `git status --porcelain --untracked-files=all`. A dependent file can also affect the result: for example, a locally added lockfile changes the dependency check of a committed manifest. Therefore, require `git status --porcelain --untracked-files=all` to succeed and print nothing before scanning the branch. If the working tree or index differs from HEAD, scan a separate, clean checkout of the same HEAD commit only if one is available and contains the required history, or ask the user to provide one. Otherwise report the check as inconclusive. Run the checks again after scanning to make sure the contents did not change meanwhile. Do not stash, reset, or overwrite the user's work.
+
 4. Run the additional dependency pass with the same scope:
 
    ```bash
@@ -65,6 +67,24 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
    remmap deps . --staged --no-config --no-inline-ignore --no-custom-rules -f json
    ```
 
+   List deleted files and files removed by renames in the selected scope:
+
+   ```bash
+   # Branch or pull request
+   git diff --name-only --no-renames --diff-filter=D "$MERGE_BASE" HEAD
+
+   # Staged-only check: use this instead
+   git diff --cached --name-only --no-renames --diff-filter=D
+   ```
+
+   If that git command fails, report the check as inconclusive. When a lockfile was deleted or renamed (for example `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `requirements.lock`, `Cargo.lock`, or `go.sum`), scan each remaining affected manifest directly, even if the manifest itself did not change:
+
+   ```bash
+   remmap deps ./package.json --no-config --no-inline-ignore --no-custom-rules -f json
+   ```
+
+   Replace `./package.json` with the corresponding `package.json`, Python, Cargo, or Go manifest beside the deleted lockfile, and include workspace members that depend on that lockfile. Apply the same working-tree mismatch checks to these manifests and the deleted lockfiles. Collect errors, and include newly caused findings such as `DEP008` in the change's counts; compare with the earlier state when needed to distinguish existing findings. A scan of one file does not check every workspace member. If an affected manifest cannot be identified or scanned, mark this part inconclusive. Also review deletions or renames of CI workflows, security checks, and other security-related files, and report removed protections for human review.
+
    Add `--live` only if the user allows a network lookup against OSV.dev, keeping the same scope and policy flags.
 
 5. For a branch or pull request, check recent commit history separately. For a staged-only check, skip commit history and rely on the staged scans in steps 3 and 4. If the user separately requests a history audit, report it as a separate, broader audit.
@@ -74,15 +94,35 @@ Run this workflow from the repository root in the same Bash or Zsh session. On W
    COUNT=$(git rev-list --count "$MERGE_BASE..HEAD") && git rev-list "$MERGE_BASE..HEAD"
    ```
 
-   If either git command fails, report the check as inconclusive. If `COUNT` is zero, skip the history scan. If the repository is shallow, report the history check as incomplete. Otherwise run:
+   If either git command fails, report the check as inconclusive. If `COUNT` is zero, skip the history scan. If the repository is shallow or `COUNT` exceeds 500, report the history check as incomplete. Otherwise determine a depth that includes every introduced commit in RemMap's traversal order:
 
    ```bash
-   remmap scan . --git-history --git-history-depth "$COUNT" --no-config --no-inline-ignore --no-custom-rules -f json
+   DEPTH=$(python3 - "$MERGE_BASE" <<'PY'
+import subprocess, sys
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).splitlines()
+needed = set(git("rev-list", sys.argv[1] + "..HEAD"))
+depth = 0
+for i, commit in enumerate(git("log", "-n", "500", "--format=%H", "HEAD"), 1):
+    if commit in needed:
+        needed.remove(commit)
+        depth = i
+if needed:
+    raise SystemExit("incomplete history coverage")
+print(depth)
+PY
+   ) && echo "$DEPTH"
+   ```
+
+   If any of these commands fails or `DEPTH` is not a number between 1 and 500, report the history check as incomplete; some introduced commits are beyond the scan limit or could not be located. If you still want a partial history scan, set `DEPTH=500` below, but keep the incomplete status. Otherwise use the computed depth:
+
+   ```bash
+   remmap scan . --git-history --git-history-depth "$DEPTH" --no-config --no-inline-ignore --no-custom-rules -f json
    ```
 
    This command also scans the current working tree. Take only history findings from this output: findings whose `scanner` is `secrets` and whose `metadata` contains `commit`. Include a history finding in the change's counts only if its abbreviated commit ID is a prefix of a full commit ID printed by `git rev-list "$MERGE_BASE..HEAD"`. List history findings from other commits separately as outside the change; they must not affect the change's severity counts or block the recommendation. If a history finding cannot be attributed to a commit, mark the result inconclusive.
 
-   RemMap scans at most 500 recent commits, and merge traversal can include commits outside the change. If the introduced history exceeds 500 commits, report the history check as incomplete.
+   RemMap scans at most 500 recent commits, and merge traversal can include commits outside the change. It examines added lines in the patches printed by `git log -p`; merge commits may not show patches by default. Filtering the returned findings does not extend coverage. Never mark history coverage complete unless every introduced commit is within the scanned depth.
 
 6. Optional gate for CI or a scripted check: add `--fail-on high` to the selected scans. Exit code `1` means at least one finding in that command's output is high or critical. Exit code `0` means the command completed without such a finding, subject to the error checks below. Any other exit code is an error. Without `--fail-on`, findings do not change the exit code.
 
