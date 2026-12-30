@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "accessibility-kanban",
+  "displayName": "Accessibility Kanban Plugin",
   "description": "Kanban board to manage accessibility issues, allow you to plan, track, and complete remediation work.",
   "version": "1.0.3",
   "author": {
@@ -14,10 +15,5 @@
     "kanban-board",
     "planning-workflow",
     "status-tracking"
-  ],
-  "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    }
-  }
+  ]
 }
