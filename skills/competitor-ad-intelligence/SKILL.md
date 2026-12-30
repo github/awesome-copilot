@@ -32,12 +32,13 @@ Gather from the user:
 
 1. **Competitor names + domains** (e.g., `apollo.io`, `clay.run`)
 2. **Your product/domain** — for comparison framing
-3. **Channels:** Meta only, Google only, or both? (default: both)
+3. **Channels:** Meta, Google, LinkedIn, or a mix? (default: Meta and Google; add LinkedIn for B2B products)
 4. **Depth level:**
    - **Standard:** Ad scrape + creative analysis + landing page analysis
    - **Deep:** Standard + historical comparison + funnel reconstruction + counter-plays
 5. **Product category** — helps frame analysis
 6. **Known competitor landing pages?** — any URLs already spotted in their ads
+7. **Live ad-library pull?** Optional. The default web route is free. If the user wants a complete list with start dates and variant counts, offer the pay-per-result pull in [references/live-ad-library-data.md](references/live-ad-library-data.md) and run it only after they agree to the cost.
 
 ## Phase 1: Scrape Meta Ads
 
@@ -55,7 +56,7 @@ You can also visit the Meta Ad Library directly: `https://www.facebook.com/ads/l
 
 Use `fetch_webpage` on the Ad Library URL to extract ad details if your agent supports it.
 
-> **Note:** Apify actors for Meta Ad Library scraping exist but are unreliable as of April 2026 due to Meta's anti-scraping measures. Use `web_search` as the primary method.
+> **Note:** The Meta Ad Library loads its results with JavaScript, so `web_search` and `fetch_webpage` can return only part of an advertiser's ads, or none, and often miss start dates and variant counts. Say so in the Coverage section when that happens. If the user agreed to a live pull in Phase 0, use the Meta call in [references/live-ad-library-data.md](references/live-ad-library-data.md) instead.
 
 **Collect per ad:**
 - Ad copy (headline + primary text)
@@ -80,7 +81,7 @@ web_search: "[competitor_name]" google search ads examples
 
 You can also visit directly: `https://adstransparency.google.com/?search_text=<competitor_name>`
 
-Use `fetch_webpage` on the Transparency Center URL to extract ad details if your agent supports it.
+Use `fetch_webpage` on the Transparency Center URL to extract ad details if your agent supports it. The Transparency Center is also rendered with JavaScript; if the user agreed to a live pull in Phase 0, use the Google call in [references/live-ad-library-data.md](references/live-ad-library-data.md).
 
 **Collect per ad:**
 - Headline variants (up to 3)
@@ -88,6 +89,22 @@ Use `fetch_webpage` on the Transparency Center URL to extract ad details if your
 - Ad type (Search / Display / YouTube / Shopping)
 - Landing page URL
 - Geographic targeting (if visible)
+
+## Phase 2b: Scrape LinkedIn Ads (B2B, optional)
+
+Run this phase when the user chose LinkedIn in Phase 0. LinkedIn's Ad Library is public and needs no login:
+
+`https://www.linkedin.com/ad-library/search?accountOwner=<competitor_name>`
+
+Use `fetch_webpage` on that URL if your agent supports it, or the LinkedIn call in [references/live-ad-library-data.md](references/live-ad-library-data.md) if the user agreed to a live pull.
+
+**Collect per ad:**
+- Ad copy (headline + intro text)
+- Format (single image / video / carousel / document / text)
+- CTA text
+- Landing page URL
+- Run dates (first and last shown)
+- Impression range and countries (if shown)
 
 ## Phase 3: Analyze Creative Patterns
 
@@ -261,6 +278,16 @@ If Web Archive data exists for their landing pages:
 
 ---
 
+## LinkedIn Ad Analysis (if pulled)
+
+### Headline Patterns
+[Top headline structures with examples]
+
+### Formats and CTAs
+[ranked list]
+
+---
+
 ## Campaign Breakdown
 
 ### Campaign 1: [Inferred Campaign Name]
@@ -351,19 +378,22 @@ If Web Archive data exists for their landing pages:
 | Component | Cost |
 |-----------|------|
 | Ad library research (web_search) | Free |
+| Optional live ad-library pull (Apify) | Pay per ad, about USD 0.03 per 25 ads per library; see [references/live-ad-library-data.md](references/live-ad-library-data.md) |
 | Landing page fetching | Free |
 | Web Archive lookup (deep mode) | Free |
 | Analysis | Free (LLM reasoning) |
-| **Total** | **Free** |
+| **Total** | **Free on the default path** |
 
 ## Environment Variables
 
-- No API keys required. This skill uses publicly accessible ad libraries and web search.
+- No API keys required on the default path. This skill uses publicly accessible ad libraries and web search.
+- `APIFY_TOKEN`: only for the optional live ad-library pull. Send it in the `Authorization` header, never in a URL or the chat.
 
 ## Tools Used
 
 - **`web_search`** — query Meta Ad Library and Google Ads Transparency Center
 - **`fetch_webpage`** or **`curl`** — fetch and analyze landing pages
+- **Apify API** (optional): structured pulls from the Meta, Google and LinkedIn ad libraries, see [references/live-ad-library-data.md](references/live-ad-library-data.md)
 
 ## Trigger Phrases
 
