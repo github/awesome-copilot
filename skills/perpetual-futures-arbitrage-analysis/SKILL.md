@@ -107,11 +107,14 @@ An early funding debit on Venue A cannot be paid out of a later funding credit o
 
 ### 5. Current-Mark Margin Stress Test, Horizon Funding Reserves, and Venue `ADL` Scales
 
-Unrealized gains on Venue A never collateralize Venue B. Keep Section 4's short `45m` trap check separate from margin sizing: apply price + basis shocks directly to **normalized current venue mark prices** (`current_long_mark_quote`, `current_short_mark_quote` — never starting the shock from stale entry prices when marks have already moved adversely, while keeping `entry_*_quote` as the position PnL cost basis), and recompute each venue's own un-netted **gross funding-reserve debits over the full configured `margin_risk_horizon_hours`** (e.g., expected holding or rebalance window) using the **stressed scenario settlement marks** and adverse funding-rate assumptions:
+Unrealized gains on Venue A never collateralize Venue B. Keep Section 4's short `45m` trap check separate from margin sizing: apply price + basis shocks directly to **normalized current venue mark prices** (`current_long_mark_quote`, `current_short_mark_quote` — never starting the shock from stale entry prices when marks have already moved adversely), use **actual average entry fill prices** (`long_entry_fill_vwap_quote`, `short_entry_fill_vwap_quote` once opened, or projected opening VWAP estimates `open_long_vwap_quote`, `open_short_vwap_quote` pre-entry — never `Ask1 / Bid1` benchmarks that omit opening slippage) as the position PnL cost basis, and recompute each venue's own un-netted **gross funding-reserve debits over the full configured `margin_risk_horizon_hours`** using the **stressed scenario settlement marks** and adverse funding-rate assumptions:
 
 ```text
 down_shock_pct = min(99.9, shock_underlying_pct + basis_spike_pct)
 up_shock_pct   = shock_underlying_pct + basis_spike_pct
+
+long_entry_cost_quote     = actual_long_fill_vwap_quote  if position_open else open_long_vwap_quote
+short_entry_cost_quote    = actual_short_fill_vwap_quote if position_open else open_short_vwap_quote
 
 long_stressed_mark_quote  = current_long_mark_quote  * (1 - down_shock_pct / 100)
 short_stressed_mark_quote = current_short_mark_quote * (1 + up_shock_pct   / 100)
@@ -119,8 +122,8 @@ short_stressed_mark_quote = current_short_mark_quote * (1 + up_shock_pct   / 100
 long_horizon_funding_reserve_quote  = sum_over_margin_horizon(Q * long_stressed_mark_quote  * max(0, +adverse_long_rate_t))
 short_horizon_funding_reserve_quote = sum_over_margin_horizon(Q * short_stressed_mark_quote * max(0, -adverse_short_rate_t))
 
-long_stressed_equity_quote  = long_collateral_haircut_quote  + Q * (long_stressed_mark_quote  - entry_long_ask1_quote)  - long_horizon_funding_reserve_quote  - long_fee_buffer_quote
-short_stressed_equity_quote = short_collateral_haircut_quote + Q * (entry_short_bid1_quote - short_stressed_mark_quote) - short_horizon_funding_reserve_quote - short_fee_buffer_quote
+long_stressed_equity_quote  = long_collateral_haircut_quote  + Q * (long_stressed_mark_quote  - long_entry_cost_quote)  - long_horizon_funding_reserve_quote  - long_fee_buffer_quote
+short_stressed_equity_quote = short_collateral_haircut_quote + Q * (short_entry_cost_quote - short_stressed_mark_quote) - short_horizon_funding_reserve_quote - short_fee_buffer_quote
 
 require long_stressed_equity_quote  >= safety_buffer_multiple * (Q * long_stressed_mark_quote  * mmr_long)
 require short_stressed_equity_quote >= safety_buffer_multiple * (Q * short_stressed_mark_quote * mmr_short)
@@ -133,7 +136,7 @@ require short_stressed_equity_quote >= safety_buffer_multiple * (Q * short_stres
 
 When auditing a naive two-leg screener for `Q = 1` linear perpetual (`trap_horizon_mins = 45`, `trap_abs_pct = 0.15`, `depth_multiple = 1.0`, `0.10%` taker fee per fill, top-of-book `four_leg_slippage_pct = 0`, `entry_fx = exit_fx = 1.0`) with Long Venue A (`ask1 = 100.00`, `ask1_qty = 1.5`, `mark = 100.00`, `+0.20%` `1h` funding in `+10m`) and Short Venue B (`bid1 = 101.00`, `bid1_qty = 0.9`, `mark = 101.00`, `+0.30%` `8h` funding in `+30m`), closing at `bid1 = 104.95 / ask1 = 105.05`:
 
-- **Bug 1 caught (Underlying quantity depth)**: A price-only screener accepts `bid1 = 101.00` despite `short_bid1_underlying_qty = 0.9 < 1.0 * Q` (and even a naive quote-notional comparison against `100.00` long entry notional falsely passes at `bid1_qty = 0.995` where `101.00 * 0.995 = 100.495 >= 100.00` yet `0.995 < 1.0 * Q` is unfillable at `Bid1`).
+- **Bug 1 caught (Price-only depth omission, plus separate `0.995` notional counterexample)**: In this `bid1_qty = 0.9` scenario, only a price-only screener falsely accepts `bid1 = 101.00` (a naive quote-notional check `101.00 * 0.9 = 90.90 < 100.00` already rejects `0.9`, as does `short_bid1_underlying_qty = 0.9 < 1.0 * Q`). Separately, changing `bid1_qty` to `0.995` demonstrates why the quote-notional shortcut itself is defective: `101.00 * 0.995 = 100.495 >= 100.00` falsely passes against long entry notional even though `0.995 < 1.0 * Q` cannot fill `Q` at `Bid1`.
 - **Bug 2 caught (Chronological prefix `FUNDING_TRAP`)**: Naive horizon netting computes `-0.20% * (100/100) + 0.30% * (101/100) = +0.1030%` and misses the trap, whereas chronological prefix tracking (`running_net_pct = 0.0 -> -0.2000%` at `t = +10m`) records `worst_cumulative_net_pct = -0.2000% <= -0.1500%` -> **flagged `FUNDING_TRAP` and rejected**.
 - **Independent Python check**: `expected_spread_pnl_pct = ((104.95 - 100.00) + (101.00 - 105.05)) / 100.00 * 100 = +0.9000%`; `four_leg_fee_pct = ((100.00 + 101.00 + 104.95 + 105.05) * 0.001) / 100.00 * 100 = 0.4110%`.
 
