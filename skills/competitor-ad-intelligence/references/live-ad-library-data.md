@@ -25,12 +25,14 @@ read -rs APIFY_TOKEN && export APIFY_TOKEN
 
 Each call below uses `run-sync-get-dataset-items`, which runs the Actor and returns its rows as JSON in one request. Apify waits up to 300 seconds for a synchronous run, so keep `maxResults` small (25 to 50) and split larger jobs.
 
+The `--fail-with-body` option makes curl exit with an error on HTTP 4xx and 5xx responses while keeping the response body for diagnosis. If curl exits with a nonzero status or the response is not a JSON array, tell the user that the live ad-library request failed and report the error without exposing the token. Record that library as failed in Coverage. Do not treat the response as ad data or as an empty result, and do not retry a paid request without checking whether the run started and asking the user.
+
 ## Meta Ad Library
 
 Actor: [khadinakbar/facebook-ads-library-scraper](https://apify.com/khadinakbar/facebook-ads-library-scraper)
 
 ```bash
-printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl -s -X POST \
+printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~facebook-ads-library-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \
@@ -54,7 +56,7 @@ Use `companyPageIds` instead of `companyNames` when you know the Facebook page I
 Actor: [khadinakbar/google-ads-transparency-scraper](https://apify.com/khadinakbar/google-ads-transparency-scraper)
 
 ```bash
-printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl -s -X POST \
+printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~google-ads-transparency-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \
@@ -77,7 +79,7 @@ Domain search is more precise than advertiser-name search. Detail data (regions,
 Actor: [khadinakbar/linkedin-ads-scraper](https://apify.com/khadinakbar/linkedin-ads-scraper)
 
 ```bash
-printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl -s -X POST \
+printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~linkedin-ads-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \

@@ -94,7 +94,9 @@ Use `fetch_webpage` on the Transparency Center URL to extract ad details if your
 
 Run this phase when the user chose LinkedIn in Phase 0. LinkedIn's Ad Library is public and needs no login:
 
-`https://www.linkedin.com/ad-library/search?accountOwner=<competitor_name>`
+`https://www.linkedin.com/ad-library/search?accountOwner=<encoded_competitor_name>`
+
+Percent-encode the competitor name as a UTF-8 query parameter before inserting it, for example with `encodeURIComponent`. `AT&T` becomes `AT%26T`. Encoding prevents characters such as `&`, `#` and `+` from changing the search.
 
 Use `fetch_webpage` on that URL if your agent supports it, or the LinkedIn call in [references/live-ad-library-data.md](references/live-ad-library-data.md) if the user agreed to a live pull. The live pull returns a sample of ads seen in the last 30 days, including ads that may have stopped; report it as ads seen in that window, not as currently active ads.
 
@@ -238,8 +240,10 @@ If Web Archive data exists for their landing pages:
 - Competitors analyzed: [list]
 - Meta ads collected: [N]
 - Google ads collected: [N]
+- LinkedIn ads collected (if pulled): [N], [source and date window]. Live pull: a sample of ads seen in the last 30 days, which may include ads that have stopped
+- Live ad-library pulls (if run): for each competitor and library, list [filters, item cap, rows returned], or [failed and the reason]
 - Unique landing pages analyzed: [N]
-- Estimated active campaigns: [N]
+- Estimated active campaigns: [N]. For LinkedIn, count only ads whose run dates show they are still active; use unknown if this cannot be determined
 
 ---
 
