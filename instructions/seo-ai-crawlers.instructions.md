@@ -24,5 +24,5 @@ applyTo: '**/*.html, **/*.tsx, **/*.jsx, **/*.astro, **/*.vue, **/*.svelte, **/r
 
 ## Check before deploy
 Replace `https://example.com` with the site's production URL (the one canonicals point to), or read it from the project's config or environment.
-- `npx -y @rankcli/cli@0.0.76 audit --dir dist --url https://example.com -o llm` (build output)
+- `npx -y @rankcli/cli@0.0.76 audit --dir dist --url https://example.com -o llm` (build output; use the project's own output directory, such as `build`, `out` or `.next`, if it isn't `dist`)
 - `npx -y @rankcli/cli@0.0.76 audit -u https://example.com --fail-on error` (exits 1 in CI). Keep the version pinned in CI (or add `@rankcli/cli` to devDependencies) so the run is repeatable and `npx` never prompts.
