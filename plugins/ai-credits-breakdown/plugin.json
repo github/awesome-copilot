@@ -1,6 +1,7 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "ai-credits-breakdown",
+  "displayName": "AI Credits Breakdown Plugin",
   "description": "See exactly where your own GitHub Copilot AI credits go: dollars by day, repository, model, call type and prompt-cache state, built privately on your computer from your Copilot telemetry.",
   "version": "1.0.1",
   "author": {
@@ -18,9 +19,6 @@
     "usage-analytics"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/ai-credits-breakdown"
