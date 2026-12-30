@@ -1,6 +1,6 @@
 ---
 name: enterprise-image-generation
-description: Use when generating images for a company or product — social posts, banners, hero images, diagrams, thumbnails, marketing assets. Asks for the brand (logo, colors, manual) before generating, confirms light/dark and formal/playful, prefers a local open model when available, and checks every word and number in the image before delivering.
+description: Use when generating company or product images such as social posts, banners, hero images, diagrams, thumbnails, or marketing assets, with brand assets confirmed first and every word and number checked before delivery.
 ---
 
 # Enterprise Image Generation
@@ -28,9 +28,9 @@ If the user has none of these, say so explicitly and agree on a palette/font in 
 
 ## 3. Choose the model — local/open first when available
 
-- If a local open model is available (e.g. **FLUX Klein / FLUX.1 via ComfyUI**, SDXL), prefer it: no per-image cost, brand assets stay on the machine, reproducible seeds, and you can iterate freely.
+- If a local open model is available (e.g. **FLUX Klein / FLUX.1 via ComfyUI**, SDXL), prefer it: no per-image cost, brand assets stay on the machine, and you can iterate freely. "Open" and "local" do not by themselves grant commercial rights: before using a checkpoint for a company asset, verify the exact checkpoint's license and terms (including any LoRA, VAE, or fine-tune in the workflow) allow this commercial use, and record the license source. If the rights are unclear or non-commercial, stop and choose another checkpoint or get explicit approval — do not ship the asset.
 - Use a hosted model when quality/text rendering demands it or local isn't available, but only after an explicit data-handling check: confirm the provider is approved for this material and that uploading brand assets, logos, screenshots, or prompts is permitted under privacy, confidentiality, and retention terms; if approval is absent or unclear, stop and keep generation local (or ask) instead of uploading — and say which one you used.
-- Record the **seed and settings** so the asset can be regenerated as closely as possible — seed and settings alone do not guarantee reproduction across model, version, workflow, nodes, or inputs, so also record the model/checkpoint name, version or hash, workflow/nodes, sampler, steps, CFG/guidance, dimensions, full prompt, and the versions of any reference assets or varied later.
+- Record the settings so the asset can be regenerated as closely as possible. Record the seed **only when the tool actually exposes it**; if the provider or workflow does not expose a seed, write "seed not exposed" rather than inventing one. Seed and settings alone do not guarantee reproduction across model, version, workflow, nodes, or inputs, so also record the model/checkpoint name, version or hash, its license, workflow/nodes, sampler, steps, CFG/guidance, dimensions, full prompt, and the versions of any reference assets.
 
 ## 4. Prompt like a brief, not a wish
 
@@ -40,7 +40,7 @@ If the user has none of these, say so explicitly and agree on a palette/font in 
 
 ## 5. Check before delivering — every word, every number
 
-Look at the actual output image and verify:
+Inspect the actual output image and verify:
 
 - [ ] Every word spelled exactly as briefed; every number, date, and price correct.
 - [ ] Logo is the real logo, undistorted, with clear space around it.
@@ -49,17 +49,22 @@ Look at the actual output image and verify:
 - [ ] No extra fingers, garbled signs, fake UI, watermarks, or accidental competitor branding.
 - [ ] Correct dimensions/format for the destination (PNG for graphics with text, JPG/WebP for photos; sRGB for web).
 
+If you cannot actually view the rendered image (no image inspection available in your environment), do not claim this checklist passed. Mark the asset **unverified**, say exactly what could not be checked, and use a real fallback before delivery: OCR for baked-in text/numbers plus a human visual review, or hand the file to the user for that review. A prompt that asked for the right text is not evidence the image contains it.
+
 If text is wrong, regenerate or fix by overlay — never deliver "close enough" text.
 
 ## 6. Deliver like a professional
 
-- The **file** (correct name: `campaign-piece-1080x1080.png`, plus alt text for informative images that includes the key information, data, labels, and any text baked into the image (empty alt only for purely decorative images)`, not `image_final2.png`).
-- The **prompt used**, model, and seed — so anyone can reproduce or adapt it.
+- **File**: use a descriptive name such as `campaign-piece-1080x1080.png`, not `image_final2.png`.
+- **Alt text**: for informative images, include the key information, data, labels, and any text baked into the image; use empty alt only for purely decorative images.
+- **Reproduction notes**: the prompt used, model/checkpoint and license, settings, and the seed when the tool exposed one (otherwise state that it was not exposed).
 - One line on choices you made (palette source, font, light/dark) and anything you couldn't verify.
 
 ## Red flags — stop and ask
 
 - No brand assets and no agreement on palette/font.
+- Checkpoint or workflow license unclear, or not cleared for this commercial use.
+- You cannot inspect the rendered image and no OCR/human review is available, yet the asset is meant to ship as verified.
 - Text/numbers in the image that nobody has approved verbatim.
 - A real person's likeness, a competitor's logo, or copyrighted characters requested.
 - "Just generate something, we'll fix the text later" for a final deliverable.
