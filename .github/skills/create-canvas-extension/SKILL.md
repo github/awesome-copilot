@@ -20,7 +20,7 @@ Before creating files, ask for each missing value:
    - keywords (lowercase, hyphenated, maximum 10)
    - repository and license (default to the repository URL and `MIT` when appropriate)
 3. **Canvas entrypoint**: confirm whether the extension already has `extension.mjs`. If not, create a minimal entrypoint only when the user provides enough implementation details; otherwise create the directory and leave an explicit TODO.
-4. **Preview image**: obtain an existing `assets/preview.png` path or ask the user to add it. Do not invent a binary image or silently use a misleading placeholder.
+4. **Preview image**: obtain an existing `extensions/<extension-id>/assets/preview.png` path or ask the user to add it. This is the website gallery screenshot, not the optional plugin icon. Do not invent a binary image or silently use a misleading placeholder.
 5. **Plugin registration**:
    - For a standalone installable canvas plugin, create `plugins/<extension-id>`.
    - For an extension that belongs to an existing plugin, ask for the parent plugin ID and add `./extensions/<extension-id>` to that plugin's `extensions.com.github.awesome-copilot.extensions`.
@@ -115,8 +115,9 @@ Create `plugins/<extension-id>/plugin.json` with this shape:
 
 ```json
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "<extension-id>",
+  "displayName": "<Display Name>",
   "description": "<description>",
   "version": "1.0.0",
   "author": {
@@ -128,9 +129,6 @@ Create `plugins/<extension-id>/plugin.json` with this shape:
     "<keyword>"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/<extension-id>"
@@ -139,6 +137,8 @@ Create `plugins/<extension-id>/plugin.json` with this shape:
   }
 }
 ```
+
+The plugin icon is optional. If supplied, put it at `plugins/<extension-id>/assets/icon.png`; if absent, do not infer or fall back to another image. The gallery screenshot remains at `extensions/<extension-id>/assets/preview.png`. For legacy v1.0.0 plugin manifests only, retain `extensions.com.github.copilot.logo` pointing to the preview image.
 
 Keep Agent Plugins fields at the manifest top level. Repository composition belongs only under `extensions.com.github.awesome-copilot`; do not put `agents`, `commands`, `hooks`, or `skills` at the top level or directly under `extensions`. MCP servers are declared in `mcp.json` at the plugin root, never in `plugin.json`. Do not add `x-awesome-copilot`, `standalone`, or other repository-specific top-level fields.
 

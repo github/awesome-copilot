@@ -146,9 +146,10 @@ Canvas extensions live in `extensions/<extension-id>/` as reusable source compon
 1. **Create/update the extension source**: Add or update `extensions/<extension-id>/extension.mjs`
 2. **Register the extension**: Add `./extensions/<extension-id>` to the sorted `extensions.com.github.awesome-copilot.extensions` array in the parent plugin's `plugin.json`, or create `plugins/<extension-id>/plugin.json` for a standalone plugin:
    - Required: `name` (matching folder name), `description`, `version`
-   - Optional: `author`, `keywords`
-   - `extensions.com.github.copilot.logo` **must** be exactly `"assets/preview.png"`
-3. **Screenshot requirements**: Create `assets/preview.png` as your primary visual, and for best results (optional):
+   - Optional: `displayName`, `author`, `keywords`, `privacyPolicyUrl`, `termsOfServiceUrl`
+   - Use the Agent Plugins v1.1.0 schema for new plugins. For legacy v1.0.0 plugins, `extensions.com.github.copilot.logo` must be exactly `"assets/preview.png"`.
+   - A v1.1.0 plugin icon is optional and, if provided, belongs at `plugins/<extension-id>/assets/icon.png`. Without an icon candidate, the website does not infer or fall back to another image.
+3. **Screenshot requirements**: Create `extensions/<extension-id>/assets/preview.png` as the gallery screenshot, and for best results (optional):
    - Image Size (px): 1280 x 720
    - Center Focus (px): 600 x 600 (focal point at center of image)
    - Ratio: 16:9
@@ -184,14 +185,17 @@ plugins/my-plugin-id/
 
 ```json
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "my-plugin-id",
+  "displayName": "My Plugin",
   "description": "Plugin description",
   "version": "1.0.0",
   "keywords": [],
   "author": { "name": "Awesome Copilot Community" },
   "repository": "https://github.com/github/awesome-copilot",
   "license": "MIT",
+  "privacyPolicyUrl": "https://example.com/privacy",
+  "termsOfServiceUrl": "https://example.com/terms",
   "extensions": {
     "com.github.awesome-copilot": {
       "agents": ["./agents/my-agent.md"],
@@ -250,7 +254,7 @@ For entries committed to `plugins/external.json`, the current marketplace valida
 
 Validation also emits non-fatal warnings to catch mistakes early: unknown/misspelled top-level, `author`, or `source` fields; `license` values that are not recognized SPDX identifiers (non-SPDX/proprietary licenses are permitted, not rejected); and marketplace entries whose `source` omits an immutable `ref`/`sha` locator. The same `license` validation is shared with local plugin `plugin.json` manifests so both are checked consistently.
 
-The intake comment's **Reviewer signals** table shows the license from the pinned plugin manifest, the submission, and GitHub's repository detection. License mismatches and non-OSI or unrecognised SPDX licenses are prominent, non-blocking notices for human review, not failing quality gates. Recognition uses a curated SPDX list, not an exhaustive OSI database; unavailable license metadata is shown explicitly.
+The intake comment's **Reviewer signals** table shows the license from the pinned plugin manifest, the submission, and GitHub's repository detection. For Agent Plugins v1.1 manifests, it also links the declared privacy policy and terms of service. License mismatches and non-OSI or unrecognised SPDX licenses are prominent, non-blocking notices for human review, not failing quality gates. Recognition uses a curated SPDX list, not an exhaustive OSI database; unavailable license metadata is shown explicitly.
 
 The public-submission policy builds on those rules and also requires `license` plus at least one immutable source locator: `source.ref`, `source.sha`, or both.
 
@@ -260,10 +264,10 @@ The public-submission policy builds on those rules and also requires `license` p
 2. **Automated intake validation** checks that the required fields are present and correctly formatted for a GitHub-hosted plugin. Invalid submissions are labeled `requires-submitter-fixes` with a comment explaining what must be fixed before maintainer review.
    Intake also checks the repository owner's type using the GitHub API. Organization-owned repositories receive `first party` for the `Microsoft`, `GitHub`, `Azure`, `dotnet`, `MicrosoftDocs`, or `microsoftgraph` organizations (case-insensitive), or `third party` for any other organization. User-owned repositories receive neither label. On the triage board, `first party` skips AI review and creates an `Accept` recommendation with `/approve`; this is only a triage recommendation. Submissions must still pass automated validation and quality gates, and a human maintainer must review and approve them before listing. Ownership labels are updated on each intake pass.
 3. **Automated quality gates** run after metadata validation:
-   - Agent Plugins v1.0.0 manifest compliance, including a root `plugin.json` with the required schema and supported fields. When legacy manifests coexist, the root manifest is authoritative; legacy files do not override it or provide a fallback for an invalid root manifest. MCP servers must be declared in a valid `mcp.json` at the plugin root; a legacy `.mcp.json` without `mcp.json` fails this gate because Copilot does not load it.
+   - Agent Plugins v1.0.0 and v1.1.0 manifest compliance, including a root `plugin.json` with the matching schema and supported fields. When legacy manifests coexist, the root manifest is authoritative; legacy files do not override it or provide a fallback for an invalid root manifest. MCP servers must be declared in a valid `mcp.json` at the plugin root; a legacy `.mcp.json` without `mcp.json` fails this gate because Copilot does not load it. An optional root `hooks.json` in a v1.1 plugin is validated against the portable hooks schema.
    - Copilot CLI installation from a temporary marketplace entry. The installed plugin must expose at least one component: a skill at `skills/<name>/SKILL.md`, a server in root `mcp.json`, or an agent, command, rule, hook, LSP server, or extension under `com.github.copilot/` (see the [CLI plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#components)). The check inspects entry points without running plugin code. A manifest alone, top-level `<name>/SKILL.md` folders, and paths declared for other clients do not count.
    - `vally lint` checks Agent Skills spec compliance and file references only for skills in immediate subdirectories of `skills/`, as required by [Agent Plugins v1.0.0](https://agent-plugins.org/specification#71-skills). Lint is skipped for plugins without these skills.
-   - version matching against the source manifest, ref/SHA consistency when both locators are provided, and the required extension structure for plugins tagged `canvas`
+   - version matching against the source manifest, ref/SHA consistency when both locators are provided, and the required extension structure for plugins tagged `canvas` (v1.0 canvas plugins retain the legacy logo/preview requirements; v1.1 plugins do not)
 
    All applicable quality gates must pass. Spec compliance violations and lint failures are blocking errors, not warnings. Infrastructure errors keep the submission in `awaiting-review` until checks can complete or a maintainer explicitly overrides the blocker.
 

@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import readline from "readline";
 import { ROOT_FOLDER } from "../lib/constants.mjs";
+import { AGENT_PLUGIN_SCHEMA_1_1_URL } from "../lib/agent-plugin-schema.mjs";
 
 const PLUGINS_DIR = path.join(ROOT_FOLDER, "plugins");
 
@@ -132,8 +133,9 @@ async function createPlugin() {
 
     // Generate plugin.json
     const pluginJson = {
-      "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      "$schema": AGENT_PLUGIN_SCHEMA_1_1_URL,
       name: pluginId,
+      displayName,
       description,
       version: "1.0.0",
       keywords,

@@ -1,5 +1,6 @@
 {
   "name": "flight-map-canvas",
+  "displayName": "Flight Map Canvas Plugin",
   "description": "A GitHub Copilot canvas that generates a view where Google Maps can be explored using 3D controls, as if a flight simulator. Agents can send the flight anywhere and report what they are working on.",
   "version": "1.0.2",
   "author": {
@@ -16,14 +17,11 @@
     "threejs"
   ],
   "extensions": {
-    "com.github.copilot": {
-      "logo": "assets/preview.png"
-    },
     "com.github.awesome-copilot": {
       "extensions": [
         "./extensions/flight-map-canvas"
       ]
     }
   },
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
 }

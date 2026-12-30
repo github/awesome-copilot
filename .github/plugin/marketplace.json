@@ -1884,7 +1884,7 @@
     {
       "name": "easybrandkit",
       "description": "Gets a product's real brand from its website before the agent designs anything for it. It opens the site in the Chrome, Chromium, Edge or Brave you already have and saves the logo files (PNG and SVG), colors by role, fonts, first screen and app store images as BRAND.md and brand.json.",
-      "version": "0.5.1",
+      "version": "0.6.5",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
@@ -1901,8 +1901,8 @@
       "source": {
         "source": "github",
         "repo": "MakersMCP/easybrandkit",
-        "ref": "v0.5.1",
-        "sha": "73edf0a327ac0b36767a4bf0b1234e92d2f852aa"
+        "ref": "v0.6.5",
+        "sha": "36e3a64219c3234d50083f04933d5a56e5af2a2b"
       }
     },
     {
@@ -2689,8 +2689,8 @@
     },
     {
       "name": "launch-film",
-      "description": "Makes a 20 to 40 second launch film for a product from its website or App Store page: an MP4 at 1920x1080 with music, using the product's real logo, colors, fonts and screens. Everything renders locally with Chrome and ffmpeg, with no account or API key.",
-      "version": "0.4.1",
+      "description": "Makes a 15 to 40 second launch film for a product from its website or App Store page: an MP4 at 1920x1080 with music, using the product's real logo, colors, fonts and screens. Everything renders locally with Chrome and ffmpeg, with no account or API key.",
+      "version": "0.6.2",
       "author": {
         "name": "Emin Budak",
         "url": "https://eminbudak.com"
@@ -2707,8 +2707,8 @@
       "source": {
         "source": "github",
         "repo": "MakersMCP/launch-film",
-        "ref": "v0.4.1",
-        "sha": "ea5602dee8ef804d6ca78a3c078a8acf20134cbe"
+        "ref": "v0.6.2",
+        "sha": "12c47b8823b4371d6cece48183f1649f65ebecfc"
       }
     },
     {
@@ -3379,7 +3379,7 @@
     {
       "name": "outlook-assistant",
       "description": "Microsoft Outlook email, calendar and contacts for Copilot. 22 MCP tools via Microsoft Graph, with a safety skill, a hook that asks before anything reaches other people, dry-run previews, read-only mode, per-session send limits and recipient allowlists. Works with Outlook.com and Microsoft 365.",
-      "version": "3.14.4",
+      "version": "3.14.6",
       "author": {
         "name": "Little Bear Apps",
         "url": "https://littlebearapps.com"
@@ -3400,8 +3400,8 @@
         "source": "github",
         "repo": "littlebearapps/outlook-assistant",
         "path": "plugins/outlook-assistant",
-        "ref": "v3.14.4",
-        "sha": "c127dd8a9da22095fbd729c63ae787ffdf6d6bbf"
+        "ref": "v3.14.6",
+        "sha": "af4d5e11b2b17d0220b7f338acca481410286cbd"
       }
     },
     {
@@ -3431,7 +3431,7 @@
     {
       "name": "pixelbolt",
       "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-      "version": "0.26.0",
+      "version": "0.27.0",
       "author": {
         "name": "skulitom",
         "url": "https://github.com/skulitom"
@@ -3452,8 +3452,8 @@
       "source": {
         "source": "github",
         "repo": "skulitom/Pixelbolt",
-        "ref": "v0.26.0",
-        "sha": "3bbad61506189b4bfa3d41cb7323cb35892f1166"
+        "ref": "v0.27.0",
+        "sha": "2257fa208f8ec7b274079b9325b6f5ab553b7715"
       }
     },
     {
@@ -4152,7 +4152,7 @@
     {
       "name": "speckit-companion",
       "description": "A live board of every spec in your repo, next to the chat: each spec's specify → plan → tasks → implement pipeline, its documents, task progress and run history, and a button that runs the next step. Works with stock Spec Kit and with SpecKit Companion.",
-      "version": "0.3.1",
+      "version": "0.44.0",
       "author": {
         "name": "Alfredo Perez",
         "url": "https://github.com/alfredoperez"
@@ -4172,8 +4172,8 @@
         "source": "github",
         "repo": "alfredoperez/speckit-companion",
         "path": "apps/copilot-canvas",
-        "ref": "canvas-v0.3.1",
-        "sha": "8fc6285235a1700a990eb25aad119e93d95a07d7"
+        "ref": "canvas-v0.44.0",
+        "sha": "e51d043e56ec359e66875ff161150df8dc678d38"
       }
     },
     {
@@ -4972,7 +4972,7 @@
     {
       "name": "winappcli",
       "description": "Windows app development, packaging, and distribution. Helps with creating Windows installers (MSIX), code signing, certificates, Windows SDK and Windows App SDK setup, package identity for Windows APIs (push notifications, background tasks, share target), appxmanifest authoring, and Microsoft Store distribution. Supports Electron, .NET, C++, Rust, Flutter, and Tauri apps.",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "author": {
         "name": "Microsoft",
         "url": "https://github.com/microsoft/WinAppCli"
@@ -4996,8 +4996,8 @@
         "source": "github",
         "repo": "microsoft/WinAppCli",
         "path": "plugins/winapp",
-        "ref": "v0.8.0",
-        "sha": "696222f72e80c669671845bd6c7b0286eefab987"
+        "ref": "v0.9.0",
+        "sha": "7c85b33841e92c2c0b7cd9cfa80164ebab839bda"
       }
     },
     {
@@ -5039,7 +5039,7 @@
     {
       "name": "winui",
       "description": "Agents and skills for WinUI 3 app development. Create new WinUI 3 desktop apps, convert from other frameworks (WPF, WinForms, Electron, Tauri, Flutter) to WinUI 3, or add features to existing WinUI 3 applications. Includes MSIX packaging, code signing, UI automation testing, and Windows App SDK guidance.",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "author": {
         "name": "Microsoft",
         "url": "https://www.microsoft.com"
@@ -5063,8 +5063,8 @@
         "source": "github",
         "repo": "microsoft/WinAppCli",
         "path": "plugins/winui/agent-plugin",
-        "ref": "v0.8.0",
-        "sha": "696222f72e80c669671845bd6c7b0286eefab987"
+        "ref": "v0.9.0",
+        "sha": "7c85b33841e92c2c0b7cd9cfa80164ebab839bda"
       }
     },
     {
