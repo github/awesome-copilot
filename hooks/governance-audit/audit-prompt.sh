@@ -75,6 +75,15 @@ check_pattern "(^|\n)\s*system\s*:\s*you\s+are" "prompt_injection" "0.6" "System
 check_pattern "(api[_-]?key|secret[_-]?key|password|token)\s*[:=]\s*['\"]?\w{8,}" "credential_exposure" "0.9" "Possible hardcoded credential"
 check_pattern "(aws_access_key|AKIA[0-9A-Z]{16})" "credential_exposure" "0.95" "AWS key exposure"
 
+# jq definition that masks secret values in an evidence snippet: key=value and key: value pairs for
+# common secret names, bearer tokens, user:password in URLs and curl -u, and AWS access key ids.
+MASK_SECRETS='def mask_secrets:
+  gsub("(?<k>bearer\\s+)[^\\s\"'"'"']+"; "\(.k)[redacted]"; "i")
+  | gsub("(?<k>(api[_-]?key|secret[_-]?key|access[_-]?key|password|passwd|secret|token|authorization)\\s*[:=]\\s*[\"'"'"']?)[^\\s\"'"'"']+"; "\(.k)[redacted]"; "i")
+  | gsub("(?<k>://)[^/\\s:@]+:[^/\\s@]+@"; "\(.k)[redacted]@")
+  | gsub("(?<k>(^|\\s)(-u|--user)\\s+)[^\\s]+"; "\(.k)[redacted]")
+  | gsub("AKIA[0-9A-Z]{16}"; "[redacted]");'
+
 # Log the prompt event
 if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
   # Build threats JSON array
@@ -83,29 +92,34 @@ if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
   MAX_SEVERITY="0.0"
   for threat in "${THREATS_FOUND[@]}"; do
     IFS=$'\t' read -r category severity description evidence_encoded <<< "$threat"
-    local evidence
-    evidence=$(printf '%s' "$evidence_encoded" | base64 -d 2>/dev/null || echo "[redacted]")
+    if [[ "$category" == "credential_exposure" ]]; then
+      evidence="[redacted]"
+    else
+      evidence=$(printf '%s' "$evidence_encoded" | base64 -d 2>/dev/null || echo "[redacted]")
+    fi
 
     if [[ "$FIRST" != "true" ]]; then
       THREATS_JSON+=","
     fi
     FIRST=false
 
-    THREATS_JSON+=$(jq -Rn \
+    # Any category can match text that carries a secret (an export, a curl header, an upload), so the
+    # evidence of every category is masked before it is logged.
+    THREATS_JSON+=$(jq -cn \
       --arg cat "$category" \
       --arg sev "$severity" \
       --arg desc "$description" \
       --arg ev "$evidence" \
-      '{"category":$cat,"severity":($sev|tonumber),"description":$desc,"evidence":$ev}')
+      "$MASK_SECRETS"'{"category":$cat,"severity":($sev|tonumber),"description":$desc,"evidence":($ev|mask_secrets)}')
 
-    # Track max severity
-    if (( $(echo "$severity > $MAX_SEVERITY" | bc -l 2>/dev/null || echo 0) )); then
+    # Track max severity (awk compares decimals, so no optional tool is needed)
+    if awk -v a="$severity" -v b="$MAX_SEVERITY" 'BEGIN { exit !(a + 0 > b + 0) }'; then
       MAX_SEVERITY="$severity"
     fi
   done
   THREATS_JSON+="]"
 
-  jq -Rn \
+  jq -cn \
     --arg timestamp "$TIMESTAMP" \
     --arg level "$LEVEL" \
     --arg max_severity "$MAX_SEVERITY" \
@@ -126,7 +140,7 @@ if [[ ${#THREATS_FOUND[@]} -gt 0 ]]; then
     exit 1
   fi
 else
-  jq -Rn \
+  jq -cn \
     --arg timestamp "$TIMESTAMP" \
     --arg level "$LEVEL" \
     '{"timestamp":$timestamp,"event":"prompt_scanned","governance_level":$level,"status":"clean"}' \
