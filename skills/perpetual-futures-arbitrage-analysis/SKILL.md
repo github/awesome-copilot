@@ -15,7 +15,7 @@ Write, review, and verify quantitative code or pre-trade checks for two-legged d
 
 ## Structural Invariants and Configurable Thresholds
 
-Expose every numeric threshold (`max_quote_ttl_ms`, `max_clock_skew_ms`, `max_leg_skew_ms`, `min_coverage_pct`, `depth_multiple`, `max_funding_age_ms`, `trap_horizon_mins`, `trap_abs_pct`, `margin_risk_horizon_hours`, `max_leverage`, `shock_underlying_pct`, `basis_spike_pct`, `safety_buffer_multiple`) as an explicit, user-configurable parameter rather than a hardcoded constant. Research-sampling defaults (`20s` quote TTL, `8s` leg skew) must be tightened to latency-validated bounds (`250ms–2,000ms`) in live execution engines.
+Expose every numeric threshold (`max_quote_ttl_ms`, `max_clock_skew_ms`, `max_leg_skew_ms`, `min_coverage_pct`, `depth_multiple`, `max_funding_age_ms`, `trap_horizon_mins`, `trap_abs_pct`, `margin_risk_horizon_hours`, `max_leverage`, `shock_underlying_pct`, `basis_spike_pct`, `funding_basis_divergence_pct`, `safety_buffer_multiple`) as an explicit, user-configurable parameter rather than a hardcoded constant. Research-sampling defaults (`20s` quote TTL, `8s` leg skew) must be tightened to latency-validated bounds (`250ms–2,000ms`) in live execution engines.
 
 ### 1. Linear Contract Gate, Native-Currency Trading PnL, and Separate FX Collateral Accounting
 
@@ -79,9 +79,10 @@ total_fee_ref = Q * (
 four_leg_fee_pct   = (total_fee_ref / open_long_notional_ref) * 100
 uncovered_cost_pct = four_leg_fee_pct + four_leg_slippage_pct - expected_spread_pnl_pct
 
-# Constant-rate screening forecast (venues revise floating funding rates continuously):
-short_8h_carry_pct       = short_raw_interval_rate_pct * (8 / short_interval_hours) * ((current_short_mark_quote * entry_short_fx) / (entry_long_ask1_quote * entry_long_fx))
-long_8h_cost_pct         = long_raw_interval_rate_pct  * (8 / long_interval_hours)  * ((current_long_mark_quote  * entry_long_fx)  / (entry_long_ask1_quote * entry_long_fx))
+# Constant-rate screening forecast using each venue's documented funding-valuation basis
+# (e.g., normalized oraclePx on Hyperliquid vs. normalized markPrice on Binance/Bybit/OKX):
+short_8h_carry_pct       = short_raw_interval_rate_pct * (8 / short_interval_hours) * ((current_short_funding_basis_quote * entry_short_fx) / (entry_long_ask1_quote * entry_long_fx))
+long_8h_cost_pct         = long_raw_interval_rate_pct  * (8 / long_interval_hours)  * ((current_long_funding_basis_quote  * entry_long_fx)  / (entry_long_ask1_quote * entry_long_fx))
 net_8h_funding_carry_pct = short_8h_carry_pct - long_8h_cost_pct
 
 if uncovered_cost_pct <= 0:
@@ -101,13 +102,13 @@ An early funding debit on Venue A cannot be paid out of a later funding credit o
 1. **Validate fresh funding metadata and strictly future clocks on both legs**: require `-max_clock_skew_ms <= now_ms - leg_funding_ts_ms <= max_funding_age_ms` (default `120_000` ms) and `now_ms < leg_next_settlement_ts_ms <= now_ms + leg_interval_ms`. Otherwise mark trap status `UNVERIFIED`.
 2. **Initialize totals to zero before iteration** (`running_net_pct = 0.0`, `worst_cumulative_net_pct = 0.0`) so empty windows without settlements inside `(now_ms, now_ms + trap_horizon_ms]` are well-defined:
    - Step through ordered distinct settlement timestamps `t` in `(now_ms, now_ms + trap_horizon_ms]` using settlement-specific forecast rates `rate_pct(leg, t)` (or current `raw_interval_rate_pct` in constant-rate screening mode, refreshed as estimates change).
-   - Sum net reference-currency payout `delta_net_pct(t)` occurring at `t` (positive `rate_pct` = longs pay shorts, scaled by `(current_leg_mark_quote * leg_fx) / (entry_long_ask1_quote * entry_long_fx)`), update `running_net_pct += delta_net_pct(t)`, and update `worst_cumulative_net_pct = min(worst_cumulative_net_pct, running_net_pct)`.
+   - Sum net reference-currency payout `delta_net_pct(t)` occurring at `t` (positive `rate_pct` = longs pay shorts, scaled by `(current_leg_funding_basis_quote * leg_fx) / (entry_long_ask1_quote * entry_long_fx)`, where `current_leg_funding_basis_quote` is each venue's normalized funding-valuation price — e.g., `oraclePx` on Hyperliquid and `markPrice` on Binance/Bybit/OKX), update `running_net_pct += delta_net_pct(t)`, and update `worst_cumulative_net_pct = min(worst_cumulative_net_pct, running_net_pct)`.
    - After the loop finishes, assign `total_horizon_net_pct = running_net_pct` (for reporting; note `worst_cumulative_net_pct <= total_horizon_net_pct` always holds).
 3. **Reject as `FUNDING_TRAP`** whenever `worst_cumulative_net_pct <= -trap_abs_pct` (default `0.15`, catching a `-0.20%` debit at `+10m` even if `+0.30%` settles at `+30m`) **or** (`gross_open_spread_pct > 0` and `worst_cumulative_net_pct <= -0.5 * gross_open_spread_pct`).
 
-### 5. Current-Mark Margin Stress Test, Horizon Funding Reserves, and Venue `ADL` Scales
+### 5. Current-Mark Margin Stress Test, Venue Funding-Valuation Reserves, and Venue `ADL` Scales
 
-Unrealized gains on Venue A never collateralize Venue B. Keep Section 4's short `45m` trap check separate from margin sizing: apply price + basis shocks directly to **normalized current venue mark prices** (`current_long_mark_quote`, `current_short_mark_quote` — never starting the shock from stale entry prices when marks have already moved adversely), use **actual average entry fill prices** (`long_entry_fill_vwap_quote`, `short_entry_fill_vwap_quote` once opened, or projected opening VWAP estimates `open_long_vwap_quote`, `open_short_vwap_quote` pre-entry — never `Ask1 / Bid1` benchmarks that omit opening slippage) as the position PnL cost basis, and recompute each venue's own un-netted **gross funding-reserve debits over the full configured `margin_risk_horizon_hours`** using the **stressed scenario settlement marks** and adverse funding-rate assumptions:
+Unrealized gains on Venue A never collateralize Venue B. Keep Section 4's short `45m` trap check separate from margin sizing: apply price + basis shocks directly to **normalized current venue mark prices** (`current_long_mark_quote`, `current_short_mark_quote`) for unrealized trading PnL and maintenance margin (`mmr`), use **actual average entry fill prices** (`actual_*_fill_vwap_quote` once opened, or `open_*_vwap_quote` pre-entry) as the PnL cost basis, and model **venue-documented funding-valuation prices separately** (`current_leg_funding_basis_quote`, e.g., normalized `oraclePx` on Hyperliquid vs. normalized `markPrice` on mark-notional CEXs) when reserving un-netted gross funding debits over `margin_risk_horizon_hours`. Because an oracle funding basis can lag above a crashing long mark (or settle before the drop) and surge during a short squeeze, use conservative stressed funding-valuation prices (`long_stressed_funding_basis_quote`, `short_stressed_funding_basis_quote`) that allow for oracle-vs-mark divergence (`funding_basis_divergence_pct`, default `>= 0`) and never under-reserve relative to current funding valuation basis:
 
 ```text
 down_shock_pct = min(99.9, shock_underlying_pct + basis_spike_pct)
@@ -116,11 +117,23 @@ up_shock_pct   = shock_underlying_pct + basis_spike_pct
 long_entry_cost_quote     = actual_long_fill_vwap_quote  if position_open else open_long_vwap_quote
 short_entry_cost_quote    = actual_short_fill_vwap_quote if position_open else open_short_vwap_quote
 
+# Trading PnL and maintenance margin always follow stressed venue mark prices:
 long_stressed_mark_quote  = current_long_mark_quote  * (1 - down_shock_pct / 100)
 short_stressed_mark_quote = current_short_mark_quote * (1 + up_shock_pct   / 100)
 
-long_horizon_funding_reserve_quote  = sum_over_margin_horizon(Q * long_stressed_mark_quote  * max(0, +adverse_long_rate_t))
-short_horizon_funding_reserve_quote = sum_over_margin_horizon(Q * short_stressed_mark_quote * max(0, -adverse_short_rate_t))
+# Venue-documented funding valuation basis (oraclePx on Hyperliquid; markPrice on mark-notional CEXs),
+# conservatively upper-bounded for debit sizing across pre-drop/lagging-oracle and squeeze paths:
+long_stressed_funding_basis_quote  = max(
+    current_long_funding_basis_quote  * (1 + funding_basis_divergence_pct / 100),
+    long_stressed_mark_quote          * (1 + funding_basis_divergence_pct / 100),
+)
+short_stressed_funding_basis_quote = max(
+    current_short_funding_basis_quote * (1 + (up_shock_pct + funding_basis_divergence_pct) / 100),
+    short_stressed_mark_quote         * (1 + funding_basis_divergence_pct / 100),
+)
+
+long_horizon_funding_reserve_quote  = sum_over_margin_horizon(Q * long_stressed_funding_basis_quote  * max(0, +adverse_long_rate_t))
+short_horizon_funding_reserve_quote = sum_over_margin_horizon(Q * short_stressed_funding_basis_quote * max(0, -adverse_short_rate_t))
 
 long_stressed_equity_quote  = long_collateral_haircut_quote  + Q * (long_stressed_mark_quote  - long_entry_cost_quote)  - long_horizon_funding_reserve_quote  - long_fee_buffer_quote
 short_stressed_equity_quote = short_collateral_haircut_quote + Q * (short_entry_cost_quote - short_stressed_mark_quote) - short_horizon_funding_reserve_quote - short_fee_buffer_quote
@@ -134,7 +147,7 @@ require short_stressed_equity_quote >= safety_buffer_multiple * (Q * short_stres
 
 ## Worked Copilot Code-Audit Example (Independently Verified)
 
-When auditing a naive two-leg screener for `Q = 1` linear perpetual (`trap_horizon_mins = 45`, `trap_abs_pct = 0.15`, `depth_multiple = 1.0`, `0.10%` taker fee per fill, top-of-book `four_leg_slippage_pct = 0`, `entry_fx = exit_fx = 1.0`) with Long Venue A (`ask1 = 100.00`, `ask1_qty = 1.5`, `mark = 100.00`, `+0.20%` `1h` funding in `+10m`) and Short Venue B (`bid1 = 101.00`, `bid1_qty = 0.9`, `mark = 101.00`, `+0.30%` `8h` funding in `+30m`), closing at `bid1 = 104.95 / ask1 = 105.05`:
+When auditing a naive two-leg screener for `Q = 1` linear perpetual (`trap_horizon_mins = 45`, `trap_abs_pct = 0.15`, `depth_multiple = 1.0`, `0.10%` taker fee per fill, top-of-book `four_leg_slippage_pct = 0`, `entry_fx = exit_fx = 1.0`) with Long Venue A (`ask1 = 100.00`, `ask1_qty = 1.5`, `funding_basis = oraclePx = 100.00`, `mark = 100.00`, `+0.20%` `1h` funding in `+10m`) and Short Venue B (`bid1 = 101.00`, `bid1_qty = 0.9`, `funding_basis = markPrice = 101.00`, `mark = 101.00`, `+0.30%` `8h` funding in `+30m`), closing at `bid1 = 104.95 / ask1 = 105.05`:
 
 - **Bug 1 caught (Price-only depth omission, plus separate `0.995` notional counterexample)**: In this `bid1_qty = 0.9` scenario, only a price-only screener falsely accepts `bid1 = 101.00` (a naive quote-notional check `101.00 * 0.9 = 90.90 < 100.00` already rejects `0.9`, as does `short_bid1_underlying_qty = 0.9 < 1.0 * Q`). Separately, changing `bid1_qty` to `0.995` demonstrates why the quote-notional shortcut itself is defective: `101.00 * 0.995 = 100.495 >= 100.00` falsely passes against long entry notional even though `0.995 < 1.0 * Q` cannot fill `Q` at `Bid1`.
 - **Bug 2 caught (Chronological prefix `FUNDING_TRAP`)**: Naive horizon netting computes `-0.20% * (100/100) + 0.30% * (101/100) = +0.1030%` and misses the trap, whereas chronological prefix tracking (`running_net_pct = 0.0 -> -0.2000%` at `t = +10m`) records `worst_cumulative_net_pct = -0.2000% <= -0.1500%` -> **flagged `FUNDING_TRAP` and rejected**.
