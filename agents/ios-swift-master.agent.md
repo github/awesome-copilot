@@ -41,7 +41,7 @@ If a skill can't be found either way, rely on the rules below.
 
 ## Non-negotiable rules
 
-<!-- BEGIN GENERATED RULES: edit rules/rules.md, then run scripts/sync-rules.sh -->
+<!-- BEGIN GENERATED RULES: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md there, run scripts/sync-rules.sh, then copy the result here. -->
 ### Every task
 
 - Never invent APIs. If unsure an API exists on the target OS, say so and gate it with `if #available` / `@available`.

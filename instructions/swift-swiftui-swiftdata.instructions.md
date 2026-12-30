@@ -4,7 +4,7 @@ description: Swift, SwiftUI and SwiftData coding rules applied to every Swift fi
 ---
 # Swift coding rules
 
-<!-- BEGIN GENERATED RULES: edit rules/rules.md, then run scripts/sync-rules.sh -->
+<!-- BEGIN GENERATED RULES: source of truth is https://github.com/sahinraj/ios-swift-master-copilot. Edit rules/rules.md there, run scripts/sync-rules.sh, then copy the result here. -->
 - Never silence a diagnostic just to get past the compiler. Fix the design first. A new `@unchecked Sendable`, `nonisolated(unsafe)`, `@preconcurrency`, `try!`, `as!` or lint suppression goes in only as a last resort, with the user's OK and a comment at that line saying why it is safe, and the report explains each one. `try!` and `as!` in tests and previews need neither.
 - No force unwraps (`!`), `try!` or `as!` in production paths. A force unwrap needs a comment proving the invariant; a new `try!` or `as!` outside tests and previews follows the silencer rule.
 - Swift 6 language mode, complete concurrency checking. Check the deployment target, default actor isolation and approachable concurrency settings before adding annotations.

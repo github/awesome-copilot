@@ -99,15 +99,18 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 #     bearer token, or a long quoted run of base64 or hex),
 #   - it continues a multi-line string literal that a secret-named line opened, or
 #   - it continues an expression that a secret-named line started: a value after
-#     "=" or ":", a "+" or "??" at the end of a line or the start of the next, or
-#     an open "(" or "[", until the expression ends, or the body of a secret
-#     declared with braces (a computed property or a closure) to its "}".
+#     "=" or ":", a "=" that starts the next line, a "+" or "??" at the end of a
+#     line or the start of the next, or an open "(" or "[", until the expression
+#     ends, past comments of either kind, or the body of a secret declared with
+#     braces (a computed property, a closure or a function named after a secret
+#     that returns a value) to its "}", with the "{" on the same line or the next.
 # The diff holds only changed lines, so a line added inside a multi-line literal
 # whose opening line did not change is hidden only when it looks like a key
 # itself. Long quoted runs and long base64-like runs are hidden too, so a hash
 # in a string can be listed as a possible secret.
-# Only added Swift lines are ever printed. Other files, such as plists, .xcconfig
-# and .env files, are listed by name only.
+# Only added Swift lines are ever printed, and in those a quoted value with no
+# spaces shows as "***", so a secret the rules above miss is still not printed.
+# Other files, such as plists, .xcconfig and .env files, are listed by name only.
 SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secret|token|api[_-]?key|(access|private|signing|auth|client|encryption|master|session|license|account|app|consumer|subscription|service|webhook|shared[_-]?access)[_-]?key|connection[_-]?string|credential|authorization|bearer'
 # The secrets rule lists a secret-named key given a literal value: let, var,
 # static, typed (String, String?, String!), raw (#"..."#), multi-line ("""),
@@ -138,6 +141,35 @@ AWK_SHOW='function longrun(t,   r, m) {
 # A secret expression can run over several lines: "+" or "??" at the end of a
 # line or the start of the next, an open "(" or "[", or a value after "=" or
 # ":". Each line of it is hidden until the expression ends, comments included.
+# strip removes comments outside string literals: "//" to the end of the line
+# and "/* */", which can run over several lines (hcom is set while one is open).
+function strip(s,   out, i, n, c, inq) {
+  out = ""; n = length(s); inq = 0
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (hcom) {
+      if (c == "*" && substr(s, i + 1, 1) == "/") { hcom = 0; i++ }
+      continue
+    }
+    if (inq) {
+      out = out c
+      if (c == "\\") { out = out substr(s, i + 1, 1); i++ }
+      else if (c == "\"") inq = 0
+      continue
+    }
+    if (c == "/" && substr(s, i + 1, 1) == "/") break
+    if (c == "/" && substr(s, i + 1, 1) == "*") { hcom = 1; i++; continue }
+    if (c == "\"") inq = 1
+    out = out c
+  }
+  return out
+}
+# bdelta is the braces a line opens minus those it closes, outside literals.
+function bdelta(s,   o, c) {
+  gsub(/"([^"\\]|\\.)*"/, "", s)
+  o = gsub(/[{]/, "", s); c = gsub(/[}]/, "", s)
+  return o - c
+}
 function hdelta(s,   o, c) {
   gsub(/"([^"\\]|\\.)*"/, "", s)
   o = gsub(/[(\[]/, "", s); c = gsub(/[)\]]/, "", s)
@@ -189,57 +221,86 @@ function tq(s, inside,   p, k, n, d, c) {
 # When a literal closes inside a continued expression or a body, hiding goes
 # on until that expression or body ends.
 function tqclose(   r) {
-  r = tqrest; sub(/[[:space:]]+\/\/.*$/, "", r)
+  r = strip(tqrest)
   hdepth += hdelta(r)
   hstate = hmore(r) ? 1 : 3
 }
-function hidden(file, line, text,   h, q, lc, t, blank) {
+function hidden(file, line, text,   h, q, lc, t, blank, fn) {
   if (file != hf || line != hl + 1) { hstate = 0; hdepth = 0; hbrace = 0; hraw = 0 }
+  if (hstate == 0) hcom = 0
   hf = file; hl = line; hcont = 0; h = 0
-  t = text; gsub(/"""/, "", t); q = tq(text, hstate == 2)
-  sub(/[[:space:]]+\/\/.*$/, "", t)
+  q = tq(text, hstate == 2)
+  t = text; gsub(/"""/, "", t)
+  if (hstate != 2) t = strip(t)
   lc = tolower(text)
-  blank = (text ~ /^[[:space:]]*($|\/\/|\/\*|\*)/)
+  # A line that is only a comment, or empty, but not one that holds a """.
+  blank = (t ~ /^[[:space:]]*$/ && !index(text, "\"\"\""))
   if (hstate == 2) { h = 1; if (q) { tqclose(); q = 0 } }
   else if (hstate == 1) {
     h = 1
     if (blank) return h
     hcont = 1
+    # A brace that opens inside the expression, such as a closure on its own
+    # line, keeps the expression open to its "}".
+    if (!hbrace && bdelta(t) > 0) hbrace = 1
     hdepth += hdelta(t)
     if (q) { hstate = 2; q = 0 }
     else hstate = hmore(t) ? 1 : 3
   }
   else if (hstate == 3 && !blank) {
-    if (text ~ /^[[:space:]]*([+*%.,?:|&-]|\/[^\/*])/) {
+    # The next code line goes on with the expression when it starts with an
+    # operator, "=" (a value after a type or a comment) or "{" (a body on its
+    # own line). Comments between them are skipped.
+    if (t ~ /^[[:space:]]*([+*%.,?:|&={\/-])/) {
       h = 1; hcont = 1
+      if (!hbrace && bdelta(t) > 0) hbrace = 1
       hdepth += hdelta(t)
       if (q) { hstate = 2; q = 0 }
       else hstate = hmore(t) ? 1 : 3
     }
-    else { hstate = 0; hdepth = 0 }
+    else { hstate = 0; hdepth = 0; hbrace = 0 }
   }
   if (lc ~ ENVIRON["SECRET_KEY_RE"] || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text)) {
     h = 1
     if (q) { hbrace = 0; hdepth = hdelta(t); hstate = 2 }
     else if (lc ~ ENVIRON["SECRET_KEY_RE"] && hstate != 1 && hstate != 2) {
-      # A secret declared with a body, such as a computed property or a
-      # closure ("var apiKey: String {", "let token = {"), is hidden to its "}".
-      # An assignment that opens a body ("password = switch mode {") counts too.
-      hbrace = ((lc ~ /(^|[^a-z0-9_])(var|let)[[:space:]]/ || t ~ /(^|[^=!<>])=([^=]|$)/) \
-        && t ~ /[{][[:space:]]*$/)
+      # A secret with a body is hidden to its "}": a computed property or a
+      # closure ("var apiKey: String {", "let token = { () -> String in",
+      # "let key = make { seed in"), an assignment that opens a body
+      # ("password = switch mode {"), and a function named after a secret that
+      # returns a value ("func apiKey() -> String {"). A function that returns
+      # nothing still shows its body.
+      fn = ""
+      if (match(lc, /func[[:space:]]+[a-z0-9_]+/)) { fn = substr(lc, RSTART, RLENGTH); sub(/^func[[:space:]]+/, "", fn) }
+      hbrace = ((lc ~ /(^|[^a-z0-9_])(var|let)[[:space:]]/ || t ~ /(^|[^=!<>])=([^=]|$)/ \
+        || (fn ~ ENVIRON["SECRET_KEY_RE"] && t ~ /->/)) && bdelta(t) > 0)
       hdepth = hdelta(t); hstate = hmore(t) ? 1 : 3
     }
   }
   return h
 }
 function secretdecl(text) {
-  return (tolower(text) ~ ENVIRON["SECRET_DECL_RE"] || (hcont && text ~ /^[[:space:]]*(return[[:space:]]+)?#*"/) \
+  return (tolower(text) ~ ENVIRON["SECRET_DECL_RE"] || (hcont && text ~ /^[[:space:]]*(return[[:space:]]+|=[[:space:]]*)?#*"/) \
     || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text))
+}
+# mask hides the text of every quoted value with no spaces in it, which is
+# how keys and tokens look, so a secret the tracking above missed is still
+# not printed. Quoted text with spaces, such as a message, is kept.
+function mask(s,   out, m) {
+  out = ""
+  while (match(s, /"([^"\\]|\\.)*"/)) {
+    m = substr(s, RSTART, RLENGTH)
+    if (RLENGTH > 2 && m !~ /[[:space:]]/) m = "\"***\""
+    out = out substr(s, 1, RSTART - 1) m
+    s = substr(s, RSTART + RLENGTH)
+  }
+  if (match(s, /"[^"[:space:]]+/)) s = substr(s, 1, RSTART) "***"
+  return out s
 }
 function show(file, line, text, h) {
   if (h) return sprintf("`%s:%d` (line not shown, it may hold a secret)", file, line)
   sub(/^[[:space:]]+/, "", text)
-  return sprintf("`%s:%d` %s", file, line, substr(text, 1, 140))
+  return sprintf("`%s:%d` %s", file, line, substr(mask(text), 1, 140))
 }'
 secret_env() {  # secret_env <command...>: runs it with the secret patterns set
   SECRET_KEY_RE="$SECRET_KEY_RE" SECRET_DECL_RE="$SECRET_DECL_RE" SECRET_VALUE_RE="$SECRET_VALUE_RE" "$@"

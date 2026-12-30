@@ -101,12 +101,25 @@ done
 
 # ------------------------------------------------------------ build settings
 # setting <KEY>: each distinct value with the number of places it is set.
+# A conditional setting, such as "SWIFT_VERSION[sdk=iphoneos*]" = 6.0 in a
+# project file or SWIFT_VERSION[config=Release][arch=*] = 6.0 in an .xcconfig,
+# is listed with its condition, since it applies only where that matches.
 setting() {
   [ -s "$TMP/settings.txt" ] || return 0
   tr '\n' '\0' < "$TMP/settings.txt" \
-    | xargs -0 grep -hE -- "^[[:space:]]*\"?$1\"?(\[[^]]*\])?[[:space:]]*=" /dev/null 2>/dev/null \
+    | xargs -0 grep -hE -- "^[[:space:]]*\"?$1(\[[^]]*\])*\"?[[:space:]]*=" /dev/null 2>/dev/null \
     | sed -E 's/[[:space:]]*\/\/.*$//; s/[[:space:]]*;[[:space:]]*$//' \
-    | sed -E 's/^([^=[]*)\[[^]]*\]/\1/; s/^[^=]*=[[:space:]]*//; s/^"//; s/"$//' \
+    | awk '{
+        s = $0; cond = ""
+        sub(/^[[:space:]]*"?[A-Za-z0-9_]+/, "", s)
+        while (substr(s, 1, 1) == "[" && (p = index(s, "]")) > 0) {
+          cond = cond substr(s, 1, p); s = substr(s, p + 1)
+        }
+        sub(/^"?[[:space:]]*=[[:space:]]*/, "", s)
+        sub(/^"/, "", s); sub(/"$/, "", s)
+        if (cond != "") s = s " for `" cond "`"
+        print s
+      }' \
     | sort | uniq -c | sort -rn \
     | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "%s (%d)\n", $0, n }'
 }
@@ -135,8 +148,8 @@ if [ -s "$TMP/settings.txt" ]; then
   fi
   echo
   tr '\n' '\0' < "$TMP/settings.txt" \
-    | xargs -0 grep -hoE -- 'SWIFT_UPCOMING_FEATURE_[A-Z0-9_]+"?[[:space:]]*=[[:space:]]*[A-Za-z]+' /dev/null 2>/dev/null \
-    | sed -E 's/"//g; s/[[:space:]]*=[[:space:]]*/ = /' | sort | uniq -c \
+    | xargs -0 grep -hoE -- 'SWIFT_UPCOMING_FEATURE_[A-Z0-9_]+(\[[^]]*\])*"?[[:space:]]*=[[:space:]]*[A-Za-z]+' /dev/null 2>/dev/null \
+    | sed -E 's/"//g; s/[[:space:]]*=[[:space:]]*([A-Za-z]+)$/ = \1/' | sort | uniq -c \
     | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "`%s` (%d)\n", $0, n }' > "$TMP/upcoming.txt"
   echo "Upcoming feature flags:"
   show "$TMP/upcoming.txt"
