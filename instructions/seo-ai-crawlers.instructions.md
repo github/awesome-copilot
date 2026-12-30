@@ -20,8 +20,9 @@ applyTo: '**/*.html, **/*.tsx, **/*.jsx, **/*.astro, **/*.vue, **/*.svelte, **/r
 - Optional `llms.txt`: a short summary with links to the main docs pages.
 
 ## Structured data
-- JSON-LD that matches visible content (`Organization`, `WebSite`, `SoftwareApplication`, `Article`, `FAQPage` only where the page has FAQs). Never invent ratings, prices, addresses or image paths.
+- JSON-LD that describes what the page shows. Pick the schema.org types that fit the site (`Organization`, `WebSite`, `Product`, `SoftwareApplication`, `Article`, `LocalBusiness` and so on), and use `FAQPage` only where the page has visible FAQs. Never invent ratings, prices, addresses or image paths.
 
 ## Check before deploy
+Replace `https://example.com` with the site's production URL (the one canonicals point to), or read it from the project's config or environment.
 - `npx -y @rankcli/cli@0.0.76 audit --dir dist --url https://example.com -o llm` (build output)
 - `npx -y @rankcli/cli@0.0.76 audit -u https://example.com --fail-on error` (exits 1 in CI). Keep the version pinned in CI (or add `@rankcli/cli` to devDependencies) so the run is repeatable and `npx` never prompts.
