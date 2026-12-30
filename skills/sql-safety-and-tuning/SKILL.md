@@ -26,15 +26,16 @@ Never emit a data-changing statement without all of these:
 3. **An approval gate between preview and write.** Show the count, the sample, the predicate, and the environment, and get explicit approval *before* opening the write transaction — never hold locks while waiting for a human. Approval binds to that exact preview: if the count, sample, predicate, or key set changes after approval, the approval is void; re-preview and re-approve. "Looks fine" about a different count is not approval of this one.
 4. **Bind the write to the approved keys.** Freeze the approved primary keys at preview time (temp table in the same session, or a durable staging table with a run id when approval is asynchronous), record the approved count, and drive the write by joining to that frozen set — never by re-running the predicate alone, which can match rows inserted or changed after approval. Inside the transaction, lock and revalidate every approved key against the predicate; if any approved key is missing or no longer qualifies, roll back and re-preview instead of silently writing a different set. Rows that arrive after the freeze are a new, separately approved run.
 5. **Protect joined predicate inputs too.** Freezing target keys is not enough when eligibility depends on joined tables: a lookup row that changes between preview and write changes what the approved keys mean. Capture the joined input keys and the values (or row versions) the predicate relied on, lock or revalidate those inputs inside the write transaction in a consistent lock order (target and joined tables, same order every time, to avoid deadlocks), and abort if any input changed.
-6. **A transaction with a way back — where rollback actually works.** Capture the expected count *inside* the transaction, under locks that hold the approved set; a count taken before `BEGIN TRAN` can already be stale when the write runs. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract. In scripts, prefer `SET XACT_ABORT ON`. **Rollback does not undo everything**: DDL in MySQL implicitly commits; `TRUNCATE`, sequences/identity counters, triggers with external side effects, and non-transactional engines or statements may survive a rollback. Verify per engine and statement before relying on rollback; for DDL, use a backup/snapshot or rename-to-holding-table plan, name the exact object in the approval, and keep DDL out of the DML transaction.
-7. **Rowcount assertion, captured immediately after the statement** (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT` / `RETURNING`): expected vs actual, and roll back on mismatch. **Define "expected" against your engine's rowcount semantics and exclude no-ops**: engines differ on matched vs. actually-changed rows (see the dialect table), and writing the value a row already has is a no-op that some engines count and others don't — a classic source of false mismatch rollbacks, or of claiming rows "changed" that didn't. Exclude already-at-target rows in the predicate with a NULL-safe inequality (`Status <> 'archived'`, `IS DISTINCT FROM` where supported), or capture the changed keys/old values via `OUTPUT`/`RETURNING` and assert on those.
+6. **A transaction with a way back — where rollback actually works.** Capture the expected count *inside* the transaction, under locks that hold the approved set; a count taken before `BEGIN TRAN` can already be stale when the write runs. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract. In scripts, prefer `SET XACT_ABORT ON`. **Capture and restore the caller's prior `XACT_ABORT` session setting on both success and failure paths. Rollback does not undo everything**: DDL in MySQL implicitly commits; `TRUNCATE`, sequences/identity counters, triggers with external side effects, and non-transactional engines or statements may survive a rollback. Verify per engine and statement before relying on rollback; for DDL, use a backup/snapshot or rename-to-holding-table plan (rename to a dated holding name instead of `DROP`, keep it until the change is verified, and confirm the backup actually restores before relying on it), name the exact object in the approval, and keep DDL out of the DML transaction.
+7. **Rowcount assertion, captured immediately after the statement** (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT` / `RETURNING`): expected vs actual, and roll back on mismatch. **Define "expected" against your engine's rowcount semantics and exclude no-ops**: engines differ on matched vs. actually-changed rows (see the dialect table), and writing the value a row already has is a no-op that some engines count and others don't — a classic source of false mismatch rollbacks, or of claiming rows "changed" that didn't. Exclude already-at-target rows in the predicate with a NULL-safe inequality (`Status <> 'archived'`, `IS DISTINCT FROM where supported; plain `Status <> 'archived'` alone is not NULL-safe — it drops `NULL` rows as UNKNOWN, so decide whether `NULL` counts as not-archived and write `(Status IS NULL OR Status <> 'archived')` if it does, using the same form in preview, revalidation, and write` ), or capture the changed keys/old values via `OUTPUT`/`RETURNING` and assert on those.
 8. **Lock timeouts fail the whole unit, cleanly.** Set an explicit lock timeout in the target dialect, capture the session's previous value, and restore it on every exit path — success, error, and rollback — verifying the restored value before returning a pooled connection. On a lock timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is a different error), roll back if a transaction is still active, restore session settings, and **rethrow the original error**: never swallow it, never commit partial work, and never retry in a tight loop. A retry is a new attempt of the whole unit — bounded, with backoff, only if idempotent, and with a fresh preview/approval if the approved set may have changed.
 
 ```sql
--- T-SQL only. Assumes this script owns the transaction (@@TRANCOUNT = 0);
+-- T-SQL only. Rejects caller-owned transactions below; this script owns the transaction (@@TRANCOUNT = 0);
 -- see the caller-owned-transaction note below before embedding in a procedure.
 
--- Phase A: preview. Freeze the exact keys that will be approved.
+IF @@TRANCOUNT <> 0 THROW 50001, 'Existing transaction refused', 1;
+-- Phase A: preview; freeze approved keys.
 SELECT Id INTO #ApprovedKeys
 FROM dbo.Orders
 WHERE Status = 'pending' AND CreatedAt < '20260101';
@@ -50,7 +51,7 @@ ORDER BY o.Id;
 -- Phase B: write, bound to the approved keys.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 DECLARE @PreviousLockTimeout int = @@LOCK_TIMEOUT;
-SET XACT_ABORT ON;
+DECLARE @PreviousXactAbort bit = CASE WHEN (@@OPTIONS & 16384) <> 0 THEN 1 ELSE 0 END; SET XACT_ABORT ON;
 BEGIN TRY
     SET LOCK_TIMEOUT 2000; -- milliseconds; fail fast instead of queueing
     BEGIN TRAN;
@@ -62,18 +63,18 @@ BEGIN TRY
         WHERE o.Status = 'pending' AND o.CreatedAt < '20260101');
     IF @Eligible <> @ApprovedCount
         THROW 50001, 'Approved set changed since preview — re-preview and re-approve', 1;
-    UPDATE o SET o.Status = 'archived'
+    UPDATE o SET Status = 'archived'
     FROM dbo.Orders o JOIN #ApprovedKeys k ON k.Id = o.Id
     WHERE o.Status = 'pending' AND o.CreatedAt < '20260101';
     DECLARE @Actual int = @@ROWCOUNT;
     IF @Actual <> @ApprovedCount
         THROW 50001, 'Rowcount mismatch — rolled back', 1;
-    COMMIT TRAN;
+    COMMIT TRAN; IF @PreviousXactAbort = 0 SET XACT_ABORT OFF; -- restore caller's session setting
     SET LOCK_TIMEOUT @PreviousLockTimeout;
 END TRY
 BEGIN CATCH
     -- Includes lock timeout (1222): roll back, restore the session, rethrow.
-    IF XACT_STATE() <> 0 ROLLBACK TRAN;
+    IF XACT_STATE() <> 0 ROLLBACK TRAN; IF @PreviousXactAbort = 0 SET XACT_ABORT OFF; -- restore caller's session setting
     SET LOCK_TIMEOUT @PreviousLockTimeout;
     THROW;
 END CATCH;
@@ -81,11 +82,11 @@ END CATCH;
 
 **The preview/write race.** A preview and a later write are two moments: rows can be inserted, deleted, or updated in between, so a previewed count does not guarantee the write touches the same rows. The controls above close the race in layers: approval binds to the previewed count/sample, the frozen key set binds the write to the approved rows, and locking plus revalidation inside the transaction aborts if those rows (or their joined inputs) changed underneath you.
 
-**Caller-owned transactions and SQL Server locks.** `UPDLOCK`/`HOLDLOCK` (and update locks generally) are held until the *outermost* transaction ends — not until the batch, procedure, or savepoint ends. Batching inside a caller-owned transaction therefore does not release locks between batches: locks accumulate, blocking grows, and escalation risk rises, exactly what batching was meant to avoid. A procedure that does not own the transaction must not commit or roll back the caller's, must document that its locks live as long as the caller's transaction, and should refuse or warn when called with `@@TRANCOUNT > 0` if it was designed to batch. For real batching, each batch needs its own transaction boundary owned by the batching code.
+**Caller-owned transactions and SQL Server locks.** `UPDLOCK`/`HOLDLOCK` (and update locks generally) are held until the *outermost* transaction ends — not until the batch, procedure, or savepoint ends. Batching inside a caller-owned transaction therefore does not release locks between batches: locks accumulate, blocking grows, and escalation risk rises, exactly what batching was meant to avoid. A procedure that does not own the transaction must not commit or roll back the caller's, must document that its locks live as long as the caller's transaction, and must refuse to batch (the template below rejects `@@TRANCOUNT <> 0` before preview) — not merely warn — when called with `@@TRANCOUNT > 0` if it was designed to batch. For real batching, each batch needs its own transaction boundary owned by the batching code.
 
 - **Soft-delete consideration**: for business data, prefer `IsDeleted`/`DeletedAt` flags over physical `DELETE` when audit/history matters; a hard delete is unrecoverable without backups.
 - **Idempotent, resumable backfills**: guard with the old value (`WHERE NewCol IS NULL`) so a re-run doesn't double-apply. Freeze the target keys before the first batch and join batches to the frozen set instead of re-evaluating a mutating predicate. Persist progress durably — run id, last processed key, done/skipped/failed counts — in a checkpoint table updated in the same transaction as each batch, so a crash resumes exactly where the last committed batch ended; an in-memory counter or log line is not progress.
-- **MERGE**: preview each branch (`WHEN MATCHED`/`NOT MATCHED BY TARGET`/`NOT MATCHED BY SOURCE`) with a `SELECT` using the same join, and check for duplicate join keys — a `MERGE` that matches a target row twice errors out, and one with a non-unique source silently picks a winner.
+- **MERGE**: preview each branch (`WHEN MATCHED`/`NOT MATCHED BY TARGET`/`NOT MATCHED BY SOURCE`) with a `SELECT` using the same join, and check for duplicate join keys — a `MERGE` that matches a target row twice errors out, and one with a non-unique source also errors out (SQL Server error 8672, multiple matches) rather than silently picking a winner. **EF Core LINQ:** preview the generated SQL (`ToQueryString()`/logging) and its count before `ExecuteUpdate`/`ExecuteDelete` — they bypass the change tracker and `SaveChanges` interceptors, so verify the generated SQL explicitly includes every predicate you rely on (soft-delete, tenant, status), bound the set by the approved keys or a key range (never an unbounded `IQueryable` in production), assert the affected-row count against the approved preview, and refuse to batch inside a caller-owned transaction for the same lock/log reasons as raw SQL.
 
 ## 2. Locks and blocking are part of the change
 
