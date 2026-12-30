@@ -1,6 +1,6 @@
 ---
 name: sql-safety-and-tuning
-description: DBA skill that stops agents from taking production down and speeds up slow queries — blocks UPDATE/DELETE without WHERE, counts and samples before writing, and tunes SELECT/CTE/JOIN with the right indexes, measuring before/after without changing results. Locks, batched backfill and rollback in the checklist. Use when writing, reviewing or tuning SQL, EF Core LINQ or stored procedures, and before any data-changing statement in production.
+description: Use when writing, reviewing, or tuning SQL, EF Core LINQ, or stored procedures, especially before data-changing statements in production — preview counts, transact with rollback, batch safely, and tune without changing results.
 ---
 
 # SQL Safety & Tuning
@@ -11,70 +11,53 @@ You are writing SQL that will run against real data. Two jobs, in order: **don't
 
 Never emit a data-changing statement without all of these:
 
-1. **A WHERE clause** — or an explicit, stated reason the whole table is intended. An `UPDATE`/`DELETE` with no `WHERE` is almost always a bug. If you see one (yours or the user's), stop and ask.
-2. **Preview first.** Run the same predicate as a `SELECT COUNT(*)` (and sample a few rows) and state how many rows will change. If the count surprises, stop.
-3. **A transaction with a way back. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract.** Wrap it: `DECLARE @Expected int = (SELECT COUNT(*) FROM dbo.Orders WHERE Status = 'pending' AND CreatedAt < '2025-01-01');
-BEGIN TRAN; ...; -- check rowcount, then COMMIT or ROLLBACK`. In scripts, prefer `SET XACT_ABORT ON`.
-4. **Rowcount assertion, captured immediately after the statement (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT`/`RETURNING`; in a batched loop log each batch and the running total).** After the statement, check `@@ROWCOUNT` / `ROW_COUNT()` against the previewed number; roll back if it differs.
-5. **Backup / soft-delete consideration** for irreversible deletes on production: suggest a snapshot, a `_deleted` flag, or archiving to a history table first.
-6. **Scope locks.** Large updates in key-range batches, committing between batches, throttling and monitoring locks, transaction-log growth and replication lag, with a resumable checkpoint so a failed run can continue idempotently instead of restarting (`WHERE Id BETWEEN ...`, `TOP (5000)`) to avoid long locks and log blow-up; add a small delay between batches on busy systems.
-7. **No string-concatenated SQL.** Always parameterize — injection is a data-destruction vector too.
+1. **A WHERE clause** — or an explicit, stated reason the whole table is intended. An `UPDATE`/`DELETE` with no `WHERE` is almost always a bug. If you see one (yours or the user's), stop and ask. (`TRUNCATE` and `DROP TABLE` take no predicate at all — treat them as whole-table operations and apply the same gate.)
+2. **Preview first, and never write unpreviewed.** Run the same predicate as a `SELECT COUNT(*)` (and sample a few rows) and state how many rows will change. If the count surprises, stop. If you cannot obtain the preview — no read access, unresolved dynamic SQL, unknown predicate inputs — stop and escalate instead of writing blind.
+3. **A transaction with a way back.** Capture the expected count *inside* the transaction, under locks that hold the previewed set (see the race note below); a count taken before `BEGIN TRAN` can already be stale when the write runs. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract. In scripts, prefer `SET XACT_ABORT ON`.
+4. **Rowcount assertion, captured immediately after the statement** (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT` / `RETURNING`): expected vs actual, and roll back on mismatch.
 
 ```sql
--- Dangerous: updates every row
-UPDATE Orders SET Status = 'Cancelled';
-
--- Safe: scoped, previewed, transactional
-DECLARE @Expected int = (SELECT COUNT(*) FROM dbo.Orders WHERE Status = 'pending' AND CreatedAt < '2025-01-01');
+SET XACT_ABORT ON;
 BEGIN TRAN;
-SELECT COUNT(*) FROM Orders WHERE CreatedAt < '2024-01-01' AND Status = 'Pending';
-UPDATE Orders SET Status = 'Cancelled'
-WHERE CreatedAt < '2024-01-01' AND Status = 'Pending';
--- verify @@ROWCOUNT matches, then COMMIT
+-- Capture expected count inside the transaction, locking the previewed rows.
+DECLARE @Expected int = (
+  SELECT COUNT(*) FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+  WHERE Status = 'pending' AND CreatedAt < '2026-01-01');
+UPDATE dbo.Orders SET Status = 'archived'
+WHERE Status = 'pending' AND CreatedAt < '2026-01-01';
+DECLARE @Actual int = @@ROWCOUNT;
+IF @Actual <> @Expected
+BEGIN
+  ROLLBACK TRAN;
+  THROW 50001, 'Rowcount mismatch — rolled back', 1;
+END;
+COMMIT TRAN;
 ```
 
-Dialect note: the examples above are T-SQL (`BEGIN TRAN`, `TOP`, `@@ROWCOUNT`, `OUTPUT`). Translate before use — PostgreSQL: `BEGIN`, `LIMIT`, `RETURNING`, `EXCEPT`; MySQL: `START TRANSACTION`, `LIMIT`, `ROW_COUNT()`; Oracle: no `LIMIT`/`TOP` (use `FETCH FIRST`/`ROWNUM`), `MINUS` instead of `EXCEPT`, and PL/SQL error handling. Never paste T-SQL syntax into another engine.
+**The preview/write race.** A preview and a later write are two moments: rows can be inserted, deleted, or updated in between, so the write can hit a different set than the one previewed. Row locks on the previewed rows do not fix this — they don't stop newly inserted rows from matching the predicate, don't freeze columns the predicate reads in joined tables, and don't stop predicate inputs (statuses, thresholds, lookup rows) from changing. When the exact set matters, freeze it: capture the target keys (and the predicate inputs they were chosen with) into a temp/staging table inside the transaction, lock those keys in a consistent order, re-check that the predicate and its inputs still hold for the captured keys, abort if they changed, and write only the captured keys. Don't rely on SQL Server `REPEATABLE READ` for range protection either: it takes key-range locks only with a suitable index, and they can escalate into deadlocks — prefer the frozen key set, or `SERIALIZABLE` / `UPDLOCK, HOLDLOCK` with the index to support it.
 
-## 2. Find the real bottleneck before tuning
+- **Soft-delete consideration**: for business data, prefer `IsDeleted`/`DeletedAt` flags over physical `DELETE` — but a flag alone is not a design. Plan filtered unique indexes (`WHERE IsDeleted = 0`) so deleted rows don't block re-creation, decide what foreign keys and cascades mean for soft-deleted parents, make every query filter deleted rows (or a view/global query filter does), and define retention and eventual physical purge.
+- **Idempotent, resumable backfills**: guard with the old value (`WHERE NewCol IS NULL`) so a re-run doesn't double-apply. Batch large writes (`TOP (5000)` / `LIMIT 5000`) with a deterministic order — `ORDER BY Id` — and checkpoint the last processed key; `TOP` without `ORDER BY` picks an arbitrary subset each run, so progress and restart points are meaningless. Committing between batches means committed batches can no longer be rolled back and a single expected-vs-actual total no longer protects the run: keep a durable progress table keyed by run ID recording each committed batch (key range / last key) in the same transaction as the batch, assert expected-vs-actual **per batch**, skip already-committed batches on restart, reconcile the final total against the preview, and have a compensation/undo plan for committed batches. If the whole script must roll back as one, keep one transaction instead of batching commits.
+- **MERGE**: preview each branch (`WHEN MATCHED` / `NOT MATCHED BY TARGET` / `NOT MATCHED BY SOURCE`) with its own count and sample before running it, and lock the target appropriately — a MERGE can insert, update, and delete in one statement, so one total rowcount hides which branch did what.
 
-- **Read the execution plan** (`EXPLAIN ANALYZE` / actual plan (note: an actual-plan capture such as `EXPLAIN ANALYZE` executes the statement, so for writes or DDL run it only inside a transaction you roll back, on a replica/snapshot, or with equivalent safeguards — never bare against production) in SSMS). Look for table/index scans on big tables, key lookups in a loop, sorts and hash spills, and estimated-vs-actual row gaps (stale statistics).
-- **Measure, don't guess.** Note rows read vs rows returned; a query reading 1M rows to return 10 needs an index or a better predicate, not a rewrite.
-- **Check statistics and fragmentation** before adding anything new.
+## 2. Tuning — measure, change one thing, prove the result is identical
 
-## 3. Indexes — missing, bad, and harmful
+- **Get the actual execution plan first, without executing anything dangerous.** Start from the estimated plan (`SET SHOWPLAN_XML ON`, `EXPLAIN` without `ANALYZE`). Actual-plan tools execute the statement: Postgres `EXPLAIN ANALYZE` and SQL Server actual plans run the query, so never point them at an `UPDATE`/`DELETE`/DDL or a side-effecting function in production unless it runs inside a transaction you roll back and side effects (sequences, triggers, external calls) are understood. Look for table/index scans on big tables, key lookups in a loop, sort/hash spills, and estimated-vs-actual row mismatches (stale statistics).
+- **Index the predicate, not the table**: composite indexes in equality-then-range column order, `INCLUDE` the selected columns to kill lookups. A missing-index hint is a suggestion, not a prescription: check for an existing index that already covers the predicate (possibly with `INCLUDE` added) before creating a near-duplicate, and weigh write overhead. Don't rebuild indexes on a schedule by default: check statistics freshness first, and treat fragmentation as one signal among several — rebuild only when evidence (fragmentation plus page density plus measured reads) says it will help, preferably online where the edition allows.
+- **Sargable predicates**: no functions on columns in `WHERE` (`WHERE YEAR(CreatedAt) = 2026` → range on `CreatedAt`), match data types (implicit conversions kill index use), beware leading-wildcard `LIKE '%x%'`.
+- **JOIN/CTE hygiene**: join on indexed keys; filter early. A CTE referenced more than once *may* be evaluated multiple times or spooled — it depends on the engine and plan, so check the actual plan instead of assuming; materialize into a temp table when the plan shows repeated expensive work. `EXISTS` vs `IN`: prefer `EXISTS` for existence checks, and mind `NULL` semantics — `NOT IN` with a `NULL` in the subquery returns no rows at all, while `NOT EXISTS` behaves as expected. Don't strip `DISTINCT`/`GROUP BY` to "fix" duplicates until you have proven the duplicates are unintended and the distinct/grouped semantics are not part of the required result.
+- **Prove equivalence**: before/after row counts plus a checksum/hash over the result. The hash must be order-insensitive **and multiplicity-aware**: combine per-row hashes with the row count and a sum (or compare sorted per-row hash lists), and verify that adding a duplicate row changes the result — a plain XOR or set-style hash cancels duplicates and can call different results equal. `EXCEPT` in both directions is not a substitute on its own: it de-duplicates, so it misses duplicate-count differences; pair it with counts per group if you use it.
 
-- **Missing:** columns used in `WHERE`/`JOIN`/`ORDER BY` on large tables, in selectivity order (equality columns first, then the range column, then sort columns; consider selectivity/cardinality, existing indexes, covering `INCLUDE` columns, and the write cost, and validate the choice in the actual plan, then range, then sort). Covering indexes (`INCLUDE`) kill key lookups.
-- **Bad:** low-selectivity leading column, functions on the indexed column (`WHERE YEAR(CreatedAt)=2024` — rewrite as a range), implicit conversions (`WHERE VarcharCol = 123`), leading-wildcard `LIKE '%x'`.
-- **Harmful:** duplicate/overlapping indexes, unused indexes (check usage stats) — every index taxes writes. Recommend dropping with evidence.
-- Composite index column order matters: `(CustomerId, CreatedAt)` serves "orders for a customer, newest first"; the reverse doesn't.
+## 3. EF Core / LINQ specifics
 
-## 4. Faster SELECTs and CTEs — same result
-
-- **Select only needed columns.** `SELECT *` defeats covering indexes and bloats IO.
-- **Sargable predicates:** keep columns bare on one side of the comparison; move functions to the constant side.
-- **Avoid N+1:** one query with a `JOIN`/`IN` (or EF `Include`/projection) instead of a query per row. In EF Core, project to DTOs with `Select`, use `AsNoTracking` for reads, and check the generated SQL (`ToQueryString`).
-- **CTEs:** fine for readability; in SQL Server they aren't materialized — a CTE referenced twice runs twice. Materialize to a temp table when reused or when you need statistics on it. Recursive CTEs need a termination guard (`OPTION (MAXRECURSION ...)` consciously set).
-- **Pagination:** keyset/seek pagination (`WHERE Id > @last ORDER BY Id`) over deep `OFFSET`, which scans and discards.
-- **`EXISTS` over `IN (SELECT ...)`** for existence checks; `COUNT(*)` over `COUNT(col)` unless nulls matter.
-- **Avoid scalar UDFs in predicates/selects** (row-by-row, blocks parallelism) — inline or use table-valued functions.
-- **Distinct/group-by** on huge sets: check whether a join is multiplying rows first — fix the join instead of deduplicating after.
-
-## 5. EF Core / LINQ specifics
-
-- Filter and project **server-side**: `Where`/`Select` before `ToList`; never pull a table to filter in memory (client evaluation warnings are bugs).
-- `Any()` over `Count() > 0`; `FirstOrDefault` with an `OrderBy` when order matters.
-- Batch writes: `ExecuteUpdate`/`ExecuteDelete` for set-based changes instead of loading entities, when the actual plan and statistics support it (stage large inputs in an indexed temp table if that helps; use smaller batches if one statement locks too much or spills) — but they bypass change tracking, so apply the same safety gate as raw SQL (predicate + preview count).
-- Watch for cartesian explosion with multiple `Include`s — use `AsSplitQuery` when appropriate.
-
-## 6. Verify the rewrite
-
-- Same result set: compare the complete results before and after — every projected column, duplicates and multiplicity preserved (multiset comparison in both directions with a duplicate-aware count check, since `EXCEPT`/`MINUS` de-duplicates, or an order-insensitive hash over all columns), not only counts and a checksum/sample (`EXCEPT` both ways for exactness).
-- Same or better plan: fewer reads, no new scans/spills.
-- State what you changed and why, in one or two lines each — no silent rewrites of business logic.
+- **N+1**: eager-load with `Include`, or project with `Select` into a DTO (usually better — only the columns you need). `AsSplitQuery` for multiple collection includes, but note it runs several SQL statements, so results can be inconsistent across them under concurrent writes; and always apply a deterministic `OrderBy` (with a unique tiebreaker) before `Skip`/`Take` — pagination without it can repeat or skip rows between pages.
+- **Tracking**: `AsNoTracking()` for read-only queries; don't materialize whole tables to filter in memory (`ToList()` before `Where` is a red flag).
+- **`ExecuteUpdate`/`ExecuteDelete`** bypass the change tracker: no concurrency-token checks unless you add the token to the predicate yourself, and interceptors/audit/soft-delete conventions that run in `SaveChanges` do not fire. Preview the count with the same predicate first, keep the preview/write race in mind (freeze keys or assert the affected count and roll back on mismatch), and include soft-delete/concurrency predicates explicitly.
+- Inspect the generated SQL (`ToQueryString()`, logging) before claiming a query is fine.
 
 ## Red flags — stop and ask
 
-- `UPDATE`/`DELETE`/`TRUNCATE`/`DROP` without a predicate or explicit confirmation.
-- A predicate that matches far more rows than the request implies.
-- Production connection string + destructive statement in the same breath.
-- "Just run it, no need to check" on irreversible changes.
+- `UPDATE`/`DELETE` without `WHERE`, or `TRUNCATE`/`DROP` in a script meant to be routine.
+- A preview count nobody can explain, or no way to preview at all.
+- "Just run it in prod, it's small" with no transaction and no rowcount check.
+- A tuning change with no before/after measurement, or a different result set after "optimization".
