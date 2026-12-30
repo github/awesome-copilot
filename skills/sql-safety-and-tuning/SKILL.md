@@ -1,8 +1,8 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.2"
-description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
+  version: "1.2.3"
+description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
 # SQL Safety and Tuning
@@ -22,7 +22,7 @@ never copy — when porting:
 
 | Control | SQL Server (T-SQL) | PostgreSQL | MySQL (InnoDB) |
 | --- | --- | --- | --- |
-| Lock wait timeout | `SET LOCK_TIMEOUT 2000` (milliseconds, session) | `SET lock_timeout = '2s'` (prefer `SET LOCAL`) | `SET innodb_lock_wait_timeout = 2` (seconds, session) |
+| Lock wait timeout | `SET LOCK_TIMEOUT 2000` (milliseconds, session) | `BEGIN; SET LOCAL lock_timeout = '2s'; ... COMMIT;` (`SET LOCAL` outside a transaction only warns and has no effect) | `SET innodb_lock_wait_timeout = 2` (seconds, session) |
 | Rows reported | `@@ROWCOUNT` / `OUTPUT`: matched, including no-op writes | command tag / `RETURNING`: matched, including no-ops | `ROW_COUNT()`: *changed* by default; matched only with `CLIENT_FOUND_ROWS` |
 | DDL in a transaction | Mostly transactional | Mostly transactional (exceptions exist) | DDL causes an implicit commit |
 
@@ -36,8 +36,8 @@ never copy — when porting:
 
 ## When NOT to use
 
-- Schema changes and online DDL — [`database-migrations`](../database-migrations).
-- Application performance work outside the database — [`performance-optimization`](../performance-optimization).
+- Schema changes and online DDL.
+- Application performance work outside the database — [`performance-optimization`](../../instructions/performance-optimization.instructions.md).
 
 ## Rule 1: No write without a proven, approved row count
 
@@ -48,12 +48,16 @@ Before any `UPDATE`/`DELETE`/`MERGE` runs, prove how many rows it touches:
 -- values of every predicate/sample column (temp table same session, or durable
 -- staging with a run id), so Phase B can detect any change since approval —
 -- including a sample row that changed but still satisfies the predicate.
+-- PostgreSQL form shown. T-SQL: SELECT ... INTO #approved_keys FROM ...;
+-- MySQL: CREATE TEMPORARY TABLE approved_keys AS SELECT ... FROM ...;
+CREATE TEMP TABLE approved_keys AS
 SELECT id, status AS approved_status, created_at AS approved_created_at
-INTO approved_keys FROM orders
+FROM orders
 WHERE status = 'pending' AND created_at < DATE '2026-01-01';
 SELECT COUNT(*) FROM approved_keys;
-SELECT o.id, o.status, o.created_at FROM orders o
-JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
+-- Sample from the frozen approved set, not live orders, so approval binds to
+-- exactly what Phase B will revalidate.
+SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id LIMIT 20;
 -- STOP: approval gate (below). Phase A ends here: never put Phase A and Phase B
 -- in one executable batch/script run, or the write runs before approval can
 -- happen. In T-SQL, terminate the Phase A batch with RETURN; and execute
@@ -95,8 +99,11 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
 ## Rule 2: Wrap writes in a transaction with a lock timeout
 
 - **Set a lock timeout first** (table above) so the statement fails fast
-  instead of queueing behind — or blocking — production traffic. State the
-  value; never rely on the engine default (SQL Server waits forever).
+  instead of queueing behind production traffic. A lock timeout bounds how
+  long *you* wait to acquire locks; it does not bound how long you hold them
+  or block others once acquired — short transactions and per-batch commits
+  bound that. State the value; never rely on the engine default (SQL Server
+  waits forever).
 - **Open an explicit transaction**, run the write, verify the affected
   rowcount matches the approved count, then commit. On any mismatch, roll
   back and investigate — do not "fix it forward" inside the same transaction.
@@ -155,8 +162,10 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
 
 ## Rule 5: EF Core writes follow the same rules
 
-- **`ExecuteUpdate`/`ExecuteDelete` bypass the change tracker** — no
-  interceptors, no concurrency tokens, no cascade behavior from EF. Preview
+- **`ExecuteUpdate`/`ExecuteDelete` bypass the change tracker and
+  SaveChanges interceptors** (`ISaveChangesInterceptor`) — no concurrency
+  tokens, no cascade behavior from EF; command interceptors
+  (`DbCommandInterceptor`) still fire. Preview
   with the same LINQ predicate (`CountAsync` + sample), get approval, then
   execute; assert the returned affected count.
 - **LINQ predicates translate** — check the generated SQL (`ToQueryString()`)
@@ -193,9 +202,15 @@ SET XACT_ABORT ON;
 -- Refuse caller-owned and implicit transactions: batch locks would be held
 -- until the outermost transaction ends, and an implicit transaction opened by
 -- the preview SELECT would keep its locks after Phase B.
-BEGIN TRY
+-- Reject before BEGIN TRY: the CATCH below rolls back, and refusing must
+-- never roll back a caller-owned transaction. Restore settings on this path.
 IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
+BEGIN
+    SET LOCK_TIMEOUT @OrigLockTimeout;
+    IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
     THROW 51000, 'Caller-owned or implicit transaction: refusing to run.', 1;
+END;
+BEGIN TRY
 -- Phase A (separate batch, ends with RETURN;): freeze approved keys + values
 -- into #ApprovedKeys (Id, ApprovedStatus, ApprovedCreatedAt), show count and
 -- sample, get approval. Phase B below runs only after that approval, as its
@@ -282,9 +297,9 @@ Code and migrations describe the intended schema; the target environment is what
 
 Record any divergence between the target environment and the code/migration and resolve it before continuing — it is a finding, not a detail to work around silently. With no access to the target environment, state each assumption explicitly as **pending verification**; never present it as checked.
 
-## Performance: trace browser to source before tuning
+## Performance: trace browser to source when the path is in scope
 
-A slow screen is rarely just a slow query. Before optimizing any single layer, trace the whole path — browser/render, network, API, ORM, query, database — and find where the time actually goes:
+A slow screen is rarely just a slow query. When the request path is in scope, trace the whole path before optimizing any single layer — browser/render, network, API, ORM, query, database — and find where the time actually goes:
 
 1. **Filters, pagination, cache, export**: compare what is requested with what is used. Check that filters reach the query, pagination limits rows at the source (not after loading everything), cache keys/TTL match the data's freshness needs, and export does not silently reuse screen pagination or load an unbounded set — its limit must be declared.
 2. **Classify every number** as a **limit** (a configured cap), an **estimate** (planner/row-count guess) or a **measurement** (observed time/rows). Never present an estimate as a measurement.
@@ -311,4 +326,4 @@ A slow screen is rarely just a slow query. Before optimizing any single layer, t
 - [ ] EF Core: generated SQL checked; bulk ops previewed and count asserted.
 - [ ] Re-run behavior stated (idempotent or guarded).
 - [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
-- [ ] Performance traced browser to source; filters/pagination/cache/export checked; numbers classified as limit/estimate/measurement; tuning returns equal results.
+- [ ] When the request path is in scope, performance traced browser to source; filters/pagination/cache/export checked; numbers classified as limit/estimate/measurement; tuning returns equal results.
