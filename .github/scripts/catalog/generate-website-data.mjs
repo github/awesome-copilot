@@ -24,6 +24,10 @@ import {
   parseSkillMetadata,
   parseYamlFile,
 } from "../lib/yaml-parser.mjs";
+import {
+  getPluginIconPath,
+  isAgentPluginV1_1,
+} from "../lib/plugin-icon.mjs";
 import { readExternalPlugins } from "../external-plugins/external-plugin-validation.mjs";
 import { loadExternalPluginReadmes } from "../lib/external-plugin-readme.mjs";
 import {
@@ -554,18 +558,23 @@ function resolvePluginItem(item, resourceIndex) {
 /**
  * Generate plugins metadata
  */
-function generatePluginsData(gitDates, resourceIndex = {}) {
+export function generatePluginsData(
+  gitDates,
+  resourceIndex = {},
+  commitSha = getCurrentCommitSha(),
+  pluginsDir = PLUGINS_DIR,
+) {
   const plugins = [];
-  if (!fs.existsSync(PLUGINS_DIR)) {
+  if (!fs.existsSync(pluginsDir)) {
     return { items: [], filters: { tags: [] } };
   }
 
   const pluginDirs = fs
-    .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+    .readdirSync(pluginsDir, { withFileTypes: true })
     .filter((d) => d.isDirectory());
 
   for (const dir of pluginDirs) {
-    const pluginDir = path.join(PLUGINS_DIR, dir.name);
+    const pluginDir = path.join(pluginsDir, dir.name);
     const jsonPath = path.join(pluginDir, "plugin.json");
 
     if (!fs.existsSync(jsonPath)) continue;
@@ -630,6 +639,18 @@ function generatePluginsData(gitDates, resourceIndex = {}) {
 
       const tags = data.keywords || data.tags || [];
       const pluginName = data.name || dir.name;
+      const displayName = isAgentPluginV1_1(data)
+        ? normalizeText(data.displayName, pluginName)
+        : pluginName;
+      const iconPath = getPluginIconPath(data, pluginDir);
+      const iconUrl = iconPath
+        ? /^https?:\/\//i.test(iconPath)
+          ? iconPath
+          : buildRepoImageUrl(
+            `${relPath}/${iconPath.replace(/\\/g, "/").replace(/^\.\/+/, "")}`,
+            commitSha,
+          )
+        : null;
 
       const readmePath = path.join(pluginDir, "README.md");
       const readmeFile = fs.existsSync(readmePath)
@@ -638,16 +659,23 @@ function generatePluginsData(gitDates, resourceIndex = {}) {
 
       plugins.push({
         id: dir.name,
-        name: pluginName,
+        name: displayName,
         description: data.description || "",
         path: relPath,
         readmeFile,
         version: normalizeText(data.version, null),
+        iconUrl,
+        privacyPolicyUrl: isAgentPluginV1_1(data)
+          ? normalizeText(data.privacyPolicyUrl, null)
+          : null,
+        termsOfServiceUrl: isAgentPluginV1_1(data)
+          ? normalizeText(data.termsOfServiceUrl, null)
+          : null,
         tags: tags,
         itemCount: items.length,
         items: items,
         lastUpdated: getDirectoryLastUpdated(gitDates, relPath),
-        searchText: `${pluginName} ${data.description || ""
+        searchText: `${displayName} ${pluginName} ${data.description || ""
           } ${tags.join(" ")}`.toLowerCase(),
       });
     } catch (e) {
@@ -656,7 +684,7 @@ function generatePluginsData(gitDates, resourceIndex = {}) {
   }
 
   // Load external plugins from plugins/external.json
-  const externalJsonPath = path.join(PLUGINS_DIR, "external.json");
+  const externalJsonPath = path.join(pluginsDir, "external.json");
   if (fs.existsSync(externalJsonPath)) {
     try {
       const externalPlugins = JSON.parse(
@@ -1126,7 +1154,7 @@ function normalizeExtensionScreenshotRole(value, relPath, ref) {
   };
 }
 
-function resolveExtensionScreenshots(pluginJson, extensionDir, relPath, ref) {
+export function resolveExtensionScreenshots(pluginJson, pluginDir, extensionDir, relPath, ref) {
   const inferredAssets = getExtensionAssetInfo(extensionDir, relPath, ref);
   const inferredIcon = inferredAssets?.screenshots?.icon
     ? {
@@ -1146,6 +1174,30 @@ function resolveExtensionScreenshots(pluginJson, extensionDir, relPath, ref) {
         : null,
     }
     : null;
+
+  const pluginIconPath = getPluginIconPath(pluginJson, pluginDir);
+  if (isAgentPluginV1_1(pluginJson)) {
+    const pluginIcon = pluginIconPath
+      ? normalizeExtensionScreenshotRole(
+        pluginIconPath,
+        `plugins/${path.basename(pluginDir)}`,
+        ref,
+      )
+      : null;
+    const gallery = inferredGallery || pluginIcon;
+    return {
+      screenshots: {
+        icon: pluginIcon
+          ? { path: pluginIcon.path, type: pluginIcon.type }
+          : null,
+        gallery: gallery
+          ? { path: gallery.path, type: gallery.type }
+          : null,
+      },
+      assetPath: pluginIcon?.path || null,
+      imageUrl: pluginIcon?.imageUrl || null,
+    };
+  }
 
   const copilotNs = pluginJson?.extensions?.["com.github.copilot"];
   const logoEntry = normalizeExtensionScreenshotRole(
@@ -1223,7 +1275,13 @@ function generateCanvasManifest(gitDates, commitSha) {
     const readmeFile = fs.existsSync(path.join(extensionDir, "README.md"))
       ? `${relPath}/README.md`
       : null;
-    const screenshots = resolveExtensionScreenshots(pluginJson, extensionDir, relPath, commitSha);
+    const screenshots = resolveExtensionScreenshots(
+      pluginJson,
+      path.join(PLUGINS_DIR, dir.name),
+      extensionDir,
+      relPath,
+      commitSha,
+    );
     const canvasFiles = getExtensionCanvasFiles(extensionDir);
     const canvases = [];
     for (const canvasFile of canvasFiles) {
@@ -1748,7 +1806,7 @@ async function main() {
     instructions,
     extensions,
   });
-  const pluginsData = generatePluginsData(gitDates, resourceIndex);
+  const pluginsData = generatePluginsData(gitDates, resourceIndex, commitSha);
   await loadExternalPluginReadmes(pluginsData.items);
   const plugins = pluginsData.items;
   console.log(
