@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.4"
+  version: "1.2.5"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -138,9 +138,9 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
 - **Batch by key range** (e.g. 1,000–5,000 rows per batch — state the size and
   why), committing between batches, with a short pause if the system is
   latency-sensitive. One giant transaction bloats logs/undo and holds locks.
-- **Each batch re-checks the predicate** — rows may have changed since the
-  preview. Count rows per batch and stop if the total diverges from the
-  approved count beyond a stated tolerance.
+- **Each batch re-checks the predicate against the frozen keys only** — the Phase A key set is the frozen, approved scope; rows that become eligible later are excluded and need a fresh preview and approval, and frozen rows may have changed since the
+  preview. Count rows in each batch before committing it and stop if any batch count or the total diverges from the
+  approved count at all — zero tolerance: roll back the current batch, stop, and get a fresh preview and approval before continuing.
 - **Backfills** follow the same rule: add the column nullable, backfill in
   batches, then add constraints — never one statement over the whole table.
 
@@ -210,10 +210,10 @@ DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0
 SET LOCK_TIMEOUT 2000;
 SET XACT_ABORT ON;
 BEGIN TRY
--- Phase A (separate batch, ends with RETURN;): freeze approved keys + values
+-- Phase A (separate batch, ends with RETURN;): freeze the approved keys + values. Frozen scope: #ApprovedKeys is the entire approved scope — rows that become eligible after Phase A are NOT included and need a fresh preview and approval.
 -- into #ApprovedKeys (Id, ApprovedStatus, ApprovedCreatedAt), show count and
 -- sample, get approval. Phase B below runs only after that approval, as its
--- own batch in the same session — never in the same executable batch as A.
+-- own batch in the same session — never in the same executable batch as A. Phase B joins only #ApprovedKeys and must never re-run the eligibility predicate to pick up newly eligible rows.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 BEGIN TRAN;
 -- Re-validate inside the transaction. If this errors (e.g. lock timeout),
@@ -221,7 +221,7 @@ BEGIN TRAN;
 DECLARE @StillValid int;
 SELECT @StillValid = COUNT(*) FROM dbo.Orders o WITH (UPDLOCK, HOLDLOCK)
 JOIN #ApprovedKeys k ON k.Id = o.Id
-WHERE o.Status = k.ApprovedStatus          -- exact approved values, not just
+WHERE CAST(o.Status AS varbinary(max)) = CAST(k.ApprovedStatus AS varbinary(max))          -- binary-exact approved values (plain = under a CI collation also matches case/trailing-space variants), not just
   AND o.CreatedAt = k.ApprovedCreatedAt;   -- still satisfying the predicate
 IF @StillValid <> @ApprovedCount
 THROW 51001, 'Approved rows changed; re-preview.', 1;
