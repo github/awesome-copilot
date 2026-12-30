@@ -30,7 +30,7 @@ If the user has none of these, say so explicitly and agree on a palette/font in 
 
 - If a local open model is available (e.g. **FLUX Klein / FLUX.1 via ComfyUI**, SDXL), prefer it: no per-image cost, brand assets stay on the machine, reproducible seeds, and you can iterate freely.
 - Use a hosted model when quality/text rendering demands it or local isn't available — and say which one you used.
-- Record the **seed and settings** so the asset can be regenerated or varied later.
+- Record the **seed and settings** so the asset can be regenerated as closely as possible — seed and settings alone do not guarantee reproduction across model, version, workflow, nodes, or inputs, so also record the model/checkpoint name, version or hash, workflow/nodes, sampler, steps, CFG/guidance, dimensions, full prompt, and the versions of any reference assets or varied later.
 
 ## 4. Prompt like a brief, not a wish
 
