@@ -13,9 +13,9 @@ Never emit a data-changing statement without all of these:
 
 1. **A WHERE clause** — or an explicit, stated reason the whole table is intended. An `UPDATE`/`DELETE` with no `WHERE` is almost always a bug. If you see one (yours or the user's), stop and ask.
 2. **Preview first.** Run the same predicate as a `SELECT COUNT(*)` (and sample a few rows) and state how many rows will change. If the count surprises, stop.
-3. **A transaction with a way back.** Wrap it: `DECLARE @Expected int = (SELECT COUNT(*) FROM dbo.Orders WHERE Status = 'pending' AND CreatedAt < '2025-01-01');
+3. **A transaction with a way back. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract.** Wrap it: `DECLARE @Expected int = (SELECT COUNT(*) FROM dbo.Orders WHERE Status = 'pending' AND CreatedAt < '2025-01-01');
 BEGIN TRAN; ...; -- check rowcount, then COMMIT or ROLLBACK`. In scripts, prefer `SET XACT_ABORT ON`.
-4. **Rowcount assertion.** After the statement, check `@@ROWCOUNT` / `ROW_COUNT()` against the previewed number; roll back if it differs.
+4. **Rowcount assertion, captured immediately after the statement (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT`/`RETURNING`; in a batched loop log each batch and the running total).** After the statement, check `@@ROWCOUNT` / `ROW_COUNT()` against the previewed number; roll back if it differs.
 5. **Backup / soft-delete consideration** for irreversible deletes on production: suggest a snapshot, a `_deleted` flag, or archiving to a history table first.
 6. **Scope locks.** Large updates in key-range batches, committing between batches, throttling and monitoring locks, transaction-log growth and replication lag, with a resumable checkpoint so a failed run can continue idempotently instead of restarting (`WHERE Id BETWEEN ...`, `TOP (5000)`) to avoid long locks and log blow-up; add a small delay between batches on busy systems.
 7. **No string-concatenated SQL.** Always parameterize — injection is a data-destruction vector too.
@@ -63,12 +63,12 @@ Dialect note: the examples above are T-SQL (`BEGIN TRAN`, `TOP`, `@@ROWCOUNT`, `
 
 - Filter and project **server-side**: `Where`/`Select` before `ToList`; never pull a table to filter in memory (client evaluation warnings are bugs).
 - `Any()` over `Count() > 0`; `FirstOrDefault` with an `OrderBy` when order matters.
-- Batch writes: `ExecuteUpdate`/`ExecuteDelete` for set-based changes instead of loading entities — but they bypass change tracking, so apply the same safety gate as raw SQL (predicate + preview count).
+- Batch writes: `ExecuteUpdate`/`ExecuteDelete` for set-based changes instead of loading entities, when the actual plan and statistics support it (stage large inputs in an indexed temp table if that helps; use smaller batches if one statement locks too much or spills) — but they bypass change tracking, so apply the same safety gate as raw SQL (predicate + preview count).
 - Watch for cartesian explosion with multiple `Include`s — use `AsSplitQuery` when appropriate.
 
 ## 6. Verify the rewrite
 
-- Same result set: compare counts and a checksum/sample before and after (`EXCEPT` both ways for exactness).
+- Same result set: compare the complete results before and after — every projected column, duplicates and multiplicity preserved (multiset comparison in both directions with a duplicate-aware count check, since `EXCEPT`/`MINUS` de-duplicates, or an order-insensitive hash over all columns), not only counts and a checksum/sample (`EXCEPT` both ways for exactness).
 - Same or better plan: fewer reads, no new scans/spills.
 - State what you changed and why, in one or two lines each — no silent rewrites of business logic.
 
