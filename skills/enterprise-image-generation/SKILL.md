@@ -29,7 +29,7 @@ If the user has none of these, say so explicitly and agree on a palette/font in 
 ## 3. Choose the model — local/open first when available
 
 - If a local open model is available (e.g. **FLUX Klein / FLUX.1 via ComfyUI**, SDXL), prefer it: no per-image cost, brand assets stay on the machine, reproducible seeds, and you can iterate freely.
-- Use a hosted model when quality/text rendering demands it or local isn't available — and say which one you used.
+- Use a hosted model when quality/text rendering demands it or local isn't available, but only after an explicit data-handling check: confirm the provider is approved for this material and that uploading brand assets, logos, screenshots, or prompts is permitted under privacy, confidentiality, and retention terms; if approval is absent or unclear, stop and keep generation local (or ask) instead of uploading — and say which one you used.
 - Record the **seed and settings** so the asset can be regenerated as closely as possible — seed and settings alone do not guarantee reproduction across model, version, workflow, nodes, or inputs, so also record the model/checkpoint name, version or hash, workflow/nodes, sampler, steps, CFG/guidance, dimensions, full prompt, and the versions of any reference assets or varied later.
 
 ## 4. Prompt like a brief, not a wish
@@ -53,7 +53,7 @@ If text is wrong, regenerate or fix by overlay — never deliver "close enough" 
 
 ## 6. Deliver like a professional
 
-- The **file** (correct name: `campaign-piece-1080x1080.png`, not `image_final2.png`).
+- The **file** (correct name: `campaign-piece-1080x1080.png`, plus alt text for informative images that includes the key information, data, labels, and any text baked into the image (empty alt only for purely decorative images)`, not `image_final2.png`).
 - The **prompt used**, model, and seed — so anyone can reproduce or adapt it.
 - One line on choices you made (palette source, font, light/dark) and anything you couldn't verify.
 
