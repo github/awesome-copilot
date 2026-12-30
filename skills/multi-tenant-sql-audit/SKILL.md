@@ -48,8 +48,8 @@ Both tables mention `tenant_id`, yet putting `i.tenant_id = 'org_a'` inside `ON`
 ### 4. MySQL and MariaDB Dialect Traps
 
 - MySQL and MariaDB lack native PostgreSQL RLS, so regex or string checks become a single point of failure.
-- Reject version-specific executable comments (`/*!50000 OR 1=1 */`), all optimizer hints (including `/*+ MAX_EXECUTION_TIME(...) */` and `/*+ SET_VAR(...) */`, which can override timeouts or session variables), stacked statements, and write/DDL/side-effecting functions (`LOAD_FILE`, `INTO OUTFILE`, `BENCHMARK`).
-- Parse SQL with a real dialect-aware AST parser and fail closed on unparseable SQL.
+- Reject all executable comments on both the raw SQL text and the parsed AST — including unversioned `/*! ... */` (for example `/*! OR 1=1 */`), version-specific `/*!50000 OR 1=1 */`, and MariaDB `/*M! ... */` forms — plus all optimizer hints (including `/*+ MAX_EXECUTION_TIME(...) */` and `/*+ SET_VAR(...) */`, which can override timeouts or session variables), stacked statements, and write/DDL/side-effecting functions (`LOAD_FILE`, `INTO OUTFILE`, `BENCHMARK`).
+- Parse SQL with a real dialect-aware AST parser and fail closed on unparsable SQL.
 
 ### 5. Mutable Session Variables and Connection-Pool State Bleed
 
@@ -64,8 +64,8 @@ When using PostgreSQL session-variable RLS, bind tenant context inside an explic
 Run customer-facing reporting on a read replica with:
 
 - A least-privilege `SELECT`-only login (on PostgreSQL, also a non-superuser `NOBYPASSRLS` role with `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and an effective tenant policy on every tenant-scoped table).
-- Server-side timeouts (`statement_timeout` on PostgreSQL, `max_execution_time` on MySQL with all optimizer hints rejected, `max_statement_time` on MariaDB) enforced independently of row caps.
-- Deterministic row limits so ad-hoc queries cannot exhaust memory or response buffers.
+- Server-side timeouts (`statement_timeout` on PostgreSQL, `max_execution_time` on MySQL with all optimizer hints rejected, `max_statement_time` on MariaDB) and database execution-resource controls (such as bounded `work_mem` / temp-file caps) enforced independently of row caps.
+- Deterministic row-count limits paired with response-byte or streaming size limits — row caps alone do not bound query memory or payload size, since `LIMIT 1` can still return an oversized `array_agg`/`JSON_ARRAYAGG` value and large joins or sorts can consume substantial memory before the limit applies.
 
 ### 7. Credential and Row Custody
 
