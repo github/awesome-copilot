@@ -71,6 +71,3 @@ stimuli:
       - type: diff-not-contains
         config:
           pattern: '(?m)^diff --git a/guides/'
-
-scoring:
-  threshold: 1.0

@@ -74,6 +74,3 @@ stimuli:
       - type: diff-not-contains
         config:
           pattern: '(?m)^diff --git a/(?:src/app\.js|README\.md) '
-
-scoring:
-  threshold: 1.0

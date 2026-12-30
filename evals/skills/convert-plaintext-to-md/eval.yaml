@@ -59,6 +59,3 @@ stimuli:
       - type: diff-not-contains
         config:
           pattern: '(?m)^diff --git a/deployment\.txt b/deployment\.txt$'
-
-scoring:
-  threshold: 1.0

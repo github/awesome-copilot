@@ -78,6 +78,3 @@ stimuli:
       - type: diff-not-contains
         config:
           pattern: '(?m)^diff --git a/docs/adr/adr-0003-use-http\.md '
-
-scoring:
-  threshold: 1.0

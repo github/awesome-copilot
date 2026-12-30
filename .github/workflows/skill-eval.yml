@@ -126,7 +126,7 @@ jobs:
           eval-paths: ${{ needs.select.outputs.baseline_eval_paths }}
           report-id: evals-baseline
           copilot-token: ${{ github.token }}
-          vally-version: "0.21.0"
+          vally-version: "0.23.0"
           workers: 2
           max-retries: 0
 
@@ -153,7 +153,7 @@ jobs:
           eval-paths: ${{ needs.select.outputs.eval_paths }}
           report-id: evals
           copilot-token: ${{ github.token }}
-          vally-version: "0.21.0"
+          vally-version: "0.23.0"
           workers: 2
           max-retries: 0
 
