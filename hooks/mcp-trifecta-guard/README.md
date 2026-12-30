@@ -38,7 +38,7 @@ both in the session, it refuses the next call that can send data out, and tells 
   run `python3 .github/hooks/mcp-trifecta-guard/raivana_guard.py --reset` in that folder to start over. The denial
   message prints this command with the script's full path.
 
-The script is one standard-library Python file (Python 3.10+), with no network access and no dependencies. It is
+The script is one standard-library Python file (Python 3.9+), with no network access and no dependencies. It is
 generated from [raivana](https://github.com/michaelcgood/raivana) (Apache-2.0; see `LICENSE`, `NOTICE` and
 `PATENTS.md` in this folder), where the same check also runs as a config scanner and for other coding clients.
 Nothing in this hook installs or runs a package.
@@ -62,14 +62,14 @@ Requires `python3` on the `PATH` (`python` on Windows).
 ## Checking or refreshing the script
 
 `raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` at raivana commit
-[`e3e5ecac4f95`](https://github.com/michaelcgood/raivana/tree/e3e5ecac4f95be92865a6fa675de80b54b62a62f) on `main` (the file is also committed there as
-`integrations/guard/raivana_guard.py`). Its SHA-256 is `8c0d1ff3ae0618ac821d0b689b97cda6490c53c2736655f6fd884d8f9494ab46`.
+[`41cddbdc4d13`](https://github.com/michaelcgood/raivana/tree/41cddbdc4d13150805e3e82504ca2745f2ea5927) on `main` (the file is also committed there as
+`integrations/guard/raivana_guard.py`). Its SHA-256 is `cd03cb11f94a444e8540140e2dc43e863d4cc687377abf4cafd28427f2b890e0`.
 
 To regenerate it and compare, in a throwaway virtual environment:
 
 ```bash
 python3 -m venv /tmp/raivana-check
-/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@e3e5ecac4f95be92865a6fa675de80b54b62a62f"
+/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@41cddbdc4d13150805e3e82504ca2745f2ea5927"
 /tmp/raivana-check/bin/raivana guard print | diff - hooks/mcp-trifecta-guard/raivana_guard.py && echo identical
 ```
 
