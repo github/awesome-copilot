@@ -38,7 +38,7 @@ Gather from the user:
    - **Deep:** Standard + historical comparison + funnel reconstruction + counter-plays
 5. **Product category** — helps frame analysis
 6. **Known competitor landing pages?** — any URLs already spotted in their ads
-7. **Live ad-library pull?** Optional. The default web route is free. If the user wants a complete list with start dates and variant counts, offer the pay-per-result pull in [references/live-ad-library-data.md](references/live-ad-library-data.md) and run it only after they agree to the cost.
+7. **Live ad-library pull?** Optional. The default web route is free. If the user wants a structured sample with start dates and variant counts, offer the pay-per-result pull in [references/live-ad-library-data.md](references/live-ad-library-data.md) and run it only after they agree to the cost. Record the filters, item cap and number of rows returned in the Coverage section; do not treat the sample as exhaustive.
 
 ## Phase 1: Scrape Meta Ads
 
@@ -96,7 +96,7 @@ Run this phase when the user chose LinkedIn in Phase 0. LinkedIn's Ad Library is
 
 `https://www.linkedin.com/ad-library/search?accountOwner=<competitor_name>`
 
-Use `fetch_webpage` on that URL if your agent supports it, or the LinkedIn call in [references/live-ad-library-data.md](references/live-ad-library-data.md) if the user agreed to a live pull.
+Use `fetch_webpage` on that URL if your agent supports it, or the LinkedIn call in [references/live-ad-library-data.md](references/live-ad-library-data.md) if the user agreed to a live pull. The live pull returns a sample of ads seen in the last 30 days, including ads that may have stopped; report it as ads seen in that window, not as currently active ads.
 
 **Collect per ad:**
 - Ad copy (headline + intro text)
