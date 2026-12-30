@@ -827,6 +827,32 @@
     }
   },
   {
+    "name": "blueprint-review",
+    "description": "Security and code-quality reviews for agent-written code: authorization and data-exposure defects,  and reproducible quality scores graded against public benchmarks.",
+    "version": "0.7.1",
+    "author": {
+      "name": "Codalio",
+      "url": "https://github.com/codalio"
+    },
+    "repository": "https://github.com/codalio/codalio-blueprint",
+    "license": "MIT",
+    "keywords": [
+      "agent-skills",
+      "code-review",
+      "security",
+      "authorization",
+      "code-quality",
+      "maintainability"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "codalio/codalio-blueprint",
+      "path": "plugins/blueprint-review",
+      "ref": "v0.7.1",
+      "sha": "93ccb104b1a38291e917d96e112e1709b415b433"
+    }
+  },
+  {
     "name": "bootui",
     "description": "Diagnose running Spring Boot and Quarkus applications with BootUI. Includes a setup and troubleshooting skill plus a local MCP connection for runtime diagnostics and evidence-based recommendations.",
     "version": "2.1.0",
