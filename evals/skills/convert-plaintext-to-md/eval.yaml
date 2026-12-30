@@ -43,6 +43,10 @@ stimuli:
       - type: file-matches
         config:
           path: deployment.txt.md
+          pattern: '(?m)^Before starting, confirm the maintenance window has been approved\.\s*$'
+      - type: file-matches
+        config:
+          path: deployment.txt.md
           pattern: '(?m)^1\. Stop the worker service\.$'
       - type: file-matches
         config:

@@ -52,10 +52,11 @@ stimuli:
         config:
           path: README.md
           pattern: '\[[^\]]+\]\((?:\./)?guides/zebra\.md\)'
+      # Both rows sit in the Guide index section, in order, with non-empty descriptions.
       - type: file-matches
         config:
           path: README.md
-          pattern: '(?s)guides/alpha\.md.*guides/zebra\.md'
+          pattern: '(?m)^## Guide index[ \t]*\n(?:(?!## )[^\n]*\n)*?\|[ \t]*\[[^\]]+\]\((?:\./)?guides/alpha\.md\)[ \t]*\|[ \t]*[^|\s][^|\n]*\|[ \t]*\n(?:(?!## )[^\n]*\n)*?\|[ \t]*\[[^\]]+\]\((?:\./)?guides/zebra\.md\)[ \t]*\|[ \t]*[^|\s][^|\n]*\|'
       - type: file-matches
         config:
           path: README.md

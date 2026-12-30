@@ -54,15 +54,15 @@ stimuli:
       - type: file-matches
         config:
           path: .editorconfig
-          pattern: '(?m)^charset\s*=\s*utf-8\s*$'
+          pattern: '(?m)^\[\*\]\s*\n(?:(?!\[)[^\n]*\n)*?charset\s*=\s*utf-8\s*$'
       - type: file-matches
         config:
           path: .editorconfig
-          pattern: '(?m)^end_of_line\s*=\s*lf\s*$'
+          pattern: '(?m)^\[\*\]\s*\n(?:(?!\[)[^\n]*\n)*?end_of_line\s*=\s*lf\s*$'
       - type: file-matches
         config:
           path: .editorconfig
-          pattern: '(?m)^insert_final_newline\s*=\s*true\s*$'
+          pattern: '(?m)^\[\*\]\s*\n(?:(?!\[)[^\n]*\n)*?insert_final_newline\s*=\s*true\s*$'
       - type: file-matches
         config:
           path: .editorconfig
@@ -71,6 +71,11 @@ stimuli:
         config:
           path: .editorconfig
           pattern: '(?m)^\[\*\.md\]\s*\n(?:(?!\[)[^\n]*\n)*?trim_trailing_whitespace\s*=\s*false\s*$'
+      # Later sections override earlier ones, so [*.md] must follow [*].
+      - type: file-not-matches
+        config:
+          path: .editorconfig
+          pattern: '(?ms)^\[\*\.md\][ \t]*$.*^\[\*\][ \t]*$'
       - type: diff-not-contains
         config:
           pattern: '(?m)^diff --git a/(?:src/app\.js|README\.md) '
