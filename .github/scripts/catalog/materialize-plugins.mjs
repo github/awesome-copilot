@@ -10,6 +10,43 @@ const EXTENSIONS_DIR = path.join(ROOT_FOLDER, "extensions");
 const COPILOT_NAMESPACE = "com.github.copilot";
 const AWESOME_COPILOT_NAMESPACE = "com.github.awesome-copilot";
 const COPILOT_CONTENT_DIR = COPILOT_NAMESPACE;
+const AGENT_PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const AGENT_PLUGIN_SCHEMA_1_1_URL = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+
+const COMMON_SPEC_FIELDS = ["name", "version", "description", "author", "homepage", "repository", "license", "keywords"];
+
+export function toServedPluginManifest(metadata) {
+  const schema = metadata?.$schema;
+  if (schema !== AGENT_PLUGIN_SCHEMA_URL && schema !== AGENT_PLUGIN_SCHEMA_1_1_URL) {
+    throw new Error(`unsupported Agent Plugins schema: ${schema ?? "(missing)"}`);
+  }
+
+  const is1_1 = schema === AGENT_PLUGIN_SCHEMA_1_1_URL;
+  const specFields = new Set([
+    ...COMMON_SPEC_FIELDS,
+    ...(is1_1 ? ["displayName", "privacyPolicyUrl", "termsOfServiceUrl"] : []),
+    "extensions",
+  ]);
+  const served = { $schema: schema };
+  for (const [key, value] of Object.entries(metadata)) {
+    if (!specFields.has(key)) continue;
+    if (key !== "extensions") {
+      served[key] = value;
+      continue;
+    }
+
+    const extensions = Object.fromEntries(
+      Object.entries(value ?? {}).filter(([namespace]) =>
+        namespace !== AWESOME_COPILOT_NAMESPACE &&
+        (is1_1 || namespace === COPILOT_NAMESPACE)
+      ),
+    );
+    if (Object.keys(extensions).length > 0) {
+      served.extensions = extensions;
+    }
+  }
+  return served;
+}
 
 /**
  * Recursively copy a directory.
@@ -107,6 +144,15 @@ export function materializePlugins() {
       continue;
     }
 
+    let served;
+    try {
+      served = toServedPluginManifest(metadata);
+    } catch (err) {
+      console.error(`Error: Failed to prepare ${pluginJsonPath}: ${err.message}`);
+      errors++;
+      continue;
+    }
+
     const pluginName = metadata.name || dirName;
 
     const composition = metadata.extensions?.[AWESOME_COPILOT_NAMESPACE] ?? {};
@@ -157,29 +203,6 @@ export function materializePlugins() {
       const dest = path.join(pluginPath, COPILOT_CONTENT_DIR, "extensions", extensionName);
       copyDirRecursive(src, dest);
       totalExtensions++;
-    }
-
-    // Emit a spec-compliant served manifest for the marketplace branch.
-    // Source manifests keep repository composition fields for build tooling.
-    // The served manifest retains only Agent Plugins v1.0.0 fields; standard
-    // skills are discovered from skills/, while Copilot-specific content is
-    // discovered from com.github.copilot/.
-    const SPEC_FIELDS = new Set(["$schema", "name", "version", "description", "author",
-      "homepage", "repository", "license", "keywords", "extensions"]);
-    const AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
-
-    const served = { "$schema": AGENT_PLUGINS_SCHEMA };
-    for (const [key, val] of Object.entries(metadata)) {
-      if (SPEC_FIELDS.has(key) && key !== "$schema") {
-        if (key === "extensions") {
-          const copilot = val?.[COPILOT_NAMESPACE];
-          if (copilot) {
-            served.extensions = { [COPILOT_NAMESPACE]: { ...copilot } };
-          }
-        } else {
-          served[key] = val;
-        }
-      }
     }
 
     fs.writeFileSync(pluginJsonPath, JSON.stringify(served, null, 2) + "\n", "utf8");
