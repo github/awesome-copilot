@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.3"
+  version: "1.2.4"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -194,22 +194,21 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
 ## T-SQL template (adapt, don't copy blindly)
 
 ```sql
+-- Refuse caller-owned and implicit transactions before changing session
+-- settings: batch locks would be held until the outermost transaction ends,
+-- and an implicit transaction opened by the preview SELECT would keep its
+-- locks after Phase B. RAISERROR + RETURN (not THROW) so refusing never
+-- aborts or dooms the caller's transaction, even with XACT_ABORT ON.
+IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
+BEGIN
+    RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
+    RETURN;
+END;
 -- Capture session settings before changing them; restore on every exit path.
 DECLARE @OrigLockTimeout int = @@LOCK_TIMEOUT;
 DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0 END;
 SET LOCK_TIMEOUT 2000;
 SET XACT_ABORT ON;
--- Refuse caller-owned and implicit transactions: batch locks would be held
--- until the outermost transaction ends, and an implicit transaction opened by
--- the preview SELECT would keep its locks after Phase B.
--- Reject before BEGIN TRY: the CATCH below rolls back, and refusing must
--- never roll back a caller-owned transaction. Restore settings on this path.
-IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
-BEGIN
-    SET LOCK_TIMEOUT @OrigLockTimeout;
-    IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
-    THROW 51000, 'Caller-owned or implicit transaction: refusing to run.', 1;
-END;
 BEGIN TRY
 -- Phase A (separate batch, ends with RETURN;): freeze approved keys + values
 -- into #ApprovedKeys (Id, ApprovedStatus, ApprovedCreatedAt), show count and
