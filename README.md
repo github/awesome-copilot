@@ -705,6 +705,7 @@ Thanks goes to these wonderful people ([emoji key](./CONTRIBUTING.md#contributor
       <td align="center" valign="top" width="14.28%"><a href="https://idontlikeai.dev/"><img src="https://avatars.githubusercontent.com/u/26114636?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Gijs Reijn</b></sub></a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://chroniclesofasre.substack.com"><img src="https://avatars.githubusercontent.com/u/416183?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Nijo George Payyappilly</b></sub></a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/rameshvaranganti"><img src="https://avatars.githubusercontent.com/u/246743030?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Ramesh Varanganti</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="http://www.sahinraj.com"><img src="https://avatars.githubusercontent.com/u/5220176?v=4&size=100" width="100px;" alt=""/><br /><sub><b>SAHIN NISAR RAJ</b></sub></a></td>
     </tr>
   </tbody>
 </table>
