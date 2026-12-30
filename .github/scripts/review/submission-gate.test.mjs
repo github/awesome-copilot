@@ -110,6 +110,7 @@ test("skill eval selects affected evals and baselines only existing skills", (t)
   }
   write("skills/no-eval/SKILL.md");
   write(".github/workflows/skill-eval.yml");
+  write(".vally.yaml");
   git("add", ".");
   git("commit", "-qm", "base");
   const baseSha = git("rev-parse", "HEAD");
@@ -146,6 +147,12 @@ test("skill eval selects affected evals and baselines only existing skills", (t)
   const manual = select("workflow_dispatch");
   assert.deepEqual(manual.eval_paths, ["edited", "eval-only", "new-skill", "untouched"].map(evalPath));
   assert.deepEqual(manual.baseline_eval_paths, []);
+
+  write(".vally.yaml", "changed\n");
+  git("commit", "-qam", "vally config");
+  const configChange = select("pull_request");
+  assert.deepEqual(configChange.eval_paths, ["edited", "eval-only", "new-skill", "untouched"].map(evalPath));
+  git("reset", "-q", "--hard", "HEAD~1");
 
   write(".github/workflows/skill-eval.yml", "changed\n");
   git("commit", "-qam", "workflow");
@@ -430,6 +437,16 @@ test("evaluateCheck maps run states to gate outcomes", () => {
   assert.equal(advisory.required, false);
   assert.equal(summarizeChecks([advisory]).warnings.length, 1);
   assert.equal(summarizeChecks([advisory]).infrastructureFailures.length, 0, "advisory failures never block");
+});
+
+test("evaluateCheck treats a success whose skip_unless_job was skipped as skipped", () => {
+  const check = { id: "x", title: "X", skip_unless_job: "run", required: false };
+  const success = (jobs) => ({ found: true, status: "completed", conclusion: "success", jobs });
+  assert.equal(evaluateCheck(check, success([{ name: "select", conclusion: "success" }, { name: "run", conclusion: "skipped" }])).outcome, "skipped");
+  assert.equal(evaluateCheck(check, success([{ name: "select", conclusion: "success" }])).outcome, "skipped", "missing job did not run");
+  assert.equal(evaluateCheck(check, success([{ name: "run", conclusion: "success" }])).outcome, "pass");
+  assert.equal(evaluateCheck(check, success(undefined)).outcome, "pass", "unknown jobs keep the workflow conclusion");
+  assert.equal(config.gate.checks.find((c) => c.id === "skill-eval").skip_unless_job, "run");
 });
 
 test("state machine precedence", () => {

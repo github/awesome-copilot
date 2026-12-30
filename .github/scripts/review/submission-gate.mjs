@@ -434,6 +434,12 @@ export function evaluateCheck(check, observation, { gaveUp = false, infrastructu
   switch (observation.conclusion) {
     case "success":
     case "neutral":
+      if (check.skip_unless_job && Array.isArray(observation.jobs)) {
+        const job = observation.jobs.find((candidate) => candidate.name === check.skip_unless_job);
+        if (!job || job.conclusion === "skipped") {
+          return { ...base, outcome: "skipped", detail: `Job \`${check.skip_unless_job}\` did not run for this commit` };
+        }
+      }
       return { ...base, outcome: "pass", detail: "Passed" };
     case "skipped":
       if (check.optional || check.allow_skip || check.required === false) {
@@ -687,7 +693,11 @@ export async function observeChecks(github, { owner, repo, headSha, checks }) {
         continue;
       }
       const observation = { found: true, status: run.status, conclusion: run.conclusion, url: run.html_url, runId: run.id };
-      if (run.status === "completed" && run.conclusion === "failure" && check.failure_kind !== "infrastructure") {
+      const needsJobs =
+        run.status === "completed" &&
+        ((run.conclusion === "failure" && check.failure_kind !== "infrastructure") ||
+          (run.conclusion === "success" && check.skip_unless_job));
+      if (needsJobs) {
         observation.jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
           owner,
           repo,

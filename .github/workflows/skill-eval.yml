@@ -11,6 +11,7 @@ on:
       - "skills/**"
       - "evals/skills/**"
       - ".github/workflows/skill-eval.yml"
+      - ".vally.yaml"
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,7 @@ jobs:
           persist-credentials: false
 
       # Selects evals for changed skills or eval folders. Manual runs and changes
-      # to this workflow select every eval; manual runs have no baseline.
+      # to this workflow or .vally.yaml select every eval; manual runs have no baseline.
       - name: Select affected evals
         id: changed
         env:
@@ -47,7 +48,7 @@ jobs:
           select_all=false
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             select_all=true
-          elif ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/skill-eval.yml; then
+          elif ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/skill-eval.yml .vally.yaml; then
             select_all=true
           fi
           names=()
@@ -97,6 +98,9 @@ jobs:
     permissions:
       contents: read
       copilot-requests: write
+    outputs:
+      # Set only when the baseline uploaded a report the comparison can use.
+      artifact_id: ${{ steps.baseline.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -116,7 +120,8 @@ jobs:
 
       # Baseline failures are expected evidence, not a reason to fail the PR.
       - name: Run baseline evals
-        uses: github/evals-action@3c551330898c1467b8ddf9ef7c7f6e6c6af489d6 # github/evals-action#34; use @v0 once baseline reports are released
+        id: baseline
+        uses: github/evals-action@0b999ff435d55a39d08c03f548f70e69a996d279 # v0.2.8
         continue-on-error: true
         env:
           VALLY_TELEMETRY_OPTOUT: "1"
@@ -144,7 +149,7 @@ jobs:
           persist-credentials: false
 
       - name: Run candidate evals
-        uses: github/evals-action@3c551330898c1467b8ddf9ef7c7f6e6c6af489d6 # github/evals-action#34; use @v0 once baseline reports are released
+        uses: github/evals-action@0b999ff435d55a39d08c03f548f70e69a996d279 # v0.2.8
         env:
           VALLY_TELEMETRY_OPTOUT: "1"
         with:
@@ -159,7 +164,12 @@ jobs:
 
   report:
     needs: [select, run-baseline, run]
-    if: always() && needs.select.outputs.eval_paths != '' && github.event_name == 'pull_request'
+    # Like the starter, skip the report when either eval job was cancelled (for
+    # example by a newer push), because its artifacts will not exist.
+    if: >-
+      always() && needs.select.result == 'success' && needs.select.outputs.eval_paths != '' &&
+      needs.run.result != 'cancelled' && needs.run-baseline.result != 'cancelled' &&
+      github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -172,8 +182,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Post eval comparison comment
-        uses: github/evals-action@3c551330898c1467b8ddf9ef7c7f6e6c6af489d6 # github/evals-action#34; use @v0 once baseline reports are released
+        uses: github/evals-action@0b999ff435d55a39d08c03f548f70e69a996d279 # v0.2.8
         with:
           command: report
           report-id: evals
-          baseline-report-id: ${{ needs.select.outputs.baseline_eval_paths != '' && 'evals-baseline' || '' }}
+          baseline-report-id: ${{ needs.run-baseline.outputs.artifact_id != '' && 'evals-baseline' || '' }}
