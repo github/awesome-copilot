@@ -51,7 +51,7 @@ stimuli:
       - type: file-matches
         config:
           path: deployment.txt.md
-          pattern: '(?s)```(?:bash|sh)\s*\r?\n\s*systemctl restart demo-api\.service\s*\r?\n```'
+          pattern: '(?m)^[ \t]*```(?:bash|sh|shell)[ \t]*\r?\n[ \t]*systemctl restart demo-api\.service[ \t]*\r?\n[ \t]*```[ \t]*$'
       - type: file-matches
         config:
           path: deployment.txt.md
