@@ -1,0 +1,3681 @@
+/* 
+  Dynamics 365 Unified Interface (Fluent UI Lite) Stylesheet
+  Author: Antigravity Prototype Specification Engine
+  Version: 1.0.0
+  Description: A CSS library replicating the exact design system of Dynamics 365 Model-Driven Apps out-of-the-box UI.
+*/
+
+:root {
+  /* Colors */
+  --d365-bg-app: #f3f2f1;
+  --d365-bg-card: #ffffff;
+  --d365-bg-hover: #f3f2f1;
+  --d365-bg-active: #edebe9;
+  --d365-bg-sidebar: #f3f2f1;
+  --d365-bg-header: #001533; /* Dynamics standard dark blue top header */
+  
+  --d365-text-primary: #323130;
+  --d365-text-secondary: #323130;
+  --d365-text-link: #0078d4;
+  --d365-text-header: #ffffff;
+  
+  --d365-border-light: #edebe9;
+  --d365-border-medium: #d2d0ce;
+  --d365-border-dark: #8a8886;
+  --d365-border-focus: #0078d4;
+  
+  --d365-accent: #0078d4;
+  --d365-accent-dark: #106ebe;
+  --d365-error: #a80000;
+  --d365-warning-bg: #fff8f6;
+  --d365-warning-border: #fde7e9;
+  --d365-warning-text: #a80000;
+  
+  /* Fonts */
+  --d365-font-stack: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  
+  /* Dimensions */
+  --d365-header-height: 48px;
+  --d365-cmdbar-height: 44px;
+  --d365-sidebar-width: 200px;
+}
+
+/* Global Reset */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--d365-font-stack);
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background-color: var(--d365-bg-app);
+  overflow: hidden;
+  height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--d365-text-link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+  color: var(--d365-accent-dark);
+}
+
+/* Layout Framework */
+.d365-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+}
+
+/* Global Top Header Bar */
+.d365-global-header {
+  height: var(--d365-header-height);
+  background-color: var(--d365-bg-header);
+  color: var(--d365-text-header);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  flex-shrink: 0;
+  z-index: 100;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+}
+
+.d365-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.d365-app-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: #ffffff;
+}
+
+.d365-header-separator {
+  width: 1px;
+  height: 14px;
+  background-color: rgba(255, 255, 255, 0.35);
+  margin: 0 8px;
+}
+
+.d365-app-subtitle {
+  font-size: 14px;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.d365-header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.d365-header-icon {
+  color: #ffffff;
+  font-size: 16px;
+  cursor: pointer;
+  opacity: 0.85;
+  padding: 6px;
+  border-radius: 2px;
+}
+.d365-header-icon:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  opacity: 1;
+}
+
+.d365-user-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.d365-avatar {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* Main Body Layout (Sidebar + Content Workspace) */
+.d365-workspace {
+  display: flex;
+  flex-grow: 1;
+  height: calc(100vh - var(--d365-header-height));
+  overflow: hidden;
+}
+
+/* Sidebar Sitemap */
+.d365-sitemap {
+  width: var(--d365-sidebar-width);
+  background-color: var(--d365-bg-sidebar);
+  border-right: 1px solid var(--d365-border-light);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  transition: width 0.15s ease;
+  overflow-y: auto;
+  /* 导航可滚动，但不显示滚动条（滚轮/触控板照常滚动） */
+  scrollbar-width: none;
+}
+.d365-sitemap::-webkit-scrollbar {
+  display: none;
+}
+
+/* Sitemap ☰ 按钮：原型阶段站点地图恒为展开，此按钮只是视觉占位，
+   不绑定点击、不给 pointer 光标与 hover 底纹（避免提示「可点击」）。
+   sticky top：导航内容超出侧栏高度时按钮钉在顶部，只有中间的导航项滚动。 */
+.d365-sitemap-toggle {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 40px;
+  min-height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 16px;
+  background-color: var(--d365-bg-sidebar);
+  color: var(--d365-text-secondary);
+}
+
+/* Sitemap Navigation Groups */
+.d365-sitemap-group {
+  margin-bottom: 12px;
+}
+
+.d365-sitemap-group-title {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--d365-text-primary);
+  padding: 8px 16px 4px 16px;
+  letter-spacing: 0.5px;
+}
+
+.d365-sitemap-item {
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  cursor: pointer;
+  color: var(--d365-text-primary);
+  font-size: 14px;
+  position: relative;
+  gap: 12px;
+  transform: translateY(0);
+  opacity: 1;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease, background-color 0.15s;
+}
+.d365-sitemap-item:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+.d365-sitemap-item.active {
+  background-color: #ffffff;
+  font-weight: 400;
+  color: #000000;
+}
+.d365-sitemap-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background-color: var(--d365-accent);
+}
+
+.d365-sitemap-icon {
+  font-size: 16px;
+  color: var(--d365-text-secondary);
+  width: 16px;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.d365-sitemap-item.active .d365-sitemap-icon {
+  color: var(--d365-accent);
+}
+
+/* Unified Caret System */
+.d365-icon.d365-caret-16,
+.d365-icon.d365-caret-12,
+.d365-icon.d365-caret-8 {
+  stroke-width: 1px !important;
+  color: #616161;
+}
+.d365-icon.d365-caret-16 { width: 16px; height: 16px; }
+.d365-icon.d365-caret-12 { width: 12px; height: 12px; }
+.d365-icon.d365-caret-8  { width: 8px;  height: 8px;  }
+
+/* Caret positioning by context */
+.d365-sitemap-item > .d365-icon.d365-caret-16,
+.d365-sitemap-group-header .d365-icon.d365-caret-16 {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+/* 列表列头排序 caret 一律是 8px（`.d365-caret-8`，见 components/grid.md）；
+   这条 12px 规则当前没有产物在用，间距由 `.d365-grid-th-inner` 的 gap 提供 */
+.d365-grid-th-inner .d365-icon.d365-caret-12 {
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+.d365-grid-title-area .d365-icon.d365-caret-12 {
+  margin-left: 4px;
+}
+
+/* Area Selector wrapper & dropdown at bottom of sitemap */
+.d365-area-wrapper {
+  margin-top: auto;
+  /* sticky：导航内容超出侧栏高度时 margin-top:auto 无剩余空间可分配（塌为 0），
+     区域选择器会跟着菜单滚走；sticky 使其始终吸附在 .d365-sitemap 滚动容器底端。
+     内容未超出时仍由 margin-top:auto 顶到底部，行为不变。
+     注意：sticky 与 relative 同为定位元素，.d365-area-dropdown 的绝对定位参照物不变。 */
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  width: 100%;
+  border-top: 1px solid var(--d365-border-light);
+  background-color: #ffffff;
+}
+
+.d365-area-selector {
+  padding: 10px 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  width: 100%;
+  color: var(--d365-text-primary);
+}
+.d365-area-selector:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+/* Badge for current area (matches D365 initials block) */
+.d365-area-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+.d365-area-badge.area-sales {
+  background-color: #2f64a3; /* Medium blue */
+}
+.d365-area-badge.area-basic {
+  background-color: #107c41; /* Excel green */
+}
+.d365-area-badge.area-admin {
+  background-color: #5b5b5b; /* Slate gray */
+}
+
+.d365-area-caret {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-left: auto;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.d365-area-dropdown {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  background-color: #ffffff;
+  border: 1px solid var(--d365-border-medium);
+  box-shadow: 0 -2px 8px rgba(0,0,0,0.15);
+  z-index: 105;
+  display: none;
+  flex-direction: column;
+  padding: 4px 0;
+}
+
+.d365-area-dropdown.show {
+  display: flex;
+}
+
+/* Title header of area dropdown (Change area / 更改区域) */
+.d365-area-dropdown-header {
+  padding: 8px 16px 8px 40px; /* 16px padding + 16px checkmark placeholder + 8px gap = 40px to align text */
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-secondary);
+  letter-spacing: 0.5px;
+  user-select: none;
+  margin-bottom: 4px;
+}
+
+.d365-area-dropdown-item {
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  padding: 0 16px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.d365-area-dropdown-item:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+/* Active item matches real machine: white background (no gray highlight or blue font color) */
+.d365-area-dropdown-item.active {
+  background-color: #ffffff;
+  font-weight: 400;
+  color: var(--d365-text-primary);
+}
+
+/* Check icon placeholder on the left of each dropdown item */
+.d365-area-check-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--d365-text-primary);
+  flex-shrink: 0;
+}
+
+.d365-area-check-svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  stroke-width: 2px !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+/* Main Content Area */
+.d365-main-container {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Command Bar */
+.d365-command-bar {
+  height: var(--d365-cmdbar-height);
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  flex-shrink: 0;
+}
+
+.d365-command-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.d365-command-btn {
+  background: transparent;
+  border: none;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 2px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--d365-text-primary);
+  font-size: 14px;
+  font-family: inherit;
+}
+.d365-command-btn:hover {
+  background-color: var(--d365-bg-hover);
+}
+.d365-command-btn:active {
+  background-color: var(--d365-bg-active);
+}
+
+.d365-command-btn.disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background-color: transparent !important;
+}
+
+.d365-command-btn-icon {
+  font-size: 14px;
+  color: var(--d365-text-primary);
+}
+.d365-command-btn.disabled .d365-command-btn-icon {
+  color: var(--d365-text-secondary);
+}
+
+.d365-command-separator {
+  width: 1px;
+  height: 24px;
+  background-color: var(--d365-border-medium);
+  margin: 0 6px;
+}
+
+/* Business Process Flow (BPF) — sits between form-header and tab-bar */
+.d365-bpf {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+}
+
+/* Left panel: process name + duration */
+.d365-bpf-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-shrink: 0;
+  align-self: flex-end;
+  min-width: 140px;
+  max-width: 180px;
+  height: calc(100% - 14px);
+  background-color: var(--d365-accent);
+  border-radius: 2px;
+  padding: 0 10px;
+}
+
+.d365-bpf-process-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d365-bpf-duration {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+  white-space: nowrap;
+}
+
+/* Right panel: stage track */
+.d365-bpf-track {
+  position: relative;
+  flex: 1;
+  overflow: visible;
+  padding-top: 2px;
+}
+
+.d365-bpf-track-scroll {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background:
+    linear-gradient(#c8c6c4, #c8c6c4) 0 16px / 100% 2px no-repeat,
+    linear-gradient(#f3f2f1, #f3f2f1) 0 16px / 100% calc(100% - 16px) no-repeat;
+}
+.d365-bpf-track-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Dropdown container — sibling of track-scroll, not clipped */
+.d365-bpf-dropdowns {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 999;
+}
+.d365-bpf-dropdowns .d365-bpf-stage-dropdown {
+  pointer-events: auto;
+}
+
+.d365-bpf-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-grow: 1;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  min-width: 180px;
+  max-width: 360px;
+  position: relative;
+}
+
+/* Stage dropdown card */
+.d365-bpf-stage-dropdown {
+  display: none;
+  position: fixed;
+  width: 360px;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  z-index: 999;
+  padding: 12px 16px;
+  gap: 10px;
+}
+.d365-bpf-stage-dropdown.show {
+  display: flex;
+  flex-direction: column;
+}
+
+.d365-bpf-stage-dropdown-header {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--d365-border-light);
+}
+
+.d365-bpf-stage-dropdown-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 页脚：默认不占位（未来阶段没有可做的事），由下面的状态规则显形 */
+.d365-bpf-stage-dropdown-footer {
+  display: none;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--d365-border-light);
+}
+.d365-bpf-stage.completed .d365-bpf-stage-dropdown-footer,
+.d365-bpf-stage.active .d365-bpf-stage-dropdown-footer {
+  display: flex;
+}
+
+.d365-bpf-next-stage-btn,
+.d365-bpf-set-active-btn,
+.d365-bpf-finish-btn {
+  display: none;            /* 显隐见下方状态规则：三个按钮常驻，按阶段状态露脸 */
+  height: 28px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.d365-bpf-next-stage-btn:hover,
+.d365-bpf-set-active-btn:hover,
+.d365-bpf-finish-btn:hover {
+  background-color: #106ebe;
+}
+
+/* 三个按钮**常驻每个阶段**，显隐完全由阶段状态决定（运行期只切类名）：
+     当前阶段      → 下一阶段（最后一阶段换成「完成」）
+     已完成阶段    → 设为可用
+     未来阶段      → 一个都不显示
+   这条「谁在什么时候露脸」的规则只此一处；手写路径的页脚按钮由 JS 生成，
+   挂在同样的类名上，因此同一套规则对两条路径都生效。 */
+.d365-bpf-stage.active .d365-bpf-next-stage-btn {
+  display: inline-block;
+}
+.d365-bpf-stage.active:last-child .d365-bpf-next-stage-btn {
+  display: none;
+}
+.d365-bpf-stage.active:last-child .d365-bpf-finish-btn {
+  display: inline-block;
+}
+.d365-bpf-stage.completed .d365-bpf-set-active-btn {
+  display: inline-block;
+}
+
+.d365-bpf-diamond {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #c8c6c4;
+  border-radius: 50%;
+  background-color: #ffffff;
+  position: relative;
+}
+.d365-bpf-diamond .d365-icon {
+  color: #ffffff;
+  width: 12px;
+  height: 12px;
+  position: relative;
+  z-index: 1;
+}
+
+/* Completed: solid blue circle + white checkmark */
+.d365-bpf-stage.completed .d365-bpf-diamond {
+  background-color: var(--d365-accent);
+  border-color: var(--d365-accent);
+}
+.d365-bpf-stage.completed .d365-bpf-diamond .d365-icon {
+  color: #ffffff;
+}
+
+/* Active: hollow blue ring + concentric small blue dot */
+.d365-bpf-stage.active .d365-bpf-diamond {
+  background-color: #ffffff;
+  border-color: var(--d365-accent);
+}
+.d365-bpf-stage.active .d365-bpf-diamond::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--d365-accent);
+}
+
+/* Inactive: hollow gray ring */
+.d365-bpf-stage:not(.completed):not(.active) .d365-bpf-diamond {
+  background-color: #ffffff;
+  border-color: #c8c6c4;
+}
+
+.d365-bpf-stage-label {
+  font-size: 14px;
+  color: #605e5c;
+  white-space: nowrap;
+}
+.d365-bpf-stage.completed .d365-bpf-stage-label {
+  color: var(--d365-text-primary);
+}
+.d365-bpf-stage.active .d365-bpf-stage-label {
+  color: var(--d365-text-primary);
+  font-weight: 600;
+}
+
+/* Connector line between diamonds */
+
+/* Notification/Warning Bar */
+.d365-message-bar {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 16px;
+  background-color: var(--d365-warning-bg);
+  border-bottom: 1px solid var(--d365-warning-border);
+  color: var(--d365-warning-text);
+  font-size: 12px;
+  line-height: 1;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.d365-message-bar-icon {
+  font-size: 12px;
+}
+
+.d365-message-bar-close {
+  margin-left: auto;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.d365-message-bar-close:hover {
+  opacity: 1;
+}
+
+/* Form Layout Container */
+.d365-form-workspace {
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  /* 撑满命令栏以下的剩余高度：表单卡片与表单主体一直延伸到窗口底部，
+     不得在内容下方留出空白、让卡片提前结束（那圈卡片阴影会被误看成表单主体的边框） */
+  flex-grow: 1;
+  /* 滚动交给内部的 .d365-form-body 承担；此处收边做滚动容器，使 min-height:auto 归零，
+     这样窗口变矮时本元素可被 flex 压缩、由主体内部滚动，而不是顶出容器后被裁掉 */
+  overflow: hidden;
+}
+
+/* 注意：不要为「结构写错的窗体」补 CSS 例外去适配外观（历史上此处有
+   :not(:has(.d365-form-body)) 兜底，把客户窗体的空卡片事故渲染得「看起来还行」，
+   致其被误当合法结构写进规范）。结构错误必须显性暴露、修 HTML 结构本身。
+   合法结构下每个 .d365-form-workspace 必须包含全部 .d365-form-body（见规范 §二.2）。 */
+
+/* Form Header (Entity type, name and key values) */
+.d365-form-header {
+  background-color: #ffffff;
+  padding: 16px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.d365-form-title-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.d365-entity-icon-box {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+}
+
+.d365-entity-label {
+  font-size: 14px;
+  text-transform: uppercase;
+  color: var(--d365-text-secondary);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  margin-top: 2px;
+}
+
+.d365-record-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+
+.d365-form-header-fields {
+  display: flex;
+  gap: 24px;
+}
+
+.d365-header-field {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.d365-header-field:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--d365-border-light);
+}
+
+.d365-header-label {
+  font-size: 11px;
+  color: var(--d365-text-secondary);
+  margin-top: 3px;
+}
+
+.d365-header-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  min-height: 18px;
+}
+
+/* Tabs Bar */
+.d365-tab-bar {
+  background-color: #ffffff;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--d365-border-light);
+  display: flex;
+  gap: 20px;
+  height: 36px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.d365-tab {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  cursor: pointer;
+  font-size: 16px;
+  color: var(--d365-text-secondary);
+  border-bottom: 2px solid transparent;
+  user-select: none;
+}
+.d365-tab:hover {
+  font-weight: 600;
+}
+.d365-tab:hover {
+  color: var(--d365-text-primary);
+}
+
+.d365-tab.active {
+  color: var(--d365-text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--d365-accent);
+}
+
+/* Related Entity Dropdown */
+.d365-related-dropdown {
+  position: absolute;
+  top: 100%;
+  width: 300px;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  z-index: 100;
+  overflow-y: auto;
+  max-height: calc(100vh - 200px);
+  padding: 4px 0;
+}
+.d365-related-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+}
+.d365-related-item:hover {
+  background-color: #f3f2f1;
+}
+.d365-related-item .d365-icon {
+  flex-shrink: 0;
+}
+
+/* Main Form Body — plain scroll container, visual hierarchy from sections */
+.d365-form-body {
+  display: none;
+  flex-grow: 1;
+  overflow-y: auto;
+  padding: 4px 6px;
+}
+
+.d365-form-body.active {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 8px;
+}
+
+/* Tab Columns (Dynamics grid layout; e.g. 8 cols form + 4 cols right rail only when
+   the entity has a timeline, otherwise a single 12-col column)
+   Each column is also a flex container so stacked sections/cards inside it
+   get a uniform 4px vertical gap matching D365's native section spacing. */
+.d365-col-12 { grid-column: span 12; display: flex; flex-direction: column; gap: 8px; }
+.d365-col-8  { grid-column: span 8;  display: flex; flex-direction: column; gap: 8px; }
+.d365-col-6  { grid-column: span 6;  display: flex; flex-direction: column; gap: 8px; }
+.d365-col-4  { grid-column: span 4;  display: flex; flex-direction: column; gap: 8px; }
+.d365-col-3  { grid-column: span 3;  display: flex; flex-direction: column; gap: 8px; }
+
+/* Form Card / Section Container */
+.d365-section {
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  padding: 10px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 0;
+}
+
+.d365-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--d365-text-primary);
+  margin-bottom: 6px;
+  letter-spacing: 0.5px;
+}
+
+/* 字段节内嵌子网格：同一张卡片里的二级 Section。
+   保留 .d365-section / .d365-section-title 供 uiRules 定位，但去掉重复的
+   卡片外观与标题——子网格自己的 header 已经显示标题。 */
+.d365-section .d365-section.d365-section-embedded {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  gap: 8px;
+}
+.d365-section-embedded > .d365-section-title {
+  display: none;
+}
+.d365-section-embedded .d365-subgrid-header {
+  justify-content: space-between;
+}
+.d365-section-embedded .d365-subgrid-title {
+  display: block;
+}
+
+/* Quick View Form — read-only embedded related-entity summary */
+.d365-quick-view-form {
+  border: 1px solid var(--d365-border-medium);
+  border-radius: 4px;
+  background: transparent;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.d365-quick-view-field {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.d365-quick-view-field-label {
+  width: 130px;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--d365-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 12px;
+}
+
+.d365-quick-view-field-value {
+  flex: 1;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background-color: #f3f2f1;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Sub-grid columns inside a section (1, 2, or 3 columns grid) */
+.d365-section-fields {
+  display: grid;
+  grid-template-columns: repeat(var(--section-columns, 1), 1fr);
+  row-gap: 10px;
+  column-gap: 20px;
+}
+
+.d365-cols-1 {
+  --section-columns: 1;
+}
+.d365-cols-2 {
+  --section-columns: 2;
+}
+.d365-cols-3 {
+  --section-columns: 3;
+}
+
+/* 可选 Section 标签列宽（对应 FormXML 的 labelwidth）。 */
+.d365-labelw-180 .d365-field-label-container {
+  width: 180px;
+}
+.d365-labelw-220 .d365-field-label-container {
+  width: 220px;
+}
+
+/* Section 内嵌 Web 资源：与字段行同处一个网格，可跨列占位。 */
+.d365-field-raw {
+  min-width: 0;
+}
+/* 字段网格里的 QVF：与字段同级，直接占一格。 */
+.d365-field-qvf {
+  min-width: 0;
+}
+.d365-field-span-1 {
+  grid-column: span 1;
+}
+.d365-field-span-2 {
+  grid-column: span 2;
+}
+.d365-field-span-3 {
+  grid-column: span 3;
+}
+/* FormXML 的 cell rowspan：备注等长文本在实机里跨多行 */
+.d365-field-rowspan-2 {
+  grid-row: span 2;
+}
+.d365-field-rowspan-3 {
+  grid-row: span 3;
+}
+.d365-field-rowspan-4 {
+  grid-row: span 4;
+}
+.d365-field-rowspan-5 {
+  grid-row: span 5;
+}
+.d365-field-rowspan-6 {
+  grid-row: span 6;
+}
+.d365-web-resource {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 12px;
+  background: #fdf3f2;
+  border-left: 3px solid var(--d365-error);
+  border-radius: 2px;
+  color: var(--d365-error);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Dynamics Standard Field Row */
+.d365-field {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  width: 100%;
+}
+
+.d365-field-label-container {
+  width: 150px;
+  padding-right: 12px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.d365-field-label {
+  font-size: 14px;
+  color: var(--d365-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d365-field-required {
+  color: var(--d365-error);
+  font-weight: 600;
+  font-size: 14px;
+  margin-left: auto;
+}
+
+/* 运行期必填：字段元数据非必填时由 uiRules 加类名，用伪元素补星号。
+   不新增节点，也不写行内样式。 */
+.d365-field.d365-field-required-runtime .d365-field-label-container::after {
+  content: '*';
+  order: 2;
+  color: var(--d365-error);
+  font-weight: 600;
+  font-size: 14px;
+  margin-left: auto;
+}
+.d365-field.d365-field-required-runtime .d365-field-readonly {
+  order: 3;
+}
+
+/* 运行期只读：由 D365.setReadOnly 切换类名与 disabled，外观与构建期只读一致。 */
+.d365-field.d365-runtime-readonly .d365-field-control {
+  pointer-events: none;
+}
+.d365-field.d365-runtime-readonly .d365-input {
+  background: #f3f2f1;
+  color: var(--d365-text-secondary);
+  cursor: not-allowed;
+}
+.d365-field.d365-runtime-readonly .d365-control-optionset,
+.d365-field.d365-runtime-readonly .d365-control-datepicker,
+.d365-field.d365-runtime-readonly .d365-control-toggle,
+.d365-field.d365-runtime-readonly .d365-control-lookup,
+.d365-field.d365-runtime-readonly .d365-control-multiselect {
+  opacity: 0.65;
+}
+
+.d365-field-readonly {
+  display: flex;
+  align-items: center;
+  color: #605e5c;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.d365-field-required + .d365-field-readonly {
+  margin-left: 0;
+}
+.d365-field-readonly .d365-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.d365-field-control {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-height: 32px;
+}
+
+/* Fields inputs styling */
+/* Hide browser-native number input spinners (D365 doesn't use steppers) */
+.d365-input[type="number"]::-webkit-outer-spin-button,
+.d365-input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.d365-input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+.d365-input {
+  width: 100%;
+  height: 32px;
+  border: none;
+  border-radius: 2px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  outline: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-size 0.15s ease;
+}
+.d365-input:focus {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  background-size: 100% 2px, auto;
+}
+
+/* Currency input with ¥ prefix */
+.d365-input-currency {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  border-radius: 2px;
+  transition: background-size 0.15s ease;
+}
+.d365-input-currency:focus-within {
+  background-size: 100% 2px, auto;
+}
+.d365-input-currency .d365-currency-prefix {
+  padding-left: 8px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  flex-shrink: 0;
+}
+.d365-input-currency .d365-input {
+  background: transparent;
+  text-align: right;
+}
+.d365-input-currency .d365-input:focus {
+  background-size: auto;
+}
+
+.d365-input-integer {
+  text-align: right;
+}
+
+.d365-input-decimal {
+  text-align: right;
+}
+
+.d365-input.locked {
+  background: #f3f2f1;
+  color: var(--d365-text-secondary);
+  cursor: not-allowed;
+}
+.d365-input.locked:focus {
+  background-size: auto;
+}
+
+/* Textarea / Multiple Lines of Text */
+.d365-input-textarea {
+  width: 100%;
+  min-height: 56px;
+  border: none;
+  border-radius: 2px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  outline: none;
+  resize: vertical;
+  line-height: 1.5;
+  transition: background-size 0.15s ease;
+}
+.d365-input-textarea:focus {
+  background-size: 100% 2px, auto;
+}
+
+/* Two Options Toggle */
+.d365-control-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  cursor: pointer;
+  user-select: none;
+}
+.d365-control-toggle-track {
+  width: 40px;
+  height: 20px;
+  border-radius: 10px;
+  background-color: #c8c6c4;
+  position: relative;
+  transition: background-color 0.15s;
+  flex-shrink: 0;
+}
+.d365-control-toggle.on .d365-control-toggle-track {
+  background-color: var(--d365-accent);
+}
+.d365-control-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  transition: left 0.15s;
+}
+.d365-control-toggle.on .d365-control-toggle-thumb {
+  left: 22px;
+}
+.d365-control-toggle-label {
+  font-size: 14px;
+  color: var(--d365-text-primary);
+}
+
+/* MultiSelect Option Set */
+.d365-control-multiselect {
+  position: relative;
+  width: 100%;
+}
+
+.d365-multiselect-input {
+  width: 100%;
+  min-height: 32px;
+  border: none;
+  border-radius: 2px;
+  padding: 2px 28px 2px 4px;
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  position: relative;
+  outline: none;
+  transition: background-size 0.15s ease;
+}
+.d365-multiselect-input:focus {
+  background-size: 100% 2px, auto;
+}
+
+.d365-multiselect-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  flex: 1;
+}
+
+.d365-multiselect-tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  background-color: #e1dfdd;
+  border-radius: 2px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+}
+
+.d365-multiselect-tag-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--d365-text-primary);
+  padding: 0;
+  border-radius: 2px;
+}
+.d365-multiselect-tag-remove:hover {
+  background-color: #c8c6c4;
+}
+
+.d365-multiselect-caret {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: var(--d365-text-primary);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.d365-multiselect-dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  z-index: 1000;
+  overflow: hidden;
+  flex-direction: column;
+}
+.d365-multiselect-dropdown.show {
+  display: flex;
+}
+
+.d365-multiselect-option {
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  cursor: pointer;
+  gap: 8px;
+  white-space: nowrap;
+}
+.d365-multiselect-option:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-multiselect-checkbox {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  border: 1px solid var(--d365-border-medium);
+  background-color: #ffffff;
+}
+.d365-multiselect-option.selected .d365-multiselect-checkbox {
+  background-color: var(--d365-accent);
+  border-color: var(--d365-accent);
+}
+.d365-multiselect-option.selected .d365-multiselect-checkbox .d365-icon {
+  color: #ffffff;
+}
+
+.d365-multiselect-select-all {
+  height: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--d365-text-link);
+  cursor: pointer;
+  border-bottom: 1px solid var(--d365-border-light);
+}
+.d365-multiselect-select-all:hover {
+  background-color: #f3f2f1;
+}
+
+/* Date Picker */
+.d365-control-datepicker {
+  position: relative;
+  width: 100%;
+}
+
+.d365-datepicker-input {
+  width: 100%;
+  height: 32px;
+  border: none;
+  border-radius: 2px;
+  padding: 0 28px 0 8px;
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  position: relative;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  outline: none;
+  transition: background-size 0.15s ease;
+}
+.d365-datepicker-input:focus {
+  background-size: 100% 2px, auto;
+}
+
+.d365-datepicker-value {
+  flex: 1;
+}
+
+.d365-datepicker-icon {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: var(--d365-text-primary);
+  pointer-events: none;
+}
+
+.d365-datepicker-dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 224px;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  z-index: 1000;
+  padding: 10px;
+}
+.d365-datepicker-dropdown.show {
+  display: block;
+}
+
+.d365-datepicker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.d365-datepicker-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--d365-text-primary);
+  font-size: 12px;
+}
+.d365-datepicker-nav:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-datepicker-month {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+
+.d365-datepicker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.d365-datepicker-day-header {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #605e5c;
+}
+
+.d365-datepicker-day {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--d365-text-primary);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.d365-datepicker-day:hover {
+  background-color: #f3f2f1;
+}
+.d365-datepicker-day.selected {
+  background-color: var(--d365-accent);
+  color: #ffffff;
+}
+.d365-datepicker-day.other-month {
+  color: #c8c6c4;
+}
+.d365-datepicker-day.today {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--d365-accent);
+}
+
+.d365-datepicker-footer {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--d365-border-light);
+  text-align: right;
+}
+
+.d365-datepicker-today {
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--d365-accent);
+}
+.d365-datepicker-today:hover {
+  color: #106ebe;
+  text-decoration: underline;
+}
+.d365-multiselect-option .d365-multiselect-checkbox .d365-icon {
+  width: 12px;
+  height: 12px;
+  color: transparent;
+}
+
+/* Lookup field styling */
+.d365-control-lookup {
+  width: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.d365-control-lookup .d365-input {
+  padding-right: 28px;
+  color: var(--d365-text-link);
+  font-weight: 400;
+  cursor: pointer;
+}
+.d365-control-lookup .d365-input:hover {
+  text-decoration: underline;
+}
+
+.d365-lookup-btn {
+  position: absolute;
+  right: 8px;
+  cursor: pointer;
+  color: var(--d365-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.d365-lookup-btn:hover {
+  color: var(--d365-accent);
+}
+.d365-lookup-btn .d365-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Lookup search result box */
+.d365-lookup-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--d365-border-medium);
+  box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+  border-radius: 2px;
+  z-index: 10;
+  margin-top: 2px;
+  display: none;
+}
+
+.d365-lookup-dropdown-header {
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  background-color: #f3f2f1;
+  border-bottom: 1px solid var(--d365-border-light);
+}
+
+.d365-lookup-dropdown-footer {
+  padding: 6px 12px;
+  border-top: 1px solid var(--d365-border-light);
+}
+
+.d365-lookup-new-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--d365-text-link);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.d365-lookup-new-btn:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-lookup-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.d365-lookup-item:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+.d365-lookup-item-icon {
+  color: var(--d365-text-primary);
+  display: flex;
+  align-items: flex-start;
+  padding-top: 1px;
+  flex-shrink: 0;
+}
+.d365-lookup-item-icon .d365-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.d365-lookup-item-text {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex: 1;
+}
+.d365-lookup-item-title {
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.d365-lookup-item-details {
+  display: flex;
+  flex-direction: column;
+}
+.d365-lookup-item-detail {
+  font-size: 12px;
+  color: #605e5c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Default: only first 2 detail lines visible */
+.d365-lookup-item-detail:nth-child(n+3) {
+  display: none;
+}
+.d365-lookup-item.expanded .d365-lookup-item-detail:nth-child(n+3) {
+  display: block;
+}
+
+/* Expand/collapse caret on right side of lookup items */
+.d365-lookup-expand-caret {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: #616161;
+  cursor: pointer;
+  align-self: center;
+  stroke-width: 1.5;
+  transition: stroke-width 0.1s;
+}
+.d365-lookup-expand-caret:hover {
+  stroke-width: 2.5;
+}
+.d365-lookup-item.expanded .d365-lookup-expand-caret {
+  transform: rotate(180deg);
+}
+
+/* Option Set Dropdown field styling */
+.d365-control-optionset {
+  position: relative;
+  width: 100%;
+}
+
+.d365-optionset-input {
+  width: 100%;
+  height: 32px;
+  border: none;
+  border-radius: 2px;
+  padding: 0 28px 0 8px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background: linear-gradient(var(--d365-accent), var(--d365-accent)) bottom center / 0% 2px no-repeat,
+              #f3f2f1;
+  outline: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  position: relative;
+  user-select: none;
+  transition: background-size 0.15s ease;
+}
+.d365-optionset-input:focus {
+  background-size: 100% 2px, auto;
+}
+
+.d365-optionset-caret {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: var(--d365-text-primary);
+  pointer-events: none;
+}
+
+.d365-optionset-dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  z-index: 1000;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+.d365-optionset-dropdown.show {
+  display: flex;
+}
+
+.d365-optionset-option {
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  cursor: pointer;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.d365-optionset-option:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-optionset-check-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--d365-text-primary);
+  visibility: hidden;
+}
+
+.d365-optionset-option.selected .d365-optionset-check-icon {
+  visibility: visible;
+}
+
+/* Sub-grid (Table within form) styling */
+.d365-subgrid {
+  display: flex;
+  flex-direction: column;
+}
+
+.d365-subgrid-header {
+  padding: 0 0 8px 0;
+  border-bottom: 1px solid var(--d365-border-light);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.d365-subgrid-title {
+  display: none;
+}
+
+.d365-subgrid-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.d365-subgrid-btn {
+  background: transparent;
+  border: none;
+  color: var(--d365-text-primary);
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 2px;
+  transition: background-color 0.15s;
+}
+.d365-subgrid-btn:hover {
+  background-color: var(--d365-bg-hover);
+  text-decoration: none;
+}
+
+.d365-subgrid-table-container {
+  /* 固定 4 行视口：D365 的子网格没有记录时也保留几行空白，不会缩成只剩表头 */
+  min-height: 200px;
+  max-height: 200px;
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.d365-subgrid-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  table-layout: fixed;
+}
+
+.d365-subgrid-table th {
+  background-color: #ffffff;
+  border-bottom: 1px solid var(--d365-border-medium);
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d365-subgrid-table td {
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  border-bottom: 1px solid var(--d365-border-light);
+  height: 42px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 链接单元格：上面的 td 规则自带 color，权重 (0,1,1) 压过 .d365-link-cell (0,1,0)，
+   必须在这一层再声明一次——否则子网格的主属性 / lookup 列有类名却不显蓝 */
+.d365-subgrid-table td.d365-link-cell {
+  color: var(--d365-text-link);
+  font-weight: 400;
+}
+
+.d365-subgrid-table tr:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+.d365-subgrid-table th:first-child,
+.d365-subgrid-table td:first-child {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.d365-subgrid-table tr.selected {
+  background-color: var(--d365-bg-active);
+}
+
+.d365-subgrid-table th:hover {
+  box-shadow: inset 0 0 0 2px var(--d365-accent);
+}
+
+.d365-subgrid-table td:hover {
+  background-color: #c8c6c4;
+  border-radius: 2px;
+}
+
+/* Timeline component styling */
+.d365-timeline {
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  padding: 10px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 0;
+}
+
+/* Timeline 必须置于 .d365-section 内：卡片外观由 Section 提供，时间线自身去壳 */
+.d365-section .d365-timeline {
+  background-color: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* 时间线标题由所在 Section 的 .d365-section-title 承担，不再渲染自身 header */
+.d365-section .d365-timeline-header {
+  display: none;
+}
+
+.d365-timeline-header {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+
+.d365-timeline-input-box {
+  border: none;
+  border-radius: 2px;
+  padding: 0 4px 0 8px;
+  margin-bottom: 0;
+  background-color: #f3f2f1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.d365-timeline-input-box input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 14px;
+  outline: none;
+  padding: 8px 0;
+}
+.d365-timeline-attach-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 2px;
+  cursor: pointer;
+  color: var(--d365-text-primary);
+  flex-shrink: 0;
+}
+.d365-timeline-attach-btn:hover {
+  background-color: #e1dfdd;
+}
+
+.d365-timeline-input-area {
+  position: relative;
+}
+
+.d365-timeline-editor {
+  margin-top: 4px;
+  border: none;
+  border-radius: 2px;
+  background-color: #f3f2f1;
+  padding: 8px;
+}
+
+.d365-timeline-editor textarea {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  outline: none;
+  resize: vertical;
+  padding: 0;
+  line-height: 1.5;
+}
+
+.d365-timeline-editor-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.d365-timeline-btn-save {
+  height: 28px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.d365-timeline-btn-save:hover {
+  background-color: #106ebe;
+}
+
+.d365-timeline-btn-cancel {
+  height: 28px;
+  padding: 0 16px;
+  border: 1px solid var(--d365-border-medium);
+  border-radius: 2px;
+  background-color: #ffffff;
+  color: var(--d365-text-primary);
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.d365-timeline-btn-cancel:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.d365-timeline-item {
+  display: flex;
+  gap: 12px;
+}
+
+.d365-timeline-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--d365-text-primary);
+}
+
+.d365-timeline-content {
+  flex-grow: 1;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  padding: 10px 12px;
+}
+
+.d365-timeline-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.d365-timeline-title {
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+
+.d365-timeline-date {
+  font-size: 12px;
+  color: var(--d365-text-primary);
+}
+
+.d365-timeline-desc {
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  line-height: 1.4;
+}
+
+/* Tab Switching Control Classes */
+.tab-content {
+  display: none;
+}
+.tab-content.is-active {
+  display: grid;
+}
+
+/* Monochromatic Line Art Icon style for Fluent UI SVGs */
+.d365-icon {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.d365-icon-filled {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Multi-view switching layout */
+.d365-view-content {
+  display: none;
+  flex-direction: column;
+  flex-grow: 1;
+  overflow: hidden;
+  height: 100%;
+  background-color: #ffffff;
+  padding: 12px;
+  gap: 12px;
+  border-left: 1px solid #c8c6c4;
+  box-shadow: -2px 0 6px rgba(0,0,0,0.08);
+}
+
+.d365-view-content.active {
+  display: flex;
+}
+
+/* Duplicate grid layout definitions removed - consolidated styling is defined below */
+
+.d365-link-cell {
+  color: var(--d365-text-link);
+  font-weight: 400;
+}
+.d365-link-cell:hover {
+  text-decoration: underline;
+}
+
+/* Dashboard Layout — uniform equal-width column grid */
+.d365-dashboard-container {
+  padding: 0 0 12px 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr); /* default: 3 columns */
+  gap: 16px;
+  flex-grow: 1;
+  overflow-y: auto;
+}
+/* Column count modifiers */
+.d365-dashboard-container.d365-dash-2col { grid-template-columns: repeat(2, 1fr); }
+.d365-dashboard-container.d365-dash-3col { grid-template-columns: repeat(3, 1fr); }
+.d365-dashboard-container.d365-dash-4col { grid-template-columns: repeat(4, 1fr); }
+
+/* Card span across 1~4 equal columns */
+.d365-dash-span-1 { grid-column: span 1; }
+.d365-dash-span-2 { grid-column: span 2; }
+.d365-dash-span-3 { grid-column: span 3; }
+.d365-dash-span-4 { grid-column: span 4; }
+
+.d365-dashboard-card {
+  background-color: #ffffff;
+  border: 1px solid var(--d365-border-light);
+  border-radius: 2px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
+}
+.d365-dashboard-card.chart {
+  height: 340px;
+}
+
+/* Dashboard Stat Card — compact KPI tiles */
+.d365-dashboard-stat-card {
+  flex: 1;
+  background-color: #ffffff;
+  border: 1px solid var(--d365-border-light);
+  border-radius: 2px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: box-shadow 0.15s;
+}
+.d365-dashboard-stat-card:hover {
+  box-shadow: 0 0 8px rgba(0,0,0,0.18);
+}
+.d365-dashboard-stat-value {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  line-height: 1.1;
+}
+.d365-dashboard-stat-label {
+  font-size: 12px;
+  color: var(--d365-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.d365-dashboard-stat-trend {
+  font-size: 13px;
+  font-weight: 600;
+}
+.d365-dashboard-stat-trend.up {
+  color: #107c41;
+}
+.d365-dashboard-stat-trend.down {
+  color: #a80000;
+}
+/* 趋势行里的补充说明：不加粗、次要灰。曾写成行内样式（风格禁行内样式），
+   这里给它一个名字，渲染器才有东西可挂。 */
+.d365-dashboard-stat-caption {
+  font-weight: 400;
+  color: #605e5c;
+}
+
+/* Dashboard Mini Table — matches grid table style, compact for cards */
+.d365-dashboard-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+}
+.d365-dashboard-mini-table th {
+  text-align: left;
+  font-weight: 600;
+  color: #323130;
+  font-size: 14px;
+  height: 38px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--d365-border-light);
+}
+.d365-dashboard-mini-table td {
+  height: 38px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--d365-border-light);
+  color: var(--d365-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.d365-dashboard-mini-table tr:last-child td {
+  border-bottom: none;
+}
+.d365-dashboard-mini-table th:hover {
+  box-shadow: inset 0 0 0 2px var(--d365-accent);
+}
+.d365-dashboard-mini-table tr:hover {
+  background-color: var(--d365-bg-hover);
+}
+.d365-dashboard-mini-table td:hover {
+  background-color: #c8c6c4;
+  border-radius: 2px;
+}
+.d365-dashboard-mini-table .text-right {
+  text-align: right;
+}
+.d365-dashboard-mini-table .text-secondary {
+  color: var(--d365-text-secondary);
+}
+/* 同上：td 规则自带 color，权重 (0,1,1) 压过 .d365-link-cell (0,1,0)——
+   首列有类名却不显蓝。迷你表格的可下钻首列靠这一条才真蓝。 */
+.d365-dashboard-mini-table td.d365-link-cell {
+  color: var(--d365-text-link);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+
+.d365-dashboard-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  border-bottom: 1px solid var(--d365-border-light);
+  padding-bottom: 8px;
+  margin-bottom: 16px;
+}
+
+.d365-dashboard-card-content {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+/* ===== Dashboard Funnel Chart (true funnel shape) ===== */
+.d365-funnel-chart {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0;
+  width: 100%;
+}
+
+/* Legend — colored dots + stage names at top */
+.d365-funnel-legend {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  flex-wrap: nowrap;
+  margin-bottom: 16px;
+  width: 100%;
+}
+.d365-funnel-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--d365-text-secondary);
+  white-space: nowrap;
+}
+.d365-funnel-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* Stage row: centered bar + value at right edge */
+.d365-funnel-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+}
+.d365-funnel-stage {
+  height: 38px;
+  clip-path: polygon(4% 0%, 96% 0%, 92% 100%, 8% 100%);
+  margin-bottom: 4px;
+  cursor: default;
+  transition: filter 0.15s;
+}
+.d365-funnel-stage:hover {
+  filter: brightness(1.1);
+}
+.d365-funnel-stage-value {
+  position: absolute;
+  right: 8px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  white-space: nowrap;
+}
+
+/* ===== Horizontal Bar Chart (for regions etc.) ===== */
+.d365-bar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.d365-bar-row {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+}
+.d365-bar-label {
+  width: 44px;
+  color: var(--d365-text-secondary);
+}
+.d365-bar-wrapper {
+  flex-grow: 1;
+  background-color: #faf9f8;
+  height: 22px;
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+}
+.d365-bar {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 11px;
+  border-radius: 2px;
+  transition: width 0.4s ease;
+}
+
+/* ===== Stacked Bar Chart (vertical, multi-segment) ===== */
+.d365-stacked-bar-chart {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.d365-stacked-bar-legend {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+  flex-wrap: nowrap;
+  margin-bottom: 12px;
+}
+.d365-stacked-bar-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--d365-text-secondary);
+  white-space: nowrap;
+}
+.d365-stacked-bar-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+/* Canvas: y-axis + bar area + x-axis label row */
+.d365-stacked-bar-canvas {
+  display: flex;
+  flex: 1;
+  min-height: 160px;
+}
+/* Y-axis: vertical column of value labels */
+.d365-stacked-bar-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-right: 8px;
+  padding-bottom: 20px;
+  flex-shrink: 0;
+  width: 62px;
+}
+.d365-stacked-bar-yaxis-label {
+  font-size: 14px;
+  color: var(--d365-text-secondary);
+  line-height: 1;
+  white-space: nowrap;
+}
+/* Bar area: columns + x-axis line */
+.d365-stacked-bar-area {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.d365-stacked-bar-body {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  flex: 1;
+  border-bottom: 1px solid var(--d365-border-medium);
+  padding-bottom: 4px;
+  background-image: linear-gradient(to top, var(--d365-border-light) 1px, transparent 1px);
+  background-size: 100% 25%;
+  background-position: bottom;
+}
+/* X-axis labels row */
+.d365-stacked-bar-xaxis {
+  display: flex;
+  gap: 3px;
+}
+.d365-stacked-bar-xaxis-label {
+  flex: 1;
+  text-align: center;
+  font-size: 10px;
+  color: var(--d365-text-secondary);
+  padding-top: 6px;
+  white-space: nowrap;
+}
+.d365-stacked-bar-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.d365-stacked-bar {
+  width: 100%;
+  max-width: 32px;
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: 2px 2px 0 0;
+  overflow: hidden;
+}
+.d365-stacked-bar-segment {
+  width: 100%;
+  transition: opacity 0.15s;
+  position: relative;
+}
+.d365-stacked-bar-segment:hover {
+  opacity: 0.8;
+}
+.d365-stacked-bar-segment::after {
+  content: attr(title);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  background: #323130;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 2px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: none;
+  z-index: 10;
+}
+.d365-stacked-bar-segment:hover::after {
+  opacity: 1;
+}
+.d365-chart-pie-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 100%;
+}
+
+.d365-mock-pie {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: conic-gradient(
+    #0078d4 0% 60%,
+    #107c41 60% 85%,
+    #d83b01 85% 95%,
+    #a80000 95% 100%
+  );
+}
+
+.d365-chart-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.d365-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.d365-legend-color {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+/* Custom Web Resource Settings Page Styles */
+.d365-webresource-container {
+  padding: 24px;
+  background-color: #ffffff;
+  border-radius: 4px;
+  margin: 0;
+  flex-grow: 1;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.d365-webresource-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 2px solid var(--d365-accent);
+  padding-bottom: 12px;
+}
+
+.d365-webresource-badge {
+  background-color: #f3f2f1;
+  color: var(--d365-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--d365-border-medium);
+}
+
+.d365-webresource-desc {
+  font-size: 13px;
+  color: var(--d365-text-secondary);
+  line-height: 1.6;
+}
+
+.d365-setting-card {
+  border: 1px solid var(--d365-border-light);
+  border-radius: 4px;
+  padding: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background-color: #faf9f8;
+}
+
+.d365-setting-card:hover {
+  background-color: #f3f2f1;
+}
+
+.d365-setting-card-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  margin-bottom: 4px;
+}
+
+.d365-setting-card-desc {
+  font-size: 12px;
+  color: var(--d365-text-secondary);
+}
+
+/* ===== Custom Page Dialog (Modal Popup) ===== */
+/* Overlay backdrop — full-screen semi-transparent layer */
+.d365-custom-page-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.3);
+  z-index: 2000;
+  align-items: center;
+  justify-content: center;
+  animation: d365-overlay-fade-in 0.15s ease;
+}
+.d365-custom-page-overlay.show {
+  display: flex;
+}
+
+@keyframes d365-overlay-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Dialog card — centered white card with shadow */
+.d365-custom-page-dialog {
+  width: 640px;
+  max-width: 90vw;
+  max-height: 80vh;
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: d365-dialog-scale-in 0.15s ease;
+}
+
+@keyframes d365-dialog-scale-in {
+  from { transform: scale(0.96); opacity: 0; }
+  to   { transform: scale(1);    opacity: 1; }
+}
+
+/* Dialog header — title + close button */
+.d365-custom-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--d365-border-light);
+  flex-shrink: 0;
+}
+
+.d365-custom-page-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  line-height: 1.25;
+}
+
+.d365-custom-page-close {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+  color: var(--d365-text-secondary);
+  flex-shrink: 0;
+  transition: background-color 0.15s;
+}
+.d365-custom-page-close:hover {
+  background-color: var(--d365-bg-hover);
+}
+.d365-custom-page-close .d365-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Dialog body — scrollable content area */
+.d365-custom-page-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+/* Dialog footer — right-aligned action buttons */
+.d365-custom-page-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--d365-border-light);
+  flex-shrink: 0;
+}
+
+/* Footer buttons — base */
+.d365-custom-page-btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 2px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+  border: none;
+  transition: background-color 0.15s;
+}
+
+/* Primary action button (Save / OK / Submit) */
+.d365-custom-page-btn-primary {
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  min-width: 80px;
+}
+.d365-custom-page-btn-primary:hover {
+  background-color: #005a9e;
+}
+
+/* Secondary action button (Cancel) */
+.d365-custom-page-btn-secondary {
+  background-color: transparent;
+  color: var(--d365-text-primary);
+  border: 1px solid var(--d365-border-medium);
+}
+.d365-custom-page-btn-secondary:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+/* ===== Quick Create Pane (右侧快速创建面板) ===== */
+/* D365 子网格「+ 新建」的快速创建窗体：贴右缘、整高、带遮罩。
+   打开 / 关闭仍走同一套 data-custom-page / data-action 委托，只切 .show。 */
+.d365-custom-page-overlay.d365-custom-page-quickcreate {
+  justify-content: flex-end;
+  align-items: stretch;
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-dialog {
+  width: 480px;
+  max-width: 100vw;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+  animation: d365-quickcreate-slide-in 0.2s ease-out;
+}
+
+@keyframes d365-quickcreate-slide-in {
+  from { transform: translateX(48px); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-header {
+  padding: 24px;
+  border-bottom: none;
+  align-items: flex-start;
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-title {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-close {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--d365-border-medium);
+  border-radius: 2px;
+  color: var(--d365-text-primary);
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-close .d365-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-body {
+  padding: 8px 24px 24px;
+}
+
+/* 快速创建面板里字段逐行排布，行距比表单卡片略松（对齐实机留白）。 */
+.d365-custom-page-quickcreate .d365-section-fields {
+  row-gap: 20px;
+}
+
+.d365-custom-page-quickcreate .d365-field-label {
+  color: var(--d365-text-primary);
+}
+
+.d365-custom-page-quickcreate .d365-custom-page-footer {
+  padding: 16px 24px 24px;
+  border-top: none;
+}
+
+/* 「保存并关闭」右侧的下拉箭头：D365 快速创建保存按钮的拆分形态。 */
+.d365-custom-page-quickcreate .d365-custom-page-btn-primary::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 12px;
+  vertical-align: 2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+/* ===== Custom Page: Business Query (工商查询) Internal Components ===== */
+/* Search bar — input + button row */
+.d365-biz-search-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.d365-biz-search-input {
+  flex: 1;
+  height: 32px;
+  border: none;
+  border-radius: 2px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  background: #f3f2f1;
+  outline: none;
+}
+.d365-biz-search-input:focus {
+  box-shadow: inset 0 -2px 0 0 var(--d365-accent);
+}
+.d365-biz-search-btn {
+  height: 32px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s;
+}
+.d365-biz-search-btn:hover {
+  background-color: #005a9e;
+}
+
+/* Result list */
+.d365-biz-result-list {
+  display: flex;
+  flex-direction: column;
+}
+.d365-biz-result-item {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--d365-border-light);
+  cursor: pointer;
+  transition: background-color 0.15s;
+  gap: 16px;
+}
+.d365-biz-result-item:hover {
+  background-color: #f3f2f1;
+  border-left: 3px solid var(--d365-accent);
+  padding-left: 9px;
+}
+.d365-biz-result-item-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-link);
+  min-width: 0;
+  flex: 2;
+}
+.d365-biz-result-item-meta {
+  font-size: 13px;
+  color: var(--d365-text-secondary);
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Detail panel (hidden by default) */
+.d365-biz-detail-panel {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+}
+.d365-biz-detail-panel.show {
+  display: flex;
+}
+
+/* Back link */
+.d365-biz-back-btn {
+  font-size: 13px;
+  color: var(--d365-text-link);
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  align-self: flex-start;
+}
+.d365-biz-back-btn:hover {
+  text-decoration: underline;
+}
+
+/* Detail header: company name + fill button */
+.d365-biz-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.d365-biz-detail-company-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+.d365-biz-fill-btn {
+  height: 32px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--d365-accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s;
+}
+.d365-biz-fill-btn:hover {
+  background-color: #005a9e;
+}
+
+/* Detail info table — key-value rows */
+.d365-biz-detail-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--d365-border-light);
+  border-radius: 2px;
+}
+.d365-biz-detail-row {
+  display: flex;
+  border-bottom: 1px solid var(--d365-border-light);
+}
+.d365-biz-detail-row:last-child {
+  border-bottom: none;
+}
+.d365-biz-detail-label {
+  width: 120px;
+  flex-shrink: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--d365-text-secondary);
+  background-color: #faf9f8;
+  font-weight: 600;
+}
+.d365-biz-detail-value {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: var(--d365-text-primary);
+  word-break: break-all;
+}
+
+/* Global Header Search Bar (D365 Center Bar) */
+.d365-header-search {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 420px;
+  background-color: rgba(255, 255, 255, 0.12);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 8px;
+  color: #ffffff;
+  z-index: 101;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.d365-header-search:focus-within {
+  background-color: #ffffff;
+  border-color: #ffffff;
+  color: #323130;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+.d365-header-search-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: inherit;
+  width: 100%;
+  font-size: 13px;
+  font-family: inherit;
+}
+.d365-header-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.7);
+}
+.d365-header-search:focus-within .d365-header-search-input::placeholder {
+  color: #323130;
+}
+
+
+/* Sitemap Group Caret & Subarea collapsible */
+.d365-sitemap-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 16px 4px 16px;
+  cursor: pointer;
+}
+.d365-sitemap-group-header:hover {
+  background-color: var(--d365-bg-hover);
+}
+.d365-sitemap-group-header .d365-sitemap-group-title {
+  padding: 0;
+}
+.d365-sitemap-items-container {
+  /* 展开态不设高度上限：固定 max-height（原 300px）会把第 9 项起的内容
+     直接剪掉（overflow:hidden），售后政策组实测 9 项 = 324px。
+     用 height:auto ↔ 0 + interpolate-size 保留折叠动画；不支持的浏览器
+     只是失去过渡，折叠结果不变。 */
+  height: auto;
+  opacity: 1;
+  overflow: hidden;
+  interpolate-size: allow-keywords;
+  transition: height 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease-out;
+}
+.d365-sitemap-group.collapsed .d365-sitemap-items-container {
+  height: 0;
+  opacity: 0;
+}
+.d365-sitemap-group.collapsed .d365-sitemap-item {
+  transform: translateY(-15px);
+  opacity: 0;
+}
+.d365-sitemap-group.collapsed .d365-icon.d365-caret-16 {
+  transform: rotate(180deg);
+}
+
+.d365-grid-container {
+  background-color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 3px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  overflow: hidden;
+  height: 100%;
+  padding: 0 12px;
+}
+
+.d365-grid-title-row {
+  padding: 10px 24px 10px 0;
+  background-color: #ffffff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+.d365-grid-title-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  padding: 4px 8px;
+  border-radius: 2px;
+  transition: background-color 0.15s;
+}
+.d365-grid-title-area:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+.d365-grid-title-caret {
+  /* deprecated — use d365-caret-16 */
+  flex-shrink: 0;
+}
+
+.d365-grid-action-group {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.d365-grid-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--d365-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.d365-grid-action-link .d365-icon {
+  color: #0F6CBD;
+}
+.d365-grid-action-link:hover {
+  color: var(--d365-text-primary);
+}
+
+.d365-grid-filter-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 200px;
+}
+.d365-grid-filter-search input {
+  width: 100%;
+  height: 32px;
+  border: 1px solid var(--d365-border-medium);
+  border-radius: 2px;
+  padding: 0 8px 0 32px;
+  font-size: 14px;
+  outline: none;
+  font-family: inherit;
+}
+.d365-grid-filter-search input:focus {
+  border-color: var(--d365-accent);
+}
+.d365-grid-filter-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--d365-text-secondary);
+  display: flex;
+  align-items: center;
+}
+.d365-grid-filter-search-icon .d365-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.d365-grid-wrapper {
+  border: none;
+  border-top: 1px solid #fcfcfc;
+  border-radius: 0;
+  box-shadow: none;
+  flex-grow: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0 8px 0 12px;
+}
+
+.d365-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  table-layout: fixed;
+}
+
+.d365-grid-table th {
+  border-top: none;
+  border-bottom: 1px solid var(--d365-border-medium);
+  border-right: none;
+  background-color: #ffffff;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+  white-space: nowrap;
+  position: relative;
+}
+
+/* Column header hover: dark blue inner border */
+.d365-grid-table th:hover {
+  box-shadow: inset 0 0 0 2px var(--d365-accent);
+}
+
+/* Column header selected/sorted state */
+.d365-grid-table th.d365-th-sorted {
+  box-shadow: inset 0 0 0 2px var(--d365-accent);
+}
+
+.d365-grid-th-inner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.d365-grid-th-inner:hover {
+  color: var(--d365-text-primary);
+}
+
+.d365-grid-th-caret {
+  /* deprecated — use d365-caret-8 */
+}
+
+.d365-grid-table td {
+  padding: 8px 16px;
+  border-bottom: 1px solid #f3f2f1;
+  border-right: none;
+  font-size: 14px;
+  height: 42px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d365-grid-table tr:hover {
+  background-color: var(--d365-bg-hover);
+}
+
+.d365-grid-table td:hover {
+  background-color: #c8c6c4;
+  border-radius: 2px;
+}
+
+.d365-grid-table tr.selected {
+  background-color: var(--d365-bg-active);
+}
+
+.d365-grid-table tr.clickable {
+  cursor: pointer;
+}
+
+.d365-grid-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--d365-text-primary);
+}
+
+/* Status Bar —— 页脚文字与卡片内容左缘（标题行文字）对齐：
+   左内边距必须是 0（顶层列表的 12px 缩进由 .d365-grid-container 承担，
+   子网格没有外层缩进，同一个类名才在两处落在同一条竖线上） */
+.d365-grid-status-bar {
+  height: 45px;
+  border-top: 1px solid var(--d365-border-light);
+  display: flex;
+  align-items: center;
+  padding: 0 24px 0 0;
+  gap: 20px;
+  font-size: 14px;
+  color: var(--d365-text-secondary);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+/* Custom D365 Checkboxes */
+.d365-checkbox-container {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  user-select: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* Prevent ellipsis on checkbox column cells */
+.d365-grid-table td:first-child,
+.d365-grid-table th:first-child {
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.d365-checkbox-container input {
+  position: absolute;
+  opacity: 0;
+  cursor: pointer;
+  height: 0;
+  width: 0;
+}
+
+.d365-checkmark {
+  height: 17px;
+  width: 17px;
+  border: 1px solid var(--d365-border-dark);
+  background-color: #ffffff;
+  border-radius: 3px;
+  position: relative;
+  transition: all 0.1s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.d365-checkbox-container:hover input ~ .d365-checkmark {
+  border-color: var(--d365-text-primary);
+}
+
+.d365-checkbox-container input:checked ~ .d365-checkmark {
+  background-color: var(--d365-accent);
+  border-color: var(--d365-accent);
+}
+
+.d365-checkmark:after {
+  content: "";
+  position: absolute;
+  display: none;
+}
+
+.d365-checkbox-container input:checked ~ .d365-checkmark:after {
+  display: block;
+}
+
+.d365-checkbox-container .d365-checkmark:after {
+  left: 5px;
+  top: 2px;
+  width: 3px;
+  height: 8px;
+  border: solid #ffffff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+/* Command Bar Back Button */
+.d365-command-back-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  color: var(--d365-text-primary);
+  transition: background-color 0.15s;
+}
+.d365-command-back-btn:hover {
+  background-color: var(--d365-bg-hover);
+}
+.d365-command-back-btn .d365-icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.2;
+}
+
+/* Dynamics 365 Grid Tooltip */
+.d365-grid-tooltip {
+  position: absolute;
+  background-color: #ffffff;
+  color: var(--d365-text-primary);
+  border: 1px solid var(--d365-border-medium);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: 6px 12px;
+  font-size: 14px;
+  border-radius: 2px;
+  z-index: 1000;
+  pointer-events: none;
+  white-space: nowrap;
+  display: none;
+  font-family: var(--d365-font-stack);
+}
+
+
+/* ==========================================================================
+   渲染器补充（2026-10-16）
+   --------------------------------------------------------------------------
+   下列类名专为「行内样式清零」而设：模板里靠 style="…" 实现的几处外观，
+   在渲染器产物里一律改由类名承担，使校验器可以断言产物中只允许
+   th[width] 与 td[text-align] 两种行内样式（见 validate.py §行内样式白名单）。
+   ========================================================================== */
+
+/* 1. QVF 数值型取值右对齐（模板：style="justify-content:flex-end;"） */
+.d365-quick-view-field-value.d365-align-right {
+  justify-content: flex-end;
+}
+
+/* 2. 头部实体图标尺寸（模板：style="width:22px; height:22px;"）
+      颜色已由 .d365-entity-icon-box 的 color:#ffffff 提供，无需重复。 */
+.d365-entity-icon-box .d365-icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* 3. Warning Bar 图标取警示色（模板：style="color: var(--d365-warning-text);"）
+      注：.d365-icon 自带 color:#616161，故此处必须显式覆盖。 */
+.d365-message-bar-icon .d365-icon {
+  color: var(--d365-warning-text);
+}
+
+/* 4. Warning Bar / 时间线编辑器默认收起
+      （模板：style="display:none;"，随后由 JS 改成 block/flex）
+      用 :not(.show) 而非直接写 display:none，是为了让「显示」这一态
+      只由一个类决定，避免再次出现「行内样式与类名互相覆盖」。 */
+.d365-message-bar:not(.show) {
+  display: none;
+}
+.d365-timeline-editor:not(.show) {
+  display: none;
+}
+
+/* 5. 隐藏的原生 file input（模板：style="display:none;"） */
+.d365-hidden {
+  display: none !important;
+}
+
+/* 6. 子网格操作按钮内的小号图标（模板：style="width:12px; height:12px; margin-right:4px;"） */
+.d365-subgrid-btn .d365-icon {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+}
+
+/* 7. 多选标签的移除按钮内的小叉
+      （模板靠 icons 的默认 style 给 8px；改为由上下文决定尺寸） */
+.d365-multiselect-tag-remove .d365-icon {
+  width: 8px;
+  height: 8px;
+}
+
+/* 8. 区域选择器：选中标记常驻 DOM，未选中项仅隐藏
+      （模板在运行时用 innerHTML 往选中项里插 SVG——那会破坏
+      「运行期不生成 DOM」这一核心不变量，改为构建期常驻 + 这里控制显隐） */
+.d365-area-dropdown-item:not(.active) .d365-area-check-svg {
+  visibility: hidden;
+}
+
+/* 9. 顶栏搜索图标 14px（模板：style="width:14px; height:14px;"） */
+.d365-header-search .d365-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* 10. 站点地图条目文字（模板一直在用 .d365-sitemap-item-text，但 CSS 里没有它；
+       字号与 .d365-sitemap-item 继承值一致，显式写出以便该类名进入白名单） */
+.d365-sitemap-item-text {
+  font-size: 14px;
+}
+
+/* 11. 区域名文字（模板用 id="area-text" 定位；侧栏仅 183px 宽，长名字截断更稳） */
+.d365-area-selector-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 12. 站点地图的区域分组：默认隐藏，只有当前区域带 .active
+       （模板：style="display: block;" 写在第一个分组上，切换靠改行内样式） */
+.sitemap-area-group-container {
+  display: none;
+}
+.sitemap-area-group-container.active {
+  display: block;
+}
+
+/* 13. 「相关」选项卡的下拉折角：展开时翻转
+       （模板里这个类名没有对应规则，展开态没有任何视觉反馈） */
+.d365-tab.d365-tab-related.open .d365-caret-12 {
+  transform: rotate(180deg);
+}
+
+/* 14. 「相关」下拉 / 查找下拉的展开态
+       （两者的模板 JS 都是直接改 style.display，CSS 里没有 .show 规则；
+         补上之后，展开与否只由一个类决定。查找下拉的 .show 挪到补丁 23——
+         它展开后还要是 flex 纵列，不能是 display: block） */
+.d365-related-dropdown {
+  display: none;
+  flex-direction: column;
+}
+.d365-related-dropdown.show {
+  display: flex;
+}
+
+/* 15. BPF 阶段菱形里的对勾：常驻 DOM，只有已完成阶段才显形
+       （模板只给已完成阶段写 SVG，导致「下一阶段」后无法用 JS 补出对勾——
+         除非运行期生成 SVG，而那正是核心不变量禁止的） */
+.d365-bpf-diamond .d365-icon {
+  display: none;
+}
+.d365-bpf-stage.completed .d365-bpf-diamond .d365-icon {
+  display: block;
+}
+
+/* 16. 日期选择器翻月箭头：同一枚折角图标旋转出左右指向
+       （渲染器不新增图标资源，方向由 data-nav 决定） */
+.d365-datepicker-nav[data-nav="-1"] .d365-icon {
+  transform: rotate(90deg);
+}
+.d365-datepicker-nav[data-nav="1"] .d365-icon {
+  transform: rotate(-90deg);
+}
+
+
+
+
+
+
+/* 17. 复选框单元格：列表与子网格的首列（模板与 CSS 都在用 .d365-checkmark，
+       但这一列的宽度与居中一直靠 th[style] —— 现在两者都归 CSS 管） */
+.d365-check-cell {
+  width: 40px;
+  text-align: center;
+}
+
+/* 18. 选项集显示值（模板、runtime.js 与渲染器三处都在用，CSS 里一直没有它） */
+.d365-optionset-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 19. 只读多行文本：与 .d365-input.locked 同一套外观
+       （只读字段在渲染器里统一降级为锁定控件，多行文本没有 .d365-input 类名） */
+.d365-input-textarea.locked {
+  background: #f3f2f1;
+  color: var(--d365-text-secondary);
+  cursor: not-allowed;
+}
+
+/* 20. 表单里的下拉面板：最高 250px、超出自己滚动；下方放不下就翻到输入框上方
+      （面板是绝对定位，展开会把滚动容器的可滚动区域撑大——Tab 区往下长、右边冒
+       滚动条；翻上 + 自滚动把这个副作用消掉。翻不翻由运行期 placeDropdown()
+       逐次量算，这里只认 .drop-up 这一个类；两侧都不够宽裕时，运行期把面板压矮到
+       那一侧的空间，绝不探出容器——往下探会撑高内容区，往上探会被裁掉。
+       查找 / 日期面板有固定件（header/footer）、多选有「全选」那一行，滚的都是
+       中间的内容区、不是面板本身，见补丁 23/24；它们这条 overflow-y 只是兜底，
+       量出来用不上——所以只留在没有固定件的选项集上） */
+.d365-lookup-dropdown,
+.d365-optionset-dropdown,
+.d365-multiselect-dropdown,
+.d365-datepicker-dropdown {
+  max-height: 250px;
+}
+.d365-optionset-dropdown {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.d365-lookup-dropdown.drop-up,
+.d365-optionset-dropdown.drop-up,
+.d365-multiselect-dropdown.drop-up,
+.d365-datepicker-dropdown.drop-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  margin-top: 0;
+}
+
+/* 21. Tab 内容区：滚动条位置提前预留（滚动条只在内容超限时才冒出来，会把内容
+     横向挤一下——scrollbar-gutter: stable 常驻预留，就不会跳）。
+     内容区不画外边框（2026-10-16 用户裁定）：它就是一块纯滚动容器。 */
+.d365-form-body {
+  scrollbar-gutter: stable;
+}
+
+/* 23. 带固定件的下拉面板（查找 / 日期）：滚的是中间那一区，header/footer 不跟着跑
+      （2026-10-16 用户裁定：「查找字段的下拉，如果要滚动，滚动的区域只有那些 item，
+       header 和 footer 是固定的」）。
+      面板展开后是 flex 纵列 + 250 封顶，**自己不再滚**：固定件 flex:0 0 auto 钉在两头，
+      中间那一区（查找 = .d365-lookup-dropdown-list，日期 = .d365-datepicker-grid）
+      flex:1 1 auto + min-height:0 自己滚——滚动条也只属于那一行，不会压着表头表尾。
+      flex 纵列同时是运行期「压矮」的通道：行内 max-height 设在面板上，差额由这一区吸收。
+      两个 .show 顶掉的是主样式表里的 display:block（模板的内联 display 另说：
+      查找那条老开关写死 display:block，模板侧一并改成 flex）。
+      多选面板也有固定件（就是列表首行「全选」，在**头**不在尾），钉法与滚动区见
+      补丁 24。这句注释原先写成「多选没有固定件、仍是面板自滚」，2026-10-16
+      用户裁定「钉住」之后作废。 */
+.d365-lookup-dropdown,
+.d365-datepicker-dropdown {
+  flex-direction: column;
+}
+.d365-lookup-dropdown.show,
+.d365-datepicker-dropdown.show {
+  display: flex;
+  overflow: hidden;
+}
+.d365-lookup-dropdown-header,
+.d365-lookup-dropdown-footer,
+.d365-datepicker-header,
+.d365-datepicker-footer {
+  flex: 0 0 auto;
+}
+.d365-lookup-dropdown-list,
+.d365-datepicker-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* 24. 多选面板也有固定件（2026-10-16 用户裁定「钉住」）：面板里唯一不跟着滚的
+     是列表首行「全选」，滚的只有选项那一区——与查找/日期（补丁 23）同构，
+     只是固定件在**头**不在尾。主样式表里 `.d365-multiselect-dropdown` 本来就有
+     `flex-direction: column; overflow: hidden`，`.show` 也有 `display: flex`，
+     所以这里只补固定件的钉法与滚动区——面板自身不滚。 */
+.d365-multiselect-select-all {
+  flex: 0 0 auto;
+}
+.d365-multiselect-dropdown-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
