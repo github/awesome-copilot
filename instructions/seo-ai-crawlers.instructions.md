@@ -15,7 +15,7 @@ applyTo: '**/*.html, **/*.tsx, **/*.jsx, **/*.astro, **/*.vue, **/*.svelte, **/r
 - Never ship `noindex` on public pages meant to rank because of an environment check gone wrong (a staging flag left on, a missing env variable). Keep intentional `noindex` on private, admin, account, thank-you and other excluded routes.
 
 ## Crawl files
-- `robots.txt`: don't add `Disallow: /` for `*` unless the owner wants the whole site blocked, and don't remove one that is there on purpose. To admit AI search crawlers, add groups for `OAI-SearchBot`, `Claude-SearchBot` and `PerplexityBot` that repeat every `Disallow` from the `*` group (a bot-specific group replaces `*` for that bot, so `/admin` would otherwise become crawlable). Add a `Sitemap:` line with the absolute URL.
+- `robots.txt`: don't add `Disallow: /` for `*` unless the owner wants the whole site blocked, and don't remove one that is there on purpose. To admit AI search crawlers, add groups for `OAI-SearchBot`, `Claude-SearchBot` and `PerplexityBot` that copy every `Allow` and `Disallow` rule from the `*` group. A bot-specific group replaces `*` for that bot, so a rule you leave out stops applying: drop `Disallow: /admin` and `/admin` becomes crawlable, drop `Allow: /public` under `Disallow: /` and `/public` gets blocked. `Sitemap:` lines are global and stay outside the groups. Add a `Sitemap:` line with the absolute URL.
 - `sitemap.xml`: absolute production URLs that answer 200 and are canonical.
 - Optional `llms.txt`: a short summary with links to the main docs pages.
 
@@ -23,5 +23,5 @@ applyTo: '**/*.html, **/*.tsx, **/*.jsx, **/*.astro, **/*.vue, **/*.svelte, **/r
 - JSON-LD that matches visible content (`Organization`, `WebSite`, `SoftwareApplication`, `Article`, `FAQPage` only where the page has FAQs). Never invent ratings, prices, addresses or image paths.
 
 ## Check before deploy
-- `npx -y @rankcli/cli@<version> audit --dir dist --url https://example.com -o llm` (build output)
-- `npx -y @rankcli/cli@<version> audit -u https://example.com --fail-on error` (exits 1 in CI). In CI, pin the version (or add `@rankcli/cli` to devDependencies) so the run is repeatable and `npx` never prompts.
+- `npx -y @rankcli/cli@0.0.76 audit --dir dist --url https://example.com -o llm` (build output)
+- `npx -y @rankcli/cli@0.0.76 audit -u https://example.com --fail-on error` (exits 1 in CI). Keep the version pinned in CI (or add `@rankcli/cli` to devDependencies) so the run is repeatable and `npx` never prompts.
