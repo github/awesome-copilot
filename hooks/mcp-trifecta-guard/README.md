@@ -62,14 +62,14 @@ Requires `python3` on the `PATH` (`python` on Windows).
 ## Checking or refreshing the script
 
 `raivana_guard.py` is generated, not hand-edited. This copy is the output of `raivana guard print` at raivana commit
-[`41cddbdc4d13`](https://github.com/michaelcgood/raivana/tree/41cddbdc4d13150805e3e82504ca2745f2ea5927) on `main` (the file is also committed there as
-`integrations/guard/raivana_guard.py`). Its SHA-256 is `cd03cb11f94a444e8540140e2dc43e863d4cc687377abf4cafd28427f2b890e0`.
+[`397601f81b27`](https://github.com/michaelcgood/raivana/tree/397601f81b27ed05658224369a607ad64e194aa3) on `main` (the file is also committed there as
+`integrations/guard/raivana_guard.py`). Its SHA-256 is `da878ee8ba43200e02043f72ef3b678657a59492d3ddfa0e3bf1dbb19cdb134d`.
 
 To regenerate it and compare, in a throwaway virtual environment:
 
 ```bash
 python3 -m venv /tmp/raivana-check
-/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@41cddbdc4d13150805e3e82504ca2745f2ea5927"
+/tmp/raivana-check/bin/pip install "git+https://github.com/michaelcgood/raivana@397601f81b27ed05658224369a607ad64e194aa3"
 /tmp/raivana-check/bin/raivana guard print | diff - hooks/mcp-trifecta-guard/raivana_guard.py && echo identical
 ```
 
