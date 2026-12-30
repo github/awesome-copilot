@@ -64,14 +64,31 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             i += 1
             continue
         key, raw = match.group(1), match.group(2).strip()
-        if raw in {">", "|"}:
-            mode = raw
+        # Recognize optional chomping and indentation indicators. For indexing,
+        # preserve the existing whitespace normalization rather than full YAML semantics.
+        block_header = re.fullmatch(r"([>|])(?:[+-][1-9]?|[1-9][+-]?)?", raw)
+        if block_header or (key in {"name", "description"} and not raw):
+            mode = block_header.group(1) if block_header else ">"
             block: list[str] = []
             i += 1
-            while i < end and (not lines[i].strip() or lines[i][:1].isspace()):
-                block.append(lines[i].strip())
+            while i < end:
+                part = lines[i].strip()
+                if not block_header and part.startswith("#"):
+                    i += 1
+                    continue
+                if part and not lines[i][:1].isspace():
+                    break
+                block.append(part)
                 i += 1
-            data[key] = (" " if mode == ">" else "\n").join(part for part in block if part)
+            value = (" " if mode == ">" else "\n").join(part for part in block if part)
+            if not block_header:
+                # A quoted continuation can contain hashes; only discard its trailing comment.
+                quoted = re.fullmatch(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?""", value)
+                if quoted:
+                    value = quoted.group(1)[1:-1]
+                elif not value.startswith(('"', "'")):
+                    value = re.split(r"\s+#", value, maxsplit=1)[0]
+            data[key] = value
             continue
         if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {'"', "'"}:
             raw = raw[1:-1]
