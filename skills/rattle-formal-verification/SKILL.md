@@ -25,13 +25,13 @@ Build, prove, audit, and cross-compile formally verified [Rattle](https://github
 # macOS Apple Silicon & Linux x86-64 (Homebrew)
 brew install apenugon/tap/maraca
 
-# Or one-line SHA-256 verified install (Linux x86-64 / macOS arm64)
-curl -fsSL https://maraca.dev/install.sh | sh
+# Or install from source with Cargo (Linux / macOS / Windows)
+cargo install --git https://github.com/apenugon/maraca
 
-# Windows x86-64 (PowerShell)
-irm https://maraca.dev/install.ps1 | iex
+# Or run via Nix Flakes
+nix run github:apenugon/maraca -- --version
 
-# Install the prebuilt Rattle + AnTT toolchain bundle
+# Install the prebuilt Rattle + AnTT toolchain bundle (or download signed SLSA L3 binaries from GitHub Releases)
 maraca toolchain install latest
 ```
 
