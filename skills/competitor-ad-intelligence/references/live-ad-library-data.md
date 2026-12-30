@@ -27,16 +27,19 @@ Each call below uses `run-sync-get-dataset-items`, which runs the Actor and retu
 
 The `--fail-with-body` option makes curl exit with an error on HTTP 4xx and 5xx responses while keeping the response body for diagnosis. If curl exits with a nonzero status or the response is not a JSON array, tell the user that the live ad-library request failed and report the error without exposing the token. Record that library as failed in Coverage. Do not treat the response as ad data or as an empty result, and do not retry a paid request without checking whether the run started and asking the user.
 
+These calls require `jq`, which encodes the request body as JSON. Set the environment variable `COMPETITOR` to the advertiser name for Meta and LinkedIn, or to the domain for Google, through your shell tool's separate environment settings. If the tool has no such setting, save only that value as a single line in a temporary file using a file-writing tool, end the line with a newline, and load it with `IFS= read -r COMPETITOR < /path/to/temporary-file`. Never insert the competitor value itself into shell code.
+
 ## Meta Ad Library
 
 Actor: [khadinakbar/facebook-ads-library-scraper](https://apify.com/khadinakbar/facebook-ads-library-scraper)
 
 ```bash
+REQUEST_BODY=$(jq -n --arg name "${COMPETITOR:?Set COMPETITOR first}" '{"mode":"companyAds","companyNames":[$name],"country":"US","status":"ACTIVE","maxResults":25}') && \
 printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~facebook-ads-library-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \
-  --data '{"mode":"companyAds","companyNames":["<competitor_name>"],"country":"US","status":"ACTIVE","maxResults":25}'
+  --data-binary "$REQUEST_BODY"
 ```
 
 Use `companyPageIds` instead of `companyNames` when you know the Facebook page ID or page URL; it is more precise. Leave `enrichDetails`, `analyzeAds`, `transcribeVideos` and `downloadMedia` off unless the user asks, since each adds a charge.
@@ -56,11 +59,12 @@ Use `companyPageIds` instead of `companyNames` when you know the Facebook page I
 Actor: [khadinakbar/google-ads-transparency-scraper](https://apify.com/khadinakbar/google-ads-transparency-scraper)
 
 ```bash
+REQUEST_BODY=$(jq -n --arg name "${COMPETITOR:?Set COMPETITOR first}" '{"searchType":"domain","domains":[$name],"countryCode":"US","maxResults":25}') && \
 printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~google-ads-transparency-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \
-  --data '{"searchType":"domain","domains":["<competitor_domain>"],"countryCode":"US","maxResults":25}'
+  --data-binary "$REQUEST_BODY"
 ```
 
 Domain search is more precise than advertiser-name search. Detail data (regions, versions, targeting) is included by default at no extra charge. Leave `saveImages` and `readImageWords` off unless the user asks.
@@ -79,11 +83,12 @@ Domain search is more precise than advertiser-name search. Detail data (regions,
 Actor: [khadinakbar/linkedin-ads-scraper](https://apify.com/khadinakbar/linkedin-ads-scraper)
 
 ```bash
+REQUEST_BODY=$(jq -n --arg name "${COMPETITOR:?Set COMPETITOR first}" '{"searchTerms":[$name],"searchMode":"accountOwner","countries":["US"],"dateOption":"last-30-days","maxResults":25}') && \
 printf 'Authorization: Bearer %s\n' "${APIFY_TOKEN}" | curl --fail-with-body -sS -X POST \
   "https://api.apify.com/v2/acts/khadinakbar~linkedin-ads-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.10" \
   --header @- \
   --header "Content-Type: application/json" \
-  --data '{"searchTerms":["<competitor_name>"],"searchMode":"accountOwner","countries":["US"],"dateOption":"last-30-days","maxResults":25}'
+  --data-binary "$REQUEST_BODY"
 ```
 
 `searchMode` can be `accountOwner` (advertiser name), `payer` or `keyword` (ad text). This request returns ads seen in the selected window (`last-30-days` here), which can include ads that have stopped. Report them as ads seen in that window, and do not call them currently active based on this filter. Leave `fetchAdDetails` off unless the user needs the payer name or fuller copy, since it adds a charge per ad.
