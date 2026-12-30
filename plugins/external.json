@@ -3048,6 +3048,35 @@
     }
   },
   {
+    "name": "podcast-production",
+    "description": "Podcast production skills from guest research to a published episode: guest notes and questions, transcript, cuts, a ready mp3 and release checks. Works in Claude Code, GitHub Copilot and other AI agents.",
+    "version": "1.2.1",
+    "author": {
+      "name": "Dmitrii Ilenkov",
+      "url": "https://github.com/ilenkov4you"
+    },
+    "repository": "https://github.com/ilenkov4you/murrow-podcast-production-skills",
+    "license": "MIT",
+    "keywords": [
+      "podcast",
+      "podcast-production",
+      "audio",
+      "video",
+      "transcription",
+      "whisper",
+      "ffmpeg",
+      "editing",
+      "guest-research",
+      "publishing"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ilenkov4you/murrow-podcast-production-skills",
+      "ref": "v1.2.1",
+      "sha": "b0df9df5d86e44f41b7eb52f30470a22fe38627b"
+    }
+  },
+  {
     "name": "postgres-skills",
     "description": "Expert PostgreSQL guidance and live database tools for Postgres anywhere, including local, self-hosted, containers, on-premises, AWS, Google Cloud, Azure Database for PostgreSQL, and Azure HorizonDB. Covers indexing, vector search and RAG, JSONB, partitioning, security, replication, and knowledge graphs with connection-aware guidance.",
     "version": "0.3.0",
