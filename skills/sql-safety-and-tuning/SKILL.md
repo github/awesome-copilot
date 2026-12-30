@@ -101,6 +101,18 @@ COMMIT;
 - **Duplicate source keys:** SQL Server raises error 8672 only when duplicate source rows match the *same target row*. Duplicates whose key matches no target row do not error — every copy takes the `WHEN NOT MATCHED` insert path and inserts a duplicate. Deduplicate the source or pre-check *all* source keys (`GROUP BY key HAVING COUNT(*) > 1`), matched or not, and require a unique constraint/index on the target join key. Preview the insert/update/delete counts per `WHEN` clause before executing.
 - Prefer the engine's native upsert (`ON CONFLICT`, `ON DUPLICATE KEY`) with an explicit conflict target over hand-rolled check-then-insert, which races under concurrency.
 
+## Operational details that bite
+
+- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported.
+- **Lock timeouts fail cleanly:** on timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is different), roll back if a transaction is still active, restore session settings, and rethrow the original error. Never swallow it, commit partial work, or retry in a tight loop; a retry is a new attempt with re-preview/re-approval if anything changed.
+- **NULL is a scope decision:** `Status <> 'archived'` silently drops `NULL` rows as UNKNOWN. Decide explicitly — `(Status IS NULL OR Status <> 'archived')` or `IS NOT NULL AND ...` — and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target.
+- **Rowcount semantics:** capture the expected count inside the transaction under lock and the actual immediately after the statement (`@@ROWCOUNT` resets on the next statement; or `OUTPUT`/`RETURNING`). Exclude no-ops so matched-vs-changed semantics cannot cause false mismatches.
+- **Locks and blocking:** before running, check holders/waiters (`sys.dm_exec_requests`/`sys.dm_tran_locks`, `pg_stat_activity`/`pg_locks`, `SHOW ENGINE INNODB STATUS`). Use concurrent/online index builds on hot tables.
+- **Backfills:** freeze target keys before the first batch, process key ranges over the frozen set, persist the checkpoint (run id, last key, counts) in the same transaction as each batch, verify before/done/remaining counts, and watch replication lag.
+- **Soft-delete and recovery:** for business data prefer `IsDeleted`/`DeletedAt` over physical `DELETE`; for DDL use a dated holding rename instead of `DROP`, keep it until verified, and confirm the backup actually restores.
+- **EF Core:** put soft-delete, tenant, and concurrency-token conditions explicitly in bulk predicates; never materialize unbounded sets (`ToList`) to update row by row.
+- **Equivalence:** compare full results both directions (`EXCEPT`/`MINUS` each way, `EXCEPT ALL` for duplicate multiplicity), every column, NULLs, types/collation, and order where consumers assume it. Beware `LEFT JOIN` + `WHERE` on the right table, `NOT IN` with NULLs, `COUNT(col)` vs `COUNT(*)`, integer division, and `DISTINCT` hiding join fan-out.
+
 ## Anti-patterns
 
 - Running the write to "see how many rows it affects".
