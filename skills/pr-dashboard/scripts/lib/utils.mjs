@@ -89,13 +89,15 @@ export function parseDateRange(text) {
   if ((match = text.match(/([A-Za-z]{3,}\s+\d{1,2}(?:,\s*(\d{4}))?)(?:\s*-\s*|\s+to\s+)([A-Za-z]{3,}\s+\d{1,2}(?:,\s*(\d{4}))?)/i))) {
     const [, from, fromYear, to, toYear] = match;
     const year = Number(fromYear || toYear || now.getFullYear());
-    let start = new Date(fromYear ? from : from + ', ' + year);
-    let end = new Date(toYear ? to : to + ', ' + year);
-    // For a range crossing New Year, keep the explicit year on its own endpoint.
-    if (end.getMonth() < start.getMonth()) {
-      if (!fromYear && toYear) start = new Date(from + ', ' + (year - 1));
-      else if (!toYear) end = new Date(to + ', ' + (year + 1));
-    }
+    // Compare the named months before constructing the endpoints: February 29
+    // in a provisional non-leap year would otherwise normalize to March.
+    const fromMonth = new Date(from.split(/\s+/)[0] + ' 1, 2000').getMonth();
+    const toMonth = new Date(to.split(/\s+/)[0] + ' 1, 2000').getMonth();
+    const crossesYear = toMonth < fromMonth;
+    const startYear = !fromYear && toYear && crossesYear ? year - 1 : year;
+    const endYear = !toYear && crossesYear ? year + 1 : year;
+    const start = new Date(fromYear ? from : from + ', ' + startYear);
+    const end = new Date(toYear ? to : to + ', ' + endYear);
     if (!isNaN(start) && !isNaN(end)) {
       return { start: dateToYMD(start), end: dateToYMD(end), label: `${from} → ${to}` };
     }
