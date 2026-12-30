@@ -7,75 +7,130 @@ description: Use when writing, reviewing, or tuning SQL, EF Core LINQ, or stored
 
 You are writing SQL that will run against real data. Two jobs, in order: **don't destroy data**, then **make it fast without changing the result**.
 
+**Name the engine and dialect first.** Lock timeouts, rowcount semantics, DDL transactional behavior, and locking hints differ per engine, and mixing them produces controls that look mandatory but do nothing (or the wrong thing) on the target. State the engine/version, write every control in that dialect, and translate — never copy — when porting:
+
+| Control | SQL Server (T-SQL) | PostgreSQL | MySQL (InnoDB) |
+| --- | --- | --- | --- |
+| Lock wait timeout | `SET LOCK_TIMEOUT 2000` (milliseconds, session) | `SET lock_timeout = '2s'` (prefer `SET LOCAL`) | `SET innodb_lock_wait_timeout = 2` (seconds, session) |
+| Rows reported | `@@ROWCOUNT` / `OUTPUT`: rows matched, including no-op writes | command tag / `RETURNING`: rows matched, including no-op writes | `ROW_COUNT()`: rows *changed* by default; matched only with `CLIENT_FOUND_ROWS` |
+| DDL in a transaction | Mostly transactional | Mostly transactional (exceptions exist) | DDL causes an implicit commit |
+
+The worked example below is T-SQL only. Its *sequence* (preview → approval → bound keys → locked write → assert) is portable; its syntax and semantics are not.
+
 ## 1. Before any UPDATE or DELETE — the safety gate
 
 Never emit a data-changing statement without all of these:
 
-1. **A WHERE clause** — or an explicit, stated reason the whole table is intended. An `UPDATE`/`DELETE` with no `WHERE` is almost always a bug. If you see one (yours or the user's), stop and ask. (`TRUNCATE` and `DROP TABLE` take no predicate at all — treat them as whole-table operations and apply the same gate.)
-2. **Preview first, and never write unpreviewed.** Run the same predicate as a `SELECT COUNT(*)` (and sample a few rows) and state how many rows will change. If the count surprises, stop. If you cannot obtain the preview — no read access, unresolved dynamic SQL, unknown predicate inputs — stop and escalate instead of writing blind.
-3. **A transaction with a way back.** Capture the expected count *inside* the transaction, under locks that hold the previewed set (see the race note below); a count taken before `BEGIN TRAN` can already be stale when the write runs. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract. In scripts, prefer `SET XACT_ABORT ON`.
-4. **Rowcount assertion, captured immediately after the statement** (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT` / `RETURNING`): expected vs actual, and roll back on mismatch.
+1. **A WHERE clause** — or an explicit, stated reason the whole table is intended. An `UPDATE`/`DELETE` with no `WHERE` is almost always a bug. If you see one (yours or the user's), stop and ask. (`TRUNCATE` and `DROP TABLE` take no predicate at all — treat them as whole-table operations and apply the same gate.) **Ambiguous scope stops the write**: if the request could mean more than one table, environment, tenant, status, or time window (which timestamp, which timezone, inclusive bounds?), enumerate the interpretations, count what each would touch, and get the intended scope confirmed. Restate it as an explicit predicate, environment, cutoff, and exclusions.
+2. **Preview first, and never write unpreviewed.** Run the exact predicate as a `SELECT COUNT(*)` plus a sample of actual rows (keys and the columns that will change), and state how many rows will change. If the count surprises, stop. If you cannot obtain the preview — no read access, unresolved dynamic SQL, unknown predicate inputs — stop and escalate instead of writing blind.
+3. **An approval gate between preview and write.** Show the count, the sample, the predicate, and the environment, and get explicit approval *before* opening the write transaction — never hold locks while waiting for a human. Approval binds to that exact preview: if the count, sample, predicate, or key set changes after approval, the approval is void; re-preview and re-approve. "Looks fine" about a different count is not approval of this one.
+4. **Bind the write to the approved keys.** Freeze the approved primary keys at preview time (temp table in the same session, or a durable staging table with a run id when approval is asynchronous), record the approved count, and drive the write by joining to that frozen set — never by re-running the predicate alone, which can match rows inserted or changed after approval. Inside the transaction, lock and revalidate every approved key against the predicate; if any approved key is missing or no longer qualifies, roll back and re-preview instead of silently writing a different set. Rows that arrive after the freeze are a new, separately approved run.
+5. **Protect joined predicate inputs too.** Freezing target keys is not enough when eligibility depends on joined tables: a lookup row that changes between preview and write changes what the approved keys mean. Capture the joined input keys and the values (or row versions) the predicate relied on, lock or revalidate those inputs inside the write transaction in a consistent lock order (target and joined tables, same order every time, to avoid deadlocks), and abort if any input changed.
+6. **A transaction with a way back — where rollback actually works.** Capture the expected count *inside* the transaction, under locks that hold the approved set; a count taken before `BEGIN TRAN` can already be stale when the write runs. If a stored procedure runs inside a caller-owned transaction, it must not `COMMIT` or `ROLLBACK` that transaction; use a savepoint for its own work, signal errors to the caller, and document the transaction contract. In scripts, prefer `SET XACT_ABORT ON`. **Rollback does not undo everything**: DDL in MySQL implicitly commits; `TRUNCATE`, sequences/identity counters, triggers with external side effects, and non-transactional engines or statements may survive a rollback. Verify per engine and statement before relying on rollback; for DDL, use a backup/snapshot or rename-to-holding-table plan, name the exact object in the approval, and keep DDL out of the DML transaction.
+7. **Rowcount assertion, captured immediately after the statement** (T-SQL `@@ROWCOUNT` is reset by the next statement, so save it into a variable at once, or use `OUTPUT` / `RETURNING`): expected vs actual, and roll back on mismatch. **Define "expected" against your engine's rowcount semantics and exclude no-ops**: engines differ on matched vs. actually-changed rows (see the dialect table), and writing the value a row already has is a no-op that some engines count and others don't — a classic source of false mismatch rollbacks, or of claiming rows "changed" that didn't. Exclude already-at-target rows in the predicate with a NULL-safe inequality (`Status <> 'archived'`, `IS DISTINCT FROM` where supported), or capture the changed keys/old values via `OUTPUT`/`RETURNING` and assert on those.
+8. **Lock timeouts fail the whole unit, cleanly.** Set an explicit lock timeout in the target dialect, capture the session's previous value, and restore it on every exit path — success, error, and rollback — verifying the restored value before returning a pooled connection. On a lock timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is a different error), roll back if a transaction is still active, restore session settings, and **rethrow the original error**: never swallow it, never commit partial work, and never retry in a tight loop. A retry is a new attempt of the whole unit — bounded, with backoff, only if idempotent, and with a fresh preview/approval if the approved set may have changed.
 
 ```sql
+-- T-SQL only. Assumes this script owns the transaction (@@TRANCOUNT = 0);
+-- see the caller-owned-transaction note below before embedding in a procedure.
+
+-- Phase A: preview. Freeze the exact keys that will be approved.
+SELECT Id INTO #ApprovedKeys
+FROM dbo.Orders
+WHERE Status = 'pending' AND CreatedAt < '20260101';
+
+SELECT COUNT(*) AS ApprovedCount FROM #ApprovedKeys;
+SELECT TOP (20) o.Id, o.Status, o.CreatedAt
+FROM dbo.Orders o JOIN #ApprovedKeys k ON k.Id = o.Id
+ORDER BY o.Id;
+
+-- STOP. Show count + sample + predicate + environment and get explicit
+-- approval. Do not open the write transaction while waiting.
+
+-- Phase B: write, bound to the approved keys.
+DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
+DECLARE @PreviousLockTimeout int = @@LOCK_TIMEOUT;
 SET XACT_ABORT ON;
-BEGIN TRAN;
--- Capture expected count inside the transaction, locking the previewed rows.
-DECLARE @Expected int = (
-  SELECT COUNT(*) FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
-  WHERE Status = 'pending' AND CreatedAt < '2026-01-01');
-UPDATE dbo.Orders SET Status = 'archived'
-WHERE Status = 'pending' AND CreatedAt < '2026-01-01';
-DECLARE @Actual int = @@ROWCOUNT;
-IF @Actual <> @Expected
-BEGIN
-  ROLLBACK TRAN;
-  THROW 50001, 'Rowcount mismatch — rolled back', 1;
-END;
-COMMIT TRAN;
+BEGIN TRY
+    SET LOCK_TIMEOUT 2000; -- milliseconds; fail fast instead of queueing
+    BEGIN TRAN;
+    -- Lock the approved rows and revalidate them against the predicate.
+    -- If eligibility joined other tables, lock/revalidate those inputs here too.
+    DECLARE @Eligible int = (
+        SELECT COUNT(*) FROM dbo.Orders o WITH (UPDLOCK, HOLDLOCK)
+        JOIN #ApprovedKeys k ON k.Id = o.Id
+        WHERE o.Status = 'pending' AND o.CreatedAt < '20260101');
+    IF @Eligible <> @ApprovedCount
+        THROW 50001, 'Approved set changed since preview — re-preview and re-approve', 1;
+    UPDATE o SET o.Status = 'archived'
+    FROM dbo.Orders o JOIN #ApprovedKeys k ON k.Id = o.Id
+    WHERE o.Status = 'pending' AND o.CreatedAt < '20260101';
+    DECLARE @Actual int = @@ROWCOUNT;
+    IF @Actual <> @ApprovedCount
+        THROW 50001, 'Rowcount mismatch — rolled back', 1;
+    COMMIT TRAN;
+    SET LOCK_TIMEOUT @PreviousLockTimeout;
+END TRY
+BEGIN CATCH
+    -- Includes lock timeout (1222): roll back, restore the session, rethrow.
+    IF XACT_STATE() <> 0 ROLLBACK TRAN;
+    SET LOCK_TIMEOUT @PreviousLockTimeout;
+    THROW;
+END CATCH;
 ```
 
-**The preview/write race.** A preview and a later write are two moments: rows can be inserted, deleted, or updated in between, so the write can hit a different set than the one previewed. Row locks on the previewed rows do not fix this — they don't stop newly inserted rows from matching the predicate, don't freeze columns the predicate reads in joined tables, and don't stop predicate inputs (statuses, thresholds, lookup rows) from changing. When the exact set matters, freeze it: capture the target keys (and the predicate inputs they were chosen with) into a temp/staging table inside the transaction, lock those keys in a consistent order, re-check that the predicate and its inputs still hold for the captured keys, abort if they changed, and write only the captured keys. Don't rely on SQL Server `REPEATABLE READ` for range protection either: it takes key-range locks only with a suitable index, and they can escalate into deadlocks — prefer the frozen key set, or `SERIALIZABLE` / `UPDLOCK, HOLDLOCK` with the index to support it.
+**The preview/write race.** A preview and a later write are two moments: rows can be inserted, deleted, or updated in between, so a previewed count does not guarantee the write touches the same rows. The controls above close the race in layers: approval binds to the previewed count/sample, the frozen key set binds the write to the approved rows, and locking plus revalidation inside the transaction aborts if those rows (or their joined inputs) changed underneath you.
 
-- **Soft-delete consideration**: for business data, prefer `IsDeleted`/`DeletedAt` flags over physical `DELETE` — but a flag alone is not a design. Plan filtered unique indexes (`WHERE IsDeleted = 0`) so deleted rows don't block re-creation, decide what foreign keys and cascades mean for soft-deleted parents, make every query filter deleted rows (or a view/global query filter does), and define retention and eventual physical purge.
-- **Idempotent, resumable backfills**: guard with the old value (`WHERE NewCol IS NULL`) so a re-run doesn't double-apply. Batch large writes (`TOP (5000)` / `LIMIT 5000`) with a deterministic order — `ORDER BY Id` — and checkpoint the last processed key; `TOP` without `ORDER BY` picks an arbitrary subset each run, so progress and restart points are meaningless. Committing between batches means committed batches can no longer be rolled back and a single expected-vs-actual total no longer protects the run: keep a durable progress table keyed by run ID recording each committed batch (key range / last key) in the same transaction as the batch, assert expected-vs-actual **per batch**, skip already-committed batches on restart, reconcile the final total against the preview, and have a compensation/undo plan for committed batches. If the whole script must roll back as one, keep one transaction instead of batching commits.
-- **MERGE**: preview each branch (`WHEN MATCHED` / `NOT MATCHED BY TARGET` / `NOT MATCHED BY SOURCE`) with its own count and sample before running it, and lock the target appropriately — a MERGE can insert, update, and delete in one statement, so one total rowcount hides which branch did what.
+**Caller-owned transactions and SQL Server locks.** `UPDLOCK`/`HOLDLOCK` (and update locks generally) are held until the *outermost* transaction ends — not until the batch, procedure, or savepoint ends. Batching inside a caller-owned transaction therefore does not release locks between batches: locks accumulate, blocking grows, and escalation risk rises, exactly what batching was meant to avoid. A procedure that does not own the transaction must not commit or roll back the caller's, must document that its locks live as long as the caller's transaction, and should refuse or warn when called with `@@TRANCOUNT > 0` if it was designed to batch. For real batching, each batch needs its own transaction boundary owned by the batching code.
 
-## 2. Tuning — measure, change one thing, prove the result is identical
+- **Soft-delete consideration**: for business data, prefer `IsDeleted`/`DeletedAt` flags over physical `DELETE` when audit/history matters; a hard delete is unrecoverable without backups.
+- **Idempotent, resumable backfills**: guard with the old value (`WHERE NewCol IS NULL`) so a re-run doesn't double-apply. Freeze the target keys before the first batch and join batches to the frozen set instead of re-evaluating a mutating predicate. Persist progress durably — run id, last processed key, done/skipped/failed counts — in a checkpoint table updated in the same transaction as each batch, so a crash resumes exactly where the last committed batch ended; an in-memory counter or log line is not progress.
+- **MERGE**: preview each branch (`WHEN MATCHED`/`NOT MATCHED BY TARGET`/`NOT MATCHED BY SOURCE`) with a `SELECT` using the same join, and check for duplicate join keys — a `MERGE` that matches a target row twice errors out, and one with a non-unique source silently picks a winner.
 
-- **Get the actual execution plan first, without executing anything dangerous.** Start from the estimated plan (`SET SHOWPLAN_XML ON`, `EXPLAIN` without `ANALYZE`). Actual-plan tools execute the statement: Postgres `EXPLAIN ANALYZE` and SQL Server actual plans run the query, so never point them at an `UPDATE`/`DELETE`/DDL or a side-effecting function in production unless it runs inside a transaction you roll back and side effects (sequences, triggers, external calls) are understood. Look for table/index scans on big tables, key lookups in a loop, sort/hash spills, and estimated-vs-actual row mismatches (stale statistics).
-- **Index the predicate, not the table**: composite indexes in equality-then-range column order, `INCLUDE` the selected columns to kill lookups. A missing-index hint is a suggestion, not a prescription: check for an existing index that already covers the predicate (possibly with `INCLUDE` added) before creating a near-duplicate, and weigh write overhead. Don't rebuild indexes on a schedule by default: check statistics freshness first, and treat fragmentation as one signal among several — rebuild only when evidence (fragmentation plus page density plus measured reads) says it will help, preferably online where the edition allows.
-- **Sargable predicates**: no functions on columns in `WHERE` (`WHERE YEAR(CreatedAt) = 2026` → range on `CreatedAt`), match data types (implicit conversions kill index use), beware leading-wildcard `LIKE '%x%'`.
-- **JOIN/CTE hygiene**: join on indexed keys; filter early. A CTE referenced more than once *may* be evaluated multiple times or spooled — it depends on the engine and plan, so check the actual plan instead of assuming; materialize into a temp table when the plan shows repeated expensive work. `EXISTS` vs `IN`: prefer `EXISTS` for existence checks, and mind `NULL` semantics — `NOT IN` with a `NULL` in the subquery returns no rows at all, while `NOT EXISTS` behaves as expected. Don't strip `DISTINCT`/`GROUP BY` to "fix" duplicates until you have proven the duplicates are unintended and the distinct/grouped semantics are not part of the required result.
-- **Prove equivalence**: before/after row counts plus a checksum/hash over the result. The hash must be order-insensitive **and multiplicity-aware**: combine per-row hashes with the row count and a sum (or compare sorted per-row hash lists), and verify that adding a duplicate row changes the result — a plain XOR or set-style hash cancels duplicates and can call different results equal. `EXCEPT` in both directions is not a substitute on its own: it de-duplicates, so it misses duplicate-count differences; pair it with counts per group if you use it.
+## 2. Locks and blocking are part of the change
 
-## 3. EF Core / LINQ specifics
+- Check who holds locks and who is waiting before running (`sys.dm_exec_requests`/`sys.dm_tran_locks`, `pg_stat_activity`/`pg_locks`, `SHOW ENGINE INNODB STATUS`). A write that queues behind a long transaction — and blocks everything behind it — is an outage with extra steps.
+- Set the lock timeout in the correct dialect and unit (see table), restore the session afterwards, and treat a timeout as a failed, rolled-back, rethrown unit — not as a partial success to commit around.
+- Keep transactions short. Never hold one open across a network call, a user prompt, an approval wait, or a sleep.
+- Adding an index to a hot table: use the concurrent/online variant (`CREATE INDEX CONCURRENTLY`, `WITH (ONLINE = ON)`) and accept its transaction restrictions.
 
-- **N+1**: eager-load with `Include`, or project with `Select` into a DTO (usually better — only the columns you need). `AsSplitQuery` for multiple collection includes, but note it runs several SQL statements, so results can be inconsistent across them under concurrent writes; and always apply a deterministic `OrderBy` (with a unique tiebreaker) before `Skip`/`Take` — pagination without it can repeat or skip rows between pages.
-- **Tracking**: `AsNoTracking()` for read-only queries; don't materialize whole tables to filter in memory (`ToList()` before `Where` is a red flag).
-- **`ExecuteUpdate`/`ExecuteDelete`** bypass the change tracker: no concurrency-token checks unless you add the token to the predicate yourself, and interceptors/audit/soft-delete conventions that run in `SaveChanges` do not fire. Preview the count with the same predicate first, keep the preview/write race in mind (freeze keys or assert the affected count and roll back on mismatch), and include soft-delete/concurrency predicates explicitly.
-- Inspect the generated SQL (`ToQueryString()`, logging) before claiming a query is fine.
+## 3. Tuning must not change the result
 
-## Red flags — stop and ask
+This skill's tuning scope is deliberately narrow — proving a faster query returns the *same* result — which is where it complements, rather than duplicates, general performance skills.
 
-- `UPDATE`/`DELETE` without `WHERE`, or `TRUNCATE`/`DROP` in a script meant to be routine.
-- A preview count nobody can explain, or no way to preview at all.
-- "Just run it in prod, it's small" with no transaction and no rowcount check.
-- A tuning change with no before/after measurement, or a different result set after "optimization".
-## Scope, locks, and irreversible statements
+- Prove the plan with the engine's tool (`EXPLAIN (ANALYZE, BUFFERS)`, actual execution plan, `EXPLAIN ANALYZE`) using realistic parameters; a plan for `id = 1` says nothing about the tenant with 40% of the rows.
+- **Compare the full result, not a summary.** Diff old vs. new over the same snapshot in both directions (`EXCEPT` each way or equivalent), over every output column, accounting for duplicate multiplicity, `NULL`s, types/collation, and order when consumers assume one. Matching counts, sums, or a `LIMIT 20` sample prove nothing — compensating errors keep totals equal while rows differ.
+- Classic semantic traps: `LEFT JOIN` + `WHERE` on the right table (silently `INNER`), `NOT IN` with NULLs, `COUNT(col)` vs `COUNT(*)`, integer division, timezone-naive truncation, `DISTINCT` hiding a join fan-out, functions on indexed columns defeating the index.
+- An index is not free: it slows writes and costs storage. Justify each with the query it serves; drop indexes nothing uses.
+- If the result *should* change, get it reviewed as a behavior change, not smuggled in as tuning.
 
-- **Clarify ambiguous scope before anything else.** If the request doesn't pin down exactly which rows ("inactive users", "old orders", "clean up duplicates"), stop and ask for the definition — status values, cutoff date, tenant, exceptions — and restate the predicate you will use. Never guess a scope and then preview your own guess; a preview of the wrong set is still the wrong set. A tautological predicate (`WHERE 1 = 1`, `WHERE Id = Id`) is a whole-table write in disguise and gets the same gate as no `WHERE`. Get explicit approval of the previewed count and sample before committing a production write.
-- **Keep lock-holding transactions short, with a lock timeout.** Set a lock timeout (T-SQL `SET LOCK_TIMEOUT`, Postgres `lock_timeout`) so a blocked write fails fast instead of queueing behind — and blocking — production traffic. Do the preview and get approval *before* opening the transaction; never hold `UPDLOCK`/`HOLDLOCK` locks across user think time, a code review, or an external call. If the locked set is large, batch it (see backfills) rather than holding one long transaction. Lock joined-table rows the predicate reads, and capture joined predicate inputs with the frozen keys; re-check them before writing and abort if they changed.
-- **`TRUNCATE`/`DROP` can be irreversible.** In several engines (e.g. MySQL) they cause an implicit commit and cannot be rolled back, whatever transaction you wrapped them in; DDL transactional behaviour varies by engine and statement. Treat them as irreversible unless you have verified otherwise for that engine: require a backup/snapshot (or a renamed-table holding period), explicit approval naming the table, and a restore plan before running.
-- **Check transaction state before savepoint rollback.** In T-SQL, check `XACT_STATE()` in the error path: `-1` means the transaction is doomed and only a full rollback is possible, so a savepoint rollback will itself error; `1` allows savepoint rollback, `0` means no transaction is active.
-- **Turn plan settings back off.** `SET SHOWPLAN_XML ON` suppresses execution for the rest of the session — always pair it with `SET SHOWPLAN_XML OFF` (and the same for `SHOWPLAN_TEXT`/`STATISTICS` settings) so a later statement in the session isn't silently not executed. Engine equivalents (Postgres `EXPLAIN`, MySQL `EXPLAIN ANALYZE`, Oracle `EXPLAIN PLAN`) follow the same rule: estimated plans first, actual plans execute.
-- **Batches and MERGE, precisely.** Each batch selects its keys with a deterministic `ORDER BY` and records the exact key range committed; restart resumes after the last committed key, never re-scanning from an unordered `TOP`. For `MERGE`, lock the source as well as the target (or freeze source keys), preview and assert each branch separately, and make the join key unique in the source so a row can't match twice.
-- **Equivalence proof, precisely.** A hash is only a fast screen, never the proof — and never use `CHECKSUM` for it (collisions are easy to hit). The proof is: group each result by *all* columns with `COUNT(*)`, then `EXCEPT` in both directions between the grouped results; both directions must be empty. Grouping first is what makes `EXCEPT` multiplicity-aware, so duplicate-count differences can't hide. If ordering is part of the contract, verify the ordered key sequence separately — set equivalence does not prove order.
-- **`ExecuteUpdate`/`ExecuteDelete`: freeze keys, count is not an alternative.** Materialize the target keys first (or run inside a transaction that locks them), then execute against those keys; asserting the affected count afterwards is an additional check, not a substitute — a matching count can still be the wrong rows.
-- **Collation in equivalence checks.** Grouping/`EXCEPT` under a case-insensitive (or accent-insensitive) collation treats `'Active'` and `'active'` as equal, so a case/accent-only change passes as "identical". When case or accents matter, compare string columns under a binary/case-sensitive collation (T-SQL `COLLATE Latin1_General_BIN2`, or compare `CAST(col AS varbinary)`), and state which semantics the proof used.
-- **Index column order is a heuristic, not a rule.** Equality columns first, then the range column, then `ORDER BY`/`GROUP BY` columns, with covering columns in `INCLUDE` — but selectivity, existing indexes, and the actual plan can justify a different order. Justify the order from the plan, don't recite it.
-- **Engine patterns for the same gate.** SQL Server: `SET XACT_ABORT ON`, `UPDLOCK, HOLDLOCK`, `@@ROWCOUNT`/`OUTPUT`, `SET LOCK_TIMEOUT`. Postgres: `SELECT ... FOR UPDATE`, `RETURNING`, `SET LOCAL lock_timeout`, savepoints. MySQL/InnoDB: `SELECT ... FOR UPDATE`, `ROW_COUNT()`, and remember DDL implicit-commits. Oracle: `SELECT ... FOR UPDATE NOWAIT/WAIT`, `RETURNING INTO`, autonomous-transaction caveats for logging. The gate (preview, freeze keys, transact, assert, approve) is identical; only the syntax changes — state the engine you targeted.
-- **Restore session settings afterwards.** `SET LOCK_TIMEOUT` (like `SHOWPLAN_XML`) is session-scoped: save the previous value and restore it in cleanup, or use a transaction-scoped equivalent (Postgres `SET LOCAL lock_timeout`), so pooled connections don't leak your settings into unrelated work.
-- **Re-check predicate inputs at write time, everywhere.** Freezing keys is not enough if the predicate depended on joined/lookup values: capture those inputs, re-validate them inside the writing transaction (including for `ExecuteUpdate`/`ExecuteDelete`, where the re-check must be part of the executed predicate or a locked read in the same transaction), and abort on change.
-- **Binary comparison details.** Use `CAST(col AS varbinary(max))` for long strings — a bare `varbinary` truncates at 30 bytes and can call different values equal.
-- **Sample before you write, in the example too.** The preview step means count *and* a sample of actual rows (keys + before values) shown for approval before the transaction opens; a count alone never approves a write.
-- **`MERGE` assertions are per branch.** Capture inserted/updated/deleted counts separately (e.g. `OUTPUT $action`) and assert each against its preview; a single total can hide branches cancelling out.
+## Anti-patterns
+
+- Running the write to "see how many rows it affects", or guessing an ambiguous scope.
+- Opening the transaction (and taking locks) before preview approval.
+- Re-running the predicate at write time instead of binding to approved keys.
+- Freezing target keys but letting joined predicate inputs change unchecked.
+- Swallowing a lock timeout, committing partial work, or retrying in a tight loop.
+- Assuming rollback undoes DDL or non-transactional side effects on every engine.
+- Batching inside a caller-owned transaction and expecting locks to release.
+- Asserting rowcounts without defining matched vs. changed and excluding no-ops.
+- Copying lock-timeout/rowcount controls across dialects without translating semantics.
+- Leaving session timeout settings changed on a pooled connection.
+- Keeping batch progress in memory or logs; re-evaluating a mutating predicate per batch.
+- Declaring two queries equivalent because counts or totals match.
+
+## Checklist
+
+- [ ] Engine/dialect named; every control written in that dialect with correct units and semantics
+- [ ] Scope unambiguous and confirmed: table, environment, predicate, cutoff, exclusions
+- [ ] Count and sample previewed; explicit approval obtained before opening the write transaction
+- [ ] Approval bound to the preview; any change to count/sample/keys voids it
+- [ ] Approved keys frozen; write joins the frozen set and revalidates under lock
+- [ ] Joined predicate inputs captured, locked/revalidated, consistent lock order
+- [ ] Rollback verified to cover every statement (DDL/non-transactional effects have their own plan)
+- [ ] Caller-owned transaction contract documented; batch locks' lifetime understood
+- [ ] Expected rowcount defined (matched vs. changed), no-ops excluded, assertion captured immediately
+- [ ] Lock timeout set; on timeout: rollback, restore session, rethrow; bounded idempotent retry only
+- [ ] Original session settings captured, restored, and verified on every exit path
+- [ ] Batches bounded, throttled, idempotent; durable checkpoint in the same transaction as each batch
+- [ ] Full bidirectional result comparison shows no unintended difference
