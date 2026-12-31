@@ -110,9 +110,10 @@ Any settings that are not specified will be set to default values. The default v
 ## Execution Process
 
 1. Review the containerization settings above to understand the containerization requirements
-2. Create a `progress.md` file to track changes with check marks
-3. Determine the .NET version from the project's .csproj file by checking the `TargetFramework` element
-4. Select the appropriate Linux container image based on:
+2. Before writing any files, show the user a preview summarizing the files that would be created or modified (including `progress.md`, `Dockerfile`, and `.dockerignore`) and the build command that would be run (`docker build -t aspnetcore-app:latest .`), then wait for explicit confirmation. Do not create or modify files before that confirmation. Once confirmed, continue through the remaining steps without pausing for confirmation between steps until the Docker build succeeds.
+3. Create a `progress.md` file to track changes with check marks
+4. Determine the .NET version from the project's .csproj file by checking the `TargetFramework` element
+5. Select the appropriate Linux container image based on:
    - The .NET version detected from the project
    - The Linux distribution specified in containerization settings (Alpine, Ubuntu, Chiseled, or Azure Linux (Mariner))
    - If the user does not request specific base images in the containerization settings, then the base images MUST be valid mcr.microsoft.com/dotnet images with a tag as shown in the example Dockerfile, below, or in documentation
@@ -120,7 +121,7 @@ Any settings that are not specified will be set to default values. The default v
       - SDK image tags (for build stage): https://github.com/dotnet/dotnet-docker/blob/main/README.sdk.md
       - ASP.NET Core runtime image tags: https://github.com/dotnet/dotnet-docker/blob/main/README.aspnet.md
       - .NET runtime image tags: https://github.com/dotnet/dotnet-docker/blob/main/README.runtime.md
-5. Create a Dockerfile in the root of the project directory to containerize the application
+6. Create a Dockerfile in the root of the project directory to containerize the application
    - The Dockerfile should use multiple stages:
      - Build stage: Use a .NET SDK image to build the application
        - Copy csproj file(s) first
@@ -144,7 +145,7 @@ Any settings that are not specified will be set to default values. The default v
      - File/directory copying
      - Volume mount points
      - Health check configuration
-6. Create a `.dockerignore` file in the root of the project directory to exclude unnecessary files from the Docker image. The `.dockerignore` file **MUST** include at least the following elements as well as additional patterns as specified in the containerization settings:
+7. Create a `.dockerignore` file in the root of the project directory to exclude unnecessary files from the Docker image. The `.dockerignore` file **MUST** include at least the following elements as well as additional patterns as specified in the containerization settings:
    - bin/
    - obj/
    - .dockerignore
@@ -159,11 +160,11 @@ Any settings that are not specified will be set to default values. The default v
    - **/.DS_Store
    - **/Thumbs.db
    - Any additional patterns specified in the containerization settings
-7. Configure health checks if specified in the containerization settings:
+8. Configure health checks if specified in the containerization settings:
    - Add HEALTHCHECK instruction to Dockerfile if health check endpoint is provided
    - Use curl or wget to check the health endpoint
-8. Mark tasks as completed: [ ] → [✓]
-9. Continue until all tasks are complete and Docker build succeeds
+9. Mark tasks as completed: [ ] → [✓]
+10. Continue until all tasks are complete and Docker build succeeds
 
 ## Build and Runtime Verification
 
@@ -206,7 +207,7 @@ Maintain a `progress.md` file with the following structure:
 - [ ] Docker build success
 ```
 
-Do not pause for confirmation between steps. Continue methodically until the application has been containerized and Docker build succeeds.
+After the initial preview is confirmed, do not pause for confirmation between steps. Continue methodically until the application has been containerized and Docker build succeeds.
 
 **YOU ARE NOT DONE UNTIL ALL CHECKBOXES ARE MARKED!** This includes building the Docker image successfully and addressing any issues that arise during the build process.
 

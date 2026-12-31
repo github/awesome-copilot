@@ -30,7 +30,9 @@ This skill is about doing the work, not describing it. Read code, edit files, ru
 
 ## Before you start
 
-**First, activate the virtual environment**. Identify the correct virtual environment for the project and activate it. After the virtual environment is active, run the setup.sh included in the skill's resources.
+**First, preview the plan and get explicit confirmation.** Read-only discovery is allowed before confirmation: inspect the project structure and read this skill's step and reference files as needed to identify the planned files and commands accurately. Before activating environments, running setup, editing files, or running state-changing commands, show the user a preview of the Steps 1–6 plan, the files that would be created or modified, and the commands that would be run (including setup and `pixie test`). Wait for explicit confirmation before proceeding. This is the only upfront confirmation gate: once confirmed, follow Steps 1–6 without asking for confirmation at intermediate steps, except for the blockers listed under "When to stop and ask for help" below. The sequential-reading and create-artifacts-immediately rules below apply only after this confirmation.
+
+**Then, activate the virtual environment**. Identify the correct virtual environment for the project and activate it. After the virtual environment is active, run the setup.sh included in the skill's resources.
 The script updates the `eval-driven-dev` skill and `pixie-qa` python package to latest version, initialize the pixie working directory if it's not already initialized, and start a web server in the background to show user updates.
 
 **Setup error handling — what you can skip vs. what must succeed:**
@@ -45,7 +47,7 @@ The script updates the `eval-driven-dev` skill and `pixie-qa` python package to 
 
 ## The workflow
 
-Follow Steps 1–6 straight through without stopping. Do not ask the user for confirmation at intermediate steps — verify each step yourself and continue.
+After the upfront preview is confirmed, follow Steps 1–6 straight through without stopping. Do not ask the user for confirmation at intermediate steps — verify each step yourself and continue.
 
 **How to work — read this before doing anything else:**
 
