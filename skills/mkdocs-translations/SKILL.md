@@ -31,16 +31,17 @@ The following is the task list you must complete. Check each item off as it is d
 
 - [ ] Begin by listing all files and subdirectories under `docs/docs/en`.
 - [ ] Then list all files and subdirectories under `docs/docs/includes/en`.
+- [ ] Before creating a branch or any files, show the user a preview of the target language and locale code, the branch that would be created (`docs-translation-<language>`), the folders and files that would be created, and the planned `mkdocs.yml` changes. Wait for explicit confirmation before proceeding.
 - [ ] Translate **every file** in the list **one by one** in the order shown. Do not skip, reorder, or stop after a fixed number of files.
 - [ ] After each translation, **check whether there are remaining files** that have not yet been translated. If there are, **continue automatically** with the next file.
-- [ ] Do **not** prompt for confirmation, approval, or next steps—**proceed automatically** until all files are translated.
+- [ ] Once the preview above is confirmed, do **not** prompt for confirmation, approval, or next steps between files—**proceed automatically** until all files are translated.
 - [ ] Once completed, confirm that the number of translated files matches the number of source files listed. If any files remain unprocessed, resume from where you left off.
 
 ---
 
 ## Folder Structure and Output
 
-Before starting to create **any** new files, create a new git branch using the terminal command `git checkout -b docs-translation-<language>`.
+After the user confirms the preview above, and before starting to create **any** new files, create a new git branch using the terminal command `git checkout -b docs-translation-<language>`.
 
 - Create a new folder under `docs/docs/` named using the ISO 639-1 or locale code provided by the user.  
   Examples:  
@@ -95,7 +96,7 @@ Before starting to create **any** new files, create a new git branch using the t
   _"There are some linting issues, such as…"_
   _"Would you like me to fix…"_
 - Never prompt the user about any linting or formatting issues.
-- Do not wait for confirmation before continuing.
+- After the initial preview is confirmed, do not wait for confirmation before continuing with the next file.
 - Do not wrap the translated content or file in Markdown code blocks.
 
 ---
