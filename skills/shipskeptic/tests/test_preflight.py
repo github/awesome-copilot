@@ -439,6 +439,39 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(files[0], "dir-000/file.txt")
         self.assertEqual(files[-1], "dir-299/file.txt")
 
+    @unittest.skipUnless(
+        preflight._supports_anchored_reads(),
+        "requires POSIX anchored reads",
+    )
+    def test_read_text_handles_seventy_nested_directories_under_fd_limit(
+        self,
+    ) -> None:
+        import resource
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relative = "/".join(
+                [f"level-{index:02d}" for index in range(70)]
+                + ["note.txt"]
+            )
+            expected = "root-anchored nested content\n"
+            write(root, relative, expected)
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            self.assertTrue(
+                hard == resource.RLIM_INFINITY or hard >= 64,
+                "hard file-descriptor limit is below 64",
+            )
+            restore_limit = soft != 64
+            if restore_limit:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+            try:
+                content = preflight.read_text(root, relative)
+            finally:
+                if restore_limit:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+        self.assertEqual(content, expected)
+
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -518,6 +551,24 @@ class ScanTests(unittest.TestCase):
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(secrets))
         self.assertIn("--author Alice", evidence)
 
+    def test_extended_secret_names_are_redacted_and_author_is_preserved(self) -> None:
+        secrets = (
+            "fixture-passphrase",
+            "fixture-openai-key",
+            "fixture-secretkey",
+        )
+        evidence = preflight.sanitize_evidence(
+            "python3 demo.py --passphrase fixture-passphrase "
+            "--openai-key fixture-openai-key "
+            "--secretkey fixture-secretkey --author Alice",
+            500,
+        )
+
+        for secret in secrets:
+            self.assertNotIn(secret, evidence)
+        self.assertGreaterEqual(evidence.count("[REDACTED]"), len(secrets))
+        self.assertIn("--author Alice", evidence)
+
     def test_attached_curl_sensitive_header_is_redacted(self) -> None:
         evidence = preflight.sanitize_evidence(
             r"curl -HAuthorization:Basic\ fixture-password "
@@ -526,8 +577,23 @@ class ScanTests(unittest.TestCase):
         )
 
         self.assertNotIn("fixture-password", evidence)
-        self.assertNotIn("https://example.invalid", evidence)
-        self.assertEqual(evidence, "curl -HAuthorization:[REDACTED]")
+        self.assertEqual(
+            evidence,
+            "curl -HAuthorization:[REDACTED] https://example.invalid",
+        )
+
+    def test_sensitive_header_redacts_only_the_value(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "curl -H 'Ocp-Apim-Subscription-Key: value' "
+            "https://example.invalid",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "curl -H 'Ocp-Apim-Subscription-Key:[REDACTED]' "
+            "https://example.invalid",
+        )
 
     def test_wrapped_commands_preserve_safe_operands_and_redact_credentials(
         self,
@@ -854,7 +920,7 @@ class ScanTests(unittest.TestCase):
             with self.subTest(command=command):
                 evidence = preflight.sanitize_evidence(command, 500)
                 self.assertNotIn(secret, evidence)
-                self.assertNotIn("example.invalid", evidence)
+                self.assertIn("https://example.invalid", evidence)
                 self.assertIn("[REDACTED]", evidence)
 
     def test_docker_login_redacts_password_with_decoded_subcommand(
@@ -1109,7 +1175,7 @@ class ScanTests(unittest.TestCase):
             with self.subTest(command=command):
                 evidence = preflight.sanitize_evidence(command, 500)
                 self.assertNotIn(secret, evidence)
-                self.assertNotIn("https://example.com", evidence)
+                self.assertIn("https://example.com/private", evidence)
                 self.assertIn("[REDACTED]", evidence)
 
     def test_curl_short_option_redacts_attached_credentials(self) -> None:
@@ -1196,6 +1262,27 @@ class ScanTests(unittest.TestCase):
                 evidence = preflight.sanitize_evidence(command, 500)
                 self.assertNotIn("fixture-", evidence)
                 self.assertIn("[REDACTED]", evidence)
+
+    def test_twine_az_and_windows_curl_credentials_are_redacted(self) -> None:
+        cases = (
+            (
+                "twine upload -p pypi-secret dist/*",
+                "twine upload -p [REDACTED] dist/*",
+            ),
+            ("az login -p azure-secret", "az login -p [REDACTED]"),
+            (
+                r"cd demo && C:\Windows\System32\curl.exe "
+                "-u alice:opaque123 https://example.invalid",
+                r"cd demo && C:\Windows\System32\curl.exe "
+                "-u [REDACTED] https://example.invalid",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    expected,
+                )
 
     def test_shell_and_timeout_wrappers_recursively_redact_commands(self) -> None:
         for command in (
@@ -1465,15 +1552,9 @@ class ScanTests(unittest.TestCase):
 
         self.assertFalse(preflight.has_non_badge_visual(hidden, files))
         self.assertFalse(preflight.has_demo_url(hidden))
-        self.assertFalse(
-            preflight.TEST_COMMAND.search(
-                preflight._strip_html_comments("<!-- pytest -->")
-            )
-        )
+        self.assertFalse(preflight.readme_has_test_command("<!-- pytest -->"))
         self.assertTrue(
-            preflight.TEST_COMMAND.search(
-                preflight._strip_html_comments("```bash\npytest\n```")
-            )
+            preflight.readme_has_test_command("```bash\npytest\n```")
         )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -1492,17 +1573,59 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(signals["visible_proof"]["status"], "fail")
         self.assertEqual(signals["verification"]["status"], "fail")
 
+    def test_documented_test_commands_require_executable_examples(self) -> None:
+        for command in (
+            "pytest",
+            "python3 -m unittest discover -s tests -v",
+            "npm test",
+            "cargo test",
+            "make test",
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(
+                    preflight.readme_has_test_command(
+                        f"```bash\n{command}\n```"
+                    )
+                )
+
+        for text in (
+            "Run the test suite before opening a pull request.",
+            "```bash\n# pytest\n```\n",
+            "```text\npytest\n```\n",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(preflight.readme_has_test_command(text))
+
+    def test_html_comment_markers_inside_code_remain_literal(self) -> None:
+        samples = (
+            "```markdown\n<!--\n```\n\nhttps://demo.example.com\n",
+            "Demo\n====\n\n.. code-block:: text\n\n   <!--\n\n"
+            "https://demo.example.com\n",
+            "`<!--` https://demo.example.com\n",
+        )
+        for sample in samples:
+            with self.subTest(sample=sample):
+                visible = preflight._visible_readme(sample)
+                self.assertIn("<!--", visible)
+                self.assertTrue(preflight.has_demo_url(visible))
+
     def test_unclosed_comments_and_fences_hide_following_evidence(self) -> None:
-        self.assertFalse(
-            preflight.has_demo_url(
-                "# Fixture\n<!--\nhttps://demo.example.com\n"
-            )
-        )
-        self.assertFalse(
-            preflight.has_demo_url(
-                "# Fixture\n```markdown\nhttps://demo.example.com\n"
-            )
-        )
+        for hidden in (
+            "# Fixture\n<!--\n"
+            "![Hidden output](docs/demo.svg)\n"
+            "https://demo.example.com\n"
+            "```bash\npytest\n```\n",
+            "# Fixture\n```markdown\n"
+            "![Hidden output](docs/demo.svg)\n"
+            "https://demo.example.com\n"
+            "```bash\npytest\n```\n",
+        ):
+            with self.subTest(hidden=hidden):
+                self.assertFalse(preflight.has_demo_url(hidden))
+                self.assertFalse(
+                    preflight.has_non_badge_visual(hidden, ["docs/demo.svg"])
+                )
+                self.assertFalse(preflight.readme_has_test_command(hidden))
         self.assertEqual(
             preflight.first_paragraph(
                 "# Fixture\n\n~~~text\n"
@@ -2134,6 +2257,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self,
     ) -> None:
         manifests = (
+            "plugin.json",
             ".github/plugin/plugin.json",
             ".plugin/plugin.json",
             ".claude-plugin/plugin.json",
@@ -2585,7 +2709,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         for path in ("license_check.py", "license.js"):
             with self.subTest(path=path):
                 self.assertFalse(preflight.is_project_license_file(path))
-        for path in ("LICENSE", "LICENSE.md", "licence.txt"):
+        for path in ("LICENSE", "LICENSE.md", "licence.txt", "UNLICENSE"):
             with self.subTest(path=path):
                 self.assertTrue(preflight.is_project_license_file(path))
 
@@ -2612,9 +2736,19 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertTrue(
             preflight.is_test_file("tests/helper.py", "def test_a(): pass\n")
         )
-        self.assertTrue(preflight.is_test_file("src/foo.test.ts", ""))
+        self.assertFalse(preflight.is_test_file("src/foo.test.ts", ""))
+        self.assertFalse(preflight.is_test_file("tests/test_example.py", ""))
 
     def test_visual_badge_demo_and_rst_image_boundaries(self) -> None:
+        for marker in ("logo", "avatar", "contributor"):
+            with self.subTest(marker=marker):
+                self.assertFalse(
+                    preflight.has_non_badge_visual(
+                        f"![Project {marker}]"
+                        f"(https://cdn.example.com/{marker}.png)",
+                        [],
+                    )
+                )
         self.assertFalse(
             preflight.has_non_badge_visual(
                 '<img alt="build status" src="https://example.com/output.png">',
@@ -2627,6 +2761,12 @@ Run ``python3 -m unittest discover -s tests -v``.
                 [],
             )
         )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Real output](assets/logo-output.png)",
+                ["assets/logo-output.png"],
+            )
+        )
         self.assertFalse(
             preflight.has_non_badge_visual(
                 "![output](https://badge.fury.io/py/demo.svg)", []
@@ -2635,6 +2775,13 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertFalse(
             preflight.has_non_badge_visual(
                 "![output](https://dev.azure.com/acme/demo/_apis/build/status/123)",
+                [],
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                '<img alt="Real output" '
+                'src="https://dev.azure.com/acme/demo/_apis/build/status/123">',
                 [],
             )
         )
@@ -2659,6 +2806,33 @@ Run ``python3 -m unittest discover -s tests -v``.
         ):
             with self.subTest(url=url):
                 self.assertFalse(preflight.has_demo_url(url))
+
+    def test_composer_metadata_and_unlicense_are_recognized(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "composer.json",
+                '{"name": "vendor/demo", "description": '
+                '"A small Composer package."}\n',
+            )
+            write(
+                root,
+                "UNLICENSE",
+                "This is free and unencumbered software released into "
+                "the public domain.\n",
+            )
+            report = preflight.scan(root)
+
+        metadata = next(s for s in report["signals"] if s["id"] == "metadata")
+        license_signal = next(
+            s for s in report["signals"] if s["id"] == "license"
+        )
+        self.assertEqual(metadata["status"], "pass")
+        self.assertEqual(metadata["evidence"], "composer.json")
+        self.assertEqual(license_signal["status"], "pass")
+        self.assertIn("UNLICENSE", license_signal["evidence"])
+        self.assertIn("Unlicense", license_signal["evidence"])
 
     def test_toml_multiline_strings_and_quickstart_assignments(self) -> None:
         multiline = (
