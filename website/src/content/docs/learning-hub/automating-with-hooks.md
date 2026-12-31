@@ -3,7 +3,7 @@ title: 'Automating with Hooks'
 description: 'Learn how to use hooks to automate lifecycle events like formatting, linting, and governance checks during Copilot agent sessions.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-09-22
+lastUpdated: 2026-12-31
 estimatedReadingTime: '8 minutes'
 tags:
   - hooks
@@ -202,7 +202,7 @@ Hooks support two types: `"command"` for running local shell scripts, and `"http
 
 **powershell**: The command or script to execute on Windows systems. Either `bash` or `powershell` (or both) must be provided.
 
-**matcher** *(optional)*: A regular expression matched against the tool name. When present, the hook only fires for tools whose name fully matches the regex. For example, `"^bash$"` ensures the hook only runs for the `bash` tool, not for `edit` or other tools. This is particularly useful for `preToolUse` and `postToolUse` hooks where you want to target a specific tool. See [Compatibility and Migration Notes](#compatibility-and-migration-notes) for historical matcher bug fixes if a hook using `matcher` doesn't seem to fire as expected on an older CLI version.
+**matcher** *(optional)*: A regular expression matched against the tool name. When present, the hook only fires for tools whose name fully matches the regex. For example, `"^bash$"` ensures the hook only runs for the `bash` tool, not for `edit` or other tools. This is particularly useful for `preToolUse` and `postToolUse` hooks where you want to target a specific tool. MCP tools are named `server-tool` in both tool-use and `PermissionRequest` hooks. See [Compatibility and Migration Notes](#compatibility-and-migration-notes) for historical matcher bug fixes if a hook using `matcher` doesn't seem to fire as expected on an older CLI version.
 
 **cwd**: Working directory for the command (relative to repository root).
 
@@ -260,6 +260,8 @@ automatically before the agent commits changes.
 Custom agents can declare their own hooks declaratively, so the hooks apply only while that agent is running rather than to every session in the repository. Use this for guardrails that belong to one agent (for example, a security reviewer that blocks writes) while keeping repository-wide hooks in `.github/hooks/`. See [Building Custom Agents](../building-custom-agents/) for the agent file format and the [Copilot CLI changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) for the current hook-declaration syntax.
 
 In autopilot mode, a `preToolUse` hook that returns an `ask` decision is denied rather than waiting on a permission dialog nobody is watching, so write unattended hooks to return an explicit `allow` or `deny`.
+
+To turn hooks off, set `disableAllHooks` in your user settings. This disables user, repository, and plugin hooks across all repositories (requires v1.0.130 or later, currently in pre-release).
 
 ## Practical Examples
 
@@ -658,6 +660,7 @@ This section collects behavior changes from past releases that may explain histo
 
 - **The `matcher` field bug fixes**: Before **v1.0.36**, `matcher` was silently ignored entirely, so hooks fired for all tool calls regardless of the regex. In **v1.0.63**, a follow-up bug affecting `postToolUse` matchers with pipe-separated patterns (e.g., `"matcher": "Edit|Write"`) was fixed; before that release, those matchers were silently dropped. If a hook using `matcher` doesn't fire selectively as expected, check the CLI version before troubleshooting the hook configuration.
 - **`postToolUse` used to also fire on tool failures.** Before **v1.0.15**, it fired for both successful and failed tool calls. It now only fires on success; failures are reported to the dedicated `postToolUseFailure` event. Migrate any failure-handling logic in a `postToolUse` hook to `postToolUseFailure`.
+- **MCP tool names in `PermissionRequest` hooks changed.** Starting with the **v1.0.130** pre-releases, they use `server-tool` instead of `server/tool`. Update existing matchers and scripts that expect the slash form.
 
 ## Common Questions
 
