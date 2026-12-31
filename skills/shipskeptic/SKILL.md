@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: "The manual review workflow is cross-platform. The bundled Python 3.9+ scanner requires root-anchored no-follow reads via dir_fd, O_DIRECTORY, and O_NOFOLLOW; on unsupported hosts it exits with status `2` and uses the manual rubric."
 metadata:
-  version: "0.4.11"
+  version: "0.4.13"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
@@ -83,7 +83,7 @@ The score is a **surface readiness signal**, not a verdict on product quality.
 Treat evidence paths as leads to inspect, not as automatic passes.
 
 To verify the bundled script after inspecting or modifying it, run
-`python3 -m unittest discover -s tests -v` from the skill directory. The 105
+`python3 -m unittest discover -s tests -v` from the skill directory. The 114
 dependency-free tests cover scoring boundaries, command-specific, quoted-shell,
 process-substitution redaction, wrapper parsing, hostile Markdown, reStructuredText
 and workflow parsing, metadata typing, anchored file reads and replacement races,

@@ -10,21 +10,24 @@ from __future__ import annotations
 
 import argparse
 import ast
+import errno
 import html
 import json
 import os
 import posixpath
 import re
+import shlex
 import stat
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Optional, Union
+from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.11"
+VERSION = "0.4.13"
 MAX_TEXT_BYTES = 512_000
+MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
     ".git",
     ".hg",
@@ -39,6 +42,18 @@ SKIP_DIRS = {
     "__pycache__",
     ".next",
     ".cache",
+}
+NESTED_MANIFEST_NAMES = {
+    "skill.md",
+    "package.json",
+    "pyproject.toml",
+    "cargo.toml",
+    "plugin.json",
+    "setup.cfg",
+    "setup.py",
+    "go.mod",
+    "gemfile",
+    "composer.json",
 }
 SHELL_LANGS = {
     "",
@@ -71,12 +86,13 @@ TEST_COMMAND = re.compile(
     r"gradle\s+test|make\s+test|just\s+test)\b"
 )
 SECRET_NAMES = (
-    r"""(?:[A-Za-z0-9]+[_-])*(?:authorization|auth[-_]?token|"""
-    r"""auth(?![A-Za-z0-9_-])|token|"""
-    r"""secret(?:[_-]?key)?|password|passwd|pgpassword|mysql_pwd|api[_-]?key|"""
-    r"""access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|"""
-    r"""oauth2[-_]?bearer)"""
+    r"""[A-Za-z0-9_-]*(?:authorization|auth[-_]?token|secret[-_]?key|"""
+    r"""secretkey|secret|password|passwd|pgpassword|mysql_pwd|api[-_]?key|"""
+    r"""access[-_]?key|private[-_]?key|signing[-_]?key|encryption[-_]?key|"""
+    r"""oauth2[-_]?bearer|token|auth(?![A-Za-z0-9_-]))"""
 )
+SECRET_NAME_ONLY = re.compile(rf"(?i)^{SECRET_NAMES}$")
+REDIRECTION_OPERATORS = ("&>>", "&>", ">>", ">|", ">&", "<&", "<<<", "<<-", "<<", "<", ">")
 SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
     r"""[^\s"'\\;&|<>()])+)"""
@@ -160,13 +176,36 @@ CURL_CREDENTIAL_OPTION = re.compile(
     r"""(?ix)(?<![\w-])(?:
         -u(?=[\s=]|[^\s-])
         |
+        -U(?=[\s=]|[^\s-])
+        |
+        -b(?=[\s=]|[^\s-])
+        |
         --(?:proxy-)?user(?![A-Za-z0-9_-])
         |
         --http-password(?![A-Za-z0-9_-])
+        |
+        --oauth2-bearer(?![A-Za-z0-9_-])
+        |
+        --cookie(?![A-Za-z0-9_-])
+    )"""
+)
+WGET_CREDENTIAL_OPTION = re.compile(
+    r"""(?ix)(?<![\w-])(?:
+        --user(?![A-Za-z0-9_-])
+        |
+        --password(?![A-Za-z0-9_-])
+        |
+        --http-user(?![A-Za-z0-9_-])
+        |
+        --http-password(?![A-Za-z0-9_-])
+        |
+        --ftp-user(?![A-Za-z0-9_-])
+        |
+        --ftp-password(?![A-Za-z0-9_-])
     )"""
 )
 NPM_AUTH_TOKEN_OPTION = re.compile(
-    r"""(?ix)(?<![\w-])(//[^\s]+:_authToken)(?:[ \t]*=[ \t]*|[ \t]+)"""
+    r"""(?ix)(?<![\w:/-])(//registry[^\s"'`]*:_authToken)(?:[ \t]*=[ \t]*|[ \t]+)"""
 )
 DOCKER_PASSWORD_OPTION = re.compile(
     r"""(?ix)(?<![\w-])(?:
@@ -175,7 +214,23 @@ DOCKER_PASSWORD_OPTION = re.compile(
         --password(?![A-Za-z0-9_-])
     )"""
 )
-CURL_SHORT_VALUE_OPTIONS = set("AbcCdDeEFHKmoPQrTtuUwxXyYz")
+CURL_SHORT_VALUE_OPTIONS = set("AbCdDeEFHKmoPQrTtuUwxXyYz")
+CURL_LONG_CREDENTIAL_OPTIONS = {
+    "--user",
+    "--proxy-user",
+    "--http-password",
+    "--oauth2-bearer",
+    "--cookie",
+}
+CURL_SHORT_CREDENTIAL_OPTIONS = {"u", "U", "b"}
+WGET_LONG_CREDENTIAL_OPTIONS = {
+    "--user",
+    "--password",
+    "--http-user",
+    "--http-password",
+    "--ftp-user",
+    "--ftp-password",
+}
 
 
 @dataclass
@@ -195,12 +250,12 @@ def _shell_continuation_lines(body: str) -> list[str]:
     logical: list[str] = []
     buffer = ""
     for line in normalized.split("\n"):
-        buffer += line
-        trailing = len(buffer) - len(buffer.rstrip("\\"))
+        trailing = len(line) - len(line.rstrip("\\"))
         if trailing % 2:
-            buffer = buffer[:-1]
+            buffer += line[:-1]
             continue
-        if re.search(r"(?<!\|)\|&?[ \t]*$", buffer):
+        buffer += line
+        if re.search(r"(?:\|+\&?|&&)[ \t]*$", line):
             buffer = buffer.rstrip(" \t") + " "
             continue
         logical.append(buffer)
@@ -211,8 +266,14 @@ def _shell_continuation_lines(body: str) -> list[str]:
 
 
 def _consume_quoted_shell(
-    text: str, start: int, quote: str, ansi_c: bool = False
+    text: str,
+    start: int,
+    quote: str,
+    ansi_c: bool = False,
+    depth: int = 0,
 ) -> tuple[int, bool]:
+    if depth >= MAX_SHELL_DEPTH:
+        return len(text), False
     index = start + 1
     length = len(text)
     if quote == "'" and not ansi_c:
@@ -230,7 +291,7 @@ def _consume_quoted_shell(
         if character == quote:
             return index + 1, True
         if quote == '"' and character == "$" and text.startswith("$(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(text, index, depth + 1)
             if not complete:
                 return length, False
             continue
@@ -243,7 +304,9 @@ def _consume_quoted_shell(
     return length, False
 
 
-def _consume_backtick(text: str, start: int) -> tuple[int, bool]:
+def _consume_backtick(text: str, start: int, depth: int = 0) -> tuple[int, bool]:
+    if depth >= MAX_SHELL_DEPTH:
+        return len(text), False
     index = start + 1
     length = len(text)
     while index < length:
@@ -256,7 +319,7 @@ def _consume_backtick(text: str, start: int) -> tuple[int, bool]:
         if character == "`":
             return index + 1, True
         if character == "$" and text.startswith("$(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(text, index, depth + 1)
             if not complete:
                 return length, False
             continue
@@ -264,10 +327,14 @@ def _consume_backtick(text: str, start: int) -> tuple[int, bool]:
     return length, False
 
 
-def _consume_command_substitution(text: str, start: int) -> tuple[int, bool]:
+def _consume_command_substitution(
+    text: str, start: int, depth: int = 0
+) -> tuple[int, bool]:
+    if depth >= MAX_SHELL_DEPTH:
+        return len(text), False
     index = start + 2
     length = len(text)
-    depth = 1
+    nesting = 1
     while index < length:
         character = text[index]
         if character == "\\":
@@ -277,40 +344,50 @@ def _consume_command_substitution(text: str, start: int) -> tuple[int, bool]:
             continue
         if character == "$" and text.startswith("$'", index):
             index, complete = _consume_quoted_shell(
-                text, index + 1, "'", ansi_c=True
+                text,
+                index + 1,
+                "'",
+                ansi_c=True,
+                depth=depth + nesting,
             )
             if not complete:
                 return length, False
             continue
         if character in {"'", '"'}:
-            index, complete = _consume_quoted_shell(text, index, character)
+            index, complete = _consume_quoted_shell(
+                text, index, character, depth=depth + nesting
+            )
             if not complete:
                 return length, False
             continue
         if character == "`":
-            index, complete = _consume_backtick(text, index)
+            index, complete = _consume_backtick(
+                text, index, depth + nesting
+            )
             if not complete:
                 return length, False
             continue
         if character == "(":
-            depth += 1
+            nesting += 1
         elif character == ")":
-            depth -= 1
-            if depth == 0:
+            nesting -= 1
+            if nesting == 0:
                 return index + 1, True
         index += 1
     return length, False
 
 
 def _consume_shell_argument_checked(
-    text: str, start: int, outer_quote: str = ""
+    text: str, start: int, outer_quote: str = "", depth: int = 0
 ) -> tuple[int, bool]:
+    if depth >= MAX_SHELL_DEPTH:
+        return len(text), False
     index = start
     length = len(text)
     while index < length:
         character = text[index]
         if text.startswith("<(", index) or text.startswith(">(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(text, index, depth + 1)
             if not complete:
                 return length, False
             continue
@@ -325,18 +402,20 @@ def _consume_shell_argument_checked(
             continue
         if character == "$" and text.startswith("$'", index):
             index, complete = _consume_quoted_shell(
-                text, index + 1, "'", ansi_c=True
+                text, index + 1, "'", ansi_c=True, depth=depth + 1
             )
             if not complete:
                 return length, False
             continue
         if character in {"'", '"'}:
-            index, complete = _consume_quoted_shell(text, index, character)
+            index, complete = _consume_quoted_shell(
+                text, index, character, depth=depth + 1
+            )
             if not complete:
                 return length, False
             continue
         if character == "$" and text.startswith("$(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(text, index, depth + 1)
             if not complete:
                 return length, False
             continue
@@ -346,12 +425,14 @@ def _consume_shell_argument_checked(
     return index, True
 
 
-def _consume_shell_argument(text: str, start: int) -> int:
-    end, _ = _consume_shell_argument_checked(text, start)
+def _consume_shell_argument(text: str, start: int, depth: int = 0) -> int:
+    end, _ = _consume_shell_argument_checked(text, start, depth=depth)
     return end
 
 
-def _redact_secret_arguments_impl(text: str) -> str:
+def _redact_secret_arguments_impl(text: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return "[REDACTED]"
     pieces: list[str] = []
     cursor = 0
     search_cursor = 0
@@ -359,20 +440,22 @@ def _redact_secret_arguments_impl(text: str) -> str:
     outer_quote = ""
     while search_cursor < len(text):
         outer_quote = _advance_shell_quote_context(
-            text, context_cursor, search_cursor, outer_quote
+            text, context_cursor, search_cursor, outer_quote, depth + 1
         )
         context_cursor = search_cursor
         match = SECRET_ARGUMENT_PREFIX.search(text, search_cursor)
         if not match:
             break
         outer_quote = _advance_shell_quote_context(
-            text, context_cursor, match.start(), outer_quote
+            text, context_cursor, match.start(), outer_quote, depth + 1
         )
         context_cursor = match.start()
         prefix = match.group(0)
         quote = prefix[:1] if prefix[:1] in {'"', "'"} else ""
         if quote and text.startswith(quote, match.start()):
-            end, complete = _consume_quoted_shell(text, match.start(), quote)
+            end, complete = _consume_quoted_shell(
+                text, match.start(), quote, depth=depth + 1
+            )
             redact_end = end - 1 if complete and end > match.start() else end
             if redact_end > match.end():
                 pieces.append(text[cursor : match.end()])
@@ -382,7 +465,7 @@ def _redact_secret_arguments_impl(text: str) -> str:
                 continue
         value_start = match.end()
         value_end, complete = _consume_shell_argument_checked(
-            text, value_start, outer_quote
+            text, value_start, outer_quote, depth=depth + 1
         )
         if not complete:
             value_end = len(text)
@@ -400,8 +483,10 @@ def _redact_secret_arguments_impl(text: str) -> str:
 
 
 def _advance_shell_quote_context(
-    text: str, start: int, end: int, quote: str = ""
+    text: str, start: int, end: int, quote: str = "", depth: int = 0
 ) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return quote
     index = start
     while index < end:
         character = text[index]
@@ -419,12 +504,12 @@ def _advance_shell_quote_context(
                 index += 1
                 continue
             if character == "$" and text.startswith("$(", index):
-                index, complete = _consume_command_substitution(text, index)
+                index, complete = _consume_command_substitution(text, index, depth + 1)
                 if not complete:
                     return quote
                 continue
             if character == "`":
-                index, complete = _consume_backtick(text, index)
+                index, complete = _consume_backtick(text, index, depth + 1)
                 if not complete:
                     return quote
                 continue
@@ -438,12 +523,12 @@ def _advance_shell_quote_context(
             index += 1
             continue
         if character == "$" and text.startswith("$(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(text, index, depth + 1)
             if not complete:
                 return quote
             continue
         if character == "`":
-            index, complete = _consume_backtick(text, index)
+            index, complete = _consume_backtick(text, index, depth + 1)
             if not complete:
                 return quote
             continue
@@ -451,14 +536,16 @@ def _advance_shell_quote_context(
     return quote
 
 
-def _redact_secret_arguments(text: str) -> str:
+def _redact_secret_arguments(text: str, depth: int = 0) -> str:
     try:
-        return _redact_secret_arguments_impl(text)
+        return _redact_secret_arguments_impl(text, depth)
     except RecursionError:
         return "[REDACTED]"
 
 
-def _redact_option_values(segment: str, pattern: re.Pattern[str]) -> str:
+def _redact_option_values(
+    segment: str, pattern: re.Pattern[str], depth: int = 0
+) -> str:
     pieces: list[str] = []
     cursor = 0
     search_cursor = 0
@@ -474,13 +561,40 @@ def _redact_option_values(segment: str, pattern: re.Pattern[str]) -> str:
             value_start += 1
             while value_start < len(segment) and segment[value_start] in " \t":
                 value_start += 1
-        value_end = _consume_shell_argument(segment, value_start)
+        outer_quote = _advance_shell_quote_context(
+            segment, 0, value_start, depth=depth + 1
+        )
+        value_end, complete = _consume_shell_argument_checked(
+            segment, value_start, outer_quote, depth=depth + 1
+        )
+        if not complete:
+            value_end = len(segment)
         if value_end <= value_start:
             search_cursor = match.end()
             continue
-        pieces.append(segment[cursor:value_start])
-        pieces.append("[REDACTED]")
-        cursor = value_end
+        quote_prefix = ""
+        closing_quote = ""
+        if value_end - value_start >= 2:
+            if segment.startswith("$'", value_start):
+                quote_prefix = "$'"
+                closing_quote = "'"
+            elif segment[value_start] in {"'", '"'}:
+                quote_prefix = segment[value_start]
+                closing_quote = quote_prefix
+        if (
+            closing_quote
+            and segment[value_end - 1] == closing_quote
+            and value_end - len(closing_quote) > value_start + len(quote_prefix)
+        ):
+            pieces.append(segment[cursor:value_start])
+            pieces.append(quote_prefix)
+            pieces.append("[REDACTED]")
+            pieces.append(closing_quote)
+            cursor = value_end
+        else:
+            pieces.append(segment[cursor:value_start])
+            pieces.append("[REDACTED]")
+            cursor = value_end
         search_cursor = value_end
         changed = True
     if not changed:
@@ -586,14 +700,107 @@ def _decode_shell_word(raw: str) -> Optional[str]:
     return result[0] if result is not None else None
 
 
-REDIRECTION_OPERATOR = re.compile(
-    r"(?:[0-9]*)(?:&>>|&>|>>|>\||>&|<&|<<<|<<-|<<|<|>)(?:&?[0-9]+-?|&-)?"
-)
+def _redaction_span_for_word_value(
+    raw: str, value_index: int
+) -> tuple[int, int, str]:
+    parsed = _decode_shell_word_with_positions(raw)
+    if parsed is None:
+        return 0, len(raw), "[REDACTED]"
+    decoded, starts, _ = parsed
+    if value_index <= 0 or value_index > len(decoded):
+        return 0, len(raw), "[REDACTED]"
+    equals_index = value_index - 1
+    if decoded[equals_index] != "=" or equals_index >= len(starts):
+        return 0, len(raw), "[REDACTED]"
+    raw_equals = starts[equals_index]
+    if raw_equals >= len(raw) or raw[raw_equals] != "=":
+        return 0, len(raw), "[REDACTED]"
+    value_start = raw_equals + 1
+    quote = _advance_shell_quote_context(raw, 0, value_start)
+    if quote:
+        return value_start, len(raw), "[REDACTED]" + quote
+    return value_start, len(raw), "[REDACTED]"
+
+
+def _redact_decoded_sensitive_options(
+    segment: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(segment, depth)
+    if records is None:
+        return None
+    edits: list[tuple[int, int, str]] = []
+    consumed: set[int] = set()
+    for index, (start, end, decoded) in enumerate(records):
+        if index in consumed or decoded == "--":
+            continue
+        if not decoded.startswith("--") or len(decoded) <= 2:
+            continue
+        option, separator, _ = decoded[2:].partition("=")
+        if not SECRET_NAME_ONLY.fullmatch(option):
+            continue
+        if separator:
+            value_index = decoded.index("=") + 1
+            raw = segment[start:end]
+            span_start, span_end, replacement = _redaction_span_for_word_value(
+                raw, value_index
+            )
+            edits.append((start + span_start, start + span_end, replacement))
+        elif index + 1 < len(records):
+            next_start, next_end, _ = records[index + 1]
+            edits.append((next_start, next_end, "[REDACTED]"))
+            consumed.add(index + 1)
+    if not edits:
+        return segment
+    return _apply_text_edits(segment, edits)
+
+
+def _skip_redirection(
+    segment: str, start: int, depth: int = 0
+) -> Optional[int]:
+    if depth >= MAX_SHELL_DEPTH:
+        return None
+    index = start
+    if index < len(segment) and (segment[index].isdigit() or segment[index] == "*"):
+        while index < len(segment) and segment[index].isdigit():
+            index += 1
+        if index < len(segment) and segment[index] == "*":
+            index += 1
+    operator = next(
+        (item for item in REDIRECTION_OPERATORS if segment.startswith(item, index)),
+        None,
+    )
+    if operator is None:
+        return None
+    index += len(operator)
+    while index < len(segment) and segment[index] in " \t":
+        index += 1
+    if operator in {">&", "<&"}:
+        target_start = index
+        if index < len(segment) and segment[index].isdigit():
+            while index < len(segment) and segment[index].isdigit():
+                index += 1
+            if index < len(segment) and segment[index] == "-":
+                index += 1
+        elif index < len(segment) and segment[index] == "-":
+            index += 1
+        if index == target_start:
+            return None
+        if index < len(segment) and segment[index] not in " \t;&|<>()":
+            return None
+        return index
+    if index >= len(segment) or segment[index] in ";&|<>()":
+        return index
+    end, complete = _consume_shell_argument_checked(
+        segment, index, depth=depth + 1
+    )
+    return end if complete else None
 
 
 def _shell_word_records(
-    segment: str,
+    segment: str, depth: int = 0,
 ) -> Optional[list[tuple[int, int, str]]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return None
     words: list[tuple[int, int, str]] = []
     index = 0
     length = len(segment)
@@ -612,7 +819,9 @@ def _shell_word_records(
             break
         if segment.startswith(("<(", ">("), index):
             start = index
-            end, complete = _consume_shell_argument_checked(segment, index)
+            end, complete = _consume_shell_argument_checked(
+                segment, index, depth=depth + 1
+            )
             if not complete:
                 return None
             raw = segment[index:end]
@@ -622,27 +831,17 @@ def _shell_word_records(
             words.append((start, end, decoded))
             index = end
             continue
-        redirection = REDIRECTION_OPERATOR.match(segment, index)
-        if redirection and not segment[index : index + 1] in "|;":
-            index = redirection.end()
-            target_start = index
-            while index < length and segment[index] in " \t":
-                index += 1
-            if (
-                target_start < length
-                and segment[target_start] not in " \t"
-                and index < length
-                and segment[index] not in " \t;&|<>()"
-            ):
-                index, complete = _consume_shell_argument_checked(segment, index)
-                if not complete:
-                    return None
+        redirection_end = _skip_redirection(segment, index, depth + 1)
+        if redirection_end is not None and segment[index : index + 1] not in "|;":
+            index = redirection_end
             continue
         if segment[index] in "|;(){}<>":
             index += 1
             continue
         start = index
-        end, complete = _consume_shell_argument_checked(segment, index)
+        end, complete = _consume_shell_argument_checked(
+            segment, index, depth=depth + 1
+        )
         if not complete or end <= index:
             return None
         decoded = _decode_shell_word(segment[index:end])
@@ -714,8 +913,12 @@ def _command_basename(word: str) -> Optional[str]:
     return raw
 
 
-def _command_token(segment: str) -> Optional[tuple[str, int, int]]:
-    records = _shell_word_records(segment)
+def _command_token(
+    segment: str, depth: int = 0
+) -> Optional[tuple[str, int, int]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return None
+    records = _shell_word_records(segment, depth)
     if records is None:
         return None
     words = [record[2] for record in records]
@@ -751,6 +954,16 @@ def _command_token(segment: str) -> Optional[tuple[str, int, int]]:
         "-a", "--append", "-p", "--portability", "-v", "--verbose", "-q",
         "--quiet", "--help", "--version",
     }
+    xargs_arguments = {
+        "-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "--eof",
+        "-I", "--replace", "-L", "--max-lines", "-n", "--max-args",
+        "-P", "--max-procs", "-s", "--max-chars", "--process-slot-var",
+    }
+    xargs_flags = {
+        "-0", "--null", "-i", "-l", "-p", "--interactive", "-r",
+        "--no-run-if-empty", "-t", "--verbose", "-x", "--exit",
+        "--show-limits", "--help", "--version",
+    }
 
     while index < len(words):
         command = _command_basename(words[index])
@@ -784,6 +997,10 @@ def _command_token(segment: str) -> Optional[tuple[str, int, int]]:
                 set(),
                 {"-p", "-v", "-V", "--help", "--version"},
             )
+        elif command == "xargs":
+            next_index = _skip_wrapper_options(
+                words, index + 1, xargs_arguments, xargs_flags
+            )
         else:
             return command, records[index][0], records[index][1]
         if next_index is None or next_index >= len(words):
@@ -794,8 +1011,10 @@ def _command_token(segment: str) -> Optional[tuple[str, int, int]]:
     return None
 
 
-def _command_name(segment: str) -> Optional[str]:
-    token = _command_token(segment)
+def _command_name(
+    segment: str, depth: int = 0
+) -> Optional[str]:
+    token = _command_token(segment, depth)
     return token[0] if token is not None else None
 
 
@@ -822,8 +1041,9 @@ def _redact_option_word_values(
     long_options: set[str],
     short_options: set[str],
     short_value_options: set[str] = set(),
+    depth: int = 0,
 ) -> Optional[str]:
-    records = _shell_word_records(segment)
+    records = _shell_word_records(segment, depth)
     if records is None:
         return None
     edits: list[tuple[int, int, str]] = []
@@ -944,24 +1164,14 @@ SHELL_LONG_FLAGS = {
 SHELL_LONG_ARGUMENTS = {"--init-file", "--rcfile"}
 
 
-def _redact_shell_command_operand(raw: str) -> Optional[str]:
-    if raw.startswith("$'"):
-        return None
-    if (
-        len(raw) >= 2
-        and raw[0] in {"'", '"'}
-        and raw[-1] == raw[0]
-    ):
-        inner = raw[1:-1]
-        redacted = _redact_command_credentials(inner)
-        return raw[0] + redacted + raw[-1]
-    return _redact_command_credentials(raw)
-
-
-def _redact_shell_command_string(command_text: str) -> Optional[str]:
-    records = _shell_word_records(command_text)
+def _shell_command_operand_range(
+    command_text: str, depth: int = 0
+) -> tuple[bool, Optional[tuple[int, int]]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return False, None
+    records = _shell_word_records(command_text, depth)
     if records is None:
-        return None
+        return False, None
     command_string_index: Optional[int] = None
     index = 1
     while index < len(records):
@@ -980,7 +1190,7 @@ def _redact_shell_command_string(command_text: str) -> Optional[str]:
             if option in SHELL_LONG_FLAGS and not separator:
                 index += 1
                 continue
-            return None
+            return False, None
         if len(decoded) > 1 and decoded[0] in {"-", "+"}:
             offset = 1
             found_command = False
@@ -994,7 +1204,7 @@ def _redact_shell_command_string(command_text: str) -> Optional[str]:
                     index += 1 if offset + 1 < len(decoded) else 2
                     break
                 if option not in SHELL_FLAG_OPTIONS:
-                    return None
+                    return False, None
                 offset += 1
             else:
                 if found_command:
@@ -1003,23 +1213,49 @@ def _redact_shell_command_string(command_text: str) -> Optional[str]:
                 index += 1
                 continue
             if index >= len(records):
-                return None
+                return False, None
             continue
         break
     if command_string_index is None:
-        return command_text
+        return True, None
     if command_string_index >= len(records):
-        return None
+        return False, None
     start, end, _ = records[command_string_index]
+    return True, (start, end)
+
+
+def _redact_shell_command_operand(raw: str, depth: int = 0) -> Optional[str]:
+    if depth >= MAX_SHELL_DEPTH:
+        return None
+    decoded = _decode_shell_word(raw)
+    if decoded is None:
+        return None
+    redacted = _redact_command_credentials(decoded, depth + 1)
+    if redacted == "[REDACTED]":
+        return shlex.quote(redacted)
+    return shlex.quote(redacted)
+
+
+def _redact_shell_command_string(
+    command_text: str, depth: int = 0
+) -> Optional[str]:
+    valid, operand_range = _shell_command_operand_range(command_text, depth)
+    if not valid:
+        return None
+    if operand_range is None:
+        return command_text
+    start, end = operand_range
     raw_operand = command_text[start:end]
-    redacted_operand = _redact_shell_command_operand(raw_operand)
+    redacted_operand = _redact_shell_command_operand(raw_operand, depth + 1)
     if redacted_operand is None:
         return None
     return command_text[:start] + redacted_operand + command_text[end:]
 
 
-def _redact_command_segment(segment: str) -> str:
-    token = _command_token(segment)
+def _redact_command_segment(segment: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return _whole_segment_redaction(segment)
+    token = _command_token(segment, depth)
     if token is None:
         return _whole_segment_redaction(segment)
     command, command_start, _ = token
@@ -1027,66 +1263,121 @@ def _redact_command_segment(segment: str) -> str:
     command_text = segment[command_start:]
     if not command:
         return segment
+    generic_redacted = _redact_decoded_sensitive_options(command_text, depth)
+    if generic_redacted is None:
+        return _whole_segment_redaction(segment)
     if command in SHELL_INTERPRETERS:
-        redacted = _redact_shell_command_string(command_text)
+        redacted = _redact_shell_command_string(generic_redacted, depth + 1)
         return (
             _whole_segment_redaction(segment)
             if redacted is None
             else prefix + redacted
         )
-    if command in {"curl", "wget"}:
+    if command == "curl":
         redacted = _redact_option_word_values(
-            command_text,
-            {"--user", "--proxy-user", "--http-password", "--oauth2-bearer"},
-            {"u", "U"},
+            generic_redacted,
+            CURL_LONG_CREDENTIAL_OPTIONS,
+            CURL_SHORT_CREDENTIAL_OPTIONS,
             CURL_SHORT_VALUE_OPTIONS,
+            depth + 1,
         )
         if redacted is None:
             return _whole_segment_redaction(segment)
-        redacted = _redact_option_values(redacted, CURL_CREDENTIAL_OPTION)
+        redacted = _redact_option_values(
+            redacted, CURL_CREDENTIAL_OPTION, depth + 1
+        )
+        return prefix + redacted
+    if command == "wget":
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            WGET_LONG_CREDENTIAL_OPTIONS,
+            set(),
+            set(),
+            depth + 1,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        redacted = _redact_option_values(
+            redacted, WGET_CREDENTIAL_OPTION, depth + 1
+        )
         return prefix + redacted
     if command in {"docker", "podman"}:
-        if re.search(r"(?i)(?<![\w-])login(?![\w-])", command_text):
+        if re.search(r"(?i)(?<![\w-])login(?![\w-])", generic_redacted):
             redacted = _redact_option_word_values(
-                command_text, {"--password"}, {"p"}
+                generic_redacted,
+                {"--password"},
+                {"p"},
+                depth=depth + 1,
             )
             if redacted is None:
                 return _whole_segment_redaction(segment)
-            redacted = _redact_option_values(redacted, DOCKER_PASSWORD_OPTION)
+            redacted = _redact_option_values(
+                redacted, DOCKER_PASSWORD_OPTION, depth + 1
+            )
             return prefix + redacted
-        return segment
+        return prefix + generic_redacted
     if command == "npm":
         return prefix + _redact_option_values(
-            command_text, NPM_AUTH_TOKEN_OPTION
+            generic_redacted, NPM_AUTH_TOKEN_OPTION, depth + 1
         )
     if command == "redis-cli":
         redacted = _redact_option_word_values(
-            command_text, {"--pass"}, {"a"}
+            generic_redacted,
+            {"--pass"},
+            {"a"},
+            depth=depth + 1,
         )
         if redacted is None:
             return _whole_segment_redaction(segment)
         return prefix + redacted
     if command.startswith(("mysql", "mariadb")):
         mysql_password = re.compile(r"(?<![\w-])-p(?=[^\s])")
-        return prefix + _redact_option_values(command_text, mysql_password)
-    return segment
+        return prefix + _redact_option_values(
+            generic_redacted, mysql_password, depth + 1
+        )
+    return prefix + generic_redacted
 
 
 def _uses_password_stdin(
-    segment: str, command: Optional[str] = None
+    segment: str, command: Optional[str] = None, depth: int = 0
 ) -> bool:
-    if command is None:
-        command = _command_name(segment)
+    if depth >= MAX_SHELL_DEPTH:
+        return True
+    token = _command_token(segment, depth)
+    if token is None:
+        return False
+    resolved_command, command_start, _ = token
+    if command is not None and command != resolved_command:
+        return False
+    command = resolved_command
+    command_text = segment[command_start:]
+    if command in SHELL_INTERPRETERS:
+        valid, operand_range = _shell_command_operand_range(command_text, depth)
+        if not valid:
+            return False
+        if operand_range is None:
+            return False
+        start, end = operand_range
+        decoded = _decode_shell_word(command_text[start:end])
+        if decoded is None:
+            return True
+        for inner_start, inner_end in _command_segments(decoded, depth + 1):
+            inner = decoded[inner_start:inner_end]
+            if _uses_password_stdin(inner, depth=depth + 1):
+                return True
+        return False
     if command not in {"docker", "podman"}:
         return False
-    records = _shell_word_records(segment)
+    records = _shell_word_records(command_text, depth)
     if records is None:
-        return False
+        return True
     words = [record[2].lower() for record in records]
     return "login" in words and "--password-stdin" in words
 
 
-def _command_segments(text: str) -> list[tuple[int, int]]:
+def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return []
     segments: list[tuple[int, int]] = []
     start = 0
     index = 0
@@ -1103,18 +1394,22 @@ def _command_segments(text: str) -> list[tuple[int, int]]:
             continue
         if character == "$" and text.startswith("$'", index):
             index, complete = _consume_quoted_shell(
-                text, index + 1, "'", ansi_c=True
+                text, index + 1, "'", ansi_c=True, depth=depth + 1
             )
             if not complete:
                 break
             continue
         if character == "$" and text.startswith("$(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(
+                text, index, depth + 1
+            )
             if not complete:
                 break
             continue
         if character in {"'", '"'}:
-            index, complete = _consume_quoted_shell(text, index, character)
+            index, complete = _consume_quoted_shell(
+                text, index, character, depth=depth + 1
+            )
             if not complete:
                 break
             continue
@@ -1124,7 +1419,9 @@ def _command_segments(text: str) -> list[tuple[int, int]]:
             # in one segment rather than risking a split inside a credential.
             break
         if text.startswith("<(", index) or text.startswith(">(", index):
-            index, complete = _consume_command_substitution(text, index)
+            index, complete = _consume_command_substitution(
+                text, index, depth + 1
+            )
             if not complete:
                 break
             continue
@@ -1172,7 +1469,9 @@ def _is_pipeline_separator(gap: str) -> bool:
     return compact in {"|", "|&"}
 
 
-def _redact_command_substitutions(text: str) -> str:
+def _redact_command_substitutions(text: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return "[REDACTED]"
     pieces: list[str] = []
     cursor = 0
     index = 0
@@ -1217,13 +1516,13 @@ def _redact_command_substitutions(text: str) -> str:
         if not starts_substitution:
             index += 1
             continue
-        end, complete = _consume_command_substitution(text, index)
+        end, complete = _consume_command_substitution(text, index, depth + 1)
         if not complete:
             return "[REDACTED]"
         inner = text[index + 2 : end - 1]
         pieces.append(text[cursor:index])
         pieces.append(text[index : index + 2])
-        pieces.append(_redact_command_credentials(inner))
+        pieces.append(_redact_command_credentials(inner, depth + 1))
         pieces.append(")")
         cursor = end
         index = end
@@ -1233,19 +1532,19 @@ def _redact_command_substitutions(text: str) -> str:
     return "".join(pieces)
 
 
-def _redact_command_credentials(text: str) -> str:
-    text = _redact_command_substitutions(text)
+def _redact_command_credentials(text: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return "[REDACTED]"
+    text = _redact_command_substitutions(text, depth + 1)
     if text == "[REDACTED]":
         return text
-    segments = _command_segments(text)
+    segments = _command_segments(text, depth + 1)
     whole_redactions: set[int] = set()
-    commands = [
-        _command_name(text[start:end])
-        for start, end in segments
-    ]
     for index, (start, end) in enumerate(segments):
-        if commands[index] is not None and not _uses_password_stdin(
-            text[start:end], commands[index]
+        segment = text[start:end]
+        if not _uses_password_stdin(
+            segment,
+            depth=depth + 1,
         ):
             continue
         whole_redactions.add(index)
@@ -1262,14 +1561,9 @@ def _redact_command_credentials(text: str) -> str:
     for index, (start, end) in enumerate(segments):
         segment = text[start:end]
         if index in whole_redactions:
-            leading = len(segment) - len(segment.lstrip(" \t"))
-            trailing = len(segment) - len(segment.rstrip(" \t"))
-            tail = segment[len(segment) - trailing :] if trailing else ""
-            redacted = (
-                segment[:leading] + "[REDACTED]" + tail
-            )
+            redacted = _whole_segment_redaction(segment)
         else:
-            redacted = _redact_command_segment(segment)
+            redacted = _redact_command_segment(segment, depth + 1)
         if redacted == segment:
             continue
         pieces.append(text[cursor:start])
@@ -1305,6 +1599,10 @@ class AnchoredReadUnsupportedError(RuntimeError):
     """Raised when the host cannot guarantee root-anchored no-follow reads."""
 
 
+class RepositoryAccessError(RuntimeError):
+    """Raised when the repository cannot be read completely and safely."""
+
+
 def _require_anchored_reads() -> None:
     if not _supports_anchored_reads():
         raise AnchoredReadUnsupportedError(
@@ -1313,43 +1611,88 @@ def _require_anchored_reads() -> None:
         )
 
 
+def _repository_access_error(action: str, error: OSError) -> RepositoryAccessError:
+    detail = strip_control_characters(error.strerror or str(error))
+    return RepositoryAccessError(f"{action}: {detail}")
+
+
+def _is_transient_repository_error(error: OSError) -> bool:
+    return error.errno in {errno.ENOENT, errno.ELOOP, errno.ENOTDIR}
+
+
 def _open_anchored_directory(root: Path, parts: tuple[str, ...]) -> int:
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     descriptor = -1
     try:
         descriptor = os.open(root, flags)
+    except OSError as error:
+        raise _repository_access_error(
+            "cannot open repository root", error
+        ) from error
+    try:
         opened = os.fstat(descriptor)
         if not stat.S_ISDIR(opened.st_mode):
             os.close(descriptor)
-            return -1
-        for part in parts:
+            raise RepositoryAccessError(
+                "cannot open repository root: path is not a directory"
+            )
+    except RepositoryAccessError:
+        raise
+    except OSError as error:
+        os.close(descriptor)
+        raise _repository_access_error(
+            "cannot inspect repository root", error
+        ) from error
+
+    for part in parts:
+        try:
             next_descriptor = os.open(part, flags, dir_fd=descriptor)
+        except OSError as error:
             os.close(descriptor)
-            descriptor = next_descriptor
-            opened = os.fstat(descriptor)
-            if not stat.S_ISDIR(opened.st_mode):
-                os.close(descriptor)
+            if _is_transient_repository_error(error):
                 return -1
-        return descriptor
-    except OSError:
-        if descriptor >= 0:
+            raise _repository_access_error(
+                "cannot open repository subdirectory", error
+            ) from error
+        os.close(descriptor)
+        descriptor = next_descriptor
+        try:
+            opened = os.fstat(descriptor)
+        except OSError as error:
             os.close(descriptor)
-        return -1
+            raise _repository_access_error(
+                "cannot inspect repository subdirectory", error
+            ) from error
+        if not stat.S_ISDIR(opened.st_mode):
+            os.close(descriptor)
+            return -1
+    return descriptor
 
 
 def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
+    if not _supports_anchored_reads():
+        return []
+    try:
+        return _walk_regular_files_checked(root, relative)
+    except RepositoryAccessError:
+        return []
+
+
+def _walk_regular_files_checked(
+    root: Path, relative: Union[str, Path]
+) -> list[str]:
     parts = _relative_parts(relative)
     if parts is None:
         return []
-    if not _supports_anchored_reads():
-        return []
+    _require_anchored_reads()
     descriptor = _open_anchored_directory(root, parts)
     if descriptor < 0:
         return []
-    found = _walk_regular_files_fd(descriptor, parts)
-    os.close(descriptor)
-    return found
+    try:
+        return _walk_regular_files_fd(descriptor, parts)
+    finally:
+        os.close(descriptor)
 
 
 def _walk_regular_files_fd(
@@ -1358,44 +1701,101 @@ def _walk_regular_files_fd(
     skip_dirs: bool = False,
 ) -> list[str]:
     found: list[str] = []
-    for name in sorted(os.listdir(descriptor)):
-        if skip_dirs and name in SKIP_DIRS:
-            continue
-        try:
-            info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
-        except OSError:
-            continue
-        child = prefix + (name,)
-        if stat.S_ISDIR(info.st_mode):
-            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-            child_descriptor = -1
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    stack: list[tuple[int, tuple[str, ...], bool, bool]] = [
+        (descriptor, prefix, skip_dirs, False)
+    ]
+    owned_descriptors: set[int] = set()
+    try:
+        while stack:
+            current, current_prefix, current_skip_dirs, close_current = stack.pop()
+            owned_descriptors.discard(current)
             try:
-                child_descriptor = os.open(name, flags, dir_fd=descriptor)
-                opened = os.fstat(child_descriptor)
-                if stat.S_ISDIR(opened.st_mode):
-                    found.extend(
-                        _walk_regular_files_fd(
-                            child_descriptor, child, skip_dirs=skip_dirs
+                try:
+                    names = sorted(os.listdir(current))
+                except OSError as error:
+                    if close_current and _is_transient_repository_error(error):
+                        continue
+                    raise _repository_access_error(
+                        "cannot list repository directory", error
+                    ) from error
+                child_directories: list[
+                    tuple[int, tuple[str, ...], bool, bool]
+                ] = []
+                for name in names:
+                    if current_skip_dirs and name in SKIP_DIRS:
+                        continue
+                    try:
+                        info = os.stat(
+                            name, dir_fd=current, follow_symlinks=False
                         )
-                    )
-            except OSError:
-                pass
+                    except OSError as error:
+                        if _is_transient_repository_error(error):
+                            continue
+                        raise _repository_access_error(
+                            "cannot inspect repository entry", error
+                        ) from error
+                    child = current_prefix + (name,)
+                    if stat.S_ISDIR(info.st_mode):
+                        child_descriptor = -1
+                        try:
+                            child_descriptor = os.open(
+                                name, flags, dir_fd=current
+                            )
+                            opened = os.fstat(child_descriptor)
+                        except OSError as error:
+                            if child_descriptor >= 0:
+                                os.close(child_descriptor)
+                            if _is_transient_repository_error(error):
+                                continue
+                            raise _repository_access_error(
+                                "cannot open repository directory", error
+                            ) from error
+                        if not stat.S_ISDIR(opened.st_mode):
+                            os.close(child_descriptor)
+                            continue
+                        child_directories.append(
+                            (child_descriptor, child, current_skip_dirs, True)
+                        )
+                        owned_descriptors.add(child_descriptor)
+                    elif stat.S_ISREG(info.st_mode):
+                        found.append("/".join(child))
+                stack.extend(reversed(child_directories))
             finally:
-                if child_descriptor >= 0:
-                    os.close(child_descriptor)
-        elif stat.S_ISREG(info.st_mode):
-            found.append("/".join(child))
+                if close_current:
+                    os.close(current)
+    finally:
+        for pending_descriptor in owned_descriptors:
+            os.close(pending_descriptor)
     return found
 
 
-def read_text(
-    root: Path, relative: Union[str, Path], limit: int = MAX_TEXT_BYTES
+def _collect_files_checked(root: Path) -> list[str]:
+    _require_anchored_reads()
+    descriptor = _open_anchored_directory(root, ())
+    try:
+        return _walk_regular_files_fd(descriptor, (), skip_dirs=True)
+    finally:
+        os.close(descriptor)
+
+
+def _read_text_mode(
+    root: Path,
+    relative: Union[str, Path],
+    limit: int = MAX_TEXT_BYTES,
+    strict: bool = False,
 ) -> str:
     parts = _relative_parts(relative)
     if parts is None:
+        if strict:
+            raise RepositoryAccessError(
+                "cannot read repository file: invalid relative path"
+            )
         return ""
     if not _supports_anchored_reads():
+        if strict:
+            _require_anchored_reads()
         return ""
 
     parent_descriptor = _open_anchored_directory(root, parts[:-1])
@@ -1404,34 +1804,75 @@ def read_text(
     descriptor = -1
     chunks: list[bytes] = []
     try:
-        before = os.stat(parts[-1], dir_fd=parent_descriptor, follow_symlinks=False)
+        try:
+            before = os.stat(
+                parts[-1],
+                dir_fd=parent_descriptor,
+                follow_symlinks=False,
+            )
+        except OSError as error:
+            if strict and not _is_transient_repository_error(error):
+                raise _repository_access_error(
+                    "cannot inspect repository file", error
+                ) from error
+            return ""
         if not stat.S_ISREG(before.st_mode):
             return ""
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         flags |= getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
-        descriptor = os.open(parts[-1], flags, dir_fd=parent_descriptor)
-        opened = os.fstat(descriptor)
+        try:
+            descriptor = os.open(parts[-1], flags, dir_fd=parent_descriptor)
+            opened = os.fstat(descriptor)
+        except OSError as error:
+            if descriptor >= 0:
+                os.close(descriptor)
+                descriptor = -1
+            if strict and not _is_transient_repository_error(error):
+                raise _repository_access_error(
+                    "cannot open repository file", error
+                ) from error
+            return ""
         if not stat.S_ISREG(opened.st_mode):
             return ""
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             return ""
         remaining = max(0, limit)
         while remaining:
-            chunk = os.read(descriptor, min(65_536, remaining))
+            try:
+                chunk = os.read(descriptor, min(65_536, remaining))
+            except OSError as error:
+                if strict and not _is_transient_repository_error(error):
+                    raise _repository_access_error(
+                        "cannot read repository file", error
+                    ) from error
+                return ""
             if not chunk:
                 break
             chunks.append(chunk)
             remaining -= len(chunk)
-    except OSError:
-        return ""
     finally:
         if descriptor >= 0:
             os.close(descriptor)
         os.close(parent_descriptor)
     data = b"".join(chunks)
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+
+
+def _read_text_checked(
+    root: Path, relative: Union[str, Path], limit: int = MAX_TEXT_BYTES
+) -> str:
+    return _read_text_mode(root, relative, limit, strict=True)
+
+
+def read_text(
+    root: Path, relative: Union[str, Path], limit: int = MAX_TEXT_BYTES
+) -> str:
+    try:
+        return _read_text_mode(root, relative, limit, strict=False)
+    except RepositoryAccessError:
+        return ""
 
 
 def strip_control_characters(value: object) -> str:
@@ -1459,13 +1900,10 @@ def sanitize_evidence(text: object, limit: int = 140) -> str:
 def collect_files(root: Path) -> list[str]:
     if not _supports_anchored_reads():
         return []
-    descriptor = _open_anchored_directory(root, ())
-    if descriptor < 0:
-        return []
     try:
-        return _walk_regular_files_fd(descriptor, (), skip_dirs=True)
-    finally:
-        os.close(descriptor)
+        return _collect_files_checked(root)
+    except RepositoryAccessError:
+        return []
 
 
 def lname(path: str) -> str:
@@ -1476,7 +1914,31 @@ def is_project_license_file(path: str) -> bool:
     if "/" in path:
         return False
     name = lname(path)
-    if not name.startswith(("license", "licence", "copying")):
+    prefix = next(
+        (
+            candidate
+            for candidate in ("license", "licence", "copying")
+            if name.startswith(candidate)
+        ),
+        None,
+    )
+    if prefix is None:
+        return False
+    suffix = name[len(prefix) :]
+    if suffix and suffix[0] not in "-_.":
+        return False
+    extension = posixpath.splitext(name)[1]
+    if extension not in {
+        "",
+        ".md",
+        ".markdown",
+        ".rst",
+        ".txt",
+        ".adoc",
+        ".asciidoc",
+        ".org",
+        ".lesser",
+    }:
         return False
     return not re.search(r"(?:^|[._-])third[._-]?party(?:[._-]|$)", name)
 
@@ -1484,7 +1946,7 @@ def is_project_license_file(path: str) -> bool:
 def is_support_policy_path(path: str) -> bool:
     parts = [part.lower() for part in path.split("/")]
     name = parts[-1]
-    if not name.startswith(("security", "support")):
+    if not re.match(r"^(?:security|support)(?:$|[-._])", name):
         return False
     if name.endswith(
         (
@@ -1520,6 +1982,15 @@ def is_support_policy_path(path: str) -> bool:
     }
 
 
+def is_contributing_file(path: str) -> bool:
+    parts = path.lower().split("/")
+    if not parts or not parts[-1].startswith("contributing"):
+        return False
+    return len(parts) == 1 or (
+        len(parts) == 2 and parts[0] in {".github", "docs"}
+    )
+
+
 def is_release_evidence_file(path: str) -> bool:
     name = lname(path)
     if not name.startswith(("changelog", "releases")):
@@ -1537,7 +2008,28 @@ def is_release_evidence_file(path: str) -> bool:
     }
 
 
-def is_test_file(path: str) -> bool:
+TEST_CONTENT = re.compile(
+    r"""(?ix)(?:
+        (?:^|[\s;])(?:import|from)[ \t]+(?:pytest|unittest)\b
+        |
+        (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
+        |
+        (?:^|\s)class[ \t]+(?:Test|\w*Tests?)\b
+        |
+        @(?:Test|ParameterizedTest)\b
+        |
+        \#\[test\]
+        |
+        \b(?:describe|it|test)[ \t]*\(
+        |
+        \b(?:assert[A-Za-z_]*|expect)[ \t]*\(
+        |
+        \bassert\b
+    )"""
+)
+
+
+def is_test_file(path: str, content: Optional[str] = None) -> bool:
     parts = [part.lower() for part in path.split("/")]
     if not parts or any(
         part
@@ -1546,6 +2038,7 @@ def is_test_file(path: str) -> bool:
             "fixtures",
             "__fixtures__",
             "testdata",
+            "testfixture",
             "testfixtures",
             "__snapshots__",
         }
@@ -1555,8 +2048,15 @@ def is_test_file(path: str) -> bool:
     name = parts[-1]
     if name in {"__init__.py", "conftest.py"}:
         return False
+    if (
+        name.startswith("test_")
+        or re.search(r"_test\.[^.]+$", name)
+        or re.search(r"\.(?:test|spec)\.[^.]+$", name)
+        or re.search(r"_spec\.rb$", name)
+        or name.endswith(".bats")
+    ):
+        return True
     code_extensions = (
-        ".bats",
         ".c",
         ".cc",
         ".cpp",
@@ -1581,21 +2081,19 @@ def is_test_file(path: str) -> bool:
     if not name.endswith(code_extensions):
         return False
     test_directories = {"test", "tests", "__tests__", "spec", "specs"}
-    if len(parts) > 1 and parts[-2] in test_directories:
-        return True
-    if any(
+    in_test_directory = len(parts) > 1 and parts[-2] in test_directories
+    is_language_test_root = any(
         tuple(parts[index : index + 3]) in {
             ("src", "test", "java"),
             ("src", "test", "kotlin"),
         }
         for index in range(max(0, len(parts) - 2))
-    ):
-        return True
-    return bool(
-        name.startswith("test_")
-        or re.search(r"_test\.(?:go|py|rb|rs|swift)$", name)
-        or re.search(r"\.(?:test|spec)\.[^.]+$", name)
     )
+    if not in_test_directory and not is_language_test_root:
+        return False
+    if content is None:
+        return True
+    return bool(content.strip() and TEST_CONTENT.search(content))
 
 
 def first_match(files: Iterable[str], predicate) -> Optional[str]:
@@ -1732,14 +2230,40 @@ def _atx_heading(line: str) -> Optional[tuple[int, str]]:
     return level, title
 
 
+def _markdown_fence_open(line: str) -> Optional[tuple[str, int, str]]:
+    match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)$", line)
+    if not match:
+        return None
+    marker = match.group(1)
+    info = match.group(2).strip()
+    if marker[0] == "`" and "`" in info:
+        return None
+    language = info.split()[0].lower() if info else ""
+    return marker[0], len(marker), language
+
+
+def _markdown_fence_closes(
+    line: str, character: str, minimum_length: int
+) -> bool:
+    match = re.match(r"^ {0,3}(`+|~+)[ \t]*$", line)
+    return bool(
+        match
+        and match.group(1)[0] == character
+        and len(match.group(1)) >= minimum_length
+    )
+
+
 def markdown_headings(text: str) -> list[str]:
     headings: list[str] = []
-    in_fence = False
-    for line in text.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+    fence: Optional[tuple[str, int]] = None
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if fence is not None:
+            if _markdown_fence_closes(line, *fence):
+                fence = None
             continue
-        if in_fence:
+        opening = _markdown_fence_open(line)
+        if opening is not None:
+            fence = (opening[0], opening[1])
             continue
         parsed = _atx_heading(line)
         if parsed:
@@ -1748,8 +2272,23 @@ def markdown_headings(text: str) -> list[str]:
 
 
 def fenced_blocks(text: str) -> list[tuple[str, str]]:
-    pattern = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
-    return [(m.group(1).strip().lower().split()[0] if m.group(1).strip() else "", m.group(2)) for m in pattern.finditer(text)]
+    blocks: list[tuple[str, str]] = []
+    fence: Optional[tuple[str, int, str]] = None
+    body: list[str] = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if fence is None:
+            opening = _markdown_fence_open(line)
+            if opening is not None:
+                fence = opening
+                body = []
+            continue
+        if _markdown_fence_closes(line, fence[0], fence[1]):
+            blocks.append((fence[2], "\n".join(body)))
+            fence = None
+            body = []
+        else:
+            body.append(line)
+    return blocks
 
 
 RST_ADORNMENT = re.compile(
@@ -1896,10 +2435,13 @@ def _rst_heading_records(
     records: list[tuple[int, int, int, int, str]] = []
     for index, record in enumerate(leveled):
         section_end = len(lines)
-        for later in leveled[index + 1 :]:
+        later_index = index + 1
+        while later_index < len(leveled):
+            later = leveled[later_index]
             if later[3] <= record[3]:
                 section_end = later[0]
                 break
+            later_index += 1
         records.append(
             (
                 record[0],
@@ -2016,9 +2558,7 @@ def readme_format(path: Optional[str], text: str) -> str:
 def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
     sections: list[tuple[str, list[str]]] = []
     active: Optional[tuple[int, str, list[str]]] = None
-    fence_open = re.compile(r"^[ \t]{0,3}```([^\n`]*)$")
-    fence_close = re.compile(r"^[ \t]{0,3}```[ \t]*$")
-    in_fence = False
+    fence: Optional[tuple[str, int]] = None
     fence_language = ""
     fence_lines: list[str] = []
 
@@ -2029,11 +2569,11 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
             active = None
 
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if in_fence:
-            if fence_close.fullmatch(line):
+        if fence is not None:
+            if _markdown_fence_closes(line, *fence):
                 if active is not None and fence_language in SHELL_LANGS:
                     active[2].append("\n".join(fence_lines))
-                in_fence = False
+                fence = None
                 fence_language = ""
                 fence_lines = []
             else:
@@ -2052,12 +2592,10 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
                 active = (level, title, [])
             continue
 
-        opening = fence_open.match(line)
-        if opening:
-            info = opening.group(1).strip().lower()
-            language = info.split()[0] if info else ""
-            in_fence = True
-            fence_language = language
+        opening = _markdown_fence_open(line)
+        if opening is not None:
+            fence = (opening[0], opening[1])
+            fence_language = opening[2]
             fence_lines = []
 
     close_active()
@@ -2087,6 +2625,7 @@ def first_paragraph(text: str) -> str:
 BADGE_HOSTS = (
     "shields.io",
     "badgen.net",
+    "badge.fury.io",
     "codecov.io",
     "coveralls.io",
     "travis-ci.org",
@@ -2116,7 +2655,17 @@ def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
     lowered_marker = marker.lower()
     if any(
         word in lowered_marker
-        for word in ("badge", "shield", "build-status", "coverage")
+        for word in (
+            "badge",
+            "shield",
+            "build status",
+            "build-status",
+            "pipeline status",
+            "pipeline-status",
+            "ci status",
+            "ci-status",
+            "coverage",
+        )
     ):
         return True
     try:
@@ -2125,6 +2674,8 @@ def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
     except ValueError:
         return False
     if host and any(_host_matches(host, suffix) for suffix in BADGE_HOSTS):
+        return True
+    if re.search(r"(?i)/_apis/build/status(?:/|$)", parsed.path):
         return True
     path_segments = [
         segment.lower()
@@ -2160,6 +2711,11 @@ def has_demo_url(text: str) -> bool:
             continue
         if _is_badge_or_status_url(raw):
             continue
+        if any(
+            _host_matches(host, suffix)
+            for suffix in ("github.com", "gitlab.com", "bitbucket.org")
+        ):
+            continue
         path_segments = [
             segment.lower()
             for segment in parsed.path.split("/")
@@ -2184,6 +2740,66 @@ def has_demo_url(text: str) -> bool:
         if "demo" in tokens or "playground" in tokens:
             return True
     return False
+
+
+def _rst_visual_images(text: str) -> list[tuple[str, str]]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    code_lines = {
+        line_index
+        for start, end, _, _ in _rst_code_block_records(text)
+        for line_index in range(start, end)
+    }
+    directive = re.compile(
+        r"^(?P<indent>[ \t]*)\.\.[ \t]+(?:image|figure)::[ \t]*(?P<target>.*)$",
+        re.IGNORECASE,
+    )
+    images: list[tuple[str, str]] = []
+    index = 0
+    while index < len(lines):
+        match = directive.match(lines[index])
+        if index in code_lines or not match:
+            index += 1
+            continue
+        base_indent = _indent_width(match.group("indent"))
+        block: list[str] = []
+        cursor = index + 1
+        while cursor < len(lines):
+            candidate = lines[cursor]
+            if candidate.strip() and _indent_width(candidate) <= base_indent:
+                break
+            block.append(candidate)
+            cursor += 1
+        target = match.group("target").strip()
+        option_start = 0
+        if not target:
+            while option_start < len(block):
+                candidate = block[option_start].strip()
+                if not candidate:
+                    option_start += 1
+                    continue
+                if candidate.startswith(":"):
+                    break
+                target_parts: list[str] = []
+                while option_start < len(block):
+                    candidate = block[option_start].strip()
+                    if not candidate or candidate.startswith(":"):
+                        break
+                    target_parts.append(candidate)
+                    option_start += 1
+                target = " ".join(target_parts)
+                break
+        alt = ""
+        for candidate in block[option_start:]:
+            alt_match = re.match(
+                r"^[ \t]*:alt:[ \t]*(.*)$", candidate, re.IGNORECASE
+            )
+            if alt_match:
+                alt = alt_match.group(1).strip()
+                break
+        if target:
+            images.append((target, alt))
+        index = max(cursor, index + 1)
+    return images
 
 
 def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
@@ -2228,7 +2844,34 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
         if not source:
             continue
         url = next(group for group in source.groups() if group is not None)
-        if not _is_badge_or_status_url(url) and usable(url):
+        alt_match = re.search(
+            r"""\balt[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+            tag,
+            flags=re.IGNORECASE,
+        )
+        alt = (
+            next(
+                (
+                    group
+                    for group in alt_match.groups()
+                    if group is not None
+                ),
+                "",
+            )
+            if alt_match
+            else ""
+        )
+        if (
+            not _is_badge_or_status_url(url, f"{alt} {url}")
+            and usable(url)
+        ):
+            return True
+    for url, alt in _rst_visual_images(text):
+        marker = f"{alt} {url}"
+        if (
+            not _is_badge_or_status_url(url, marker)
+            and usable(url)
+        ):
             return True
     return False
 
@@ -2253,9 +2896,24 @@ def toml_has_nonempty_field(
         r"^[ \t]*\[\[([^\[\]]+)\]\][ \t]*(?:#.*)?$"
     )
     current_section = ""
+    multiline_delimiter: Optional[str] = None
     index = 0
     while index < len(lines):
         line = lines[index]
+        if multiline_delimiter is not None:
+            if multiline_delimiter in line:
+                multiline_delimiter = None
+            index += 1
+            continue
+
+        assignment = re.match(r"^[ \t]*[^=]+?[ \t]*=[ \t]*(.*)$", line)
+        if assignment:
+            assigned_value = assignment.group(1)
+            if assigned_value.startswith(('"""', "'''")):
+                delimiter = assigned_value[:3]
+                if delimiter not in assigned_value[3:]:
+                    multiline_delimiter = delimiter
+
         array_section = array_section_pattern.match(line)
         if array_section:
             current_section = "[[" + array_section.group(1).strip().lower() + "]]"
@@ -2293,6 +2951,7 @@ def toml_has_nonempty_field(
                     index += 1
                     continue
                 value = "\n".join(parts)
+            multiline_delimiter = None
             if value.strip():
                 return True
         elif raw.startswith('"'):
@@ -2327,13 +2986,21 @@ def exact_file(files: Iterable[str], name: str) -> Optional[str]:
     return first_match(files, lambda path: path.lower() == target)
 
 
-def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
+def is_nested_manifest_path(path: str) -> bool:
+    return "/" in path and lname(path) in NESTED_MANIFEST_NAMES
+
+
+def read_manifest(
+    root: Path,
+    files: list[str],
+    reader: Callable[[Path, str], str] = read_text,
+) -> tuple[bool, bool, str]:
     """Return (manifest exists, name and description found, evidence)."""
     incomplete: Optional[str] = None
 
     skill = exact_file(files, "SKILL.md")
     if skill:
-        meta = frontmatter(read_text(root, skill))
+        meta = frontmatter(reader(root, skill))
         if meta.get("name") and meta.get("description"):
             return True, True, skill
         incomplete = incomplete or skill
@@ -2341,7 +3008,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     package_json = exact_file(files, "package.json")
     if package_json:
         try:
-            data = json.loads(read_text(root, package_json))
+            data = json.loads(reader(root, package_json))
             if nonempty_json_fields(data, ("name", "description")):
                 return True, True, package_json
         except (ValueError, TypeError, AttributeError, RecursionError):
@@ -2354,7 +3021,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     ):
         found = exact_file(files, candidate)
         if found:
-            text = read_text(root, found)
+            text = reader(root, found)
             if toml_has_nonempty_field(
                 text, "name", sections
             ) and toml_has_nonempty_field(
@@ -2367,7 +3034,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
         found = exact_file(files, candidate)
         if found:
             try:
-                data = json.loads(read_text(root, found))
+                data = json.loads(reader(root, found))
                 if nonempty_json_fields(data, ("name", "description")):
                     return True, True, found
             except (ValueError, TypeError, AttributeError, RecursionError):
@@ -2378,7 +3045,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     if setup_cfg:
         meta: dict[str, str] = {}
         in_metadata = False
-        for raw_line in read_text(root, setup_cfg).splitlines():
+        for raw_line in reader(root, setup_cfg).splitlines():
             line = raw_line.strip()
             if not line or line.startswith(("#", ";")):
                 continue
@@ -2398,8 +3065,8 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     if setup_py:
         meta = {}
         try:
-            tree = ast.parse(read_text(root, setup_py))
-        except (SyntaxError, ValueError):
+            tree = ast.parse(reader(root, setup_py))
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
             tree = None
         if tree is not None:
             for node in ast.walk(tree):
@@ -2460,14 +3127,27 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
         if not line or line.startswith(("#", "//")):
             continue
         line = re.sub(r"^(?:\$\s+|>\s+)", "", line)
+        command = line
+        records = _shell_word_records(line)
+        if records is not None:
+            assignment_count = 0
+            while (
+                assignment_count < len(records)
+                and _is_shell_assignment(records[assignment_count][2])
+            ):
+                assignment_count += 1
+            if assignment_count == len(records):
+                continue
+            if assignment_count:
+                command = line[records[assignment_count][0] :]
         if require_known_command:
-            if COMMAND_HINT.match(line):
+            if COMMAND_HINT.match(command):
                 return line
             continue
         match = re.match(
             r"^(?P<executable>[A-Za-z][A-Za-z0-9_.+-]*|(?:\.{1,2}/)[^\s]+)"
             r"(?:\s+(?P<arguments>.+))?$",
-            line,
+            command,
         )
         if not match:
             continue
@@ -2634,7 +3314,11 @@ def license_kind(text: str) -> Optional[str]:
     return None
 
 
-def git_tag_metadata(root: Path) -> tuple[list[str], bool]:
+def git_tag_metadata(
+    root: Path,
+    reader: Callable[[Path, str], str] = read_text,
+    checked: bool = False,
+) -> tuple[list[str], bool]:
     git_directory = root / ".git"
     try:
         git_info = git_directory.lstat()
@@ -2646,7 +3330,7 @@ def git_tag_metadata(root: Path) -> tuple[list[str], bool]:
         return [], True
 
     tags: set[str] = set()
-    packed_refs = read_text(root, ".git/packed-refs")
+    packed_refs = reader(root, ".git/packed-refs")
     for raw_line in packed_refs.splitlines():
         line = raw_line.strip()
         if not line or line.startswith(("#", "^")):
@@ -2662,7 +3346,10 @@ def git_tag_metadata(root: Path) -> tuple[list[str], bool]:
 
     prefix = (".git", "refs", "tags")
     prefix_text = "/".join(prefix) + "/"
-    for relative in _walk_regular_files(root, ".git/refs/tags"):
+    walker = (
+        _walk_regular_files_checked if checked else _walk_regular_files
+    )
+    for relative in walker(root, ".git/refs/tags"):
         if relative.startswith(prefix_text):
             name = relative[len(prefix_text) :]
             if name:
@@ -2677,12 +3364,24 @@ def git_tags(root: Path) -> list[str]:
 
 def scan(root: Path) -> dict:
     _require_anchored_reads()
-    files = collect_files(root)
+    files = _collect_files_checked(root)
+    def read(relative: str) -> str:
+        return _read_text_checked(root, relative)
+
     readme = first_match(
         files,
-        lambda p: "/" not in p and lname(p) in {"readme.md", "readme.rst", "readme.txt", "readme"},
+        lambda p: "/" not in p
+        and lname(p)
+        in {
+            "readme.md",
+            "readme.markdown",
+            "readme.rst",
+            "readme.rest",
+            "readme.txt",
+            "readme",
+        },
     )
-    readme_text = read_text(root, readme) if readme else ""
+    readme_text = read(readme) if readme else ""
     readme_kind = readme_format(readme, readme_text)
     if readme_kind == "rst":
         headings = rst_headings(readme_text)
@@ -2814,7 +3513,13 @@ def scan(root: Path) -> dict:
         add("visible_proof", "Proof", "Product visual or live demo", "fail", 0, 10, "No non-badge visual or demo URL detected", "Show the real result with one honest screenshot, GIF, or working demo.")
 
     # 6. Verification path (10)
-    test_file = first_match(files, is_test_file)
+    test_file = None
+    for path in files:
+        if not is_test_file(path):
+            continue
+        if is_test_file(path, read(path)):
+            test_file = path
+            break
     readme_tests = bool(TEST_COMMAND.search(readme_text))
     if test_file or readme_tests:
         evidence = test_file or f"{readme}: documented test command"
@@ -2840,7 +3545,7 @@ def scan(root: Path) -> dict:
         and p.lower().endswith((".yml", ".yaml"))
     ]
     runnable_workflow = next(
-        (path for path in workflows if workflow_has_runnable_step(read_text(root, path))),
+        (path for path in workflows if workflow_has_runnable_step(read(path))),
         None,
     )
     if runnable_workflow:
@@ -2852,7 +3557,7 @@ def scan(root: Path) -> dict:
 
     # 8. License (10)
     license_file = first_match(files, is_project_license_file)
-    kind = license_kind(read_text(root, license_file)) if license_file else None
+    kind = license_kind(read(license_file)) if license_file else None
     if license_file and kind:
         add("license", "Trust", "Recognized license", "pass", 10, 10, f"{license_file} ({kind})", "")
     elif license_file:
@@ -2861,16 +3566,29 @@ def scan(root: Path) -> dict:
         add("license", "Trust", "Recognized license", "fail", 0, 10, "No license file found", "Add an OSI-approved license that matches your intent.")
 
     # 9. Project metadata (8)
-    manifest_exists, manifest_complete, manifest_path = read_manifest(root, files)
+    manifest_exists, manifest_complete, manifest_path = read_manifest(
+        root, files, reader=lambda _root, path: read(path)
+    )
     if manifest_exists and manifest_complete:
         add("metadata", "Clarity", "Project metadata", "pass", 8, 8, manifest_path, "")
     elif manifest_exists:
         add("metadata", "Clarity", "Project metadata", "warn", 4, 8, manifest_path, "Give the project a clear package/skill name and one-sentence description.")
     else:
-        add("metadata", "Clarity", "Project metadata", "fail", 0, 8, "No supported manifest or SKILL.md frontmatter found", "Add standard metadata that a catalog or package manager can read.")
+        nested_manifests = [path for path in files if is_nested_manifest_path(path)]
+        if nested_manifests:
+            noun = "manifest" if len(nested_manifests) == 1 else "manifests"
+            evidence = (
+                f"No supported root manifest or SKILL.md frontmatter; ignored "
+                f"{len(nested_manifests)} nested {noun} (first: {nested_manifests[0]})"
+            )
+            fix = "Add or move a supported manifest to the repository root; nested metadata is ignored except .codex-plugin/plugin.json."
+        else:
+            evidence = "No supported manifest or SKILL.md frontmatter found"
+            fix = "Add standard metadata that a catalog or package manager can read."
+        add("metadata", "Clarity", "Project metadata", "fail", 0, 8, evidence, fix)
 
     # 10. Contribution path (6)
-    contrib_file = first_match(files, lambda p: lname(p).startswith("contributing"))
+    contrib_file = first_match(files, is_contributing_file)
     contrib_section = any(re.search(r"(?i)contribut", h) for h in headings)
     if contrib_file or contrib_section:
         add("contribution", "Trust", "Contribution path", "pass", 6, 6, contrib_file or f"{readme}: Contributing section", "")
@@ -2892,7 +3610,11 @@ def scan(root: Path) -> dict:
 
     # 12. Release evidence (5)
     changelog = first_match(files, is_release_evidence_file)
-    tags, tag_metadata_unavailable = git_tag_metadata(root)
+    tags, tag_metadata_unavailable = git_tag_metadata(
+        root,
+        reader=lambda _root, path: read(path),
+        checked=True,
+    )
     if changelog or tags:
         evidence = changelog or f"git tags: {', '.join(tags[:3])}"
         add("release", "Trust", "Release evidence", "pass", 5, 5, evidence, "")
@@ -3056,6 +3778,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         report = scan(root)
     except AnchoredReadUnsupportedError as error:
         print(f"error: {error}", file=sys.stderr)
+        return 2
+    except RepositoryAccessError as error:
+        print(
+            f"error: {strip_control_characters(error)}",
+            file=sys.stderr,
+        )
         return 2
     integration_error = write_github_metadata(report, args.github_summary, args.github_output)
     if integration_error:

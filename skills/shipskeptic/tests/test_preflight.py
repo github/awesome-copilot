@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import errno
 import shutil
 import subprocess
 import sys
@@ -1587,6 +1588,29 @@ Run ``python3 -m unittest discover -s tests -v``.
             self.assertEqual(metadata["status"], "pass")
             self.assertEqual(metadata["evidence"], ".codex-plugin/plugin.json")
 
+    def test_missing_root_manifest_names_ignored_nested_manifests(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "apps/web/package.json",
+                '{"name": "web-app", "description": "A nested app."}\n',
+            )
+            write(
+                root,
+                "packaging/plugin/.claude-plugin/plugin.json",
+                '{"name": "plugin", "description": "A nested plugin."}\n',
+            )
+            report = preflight.scan(root)
+
+        metadata = next(s for s in report["signals"] if s["id"] == "metadata")
+        self.assertEqual(metadata["status"], "fail")
+        self.assertEqual(metadata["points"], 0)
+        self.assertIn("ignored 2 nested manifests", metadata["evidence"])
+        self.assertIn("apps/web/package.json", metadata["evidence"])
+        self.assertIn("repository root", metadata["fix"])
+        self.assertIn(".codex-plugin/plugin.json", metadata["fix"])
+
     def test_manifest_fields_must_have_nonempty_values(self) -> None:
         fixtures = (
             ("pyproject.toml", 'name = ""\ndescription = ""\n'),
@@ -1827,6 +1851,306 @@ Run ``python3 -m unittest discover -s tests -v``.
         visual = next(s for s in report["signals"] if s["id"] == "visible_proof")
         self.assertEqual(visual["status"], "fail")
         self.assertEqual(visual["points"], 0)
+
+    def test_shell_continuations_and_output_redirections_stay_intact(self) -> None:
+        self.assertEqual(
+            preflight._shell_continuation_lines(
+                "echo one\\\n two\necho one\\\\\n two\n"
+                "echo a |\n next\necho a |&\n next\necho a ||\n next\n"
+                "echo a |||\n next\necho a &&\n next\n"
+            ),
+            [
+                "echo one two",
+                "echo one\\\\",
+                " two",
+                "echo a |  next",
+                "echo a |&  next",
+                "echo a ||  next",
+                "echo a |||  next",
+                "echo a &&  next",
+                "",
+            ],
+        )
+
+        cases = {
+            "curl --password fixture-redir 2>&1": (
+                "curl --password [REDACTED] 2>&1"
+            ),
+            "curl --password fixture-redir 2> audit.log": (
+                "curl --password [REDACTED] 2> audit.log"
+            ),
+            "curl --password fixture-redir 2>audit.log": (
+                "curl --password [REDACTED] 2>audit.log"
+            ),
+            "curl --password fixture-redir *>&-": (
+                "curl --password [REDACTED] *>&-"
+            ),
+        }
+        for command, expected in cases.items():
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-redir", evidence)
+
+    def test_cookie_wget_wrapper_and_nested_pipeline_credentials_are_redacted(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "curl -b cookie=fixture-cookie https://example.invalid",
+                "curl -b [REDACTED] https://example.invalid",
+            ),
+            (
+                "curl --cookie session=fixture-session https://example.invalid",
+                "curl --cookie [REDACTED] https://example.invalid",
+            ),
+            (
+                "curl -bcookie=fixture-attached https://example.invalid",
+                "curl -b[REDACTED] https://example.invalid",
+            ),
+            (
+                "wget -b https://example.invalid",
+                "wget -b https://example.invalid",
+            ),
+            (
+                "wget --user Alice --password fixture-password https://example.invalid",
+                "wget --user [REDACTED] --password [REDACTED] https://example.invalid",
+            ),
+            (
+                "sudo xargs curl --password fixture-wrapper",
+                "sudo xargs curl --password [REDACTED]",
+            ),
+            (
+                "env -i xargs curl --password fixture-wrapper2",
+                "env -i xargs curl --password [REDACTED]",
+            ),
+            (
+                "echo fixture-password | sudo -u root sh -c "
+                "'cat | docker login --password-stdin'",
+                "[REDACTED] | [REDACTED]",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    expected,
+                )
+
+    def test_extended_secret_names_and_ansi_c_operands_redact_credentials(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "python app.py --my_custom_token fixture-extended "
+            "--oauth2_bearer fixture-bearer --author Alice",
+            500,
+        )
+        self.assertNotIn("fixture-extended", evidence)
+        self.assertNotIn("fixture-bearer", evidence)
+        self.assertIn("--author Alice", evidence)
+
+        ansi_command = (
+            "sh -c $'curl --password fixture-ansi https://example.invalid'"
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(ansi_command, 500),
+            "sh -c 'curl --password [REDACTED] https://example.invalid'",
+        )
+
+        depth_limit = (
+            'python3 demo.py --token="'
+            + '$("' * preflight.MAX_SHELL_DEPTH
+            + "deep-secret"
+            + '")' * preflight.MAX_SHELL_DEPTH
+            + '" end'
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(depth_limit, 500),
+            "[REDACTED]",
+        )
+
+    def test_read_text_handles_bom_and_strict_access_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "README.md"
+            path.write_bytes(b"\xef\xbb\xbfHello\r\n")
+            self.assertEqual(preflight.read_text(root, "README.md"), "Hello\n")
+
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ):
+                for error_number in (errno.EACCES, errno.EPERM, errno.EIO):
+                    failure = OSError(error_number, os.strerror(error_number))
+                    with self.subTest(
+                        error_number=error_number
+                    ), mock.patch.object(
+                        preflight.os,
+                        "open",
+                        side_effect=failure,
+                    ), self.assertRaises(preflight.RepositoryAccessError):
+                        preflight._collect_files_checked(root)
+
+                with mock.patch.object(
+                    preflight.os,
+                    "listdir",
+                    side_effect=OSError(errno.EIO, "persistent I/O failure"),
+                ), self.assertRaises(preflight.RepositoryAccessError):
+                    preflight._collect_files_checked(root)
+
+            write(root, "locked/file.py", "print('content')\n")
+            real_open = os.open
+
+            def reject_locked(path, flags, *args, **kwargs):
+                if os.fspath(path) == "locked":
+                    raise PermissionError(errno.EACCES, "denied")
+                return real_open(path, flags, *args, **kwargs)
+
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ), mock.patch.object(
+                preflight.os, "open", side_effect=reject_locked
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight._collect_files_checked(root)
+
+    def test_license_contributing_and_test_boundaries(self) -> None:
+        for path in ("license_check.py", "license.js"):
+            with self.subTest(path=path):
+                self.assertFalse(preflight.is_project_license_file(path))
+        for path in ("LICENSE", "LICENSE.md", "licence.txt"):
+            with self.subTest(path=path):
+                self.assertTrue(preflight.is_project_license_file(path))
+
+        for path in (
+            "CONTRIBUTING.md",
+            ".github/CONTRIBUTING.md",
+            "docs/CONTRIBUTING.md",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(preflight.is_contributing_file(path))
+        self.assertFalse(
+            preflight.is_contributing_file("third_party/somelib/CONTRIBUTING.md")
+        )
+
+        self.assertFalse(preflight.is_test_file("tests/noop.py", ""))
+        self.assertFalse(preflight.is_test_file("tests/helper.py", "print(1)\n"))
+        self.assertFalse(
+            preflight.is_test_file("tests/fixtures/sample.py", "def test_a(): pass")
+        )
+        self.assertFalse(preflight.is_test_file("tests/__init__.py", ""))
+        self.assertFalse(
+            preflight.is_test_file("tests/conftest.py", "def test_a(): pass")
+        )
+        self.assertTrue(
+            preflight.is_test_file("tests/helper.py", "def test_a(): pass\n")
+        )
+        self.assertTrue(preflight.is_test_file("src/foo.test.ts", ""))
+
+    def test_visual_badge_demo_and_rst_image_boundaries(self) -> None:
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                '<img alt="build status" src="https://example.com/output.png">',
+                [],
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                '<img alt="Real output" src="https://example.com/output.png">',
+                [],
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![output](https://badge.fury.io/py/demo.svg)", []
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![output](https://dev.azure.com/acme/demo/_apis/build/status/123)",
+                [],
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/demo.svg\n   :alt: build status\n",
+                ["docs/demo.svg"],
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                ".. figure:: https://example.com/output.png\n"
+                "   :alt: Real output\n",
+                [],
+            )
+        )
+
+        for url in (
+            "https://github.com/acme/demo",
+            "https://gitlab.com/acme/demo",
+            "https://bitbucket.org/acme/demo",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(preflight.has_demo_url(url))
+
+    def test_toml_multiline_strings_and_quickstart_assignments(self) -> None:
+        multiline = (
+            '[project]\nnotes = """\nname = "fake-name"\n'
+            'description = "fake description"\n"""\n'
+        )
+        self.assertFalse(
+            preflight.toml_has_nonempty_field(
+                multiline, "name", {"project"}
+            )
+        )
+        self.assertFalse(
+            preflight.toml_has_nonempty_field(
+                multiline, "description", {"project"}
+            )
+        )
+        self.assertTrue(
+            preflight.toml_has_nonempty_field(
+                multiline + 'name = "real-name"\n',
+                "name",
+                {"project"},
+            )
+        )
+
+        for line in (
+            "NODE_ENV=production npm start",
+            'NODE_ENV="production mode" npm start',
+            "NODE_ENV=pro\\ duction npm start",
+            "A='x y' B=z python3 demo.py --check",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(preflight.command_line(line, True), line)
+
+        self.assertIsNone(preflight.command_line('A="x y"\n', False))
+        self.assertIsNone(preflight.command_line("A=pro\\ duction\n", False))
+
+    def test_markdown_fences_ignore_headings_and_track_info_language(self) -> None:
+        text = (
+            "~~~bash\n# hidden\n~~~\n"
+            "```python title=example\n# also hidden\n```\n"
+            "# Shown\n"
+        )
+        self.assertEqual(preflight.markdown_headings(text), ["Shown"])
+        self.assertEqual(
+            preflight.fenced_blocks(text),
+            [("bash", "# hidden"), ("python", "# also hidden")],
+        )
+        self.assertEqual(
+            preflight.markdown_headings("```python\n# unclosed\n"),
+            [],
+        )
+        self.assertEqual(
+            preflight.fenced_blocks("```python\n# unclosed\n"),
+            [],
+        )
+        mismatched = "````python\n# hidden\n```\n# still hidden\n`````\n# Shown\n"
+        self.assertEqual(preflight.markdown_headings(mismatched), ["Shown"])
+        self.assertEqual(
+            preflight.fenced_blocks(mismatched),
+            [("python", "# hidden\n```\n# still hidden")],
+        )
 
     def test_markdown_and_json_have_expected_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
