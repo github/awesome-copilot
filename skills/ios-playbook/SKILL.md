@@ -22,7 +22,7 @@ The words after the skill name are the request. Look at the first one.
 | First word | What to do |
 |---|---|
 | `map` | Build the repo map and risk map for this project. Follow [references/repo-map.md](references/repo-map.md). No source edits. |
-| `plan` | Plan only, written to a file so another session or a cheaper model can execute it. Do steps 0 to 2, then follow [references/handoff.md](references/handoff.md). No source edits. |
+| `plan` | Plan only, written to a file so another session or a cheaper model can execute it. Do steps 0 to 2 and save the plan to a file at every level, trivial included, as "Modes and levels" in [references/sizing.md](references/sizing.md) says. Then follow [references/handoff.md](references/handoff.md). No source edits. |
 | `execute` | Carry out an existing plan file one slice at a time. Follow "Executing a plan" in [references/handoff.md](references/handoff.md), then steps 3 to 5. |
 | `verify` | Run step 4 against the current working tree and report. No source edits. |
 | anything else | It is a task. Run the whole loop below. |
@@ -33,8 +33,8 @@ Pick a level and say it. The level decides how much process the task gets, so a 
 
 | Level | When | What it requires |
 |---|---|---|
-| **Trivial** | One file (its String Catalog entry aside), no behavior change beyond the ask | State the edit in one line, edit, run gates 1 and 8, report in two lines. Skip steps 1 to 3. |
-| **Standard** | Everything that is neither trivial nor high risk | Steps 1 to 5. Start once the plan is shown. |
+| **Trivial** | One file (its String Catalog entry aside), no behavior change beyond the ask | State the edit in one line, edit, run gates 1 and 8, report in two lines. Skip steps 1 to 3, except in `plan` mode. |
+| **Standard** | Everything that is neither trivial nor high risk | Steps 1 to 5. Start once the plan is shown. Save the plan to a file when it has more than three slices. |
 | **High risk** | Any trigger below | Steps 1 to 5, the plan saved to a file, the user's OK before the first edit, and the advisor gates. |
 
 High-risk triggers:

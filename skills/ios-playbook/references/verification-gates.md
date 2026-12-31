@@ -40,7 +40,8 @@ Commands below use shell variables so you can set them once:
 
 ```bash
 SCHEME="App"
-DEST="platform=iOS Simulator,name=iPad Pro 13-inch (M4)"
+SIM_UDID="<UDID>"   # the simulator you pick below
+DEST="platform=iOS Simulator,id=$SIM_UDID"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ios-playbook.XXXXXX")"   # private to this session
 ```
 
@@ -55,6 +56,8 @@ xcrun simctl list devices available
 ```
 
 Pick the destination the app actually ships on. An iPad app built only for an iPhone simulator has not been built. If the simulator named in the repo map is not installed, pick the closest installed one and say so in the report.
+
+Set `SIM_UDID` to that simulator's identifier, the UUID in brackets in the `simctl list` output, and use it for every build, test and simulator command in the session. A name alone can match the same device on several installed runtimes, and `xcodebuild` and `simctl` may not pick the same one, so the build, the tests and the UI walk could run on different devices. UDIDs differ between Macs, so the repo map records the simulator's name and OS version, and you look up its UDID on this machine.
 
 ## Gate 1: Build
 
@@ -147,22 +150,24 @@ Thread Sanitizer only sees races on code paths that execute. Say which paths the
 Build, install and launch in the simulator, then walk the path you changed.
 
 ```bash
-xcrun simctl boot "iPad Pro 13-inch (M4)" 2>/dev/null || true
+xcrun simctl boot "$SIM_UDID" 2>/dev/null || true   # already booted is fine
 # A scheme can build several targets. Take the one whose product is an .app.
 APP_PATH="$(xcodebuild -scheme "$SCHEME" -destination "$DEST" -showBuildSettings 2>/dev/null \
   | awk -F' = ' '/^Build settings for /{d=w=e=""} / TARGET_BUILD_DIR =/{d=$2} / WRAPPER_NAME =/{w=$2}
       / WRAPPER_EXTENSION =/{e=$2} !p && e=="app" && d!="" && w!=""{print d "/" w; p=1}')"
-xcrun simctl install booted "$APP_PATH"
-xcrun simctl launch booted com.example.app          # the bundle identifier
-xcrun simctl io booted screenshot "$LOG_DIR/after.png"
+xcrun simctl install "$SIM_UDID" "$APP_PATH"
+xcrun simctl launch "$SIM_UDID" com.example.app          # the bundle identifier
+xcrun simctl io "$SIM_UDID" screenshot "$LOG_DIR/after.png"
 ```
+
+Use the UDID, not `booted`. With more than one simulator running, `booted` can pick a different one from the device you built for, and the screenshot is then evidence about the wrong device.
 
 Vary the conditions without leaving the terminal:
 
 ```bash
-xcrun simctl ui booted appearance dark
-xcrun simctl ui booted content_size accessibility-extra-extra-extra-large
-xcrun simctl openurl booted "myapp://inspection/42"   # deep links
+xcrun simctl ui "$SIM_UDID" appearance dark
+xcrun simctl ui "$SIM_UDID" content_size accessibility-extra-extra-extra-large
+xcrun simctl openurl "$SIM_UDID" "myapp://inspection/42"   # deep links
 ```
 
 Checklist for anything visible:

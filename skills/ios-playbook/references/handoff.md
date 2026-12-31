@@ -25,7 +25,7 @@ The plan file is the interface. It works across models, across sessions and acro
 
 ## Writing a plan someone else will execute
 
-In `plan` mode you do steps 0 to 2 as usual, then write the plan to `.playbook/plans/<short-name>.md` using `assets/plan-template.md`. You do not edit source files.
+In `plan` mode you do steps 0 to 2 at every level, then write the plan to `.playbook/plans/<short-name>.md` using `assets/plan-template.md`. A trivial task gets one slice with gates 1 and 8, as "Modes and levels" in [sizing.md](sizing.md) says. You do not edit source files.
 
 The reader of this plan has none of your context. Assume a capable engineer who has never seen this codebase and cannot ask you questions.
 

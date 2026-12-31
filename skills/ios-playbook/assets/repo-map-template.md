@@ -12,7 +12,7 @@ Written by `ios-playbook map` on <date>. Facts carry a file path. Commands are m
 | UI tests | <command or "none"> | |
 
 - Workspace or project: <path>
-- Default simulator: <name>
+- Default simulator: <name>, <OS version> (look up its UDID on each Mac)
 - Build tool available to agents: <XcodeBuildMCP | Xcode MCP tools | none>
 
 ## Settings

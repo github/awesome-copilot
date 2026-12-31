@@ -13,8 +13,17 @@ The same process for every task fails in both directions. A full plan for a typo
 | Level | Plan | User OK before edits | Gates | Advisor |
 |---|---|---|---|---|
 | Trivial | One line stating the edit | No | 1 (build) and 8 (diff audit) | Only when stuck |
-| Standard | Full plan, shown in the reply | No, start after showing it | All that apply | Only when stuck |
+| Standard | Full plan, shown in the reply, and saved to `.playbook/plans/` when it has more than three slices | No, start after showing it | All that apply | Only when stuck |
 | High risk | Full plan, saved to `.playbook/plans/` | Yes | All that apply, plus the protocol for the trigger | At the three gates |
+
+## Modes and levels
+
+The level sets how much process a task gets. A mode the user names changes which steps run. This list is the one place for that rule, and SKILL.md, references/handoff.md and the agent file point here.
+
+- `plan`: size the task, then do steps 1 and 2 and save the plan to `.playbook/plans/` at every level, because whoever executes it has none of your context. A trivial task still gets a plan file, with one slice and gates 1 and 8. No source edits.
+- `execute`: the plan's own level and gates apply, so do not size again. If the code shows the level is wrong, stop and say so, as for any other difference the plan does not explain.
+- `verify`: no sizing. Run the gates that apply to the changes in the working tree, as the table in SKILL.md step 4 says.
+- `map`: no sizing.
 
 ## Examples
 
