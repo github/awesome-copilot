@@ -21,6 +21,8 @@
 #   optional     true: skip silently when the check never reports (pluggable slot).
 #   allow_skip   true: a run its workflow skipped counts as skipped. Otherwise a skipped
 #                required check is an infrastructure failure, because it validated nothing.
+#   skip_unless_job  Job name that does the check's real work. A successful run where
+#                this job was skipped counts as skipped, not passed. Workflow checks only.
 #   failure_kind auto (default): classify a failed run by its failing step.
 #                infrastructure: every failure of this check is an infrastructure failure.
 #   contribution_steps  Step-name patterns (regex) that mean the contribution failed.
@@ -144,6 +146,7 @@ checks:
       - "agents/**"
       - "plugins/**/skills/**"
       - "plugins/**/agents/**"
+      - "evals/skills/**"
       - ".github/workflows/skill-check.yml"
     required: true
     failure_kind: infrastructure
@@ -210,6 +213,23 @@ checks:
     workflow: pr-quality-signal.lock.yml
     required: false
     failure_kind: infrastructure
+
+  # Behavioral skill evals (pilot). Advisory while the eval suite matures. Fork PRs
+  # skip the eval because it needs a Copilot-capable token.
+  - id: skill-eval
+    title: Skill behavioral evals
+    workflow: skill-eval.yml
+    branches: [main]
+    paths:
+      - "skills/**"
+      - "evals/skills/**"
+      - ".github/workflows/skill-eval.yml"
+      - ".vally.yaml"
+    required: false
+    allow_skip: true
+    skip_unless_job: run
+    contribution_steps: ["^Run candidate evals$"]
+    hint: See the sticky eval comparison comment, or the candidate job summary and artifact, for the failing graders.
 
   # Pluggable slot for the canvas/plugin materialization and install smoke test.
   # Any workflow can satisfy it by reporting a job named `canvas-smoke-test`.
