@@ -426,14 +426,94 @@ fi
 echo
 
 # ------------------------------------------------------------------------ git
-# core.fsmonitor is turned off so that a configured hook does not run.
-G() { git -c core.fsmonitor=false -c color.ui=false "$@"; }
+# Git can start programs that a user's or repository's config names. No git
+# call here starts one: the hooks folder is set to none and nothing writes the
+# index, so no hook fires; fsmonitor and the pager are off; every clean and
+# process filter (Git LFS, git-crypt and others) is turned off by no_filters;
+# submodules' working trees are not checked, so git never runs inside one; and
+# a partial clone downloads nothing (GIT_NO_LAZY_FETCH, honored by git 2.44 and
+# later; with an older git, git status is not run in a partial clone).
+export GIT_OPTIONAL_LOCKS=0
+export GIT_NO_LAZY_FETCH=1
+G() {
+  git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+      -c diff.autoRefreshIndex=false -c color.ui=false "$@"
+}
+# no_filters: give every clean and process filter in the config an empty
+# command, and mark it not required, through GIT_CONFIG_COUNT so that a driver
+# name with any character in it is matched. Then check that each one is off.
+# The drivers turned off are listed in $TMP/filters.txt.
+no_filters() {
+  local key d i
+  i="${GIT_CONFIG_COUNT:-0}"
+  case "$i" in ''|*[!0-9]*) return 1 ;; esac
+  G config -z --name-only --get-regexp '^filter\..+\.(clean|process)$' 2>/dev/null \
+    | tr '\0' '\n' > "$TMP/filter-keys.txt"
+  while IFS= read -r key; do
+    d="${key#filter.}"
+    printf '%s\n' "${d%.*}"
+  done < "$TMP/filter-keys.txt" | sort -u > "$TMP/filters.txt"
+  while IFS= read -r d; do
+    export "GIT_CONFIG_KEY_$i=filter.$d.clean" "GIT_CONFIG_VALUE_$i="
+    i=$((i + 1))
+    export "GIT_CONFIG_KEY_$i=filter.$d.process" "GIT_CONFIG_VALUE_$i="
+    i=$((i + 1))
+    export "GIT_CONFIG_KEY_$i=filter.$d.required" "GIT_CONFIG_VALUE_$i=false"
+    i=$((i + 1))
+  done < "$TMP/filters.txt"
+  export GIT_CONFIG_COUNT="$i"
+  while IFS= read -r key; do
+    [ -z "$(G config --get "$key" 2>/dev/null)" ] || return 1
+  done < "$TMP/filter-keys.txt"
+}
+# old_partial_clone: true in a partial clone when git is older than 2.44,
+# which would download a missing object instead of failing.
+old_partial_clone() {
+  local v major minor
+  [ -n "$(G config --get extensions.partialClone 2>/dev/null)" ] ||
+    G config --bool --get-regexp '^remote\..+\.promisor$' 2>/dev/null | grep -q ' true$' ||
+    return 1
+  v="$(G version 2>/dev/null | sed -n 's/^git version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+  [ -n "$v" ] || return 0
+  major="${v% *}"; minor="${v#* }"
+  [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 44 ]; }
+}
 if G rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "## Git"
   echo
   echo "- Branch: \`$(G branch --show-current 2>/dev/null)\`"
-  if changes="$(G status --porcelain 2>/dev/null)"; then
-    echo "- Uncommitted changes: $(printf '%s' "$changes" | grep -c '') files"
+  if ! no_filters; then
+    echo "- Uncommitted changes: unknown, a git filter in the config could not be turned off"
+  elif old_partial_clone; then
+    echo "- Uncommitted changes: unknown, this partial clone could download missing files with this git (2.44 or later is needed)"
+  elif G status --porcelain -z --ignore-submodules=dirty > "$TMP/status.z" 2>/dev/null; then
+    # One entry per change. A rename or copy is followed by its old path, which
+    # is skipped. Untracked entries (??) are not compared, so no filter applies.
+    tr '\n\0' '\001\n' < "$TMP/status.z" | awk '
+      skip { skip = 0; next }
+      { xy = substr($0, 1, 2) }
+      xy ~ /[RC]/ { skip = 1 }
+      { print xy "\t" substr($0, 4) }
+    ' > "$TMP/status.txt"
+    : > "$TMP/status-filtered.txt"
+    if [ -s "$TMP/filters.txt" ]; then
+      awk -F'\t' '$1 != "??" { print $2 }' "$TMP/status.txt" | tr '\n\001' '\0\n' > "$TMP/status-paths.z"
+      if [ -s "$TMP/status-paths.z" ] &&
+         G check-attr -z --stdin filter < "$TMP/status-paths.z" > "$TMP/status-attr.z" 2>/dev/null; then
+        tr '\n\0' '\001\n' < "$TMP/status-attr.z" | awk '
+          NR == FNR { off[$0] = 1; next }
+          FNR % 3 == 1 { p = $0 }
+          FNR % 3 == 0 && ($0 in off) { print p }
+        ' "$TMP/filters.txt" - > "$TMP/status-filtered.txt"
+      fi
+    fi
+    total="$(grep -c '' < "$TMP/status.txt")"
+    filtered="$(grep -c '' < "$TMP/status-filtered.txt")"
+    if [ "$filtered" -gt 0 ]; then
+      echo "- Uncommitted changes: $((total - filtered)) files, and $filtered more use a git filter, such as Git LFS, and may not have changed (no filter is run, so they cannot be compared)"
+    else
+      echo "- Uncommitted changes: $total files"
+    fi
   else
     echo "- Uncommitted changes: unknown, \`git status\` failed"
   fi

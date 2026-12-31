@@ -21,30 +21,34 @@ export LC_ALL=C
 MAX="${PLAYBOOK_AUDIT_MAX:-15}"
 STRICT="${PLAYBOOK_AUDIT_STRICT:-0}"
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+# ------------------------------------------------------------ git, run safely
+# Git can start programs that a user's or repository's config names. No git
+# call in this script starts one:
+# - Hooks: the hooks folder is set to none, and nothing writes the index
+#   (GIT_OPTIONAL_LOCKS=0 and diff.autoRefreshIndex=false), so no hook fires.
+# - fsmonitor is off, and so are the pager, external diffs and textconv.
+# - Clean and process filters (Git LFS, git-crypt and others) are turned off
+#   by no_filters below. A changed file that uses one is left out and named,
+#   because without its filter git cannot tell whether it really changed.
+# - Submodules: their working trees are not checked and their changes are
+#   shown as commit ids only, so git never runs inside one, where the
+#   submodule's own config would apply.
+# - Partial clones: a missing file is not downloaded (GIT_NO_LAZY_FETCH, which
+#   git 2.44 and later honor). With an older git, a partial clone is refused.
+export GIT_OPTIONAL_LOCKS=0
+export GIT_NO_LAZY_FETCH=1
+G() {
+  git --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+      -c diff.autoRefreshIndex=false -c core.quotePath=false -c diff.noprefix=false \
+      -c diff.mnemonicPrefix=false -c diff.relative=false -c diff.interHunkContext=0 \
+      -c diff.suppressBlankEmpty=false -c color.ui=false "$@"
+}
+
+if ! G rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "diff-audit: not inside a git repository" >&2
   exit 2
 fi
-cd -- "$(git rev-parse --show-toplevel)" || exit 2
-
-EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-if [ -n "${1:-}" ]; then
-  case "$1" in
-    -*) echo "diff-audit: the base must be a branch, tag or commit, not an option: '$1'" >&2; exit 2 ;;
-  esac
-  BASE="$(git merge-base "$1" HEAD 2>/dev/null)"
-  if [ -z "$BASE" ]; then
-    echo "diff-audit: cannot find a merge base with '$1'" >&2
-    exit 2
-  fi
-  BASE_LABEL="merge base with $1 ($(git rev-parse --short "$BASE"))"
-elif git rev-parse --verify -q HEAD >/dev/null 2>&1; then
-  BASE="HEAD"
-  BASE_LABEL="HEAD ($(git rev-parse --short HEAD))"
-else
-  BASE="$EMPTY_TREE"
-  BASE_LABEL="empty tree (no commits yet)"
-fi
+cd -- "$(G rev-parse --show-toplevel)" || exit 2
 
 TMP="$(mktemp -d 2>/dev/null || mktemp -d -t iosplaybook)"
 if [ -z "$TMP" ] || [ ! -d "$TMP" ]; then
@@ -53,27 +57,89 @@ if [ -z "$TMP" ] || [ ! -d "$TMP" ]; then
 fi
 trap 'rm -rf "$TMP"' EXIT
 
+# no_filters: give every clean and process filter in the config an empty
+# command, and mark it not required, through GIT_CONFIG_COUNT so that a driver
+# name with any character in it is matched. Then check that each one is off.
+# The drivers turned off are listed in $TMP/filters.txt.
+no_filters() {
+  local key d i
+  i="${GIT_CONFIG_COUNT:-0}"
+  case "$i" in ''|*[!0-9]*) return 1 ;; esac
+  G config -z --name-only --get-regexp '^filter\..+\.(clean|process)$' 2>/dev/null \
+    | tr '\0' '\n' > "$TMP/filter-keys.txt"
+  while IFS= read -r key; do
+    d="${key#filter.}"
+    printf '%s\n' "${d%.*}"
+  done < "$TMP/filter-keys.txt" | sort -u > "$TMP/filters.txt"
+  while IFS= read -r d; do
+    export "GIT_CONFIG_KEY_$i=filter.$d.clean" "GIT_CONFIG_VALUE_$i="
+    i=$((i + 1))
+    export "GIT_CONFIG_KEY_$i=filter.$d.process" "GIT_CONFIG_VALUE_$i="
+    i=$((i + 1))
+    export "GIT_CONFIG_KEY_$i=filter.$d.required" "GIT_CONFIG_VALUE_$i=false"
+    i=$((i + 1))
+  done < "$TMP/filters.txt"
+  export GIT_CONFIG_COUNT="$i"
+  while IFS= read -r key; do
+    [ -z "$(G config --get "$key" 2>/dev/null)" ] || return 1
+  done < "$TMP/filter-keys.txt"
+}
+if ! no_filters; then
+  echo "diff-audit: a git filter in the config could not be turned off, so nothing was audited" >&2
+  exit 2
+fi
+
+PARTIAL=0
+if [ -n "$(G config --get extensions.partialClone 2>/dev/null)" ] ||
+   G config --bool --get-regexp '^remote\..+\.promisor$' 2>/dev/null | grep -q ' true$'; then
+  PARTIAL=1
+  gitv="$(G version 2>/dev/null | sed -n 's/^git version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+  vmajor="${gitv% *}"; vminor="${gitv#* }"
+  if [ -z "$gitv" ] || [ "$vmajor" -lt 2 ] || { [ "$vmajor" -eq 2 ] && [ "$vminor" -lt 44 ]; }; then
+    echo "diff-audit: this is a partial clone, and this git cannot be stopped from downloading missing files, so nothing was audited. Git 2.44 or later can." >&2
+    exit 2
+  fi
+fi
+
+EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+if [ -n "${1:-}" ]; then
+  case "$1" in
+    -*) echo "diff-audit: the base must be a branch, tag or commit, not an option: '$1'" >&2; exit 2 ;;
+  esac
+  BASE="$(G merge-base "$1" HEAD 2>/dev/null)"
+  if [ -z "$BASE" ]; then
+    echo "diff-audit: cannot find a merge base with '$1'" >&2
+    exit 2
+  fi
+  BASE_LABEL="merge base with $1 ($(G rev-parse --short "$BASE"))"
+elif G rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  BASE="HEAD"
+  BASE_LABEL="HEAD ($(G rev-parse --short HEAD))"
+else
+  BASE="$EMPTY_TREE"
+  BASE_LABEL="empty tree (no commits yet)"
+fi
+
 count_lines() { wc -l < "$1" | tr -d ' '; }
 
 # ------------------------------------------------------------- collect the diff
-# Every git call fixes the settings that change what the diff looks like, so a
-# user's or repository's config cannot shift paths or line numbers, and runs no
-# program from config: no external diff, no textconv filter, no fsmonitor hook.
-# If a call fails, the audit stops: a partial diff would look like a clean one.
-G() {
-  git -c core.quotePath=false -c core.fsmonitor=false -c diff.noprefix=false \
-      -c diff.mnemonicPrefix=false -c diff.relative=false -c diff.interHunkContext=0 \
-      -c diff.suppressBlankEmpty=false -c color.ui=false "$@"
-}
+# Every git call goes through G, which also fixes the settings that change what
+# the diff looks like, so a user's or repository's config cannot shift paths or
+# line numbers. If a call fails, the audit stops: a partial diff would look like
+# a clean one.
 collect() {  # collect <output file> <git arguments...>
   local out="$1"; shift
   if ! G "$@" > "$out" 2> "$TMP/git-error.txt"; then
     echo "diff-audit: could not read the changes ('git $1' failed), so nothing was audited:" >&2
     head -n 3 "$TMP/git-error.txt" >&2
+    if [ "$PARTIAL" -eq 1 ]; then
+      echo "This is a partial clone, and the audit does not download missing files." >&2
+    fi
     exit 2
   fi
 }
-DIFF_OPTS="--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/"
+SUB_OPTS="--ignore-submodules=dirty --submodule=short"
+DIFF_OPTS="--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ $SUB_OPTS"
 # shellcheck disable=SC2086
 collect "$TMP/diff.txt" diff $DIFF_OPTS -U0 "$BASE" -- .
 # The changed Swift files again with every line as context, so the secrets
@@ -83,12 +149,30 @@ collect "$TMP/diff-full.txt" diff $DIFF_OPTS -U1000000 "$BASE" -- '*.swift'
 # File names are collected with NUL delimiters, so any name is read whole. A
 # name that holds a newline or a tab cannot be carried in the line and tab
 # separated lists below, so it is counted and named as skipped instead.
-collect "$TMP/files.z" diff --name-only -z "$BASE" -- .
+# shellcheck disable=SC2086
+collect "$TMP/files.z" diff --name-only -z $SUB_OPTS "$BASE" -- .
 collect "$TMP/untracked.z" ls-files -z -o --exclude-standard
+# A changed tracked file whose filter attribute names a driver that no_filters
+# turned off is left out of the audit and named, since without the filter its
+# content cannot be compared. Untracked files are read as they are.
+: > "$TMP/filtered.txt"
+if [ -s "$TMP/filters.txt" ] && [ -s "$TMP/files.z" ]; then
+  collect "$TMP/attr.z" check-attr -z --stdin filter < "$TMP/files.z"
+  # check-attr -z prints path NUL attribute NUL value NUL for each path.
+  tr '\n\0' '\001\n' < "$TMP/attr.z" | awk '
+    NR == FNR { off[$0] = 1; next }
+    FNR % 3 == 1 { p = $0 }
+    FNR % 3 == 0 && ($0 in off) { print p }
+  ' "$TMP/filters.txt" - | sort -u > "$TMP/filtered.txt"
+fi
 SOH="$(printf '\001')"
 TAB="$(printf '\t')"
 # tr turns each newline inside a name into \001 and each NUL into a newline.
 tr '\n\0' '\001\n' < "$TMP/files.z" > "$TMP/files-all.txt"
+if [ -s "$TMP/filtered.txt" ]; then
+  awk 'NR == FNR { skip[$0] = 1; next } !($0 in skip)' "$TMP/filtered.txt" "$TMP/files-all.txt" > "$TMP/files-kept.txt"
+  mv "$TMP/files-kept.txt" "$TMP/files-all.txt"
+fi
 tr '\n\0' '\001\n' < "$TMP/untracked.z" > "$TMP/untracked-all.txt"
 cat "$TMP/files-all.txt" "$TMP/untracked-all.txt" | grep -E "[$SOH$TAB]" | sort -u > "$TMP/skipped.txt"
 grep -vE "[$SOH$TAB]" "$TMP/untracked-all.txt" > "$TMP/untracked.txt"
@@ -154,6 +238,10 @@ awk "$AWK_PATH"'
   /^ / && new ~ /\.swift$/ { printf "C\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
   /^\+/ { line++; next }
 ' "$TMP/diff-full.txt" >> "$TMP/lines.tsv"
+if [ -s "$TMP/filtered.txt" ]; then
+  awk -F'\t' 'NR == FNR { skip[$0] = 1; next } !($2 in skip)' "$TMP/filtered.txt" "$TMP/lines.tsv" > "$TMP/lines-kept.tsv"
+  mv "$TMP/lines-kept.tsv" "$TMP/lines.tsv"
+fi
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -s "$TMP/lines.tsv" -o "$TMP/lines.tsv"
 
 # Untracked Swift files count as fully added.
@@ -546,6 +634,17 @@ echo "- Files changed: $files_changed ($swift_changed Swift)"
 echo "- Swift lines: +$added -$removed"
 echo "- Blockers: $blockers, worth a look: $review, file notes: $filenotes"
 echo
+
+filtered="$(count_lines "$TMP/filtered.txt")"
+if [ "$filtered" -gt 0 ]; then
+  echo "Not audited: $filtered changed file(s) use a git filter, such as Git LFS or git-crypt. The audit runs no filter, and without it git cannot tell whether these files really changed, so they are not counted. Check them by hand:"
+  echo
+  head -n "$MAX" "$TMP/filtered.txt" | tr '\001' ' ' | sed -E 's/^(.*)$/- `\1`/'
+  if [ "$filtered" -gt "$MAX" ]; then
+    echo "- ... and $((filtered - MAX)) more"
+  fi
+  echo
+fi
 
 if [ "$files_changed" -eq 0 ]; then
   echo "No changes to audit."
