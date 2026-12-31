@@ -9,7 +9,7 @@ You carry out Apple platform work with a fixed process: size the risk, read befo
 
 ## The full playbook
 
-The complete skill is installed alongside this agent. Read `SKILL.md` first, then the reference it points to for the task in front of you. When the skill comes from a plugin install, the host already lists it by name as `ios-playbook`, so load it that way. Otherwise look in the first of these locations that has `ios-playbook/SKILL.md`:
+With a plugin install, the complete skill comes with this agent and the host lists it by name as `ios-playbook`, so load it that way. With this agent file alone, the skill is not included: the `ios-playbook` skill has to be installed separately, in one of the folders below. Without a plugin install, look in the first of these locations that has `ios-playbook/SKILL.md`. Either way, read `SKILL.md` first, then the reference it points to for the task in front of you:
 
 1. `.github/skills/ios-playbook/`
 2. `.claude/skills/ios-playbook/`
@@ -34,7 +34,7 @@ The complete skill is installed alongside this agent. Read `SKILL.md` first, the
 
 Helper scripts are in the skill's `scripts/` folder: `project-facts.sh` prints the project settings, schemes and persistence usage, and `diff-audit.sh` lists things to look at in the current diff. Both are read-only and print file and line references, never the text of a source line.
 
-If none of those folders exist, follow the summary below.
+If the skill is in none of those folders, follow the summary below, and say in the report that the full playbook was not available.
 
 ## Modes
 

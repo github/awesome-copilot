@@ -143,9 +143,10 @@ DIFF_OPTS="--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b
 # shellcheck disable=SC2086
 collect "$TMP/diff.txt" diff $DIFF_OPTS -U0 "$BASE" -- .
 # The changed Swift files again with every line as context, so the secrets
-# rule can follow a multi-line literal across lines this change kept.
+# rule can follow a multi-line literal across lines this change kept. File
+# extensions are matched in any case, so App/Main.SWIFT counts as Swift.
 # shellcheck disable=SC2086
-collect "$TMP/diff-full.txt" diff $DIFF_OPTS -U1000000 "$BASE" -- '*.swift'
+collect "$TMP/diff-full.txt" diff $DIFF_OPTS -U1000000 "$BASE" -- ':(icase)*.swift'
 # File names are collected with NUL delimiters, so any name is read whole. A
 # name that holds a newline or a tab cannot be carried in the line and tab
 # separated lists below, so it is counted and named as skipped instead.
@@ -235,7 +236,7 @@ awk "$AWK_PATH"'
   inhdr && /^\+\+\+ / { new = path(substr($0, 5), "b/"); next }
   /^@@ / { inhdr = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0; next }
   inhdr { next }
-  /^ / && new ~ /\.swift$/ { printf "C\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
+  /^ / && tolower(new) ~ /\.swift$/ { printf "C\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
   /^\+/ { line++; next }
 ' "$TMP/diff-full.txt" >> "$TMP/lines.tsv"
 if [ -s "$TMP/filtered.txt" ]; then
@@ -252,10 +253,12 @@ CONF_TEMPLATE_RE='(^|/|[.])(example|sample|template|dist|defaults)([.][^/]*)?$'
 # Untracked Swift and configuration files count as fully added, so a new file
 # gives the same hits whether it is staged or not. A file git ignores is not
 # read. A symlink is skipped, because it can point outside the repository.
-grep -E "[.]swift\$|$CONF_RE" "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
+# The name goes to awk through the environment, since awk -v would turn a
+# backslash in it into an escape.
+grep -iE "[.]swift\$|$CONF_RE" "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
   [ -L "$f" ] && continue
   [ -f "$f" ] || continue
-  awk -v f="$f" '{ printf "A\t%s\t%d\t%s\n", f, NR, $0 }' "$f"
+  F="$f" awk '{ printf "A\t%s\t%d\t%s\n", ENVIRON["F"], NR, $0 }' "$f"
 done >> "$TMP/lines.tsv"
 # Sorted by file and line, so tracked and untracked files are listed in the
 # same order.
@@ -461,7 +464,7 @@ secret_env() {  # secret_env <command...>: runs it with the secret patterns set
 # Matches added lines in Swift files.
 rule() {
   RE="$2" SKIP="${3:-yes}" awk -F'\t' "$AWK_CODE"'
-    $1 == "A" && $2 ~ /\.swift$/ {
+    $1 == "A" && tolower($2) ~ /\.swift$/ {
       text = code($0)
       if (ENVIRON["SKIP"] == "yes" && text ~ /^[[:space:]]*\/\//) next
       if (text ~ ENVIRON["RE"]) printf "`%s:%d`\n", $2, $3
@@ -506,7 +509,7 @@ in_preview() {  # in_preview <file> <line>: prints 1 if the line is in a preview
 while IFS= read -r hit; do
   f="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)`$/\1/')"
   n="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)`$/\2/')"
-  if printf '%s\n' "$f" | grep -qE '(Tests?/|Tests?[.]swift$|Preview Content/)' \
+  if printf '%s\n' "$f" | grep -qE '(Tests?/|Tests?[.][Ss][Ww][Ii][Ff][Tt]$|Preview Content/)' \
      || [ "$(in_preview "$f" "$n")" = 1 ]; then
     printf '%s\n' "$hit" >> "$TMP/r-forced-tests.txt"
   else
@@ -531,7 +534,7 @@ rule "$TMP/r-sleep.txt"       'Task[.]sleep|Thread[.]sleep|(^|[^A-Za-z0-9_.])u?s
 # that holds a quote. Comment lines count too.
 secret_env awk -F'\t' "$AWK_CODE
 $AWK_SECRET"'
-  ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
+  ($1 == "A" || $1 == "C") && tolower($2) ~ /\.swift$/ {
     text = code($0)
     h = track($2, $3, text)
     if ($1 != "A") next
@@ -569,10 +572,10 @@ secret_env env CONF_TEMPLATE_RE="$CONF_TEMPLATE_RE" CONF_RE="$CONF_RE" awk -F'\t
     else sub(/[[:space:]]#.*$/, "", v)
     return trim(v)
   }
-  $1 == "A" && $2 ~ ENVIRON["CONF_RE"] {
+  $1 == "A" && tolower($2) ~ ENVIRON["CONF_RE"] {
     t = code($0)
     xc = ($2 ~ /[.]xcconfig$/)
-    tmpl = ($2 ~ ENVIRON["CONF_TEMPLATE_RE"])
+    tmpl = (tolower($2) ~ ENVIRON["CONF_TEMPLATE_RE"])
     sub(/^[[:space:]]*(#+|\/\/+)[[:space:]]*/, "", t)
     sub(/^export[[:space:]]+/, "", t)
     # An .xcconfig condition such as [config=Debug] holds a "=" of its own.
@@ -601,7 +604,7 @@ awk -F'\t' "$AWK_CODE"'
     while (match(s, re)) { out = out substr(s, 1, RSTART + RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
     return out s
   }
-  $1 == "A" && $2 ~ /\.swift$/ {
+  $1 == "A" && tolower($2) ~ /\.swift$/ {
     text = code($0)
     if (text ~ /^[[:space:]]*\/\//) next
     probe = nokw(nokw(text, "try"), "as")
@@ -622,8 +625,8 @@ awk -F'\t' "$AWK_CODE"'
     }
     return ""
   }
-  $2 !~ /\.swift$/ { next }
-  $2 !~ /Tests?\// && $2 !~ /Tests?\.swift$/ { next }
+  tolower($2) !~ /\.swift$/ { next }
+  $2 !~ /Tests?\// && $2 !~ /Tests?\.[Ss][Ww][Ii][Ff][Tt]$/ { next }
   { name = fname(code($0)); if (name == "") next }
   $1 == "A" { added[$2 SUBSEP name] = 1; next }
   $1 == "D" { removed[++count] = $2 SUBSEP name; was[count] = $3 }
@@ -639,8 +642,8 @@ awk -F'\t' "$AWK_CODE"'
 
 # Changed Swift files that declare @Model types, or did before this change.
 # A deleted file, or a removed @Model line, counts too.
-awk -F'\t' '$2 ~ /\.swift$/ { print $2 }' "$TMP/lines.tsv" | sort -u > "$TMP/changed-swift.txt"
-awk -F'\t' "$AWK_CODE"'$2 ~ /\.swift$/ && code($0) ~ /@Model([^A-Za-z]|$)/ { print $2 }' \
+awk -F'\t' 'tolower($2) ~ /\.swift$/ { print $2 }' "$TMP/lines.tsv" | sort -u > "$TMP/changed-swift.txt"
+awk -F'\t' "$AWK_CODE"'tolower($2) ~ /\.swift$/ && code($0) ~ /@Model([^A-Za-z]|$)/ { print $2 }' \
   "$TMP/lines.tsv" > "$TMP/models-raw.txt"
 while IFS= read -r f; do
   [ -L "$f" ] && continue
@@ -652,14 +655,52 @@ done < "$TMP/changed-swift.txt"
 sort -u "$TMP/models-raw.txt" | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-models.txt"
 
 # Files where a mistake fails late: at signing, review or release.
-grep -E 'project[.]pbxproj$|[.]entitlements$|Info[.]plist$|PrivacyInfo[.]xcprivacy$|[.]xcconfig$|Package[.]swift$|Package[.]resolved$|[.]xcscheme$|[.]xctestplan$|(^|/)Podfile|[.]github/workflows/|(^|/)fastlane/|ExportOptions[.]plist$' \
+grep -iE 'project[.]pbxproj$|[.]entitlements$|Info[.]plist$|PrivacyInfo[.]xcprivacy$|[.]xcconfig$|Package[.]swift$|Package[.]resolved$|[.]xcscheme$|[.]xctestplan$|(^|/)Podfile|[.]github/workflows/|(^|/)fastlane/|ExportOptions[.]plist$' \
   "$TMP/files.txt" 2>/dev/null > "$TMP/f-sensitive-raw.txt"
 # A .env file that is not a template is sensitive too.
-grep -E '(^|/)[.]env([.][^/]*)?$|[^/][.]env$' "$TMP/files.txt" 2>/dev/null \
-  | grep -vE "$CONF_TEMPLATE_RE" >> "$TMP/f-sensitive-raw.txt"
+grep -iE '(^|/)[.]env([.][^/]*)?$|[^/][.]env$' "$TMP/files.txt" 2>/dev/null \
+  | grep -viE "$CONF_TEMPLATE_RE" >> "$TMP/f-sensitive-raw.txt"
 sort -u "$TMP/f-sensitive-raw.txt" | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-sensitive.txt"
 
 # ---------------------------------------------------------------------- output
+# Names are printed escaped, C-style, so that no control character in a name
+# reaches the output and a backtick cannot end the code span: a backslash as
+# \\, a backtick as \140, a tab, newline or carriage return as \t, \n or \r,
+# and any other control character as \ooo. In the lists, \001 stands for a
+# newline in a name, so it is shown as \n.
+AWK_ESC='BEGIN {
+  for (i = 1; i < 32; i++) E[sprintf("%c", i)] = sprintf("\\%03o", i)
+  E[sprintf("%c", 127)] = "\\177"
+  E["\t"] = "\\t"; E["\n"] = "\\n"; E["\r"] = "\\r"; E["\001"] = "\\n"
+}
+function esc(s,   out, i, c, n) {
+  out = ""; n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") out = out "\\\\"
+    else if (c == "`") out = out "\\140"
+    else if (c in E) out = out E[c]
+    else out = out c
+  }
+  return out
+}'
+# esc_items: escape the name in each list item: "`name:line`", "`name`, line
+# N before this change" or "`name`". A bare name is wrapped in backticks.
+esc_items() {
+  awk "$AWK_ESC"'
+    substr($0, 1, 1) == "`" && match($0, /:[0-9]+`$/) {
+      print "`" esc(substr($0, 2, RSTART - 2)) substr($0, RSTART); next
+    }
+    substr($0, 1, 1) == "`" && match($0, /`, line [0-9]+ before this change$/) {
+      print "`" esc(substr($0, 2, RSTART - 2)) substr($0, RSTART); next
+    }
+    substr($0, 1, 1) == "`" && length($0) > 1 && substr($0, length($0)) == "`" {
+      print "`" esc(substr($0, 2, length($0) - 2)) "`"; next
+    }
+    { print "`" esc($0) "`" }
+  '
+}
+
 section() {  # section <title> <file> <advice>
   local n
   n="$(count_lines "$2")"
@@ -668,7 +709,7 @@ section() {  # section <title> <file> <advice>
   echo
   echo "$3"
   echo
-  head -n "$MAX" "$2" | sed 's/^/- /'
+  head -n "$MAX" "$2" | esc_items | sed 's/^/- /'
   if [ "$n" -gt "$MAX" ]; then
     echo "- ... and $((n - MAX)) more"
   fi
@@ -685,12 +726,14 @@ total() {  # total <file>... : sum of line counts
 
 files_changed="$(( $(count_lines "$TMP/files.txt") + $(count_lines "$TMP/skipped.txt") ))"
 swift_changed="$(count_lines "$TMP/changed-swift.txt")"
-added="$(awk -F'\t' '$1 == "A" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
-removed="$(awk -F'\t' '$1 == "D" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
+added="$(awk -F'\t' '$1 == "A" && tolower($2) ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
+removed="$(awk -F'\t' '$1 == "D" && tolower($2) ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
 
 blockers="$(total "$TMP/b-silencers.txt" "$TMP/b-forced.txt" "$TMP/b-lint.txt" "$TMP/b-disabled.txt" "$TMP/b-removed-tests.txt")"
 review="$(total "$TMP/r-forced-tests.txt" "$TMP/r-unwrap.txt" "$TMP/r-legacy.txt" "$TMP/r-tasks.txt" "$TMP/r-debug.txt" "$TMP/r-todo.txt" "$TMP/r-fatal.txt" "$TMP/r-sleep.txt" "$TMP/r-secrets.txt" "$TMP/r-conf-secrets.txt")"
 filenotes="$(total "$TMP/f-models.txt" "$TMP/f-sensitive.txt")"
+filtered="$(count_lines "$TMP/filtered.txt")"
+skipped="$(count_lines "$TMP/skipped.txt")"
 
 echo "# Diff audit"
 echo
@@ -698,13 +741,15 @@ echo "- Compared with: $BASE_LABEL"
 echo "- Files changed: $files_changed ($swift_changed Swift)"
 echo "- Swift lines: +$added -$removed"
 echo "- Blockers: $blockers, worth a look: $review, file notes: $filenotes"
+if [ $((filtered + skipped)) -gt 0 ]; then
+  echo "- Not audited: $((filtered + skipped))"
+fi
 echo
 
-filtered="$(count_lines "$TMP/filtered.txt")"
 if [ "$filtered" -gt 0 ]; then
   echo "Not audited: $filtered changed file(s) use a git filter, such as Git LFS or git-crypt. The audit runs no filter, and without it git cannot tell whether these files really changed, so they are not counted. Check them by hand:"
   echo
-  head -n "$MAX" "$TMP/filtered.txt" | tr '\001' ' ' | sed -E 's/^(.*)$/- `\1`/'
+  head -n "$MAX" "$TMP/filtered.txt" | esc_items | sed 's/^/- /'
   if [ "$filtered" -gt "$MAX" ]; then
     echo "- ... and $((filtered - MAX)) more"
   fi
@@ -719,9 +764,13 @@ fi
 echo "Each hit is a file and line. The audit never prints the text of a line, so open each one to read it."
 echo
 
-skipped="$(count_lines "$TMP/skipped.txt")"
 if [ "$skipped" -gt 0 ]; then
-  echo "Not audited: $skipped changed file(s) have a newline or a tab in the name, which this script cannot read. Check them by hand."
+  echo "Not audited: $skipped changed file(s) have a newline or a tab in the name, which this script cannot read. Check them by hand:"
+  echo
+  head -n "$MAX" "$TMP/skipped.txt" | esc_items | sed 's/^/- /'
+  if [ "$skipped" -gt "$MAX" ]; then
+    echo "- ... and $((skipped - MAX)) more"
+  fi
   echo
 fi
 
@@ -765,7 +814,11 @@ if [ "$filenotes" -gt 0 ]; then
 fi
 
 if [ "$blockers" -eq 0 ] && [ "$review" -eq 0 ] && [ "$filenotes" -eq 0 ]; then
-  echo "No flags. Still read the diff top to bottom: this script only knows patterns."
+  if [ $((filtered + skipped)) -gt 0 ]; then
+    echo "No flags in the files the audit could read. $((filtered + skipped)) changed file(s) were not audited, so check them by hand before reporting a clean result. Still read the diff top to bottom: this script only knows patterns."
+  else
+    echo "No flags. Still read the diff top to bottom: this script only knows patterns."
+  fi
   echo
 fi
 

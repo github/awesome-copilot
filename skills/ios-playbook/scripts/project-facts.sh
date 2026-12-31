@@ -51,6 +51,28 @@ find_files() {
 
 count_lines() { wc -l < "$1" | tr -d ' '; }
 
+# Names are printed escaped, C-style, so that no control character in a name
+# reaches the output and a backtick cannot end a code span: a backslash as
+# \\, a backtick as \140, a tab or carriage return as \t or \r, and any other
+# control character as \ooo.
+AWK_ESC='BEGIN {
+  for (i = 1; i < 32; i++) E[sprintf("%c", i)] = sprintf("\\%03o", i)
+  E[sprintf("%c", 127)] = "\\177"
+  E["\t"] = "\\t"; E["\r"] = "\\r"
+}
+function esc(s,   out, i, c, n) {
+  out = ""; n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") out = out "\\\\"
+    else if (c == "`") out = out "\\140"
+    else if (c in E) out = out E[c]
+    else out = out c
+  }
+  return out
+}'
+esc_lines() { awk "$AWK_ESC"'{ print esc($0) }'; }
+
 # show <file>: up to MAX lines as a Markdown list, then how many were left out.
 show() {
   local n
@@ -63,6 +85,12 @@ show() {
   if [ "$n" -gt "$MAX" ]; then
     echo "- ... and $((n - MAX)) more"
   fi
+}
+
+# show_paths <file>: show for a list of paths, each one escaped.
+show_paths() {
+  esc_lines < "$1" > "$1.shown"
+  show "$1.shown"
 }
 
 # grep_list <list file> <extended regex>: file<\001>line:text for every match.
@@ -80,14 +108,29 @@ grep_files() {
 }
 
 # as_refs [label]: turn grep_list's file<\001>line:text into "`file:line`", with
-# the fixed label after it when one is given. The text is dropped, and a line
-# that does not have that shape is dropped too, so no source text is printed.
+# the name escaped and the fixed label after it when one is given. The text is
+# dropped, and a line that does not have that shape is dropped too, so no
+# source text is printed.
 as_refs() {
-  sed -nE "s/^([^$SOH]+)$SOH([0-9]+):.*\$/\`\1:\2\`${1:+ $1}/p"
+  LABEL="${1:-}" awk -F"$SOH" "$AWK_ESC"'
+    NF >= 2 && $1 != "" && match($2, /^[0-9]+:/) {
+      printf "`%s:%s`", esc($1), substr($2, 1, RLENGTH - 1)
+      if (ENVIRON["LABEL"] != "") printf " %s", ENVIRON["LABEL"]
+      printf "\n"
+    }
+  '
 }
 
-find_files -type f -name '*.swift' > "$TMP/swift.txt"
-find_files -type f \( -name 'project.pbxproj' -o -name '*.xcconfig' \) > "$TMP/settings.txt"
+# Extensions are matched in any case, so App/Main.SWIFT counts as Swift.
+find_files -type f -iname '*.swift' > "$TMP/swift.txt"
+find_files -type f \( -name 'project.pbxproj' -o -iname '*.xcconfig' \) > "$TMP/settings.txt"
+# Paths that find_files leaves out because of their name are counted, so the
+# report can say the lists are incomplete.
+find . \( -name .git -o -name .build -o -name DerivedData -o -name Pods \
+          -o -name Carthage -o -name node_modules -o -name .swiftpm \
+          -o -name xcuserdata -o -name SourcePackages \) -prune \
+       -o \( -name "*$NL*" -o -name "*$SOH*" \) -print -prune 2>/dev/null \
+  | grep -c '^\./' > "$TMP/odd-names.txt" || true
 find_files -type f -name 'Package.swift' > "$TMP/packages.txt"
 find_files -type d -name '*.xcodeproj' > "$TMP/projects.txt"
 find_files -type d -name '*.xcworkspace' | grep -v '\.xcodeproj/' > "$TMP/workspaces.txt"
@@ -96,8 +139,13 @@ find_files -type f -name '*.xctestplan' > "$TMP/testplans.txt"
 
 echo "# Project facts"
 echo
-echo "Root: \`$(pwd)\`"
+echo "Root: \`$(pwd | esc_lines)\`"
 echo
+odd_names="$(cat "$TMP/odd-names.txt")"
+if [ "${odd_names:-0}" -gt 0 ]; then
+  echo "Note: $odd_names path(s) have a newline in the name, or another character that the lists cannot carry, so they are left out of the lists below. Check them by hand."
+  echo
+fi
 if [ -s "$TMP/find-errors.txt" ]; then
   echo "Note: $(count_lines "$TMP/find-errors.txt") path(s) under the root could not be read, so the lists below may be incomplete. Check the folder permissions before relying on them."
   echo
@@ -107,13 +155,13 @@ fi
 echo "## Workspaces, projects and packages"
 echo
 echo "Workspaces:"
-show "$TMP/workspaces.txt"
+show_paths "$TMP/workspaces.txt"
 echo
 echo "Xcode projects:"
-show "$TMP/projects.txt"
+show_paths "$TMP/projects.txt"
 echo
 echo "Swift packages (Package.swift):"
-show "$TMP/packages.txt"
+show_paths "$TMP/packages.txt"
 echo
 for f in project.yml Project.swift Tuist.swift; do
   if [ -f "$f" ]; then
@@ -251,7 +299,7 @@ if [ -s "$TMP/packages.txt" ]; then
   echo "## Package manifests"
   echo
   head -n 8 "$TMP/packages.txt" | while IFS= read -r pkg; do
-    echo "\`$pkg\`:"
+    echo "\`$(printf '%s\n' "$pkg" | esc_lines)\`:"
     grep -nE -- 'swift-tools-version|platforms[[:space:]]*:|\.(iOS|macOS|visionOS|watchOS|tvOS|macCatalyst)\(|swiftLanguageModes|swiftLanguageVersions|swiftLanguageMode\(|defaultIsolation|enableUpcomingFeature|enableExperimentalFeature|strictConcurrency|unsafeFlags' "$pkg" 2>/dev/null \
       | manifest_line | head -n "$MAX"
     echo
@@ -270,10 +318,10 @@ echo "## Schemes and test plans"
 echo
 echo "Shared schemes:"
 sed -E 's|.*/||; s|\.xcscheme$||' "$TMP/schemes.txt" | sort -u > "$TMP/scheme-names.txt"
-show "$TMP/scheme-names.txt"
+show_paths "$TMP/scheme-names.txt"
 echo
 echo "Test plans:"
-show "$TMP/testplans.txt"
+show_paths "$TMP/testplans.txt"
 echo
 echo "Schemes that are not shared, and package schemes, only show up in \`xcodebuild -list\`."
 echo
@@ -336,7 +384,7 @@ if [ "$swift_total" -gt 0 ]; then
   find_files -type d -name '*.xcdatamodeld' > "$TMP/datamodels.txt"
   if [ -s "$TMP/datamodels.txt" ]; then
     echo "Core Data models:"
-    show "$TMP/datamodels.txt"
+    show_paths "$TMP/datamodels.txt"
     echo
   fi
   if [ -s "$TMP/models.txt" ] && [ ! -s "$TMP/versioned.txt" ]; then
@@ -386,7 +434,7 @@ find_files -type d \( -name '*Tests' -o -name '*UITests' \) > "$TMP/testdirs.txt
 echo "## Tests"
 echo
 echo "Test folders:"
-show "$TMP/testdirs.txt"
+show_paths "$TMP/testdirs.txt"
 echo
 
 # -------------------------------------------------------------------- tooling

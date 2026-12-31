@@ -10,7 +10,7 @@ Evidence:
   5 Concurrency: <new diagnostics or "none">, Thread Sanitizer on <suites>: <result>
   6 UI walk: <what was walked, under which conditions>
   7 Previews: <compile | rendered for which views>
-  8 Diff audit: <N> flags, each explained below or fixed
+  8 Diff audit: <N> flags, each explained below or fixed. Files it did not audit: <N>, each checked by hand or listed under Not verified
   9 Full suite: <N> executed, <N> failed (<same as baseline | new>)
 
 Not verified:
