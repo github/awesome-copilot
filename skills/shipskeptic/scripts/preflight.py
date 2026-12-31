@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -57,6 +57,10 @@ COMMAND_HINT = re.compile(
 )
 WORKFLOW_RUN_KEY = re.compile(
     r"^(?P<indent>[^\S\r\n]*)(?:-[^\S\r\n]+)?(?P<key>run):(?P<value>.*)$"
+)
+WORKFLOW_KEY = re.compile(
+    r"^(?P<indent>[^\S\r\n]*)(?:-[^\S\r\n]+)?"
+    r"(?P<key>[A-Za-z0-9_.-]+):(?P<value>.*)$"
 )
 BLOCK_SCALAR = re.compile(
     r"^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)[^\S\r\n]*(?:#.*)?$"
@@ -376,7 +380,7 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
     markdown_images = re.findall(
         r"""!\[([^\[\]]*)\]\([ \t]*
         (?:
-            <([^>\r\n]+)>
+            <([^<>\r\n]+)>
             |
             ([^()\s]+)
         )
@@ -623,28 +627,55 @@ def first_runnable_command(blocks: Iterable[str]) -> Optional[str]:
 
 def workflow_has_runnable_step(text: str) -> bool:
     lines = text.splitlines()
+    stack: list[tuple[int, str]] = []
+    block_scalar_column: Optional[int] = None
     for index, line in enumerate(lines):
-        match = WORKFLOW_RUN_KEY.match(line)
-        if not match:
+        if block_scalar_column is not None:
+            if not line.strip():
+                continue
+            indent = len(line) - len(line.lstrip(" \t"))
+            if indent > block_scalar_column:
+                continue
+            block_scalar_column = None
+
+        key_match = WORKFLOW_KEY.match(line)
+        if not key_match:
             continue
-        raw_value = match.group("value").lstrip(" \t")
-        if BLOCK_SCALAR.fullmatch(raw_value):
-            key_column = match.start("key")
-            cursor = index + 1
-            while cursor < len(lines):
-                candidate = lines[cursor]
-                if not candidate.strip():
+        key_column = key_match.start("key")
+        while stack and stack[-1][0] >= key_column:
+            stack.pop()
+        key = key_match.group("key")
+        raw_value = key_match.group("value").lstrip(" \t")
+
+        match = WORKFLOW_RUN_KEY.match(line)
+        parents = [name for _, name in stack]
+        if (
+            match
+            and key == "run"
+            and parents
+            and parents[-1] == "steps"
+            and "jobs" in parents
+        ):
+            if BLOCK_SCALAR.fullmatch(raw_value):
+                cursor = index + 1
+                while cursor < len(lines):
+                    candidate = lines[cursor]
+                    if not candidate.strip():
+                        cursor += 1
+                        continue
+                    indent = len(candidate) - len(candidate.lstrip(" \t"))
+                    if indent <= key_column:
+                        break
+                    content = candidate.strip()
+                    if content and not content.startswith("#"):
+                        return True
                     cursor += 1
-                    continue
-                indent = len(candidate) - len(candidate.lstrip(" \t"))
-                if indent <= key_column:
-                    break
-                content = candidate.strip()
-                if content and not content.startswith("#"):
-                    return True
-                cursor += 1
-        elif _yaml_scalar_value(raw_value):
-            return True
+            elif _yaml_scalar_value(raw_value):
+                return True
+
+        stack.append((key_column, key))
+        if BLOCK_SCALAR.fullmatch(raw_value):
+            block_scalar_column = key_column
     return False
 
 

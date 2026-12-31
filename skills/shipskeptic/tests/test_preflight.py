@@ -403,6 +403,14 @@ class ScanTests(unittest.TestCase):
                 '<img alt="Output" src="docs/demo.svg">', files
             )
         )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![Output](<https://example.com/a<b>)", files
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual("![Output](<" * 20_000, files)
+        )
 
     def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
         token = "ghp_" + ("A" * 24)
@@ -610,6 +618,10 @@ class ScanTests(unittest.TestCase):
             "jobs:\n  test:\n    steps:\n      - run: ''\n",
             "jobs:\n  test:\n    steps:\n      - run: null\n",
             "jobs:\n  test:\n    steps:\n      - run: |\n          # comment only\n",
+            "jobs:\n  call:\n    uses: example/repo/.github/workflows/ci.yml@main\n"
+            "    env:\n      run: setting\n",
+            "jobs:\n  test:\n    steps:\n      - name: Demo\n"
+            "        env:\n          run: setting\n",
         )
         for workflow in empty_workflows:
             with self.subTest(workflow=workflow):
