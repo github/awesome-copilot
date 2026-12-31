@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.6"
+  version: "1.2.7"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -204,16 +204,29 @@ BEGIN
     RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
     RETURN;
 END;
+-- Phase A runs here as its own batch and ends with RETURN; (freeze +
+-- preview + approval). Phase B is a separate batch in the same session,
+-- run only after approval.
+RETURN;
+-- Phase B batch: repeat the guard at the very start of EVERY Phase B
+-- batch, immediately before changing session settings or beginning the
+-- transaction. A caller or connection pool can open a transaction (or
+-- enable implicit transactions) during the approval pause or between
+-- batches; refuse it the same safe way (RAISERROR + RETURN, never
+-- rolling back the caller's work).
+IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
+BEGIN
+    RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
+    RETURN;
+END;
 -- Capture session settings before changing them; restore on every exit path.
 DECLARE @OrigLockTimeout int = @@LOCK_TIMEOUT;
 DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0 END;
 SET LOCK_TIMEOUT 2000;
 SET XACT_ABORT ON;
 BEGIN TRY
--- Phase A (separate batch, ends with RETURN;): freeze the approved keys + values. Frozen scope: #ApprovedKeys is the entire approved scope — rows that become eligible after Phase A are NOT included and need a fresh preview and approval.
--- into #ApprovedKeys (Id, ApprovedStatus, ApprovedCreatedAt), show count and
--- sample, get approval. Phase B below runs only after that approval, as its
--- own batch in the same session — never in the same executable batch as A. Phase B joins only #ApprovedKeys and must never re-run the eligibility predicate to pick up newly eligible rows.
+-- Phase B write: join only the frozen #ApprovedKeys (the entire approved
+-- scope); rows that became eligible after approval are excluded.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 BEGIN TRAN;
 -- Re-validate inside the transaction. If this errors (e.g. lock timeout),
@@ -279,6 +292,8 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - Approving a count, then writing rows that were never in the preview.
 - One unbounded `UPDATE` over millions of rows in a single transaction.
 - Batching inside a caller-owned transaction and assuming locks release per batch.
+- Checking the transaction state only before Phase A, then running Phase B
+  batches without repeating the guard.
 - Trial-running DDL or a write in production trusting rollback (or an actual
   plan) to undo it.
 - `MERGE` from a source with duplicate keys and no unique constraint on the target.
@@ -314,7 +329,7 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
       same session, only after approval.
 - [ ] Approved keys and predicate/sample values frozen; revalidated exactly
       under lock; rowcount asserted.
-- [ ] Lock timeout set; explicit transaction; no caller-owned or implicit
+- [ ] Lock timeout set; explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
       transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
 - [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
       no production trial run relying on rollback.
