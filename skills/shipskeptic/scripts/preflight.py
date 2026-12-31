@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.18"
+VERSION = "0.4.19"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -97,7 +97,8 @@ SECRET_NAMES = (
     r"""pgpassword|mysql_pwd|"""
     r"""api[-_]?key|openai[-_]?key|access[-_]?key|private[-_]?key|"""
     r"""signing[-_]?key|encryption[-_]?key|oauth2[-_]?bearer|token|"""
-    r"""auth(?![A-Za-z0-9_-]))"""
+    r"""auth(?![A-Za-z0-9_-])|"""
+    r"""(?:[A-Za-z0-9-]+[_-])?(?:pass|pwd|otp))"""
 )
 SECRET_NAME_ONLY = re.compile(rf"(?i)^{SECRET_NAMES}$")
 REDIRECTION_OPERATORS = ("&>>", "&>", ">>", ">|", ">&", "<&", "<<<", "<<-", "<<", "<", ">")
@@ -252,6 +253,12 @@ DOCKER_PASSWORD_OPTION = re.compile(
         |
         --password(?![A-Za-z0-9_-])
     )"""
+)
+OPENSSL_PASSWORD_OPTION = re.compile(
+    r"""(?ix)(?<![\w-])-pass(?:in|out)?(?=[\s=]|[^\s-])"""
+)
+SSH_KEYGEN_PASSWORD_OPTION = re.compile(
+    r"""(?ix)(?<![\w-])-N(?=[\s=]|[^\s-])"""
 )
 CURL_SHORT_VALUE_OPTIONS = set("AbCdDeEFHKmoPQrTtuUwxXyYz")
 CURL_LONG_CREDENTIAL_OPTIONS = {
@@ -1355,6 +1362,82 @@ def _command_name(
     return token[0] if token is not None else None
 
 
+def _python_module_name(command_text: str, depth: int = 0) -> Optional[str]:
+    records = _shell_word_records(command_text, depth)
+    if records is None:
+        return None
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            return None
+        if not decoded.startswith("-") or decoded == "-":
+            return None
+        if decoded == "-m":
+            if index + 1 >= len(records):
+                return None
+            return _command_basename(records[index + 1][2])
+        if decoded.startswith("--"):
+            index += 1
+            continue
+        flags = decoded[1:]
+        module_offset = flags.find("m")
+        if module_offset >= 0:
+            suffix = flags[module_offset + 1 :]
+            if suffix:
+                return _command_basename(suffix.lstrip("="))
+            if index + 1 < len(records):
+                return _command_basename(records[index + 1][2])
+            return None
+        if flags and flags[-1] in {"W", "X"}:
+            index += 2
+        else:
+            index += 1
+    return None
+
+
+def _xargs_uses_stdin_credentials(
+    segment: str,
+    command_text: str,
+    command_start: int,
+    depth: int = 0,
+) -> bool:
+    prefix_records = _shell_word_records(segment[:command_start], depth)
+    if prefix_records is None:
+        return True
+    if not any(
+        _command_basename(record[2]) == "xargs"
+        for record in prefix_records
+    ):
+        return False
+    prefix_words = [record[2] for record in prefix_records]
+    markers: list[str] = []
+    for index, word in enumerate(prefix_words):
+        lowered = word.lower()
+        if word == "-I":
+            if index + 1 < len(prefix_words):
+                markers.append(prefix_words[index + 1])
+        elif word.startswith("-I") and len(word) > 2:
+            markers.append(word[2:].lstrip("="))
+        elif lowered in {"-i", "--replace"}:
+            markers.append("{}")
+        elif lowered.startswith("--replace="):
+            markers.append(word.split("=", 1)[1])
+        elif lowered.startswith("-i") and len(word) > 2:
+            markers.append(word[2:])
+    sentinel = "LOGICAL_XARGS_STDIN_SENTINEL"
+    for marker in dict.fromkeys(markers):
+        if not marker or marker not in command_text:
+            continue
+        transformed = command_text.replace(marker, sentinel)
+        redacted = _redact_command_segment(transformed, depth + 1)
+        if sentinel not in redacted:
+            return True
+    appended = command_text + " " + sentinel
+    redacted = _redact_command_segment(appended, depth + 1)
+    return sentinel not in redacted
+
+
 def _apply_text_edits(
     text: str, edits: list[tuple[int, int, str]]
 ) -> Optional[str]:
@@ -1902,10 +1985,35 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
             )
             return prefix + redacted
         return prefix + generic_redacted
+    if command == "helm":
+        login_records = _shell_word_records(generic_redacted, depth + 1)
+        if login_records is None:
+            return _whole_segment_redaction(segment)
+        words = [record[2].lower() for record in login_records]
+        if "registry" in words and "login" in words:
+            redacted = _redact_option_word_values(
+                generic_redacted,
+                {"--password"},
+                {"p"},
+                depth=depth + 1,
+            )
+            if redacted is None:
+                return _whole_segment_redaction(segment)
+            return prefix + redacted
+        return prefix + generic_redacted
     if command == "npm":
-        return prefix + _redact_option_values(
-            generic_redacted, NPM_AUTH_TOKEN_OPTION, depth + 1
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            {"--otp"},
+            set(),
+            depth=depth + 1,
         )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        redacted = _redact_option_values(
+            redacted, NPM_AUTH_TOKEN_OPTION, depth + 1
+        )
+        return prefix + redacted
     if command == "aws":
         redacted = _redact_aws_configure_set(generic_redacted, depth + 1)
         if redacted is None:
@@ -1937,7 +2045,20 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         if redacted is None:
             return _whole_segment_redaction(segment)
         return prefix + redacted
-    if command in {"twine", "az"}:
+    if command == "openssl":
+        return prefix + _redact_option_values(
+            generic_redacted, OPENSSL_PASSWORD_OPTION, depth + 1
+        )
+    if command == "ssh-keygen":
+        return prefix + _redact_option_values(
+            generic_redacted, SSH_KEYGEN_PASSWORD_OPTION, depth + 1
+        )
+    python_module = (
+        _python_module_name(command_text, depth + 1)
+        if command in {"python", "python3"}
+        else None
+    )
+    if command in {"twine", "az"} or python_module in {"twine", "az"}:
         redacted = _redact_option_word_values(
             generic_redacted,
             {"--password"},
@@ -1963,6 +2084,10 @@ def _uses_password_stdin(
         return False
     command = resolved_command
     command_text = segment[command_start:]
+    if _xargs_uses_stdin_credentials(
+        segment, command_text, command_start, depth + 1
+    ):
+        return True
     if command in SHELL_INTERPRETERS:
         valid, operand_range = _shell_command_operand_range(command_text, depth)
         if not valid or operand_range is None:
@@ -2217,8 +2342,21 @@ def _shell_group_records(
     ]
 
 
+def _is_comment_only_segment(segment: str) -> bool:
+    stripped = [line.strip() for line in segment.splitlines() if line.strip()]
+    return bool(stripped) and all(line.startswith("#") for line in stripped)
+
+
+def _strip_shell_comment_lines(text: str) -> str:
+    return re.sub(r"(?m)(^|[ \t;&|(){}])#[^\n]*", r"\1", text)
+
+
 def _is_pipeline_separator(gap: str) -> bool:
-    compact = re.sub(r"[\s{}()]+", "", gap)
+    compact = re.sub(
+        r"[\s{}()]+",
+        "",
+        _strip_shell_comment_lines(gap),
+    )
     if compact in {"|", "|&"}:
         return True
     if compact.endswith("|&"):
@@ -2360,8 +2498,16 @@ def _redact_command_credentials(text: str, depth: int = 0) -> str:
             for member in group_members.get(group_id, ()):
                 add_redaction(member)
         previous = index - 1
+        current_start = segments[index][0]
+        while (
+            previous >= 0
+            and _is_comment_only_segment(
+                text[segments[previous][0] : segments[previous][1]]
+            )
+        ):
+            previous -= 1
         if previous >= 0 and _is_pipeline_separator(
-            text[segments[previous][1] : segments[previous + 1][0]]
+            text[segments[previous][1] : current_start]
         ):
             add_redaction(previous)
 
@@ -2945,8 +3091,6 @@ def is_release_evidence_file(path: str) -> bool:
 
 TEST_CONTENT = re.compile(
     r"""(?ix)(?:
-        (?:^|[\s;])(?:import|from)[ \t]+(?:pytest|unittest)\b
-        |
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
         (?:^|\s)class[ \t]+(?:Test|\w*Tests?)\b
@@ -3292,23 +3436,35 @@ def _mark_inline_code_spans(text: str, mask: bytearray) -> None:
         )
 
 
-def _readme_code_mask(text: str) -> bytearray:
-    ranges = _markdown_fenced_line_ranges(text)
-    ranges.extend(
-        (start, end) for start, end, _, _ in _rst_code_block_records(text)
-    )
+def _readme_code_mask(
+    text: str, format_hint: Optional[str] = None
+) -> bytearray:
+    format_kind = format_hint or readme_format(None, text)
+    if format_kind == "rst":
+        ranges = [
+            (start, end)
+            for start, end, _, _ in _rst_code_block_records(text)
+        ]
+    else:
+        ranges = _markdown_fenced_line_ranges(text)
     mask = _line_mask(text, ranges)
     _mark_inline_code_spans(text, mask)
     return mask
 
 
-def _visible_readme(text: str) -> str:
-    return _strip_html_comments(text)
+def _visible_readme(text: str, format_hint: Optional[str] = None) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    format_kind = format_hint or readme_format(None, normalized)
+    if format_kind == "rst":
+        normalized = _strip_rst_comments(normalized)
+    return _strip_html_comments(normalized, format_kind)
 
 
-def _strip_html_comments(text: str) -> str:
+def _strip_html_comments(
+    text: str, format_hint: Optional[str] = None
+) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    protected = _readme_code_mask(text)
+    protected = _readme_code_mask(text, format_hint)
     pieces: list[str] = []
     index = 0
     while index < len(text):
@@ -3332,9 +3488,12 @@ def _strip_html_comments(text: str) -> str:
     return "".join(pieces)
 
 
-def _masked_readme_code(text: str) -> str:
-    visible = _visible_readme(text)
-    protected = _readme_code_mask(visible)
+def _masked_readme_code(
+    text: str, format_hint: Optional[str] = None
+) -> str:
+    visible = _visible_readme(text, format_hint)
+    format_kind = format_hint or readme_format(None, visible)
+    protected = _readme_code_mask(visible, format_kind)
     return "".join(
         character
         if not protected[index] or character == "\n"
@@ -3464,7 +3623,7 @@ def markdown_headings(text: str) -> list[str]:
     return [
         title
         for _, _, _, title in _markdown_heading_records(
-            _visible_readme(text)
+            _visible_readme(text, "markdown")
         )
     ]
 
@@ -3473,7 +3632,7 @@ def fenced_blocks(text: str) -> list[tuple[str, str]]:
     return [
         (language, body)
         for _, _, language, body in _markdown_fenced_block_records(
-            _visible_readme(text)
+            _visible_readme(text, "markdown")
         )
     ]
 
@@ -3485,10 +3644,88 @@ RST_CODE_DIRECTIVE = re.compile(
     r"""^(?P<indent>[ \t]*)\.\.[ \t]+(?:code-block|code)::[ \t]*(?P<lang>[^\s]*)""",
     re.IGNORECASE,
 )
+RST_EXPLICIT_DIRECTIVE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.:-]*::(?:[ \t]|$)"
+)
 
 
 def _indent_width(raw: str) -> int:
     return len(raw.expandtabs(8)) - len(raw.expandtabs(8).lstrip(" "))
+
+
+def _rst_code_block_end(lines: list[str], index: int) -> Optional[int]:
+    line = lines[index]
+    directive = RST_CODE_DIRECTIVE.match(line)
+    literal_marker = (
+        not line.lstrip().startswith("..")
+        and line.rstrip().endswith("::")
+    )
+    if not directive and not literal_marker:
+        return None
+    base_indent = len(line) - len(line.lstrip(" "))
+    cursor = index + 1
+    if directive is not None:
+        while cursor < len(lines) and re.match(
+            r"^[ \t]+:[A-Za-z0-9_-]+:", lines[cursor]
+        ):
+            cursor += 1
+    while cursor < len(lines) and not lines[cursor].strip():
+        cursor += 1
+    if cursor >= len(lines) or _indent_width(lines[cursor]) <= base_indent:
+        return None
+    content_end = cursor
+    while content_end < len(lines):
+        candidate = lines[content_end]
+        if candidate.strip() and _indent_width(candidate) <= base_indent:
+            break
+        content_end += 1
+    if not any(item.strip() for item in lines[cursor:content_end]):
+        return None
+    return content_end
+
+
+def _rst_is_comment_opener(line: str) -> bool:
+    stripped = line.lstrip(" \t")
+    if not stripped.startswith(".."):
+        return False
+    remainder = stripped[2:]
+    if remainder and remainder[0] not in " \t":
+        return False
+    body = remainder.lstrip(" \t")
+    if not body:
+        return True
+    if RST_EXPLICIT_DIRECTIVE.match(body):
+        return False
+    if body.startswith(("_", "|", "[")):
+        return False
+    return True
+
+
+def _strip_rst_comments(text: str) -> str:
+    lines = text.split("\n")
+    visible: list[str] = []
+    index = 0
+    while index < len(lines):
+        block_end = _rst_code_block_end(lines, index)
+        if block_end is not None:
+            visible.extend(lines[index:block_end])
+            index = block_end
+            continue
+        line = lines[index]
+        if not _rst_is_comment_opener(line):
+            visible.append(line)
+            index += 1
+            continue
+        base_indent = _indent_width(line)
+        visible.append(" " * len(line))
+        index += 1
+        while index < len(lines):
+            candidate = lines[index]
+            if candidate.strip() and _indent_width(candidate) <= base_indent:
+                break
+            visible.append(" " * len(candidate))
+            index += 1
+    return "\n".join(visible)
 
 
 def _rst_code_block_records(
@@ -3509,10 +3746,11 @@ def _rst_code_block_records(
             continue
         base_indent = len(line) - len(line.lstrip(" "))
         cursor = index + 1
-        while cursor < len(lines) and re.match(
-            r"^[ \t]+:[A-Za-z0-9_-]+:", lines[cursor]
-        ):
-            cursor += 1
+        if directive is not None:
+            while cursor < len(lines) and re.match(
+                r"^[ \t]+:[A-Za-z0-9_-]+:", lines[cursor]
+            ):
+                cursor += 1
         while cursor < len(lines) and not lines[cursor].strip():
             cursor += 1
         if cursor >= len(lines) or _indent_width(lines[cursor]) <= base_indent:
@@ -3643,7 +3881,7 @@ def _rst_heading_records(
 def rst_headings(text: str) -> list[str]:
     return [
         record[4]
-        for record in _rst_heading_records(_visible_readme(text))
+        for record in _rst_heading_records(_visible_readme(text, "rst"))
     ]
 
 
@@ -3651,13 +3889,13 @@ def rst_code_blocks(text: str) -> list[tuple[str, str]]:
     return [
         (language, body)
         for _, _, language, body in _rst_code_block_records(
-            _visible_readme(text)
+            _visible_readme(text, "rst")
         )
     ]
 
 
 def first_paragraph_rst(text: str) -> str:
-    text = _visible_readme(text)
+    text = _visible_readme(text, "rst")
     lines = text.splitlines()
     heading_lines = {
         line_index
@@ -3723,19 +3961,28 @@ def _rst_quickstart_block_sections(
         selected.append((start, section_end, heading_end, title))
         covered_until = section_end
     result: list[tuple[str, list[tuple[str, str]]]] = []
+    block_index = 0
     for start, section_end, heading_end, title in selected:
-        entries = [
-            (language, body)
-            for code_start, _, language, body in code_records
-            if heading_end <= code_start < section_end
-            and language in SHELL_LANGS
-        ]
+        while (
+            block_index < len(code_records)
+            and code_records[block_index][0] < heading_end
+        ):
+            block_index += 1
+        entries: list[tuple[str, str]] = []
+        while (
+            block_index < len(code_records)
+            and code_records[block_index][0] < section_end
+        ):
+            _, _, language, body = code_records[block_index]
+            if language in SHELL_LANGS:
+                entries.append((language, body))
+            block_index += 1
         result.append((title, entries))
     return result
 
 
 def rst_quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
-    text = _visible_readme(text)
+    text = _visible_readme(text, "rst")
     return [
         (title, [body for _, body in entries])
         for title, entries in _rst_quickstart_block_sections(text)
@@ -3764,7 +4011,7 @@ def readme_format(path: Optional[str], text: str) -> str:
 def _markdown_quickstart_block_sections(
     text: str,
 ) -> list[tuple[str, list[tuple[str, str]]]]:
-    text = _visible_readme(text)
+    text = _visible_readme(text, "markdown")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     headings = _markdown_heading_records(text)
     blocks = _markdown_fenced_block_records(text)
@@ -3789,13 +4036,22 @@ def _markdown_quickstart_block_sections(
         covered_until = section_end
 
     result: list[tuple[str, list[tuple[str, str]]]] = []
+    block_index = 0
     for _, section_end, heading_end, title in sections:
-        entries = [
-            (language, body)
-            for block_start, _, language, body in blocks
-            if heading_end <= block_start < section_end
-            and language in SHELL_LANGS
-        ]
+        while (
+            block_index < len(blocks)
+            and blocks[block_index][0] < heading_end
+        ):
+            block_index += 1
+        entries: list[tuple[str, str]] = []
+        while (
+            block_index < len(blocks)
+            and blocks[block_index][0] < section_end
+        ):
+            _, _, language, body = blocks[block_index]
+            if language in SHELL_LANGS:
+                entries.append((language, body))
+            block_index += 1
         result.append((title, entries))
     return result
 
@@ -3808,7 +4064,7 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
 
 
 def first_paragraph(text: str) -> str:
-    visible = _visible_readme(text)
+    visible = _visible_readme(text, "markdown")
     lines = visible.split("\n")
     heading_lines = {
         line_index
@@ -3945,12 +4201,14 @@ def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
     return False
 
 
-def _visible_readme_evidence(text: str) -> str:
-    return _masked_readme_code(text)
+def _visible_readme_evidence(
+    text: str, format_hint: Optional[str] = None
+) -> str:
+    return _masked_readme_code(text, format_hint)
 
 
-def has_demo_url(text: str) -> bool:
-    visible = _visible_readme_evidence(text)
+def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
+    visible = _visible_readme_evidence(text, format_hint)
     for match in re.finditer(
         r"""(?i)https?://[^\s<>"'`)\]]+""", visible
     ):
@@ -4055,9 +4313,13 @@ def _rst_visual_images(text: str) -> list[tuple[str, str]]:
     return images
 
 
-def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
+def has_non_badge_visual(
+    text: str,
+    files: Iterable[str],
+    format_hint: Optional[str] = None,
+) -> bool:
     local_files = set(files)
-    visible = _visible_readme_evidence(text)
+    visible = _visible_readme_evidence(text, format_hint)
 
     def usable(url: str) -> bool:
         trimmed = url.split("#", 1)[0].split("?", 1)[0]
@@ -4440,6 +4702,7 @@ def command_line(
             r"^(?P<executable>[A-Za-z][A-Za-z0-9_.+-]*|(?:\.{1,2}/)[^\s]+)"
             r"(?:\s+(?P<arguments>.+))?$",
             command,
+            flags=re.DOTALL,
         )
         if not match:
             continue
@@ -4611,10 +4874,10 @@ def _shell_text_has_test_command(
 def readme_has_test_command(
     text: str, format_hint: Optional[str] = None
 ) -> bool:
-    visible = _visible_readme(text)
+    format_kind = format_hint or readme_format(None, text)
+    visible = _visible_readme(text, format_kind)
     block_ranges: list[tuple[int, int]] = []
     blocks: list[tuple[str, str]] = []
-    format_kind = format_hint or readme_format(None, visible)
     if format_kind == "rst":
         records = _rst_code_block_records(visible)
         block_ranges = [(start, end) for start, end, _, _ in records]
@@ -4887,7 +5150,17 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     files = _collect_files_from_fd(root_descriptor)
 
     def read(relative: str) -> str:
-        return _read_text_from_fd(root_descriptor, relative, strict=True)
+        text, truncated = _read_text_from_fd_status(
+            root_descriptor, relative, strict=True
+        )
+        if truncated:
+            display_path = strip_control_characters(relative)[:240]
+            raise RepositoryAccessError(
+                f"{display_path} exceeds the {MAX_TEXT_BYTES}-byte read limit; "
+                "scan cannot verify it safely; reduce the file or review it "
+                "manually before rerunning"
+            )
+        return text
 
     readme = first_match(
         files,
@@ -4904,7 +5177,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     )
     readme_text = read(readme) if readme else ""
     readme_kind = readme_format(readme, readme_text)
-    readme_visible = _visible_readme(readme_text)
+    readme_visible = _visible_readme(readme_text, readme_kind)
     if readme_kind == "rst":
         headings = rst_headings(readme_visible)
         blocks = rst_code_blocks(readme_visible)
@@ -5038,8 +5311,8 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 5. Visible proof (10)
     visual = has_non_badge_visual(
-        readme_visible, files
-    ) or has_demo_url(readme_visible)
+        readme_visible, files, readme_kind
+    ) or has_demo_url(readme_visible, readme_kind)
     example_asset = first_match(
         files,
         lambda p: p.lower().startswith(("examples/", "assets/", "docs/"))

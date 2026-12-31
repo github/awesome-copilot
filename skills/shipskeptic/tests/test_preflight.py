@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -68,7 +68,14 @@ Use the private security route for vulnerabilities and issues for usage help.
         "docs/demo.svg",
         '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>\n',
     )
-    write(root, "tests/test_fixture.py", "import unittest\n")
+    write(
+        root,
+        "tests/test_fixture.py",
+        "import unittest\n\n"
+        "class FixtureTests(unittest.TestCase):\n"
+        "    def test_fixture(self):\n"
+        "        self.assertTrue(True)\n",
+    )
     write(
         root,
         ".github/workflows/ci.yml",
@@ -542,6 +549,42 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
 
+    def test_password_like_names_and_tool_specific_options_are_redacted(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "DB_PASS=fixture-db-pass python3 demo.py",
+                "DB_PASS=[REDACTED] python3 demo.py",
+                "fixture-db-pass",
+            ),
+            (
+                "python3 demo.py --pwd fixture-directory-pass",
+                "python3 demo.py --pwd [REDACTED]",
+                "fixture-directory-pass",
+            ),
+            (
+                "npm publish --otp=fixture-otp",
+                "npm publish --otp=[REDACTED]",
+                "fixture-otp",
+            ),
+            (
+                "openssl enc -aes256 -pass pass:fixture-openssl -in data",
+                "openssl enc -aes256 -pass [REDACTED] -in data",
+                "fixture-openssl",
+            ),
+            (
+                "ssh-keygen -N fixture-key-passphrase -f id_ed25519",
+                "ssh-keygen -N [REDACTED] -f id_ed25519",
+                "fixture-key-passphrase",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
     def test_common_credential_names_are_redacted_and_author_is_preserved(self) -> None:
         secrets = (
             "fixture-password",
@@ -849,6 +892,29 @@ class ScanTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_helm_registry_login_password_options_are_redacted(self) -> None:
+        cases = (
+            (
+                "helm registry login registry.example.invalid "
+                "-u alice -p fixture-helm-password",
+                "helm registry login registry.example.invalid "
+                "-u alice -p [REDACTED]",
+                "fixture-helm-password",
+            ),
+            (
+                "helm registry login registry.example.invalid "
+                "-u alice -p=fixture-helm-attached",
+                "helm registry login registry.example.invalid "
+                "-u alice -p=[REDACTED]",
+                "fixture-helm-attached",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
     def test_multiline_shell_operand_and_eval_fail_closed(self) -> None:
         evidence = preflight.sanitize_evidence(
             "sh -c 'echo ready\n"
@@ -874,6 +940,35 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
         self.assertNotIn("synthetic-pipeline-password", evidence)
+
+    def test_xargs_replacement_marker_propagates_pipeline_redaction(
+        self,
+    ) -> None:
+        commands = (
+            "printf '%s' synthetic-pass | "
+            "xargs -I{} curl -u {} https://example.invalid",
+            "printf '%s' synthetic-pass | "
+            "xargs -I MARK curl -u MARK https://example.invalid",
+        )
+
+        for command in commands:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+                self.assertNotIn("synthetic-pass", evidence)
+
+    def test_comment_between_pipeline_stages_keeps_redaction_connected(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "python3 producer.py | # authenticate\n"
+            "docker login --password-stdin",
+            500,
+        )
+
+        self.assertNotIn("producer.py", evidence)
+        self.assertNotIn("docker login", evidence)
+        self.assertEqual(evidence.count("[REDACTED]"), 2)
 
     def test_gh_auth_login_redacts_connected_token_pipeline(self) -> None:
         evidence = preflight.sanitize_evidence(
@@ -1471,6 +1566,18 @@ class ScanTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_python_module_invocations_inherit_tool_redaction(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "python3 -m twine upload -p sunshine47 dist/*",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "python3 -m twine upload -p [REDACTED] dist/*",
+        )
+        self.assertNotIn("sunshine47", evidence)
+
     def test_shell_and_timeout_wrappers_recursively_redact_commands(self) -> None:
         for command in (
             "sh -c 'curl -u alice:fixture-sh https://example.invalid'",
@@ -1752,45 +1859,49 @@ class ScanTests(unittest.TestCase):
 
     def test_quickstart_section_selection_handles_many_siblings(self) -> None:
         markdown_lines = ["# Project"]
-        for index in range(1_501):
+        for index in range(1_502):
             markdown_lines.extend(
-                [f"## Setup {index}", "", "No command in this section."]
+                [
+                    f"## Setup {index}",
+                    "",
+                    "No command in this section.",
+                    "",
+                    "```bash",
+                    f"python3 demo_{index}.py",
+                    "```",
+                ]
             )
-        markdown_lines.extend(
-            ["## Setup 1501", "", "```bash", "python3 demo.py", "```"]
-        )
         markdown_sections = preflight.quickstart_sections(
             "\n".join(markdown_lines)
         )
         self.assertEqual(len(markdown_sections), 1_502)
         self.assertEqual(
             markdown_sections[-1],
-            ("Setup 1501", ["python3 demo.py"]),
+            ("Setup 1501", ["python3 demo_1501.py"]),
         )
 
         rst_lines = ["Project", "======="]
-        for index in range(1_201):
+        for index in range(1_202):
             rst_lines.extend(
-                ["", f"Setup {index}", "----------------", "", "No command."]
+                [
+                    "",
+                    f"Setup {index}",
+                    "----------------",
+                    "",
+                    "No command.",
+                    "",
+                    ".. code-block:: bash",
+                    "",
+                    f"   python3 demo_{index}.py",
+                ]
             )
-        rst_lines.extend(
-            [
-                "",
-                "Setup 1201",
-                "----------------",
-                "",
-                ".. code-block:: bash",
-                "",
-                "   python3 demo.py",
-            ]
-        )
         rst_sections = preflight.rst_quickstart_sections(
             "\n".join(rst_lines)
         )
         self.assertEqual(len(rst_sections), 1_202)
         self.assertEqual(
             rst_sections[-1],
-            ("Setup 1201", ["python3 demo.py"]),
+            ("Setup 1201", ["python3 demo_1201.py"]),
         )
 
     @requires_anchored_reads
@@ -1926,6 +2037,39 @@ class ScanTests(unittest.TestCase):
                 [],
             )
         )
+
+    @requires_anchored_reads
+    def test_rst_native_comments_hide_proof_and_verification_claims(
+        self,
+    ) -> None:
+        readme = (
+            "Comment Fixture\n"
+            "===============\n\n"
+            "Comment Fixture explains its intended audience in a clear opening "
+            "paragraph suitable for a cold visitor.\n\n"
+            ".. hidden reviewer notes\n"
+            "   https://demo.example.com\n\n"
+            "   .. code-block:: bash\n\n"
+            "      pytest\n"
+        )
+        visible = preflight._visible_readme(readme, "rst")
+        self.assertNotIn("demo.example.com", visible)
+        self.assertFalse(preflight.has_demo_url(readme, "rst"))
+        self.assertFalse(preflight.readme_has_test_command(readme, "rst"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.rst", readme)
+            report = preflight.scan(root)
+
+        signals = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(signals["visible_proof"]["status"], "fail")
+        self.assertEqual(signals["verification"]["status"], "fail")
+
+    def test_rst_literal_marker_like_lines_are_scanned_linearly(self) -> None:
+        hostile = "\n".join("   :x::" for _ in range(12_000))
+
+        self.assertEqual(preflight.rst_code_blocks(hostile), [])
 
     def test_demo_url_detection_accepts_short_youtu_be_and_repeated_prefixes(self) -> None:
         self.assertTrue(preflight.has_demo_url("Watch https://youtu.be/abc"))
@@ -2195,6 +2339,32 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("packed-secret-marker", markdown)
 
     @requires_anchored_reads
+    def test_oversized_readme_fails_closed_without_a_false_report(self) -> None:
+        marker = "README-SECRET-MARKER"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                marker + "\n" + ("x" * (preflight.MAX_TEXT_BYTES + 1)),
+            )
+            with self.assertRaisesRegex(
+                preflight.RepositoryAccessError,
+                r"README\.md exceeds the 512000-byte read limit",
+            ):
+                preflight.scan(root)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                status = preflight.main([str(root)])
+
+        self.assertEqual(status, 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("README.md exceeds the 512000-byte read limit", stderr.getvalue())
+        self.assertNotIn(marker, stderr.getvalue())
+
+    @requires_anchored_reads
     def test_quickstart_section_does_not_borrow_a_later_shell_block(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2366,6 +2536,26 @@ Run ``python3 -m unittest discover -s tests -v``.
         )
         self.assertFalse(preflight.is_test_file("tests/test_plan.md"))
         self.assertFalse(preflight.is_test_file("test_results.json"))
+        self.assertEqual(verification["status"], "fail")
+        self.assertEqual(verification["points"], 0)
+
+    @requires_anchored_reads
+    def test_import_only_python_test_file_does_not_earn_verification_points(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Fixture\n\nA project without an executable verification path.\n",
+            )
+            write(root, "tests/test_import_only.py", "import unittest\n")
+            report = preflight.scan(root)
+
+        verification = next(
+            signal for signal in report["signals"] if signal["id"] == "verification"
+        )
         self.assertEqual(verification["status"], "fail")
         self.assertEqual(verification["points"], 0)
 
@@ -3261,6 +3451,24 @@ Run ``python3 -m unittest discover -s tests -v``.
 
         self.assertIsNone(preflight.command_line('A="x y"\n', False))
         self.assertIsNone(preflight.command_line("A=pro\\ duction\n", False))
+
+    def test_command_fallback_accepts_multiline_logical_commands(self) -> None:
+        body = (
+            "printf '%s' synthetic-pass |\n"
+            "docker login --password-stdin\n"
+        )
+
+        found = preflight.command_line(body, require_known_command=False)
+
+        self.assertEqual(
+            found,
+            "printf '%s' synthetic-pass |\n"
+            "docker login --password-stdin",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(found or "", 500),
+            "[REDACTED] | [REDACTED]",
+        )
 
     def test_toml_whitespace_only_lines_are_parsed_linearly(self) -> None:
         whitespace = " " * 100_000
