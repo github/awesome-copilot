@@ -16,8 +16,8 @@ description: 'Prompt and workflow for generating conventional commit messages us
 1. Run `git status` to review changed files.
 2. Run `git diff` or `git diff --cached` to inspect changes.
 3. Construct your commit message using the following XML structure.
-4. Before staging or committing anything, show the user a preview listing the files that would be staged and the full proposed commit message, then wait for their explicit confirmation. Do not run `git add` or `git commit` before that confirmation.
-5. Once the user confirms, stage the previewed files with `git add <file>` and run the following command in your integrated terminal:
+4. Before staging or committing anything, show the user a preview of the full commit scope: list changes that are already staged separately from additional files that would be staged, since `git commit` commits the entire index. Include the full proposed commit message, then wait for their explicit confirmation. Do not run `git add` or `git commit` before that confirmation.
+5. Once the user confirms, stage the previewed additional files with `git add <file>` and run the following command in your integrated terminal:
 
 ```bash
 git commit -m "type(scope): description"
