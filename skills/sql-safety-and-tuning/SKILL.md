@@ -1,8 +1,8 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.10"
-description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
+  version: "1.2.11"
+description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill), when tuning a slow query, or during a live database incident (high CPU, blocking, a stuck write). Not for schema migrations.
 ---
 
 # SQL Safety and Tuning
@@ -212,8 +212,8 @@ BEGIN
     RETURN;
 END;
 -- Phase A runs here as its own batch and ends with RETURN; (freeze +
--- preview + approval). Phase B is a separate batch in the same session,
--- run only after approval. Phase A also freezes the approved identity
+-- preview + approval). Phase B is a
+-- separate batch in the same session, run only after approval. Phase A also freezes the approved identity
 -- alongside #ApprovedKeys, exactly one row from the preview context:
 CREATE TABLE #ApprovedIdentity (ServerName sysname, DatabaseName sysname,
     DatabaseId int); INSERT INTO #ApprovedIdentity
@@ -261,10 +261,6 @@ SET XACT_ABORT ON;
 BEGIN TRY
 -- Phase B write: join only the frozen #ApprovedKeys (the entire approved
 -- scope); rows that became eligible after approval are excluded.
--- Batched variant: this batch's #ApprovedKeys holds only its frozen slice,
--- so @ApprovedCount is that slice's size, never the whole approved total;
--- keep a running total across batches and require it to equal the approved
--- total at the end.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 BEGIN TRAN;
 -- Re-validate inside the transaction. If this errors (e.g. lock timeout),
@@ -332,7 +328,8 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - Batching inside a caller-owned transaction and assuming locks release per batch.
 - Checking the transaction state only before Phase A, then running Phase B
   batches without repeating the guard.
-- Approving in one database, then running Phase B after a context change or reconnect without revalidating server/database identity.
+- Approving in one database, then running Phase B after a context change
+  or reconnect without revalidating server/database identity.
 - Trial-running DDL or a write in production trusting rollback (or an actual
   plan) to undo it.
 - `MERGE` from a source with duplicate keys and no unique constraint on the target.
@@ -366,13 +363,13 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Count and sample previewed with the exact predicate; approval obtained.
 - [ ] Phase A ends the batch (`RETURN;` in T-SQL); Phase B runs separately,
       same session, only after approval.
-- [ ] Approved keys, server/database identity and predicate/sample values frozen; Phase B revalidates the identity before BEGIN TRANSACTION; approved rows revalidated exactly
+- [ ] Approved keys, server/database identity, and predicate/sample values frozen; revalidated exactly
       under lock; rowcount asserted.
 - [ ] Lock timeout bounded (infinite wait tightened and restored; finite session value kept and stated); explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
       transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
 - [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
       no production trial run relying on rollback.
-- [ ] Large writes batched by key range, predicate re-checked per batch; each batch counted against its expected slice size, running total against the approved total.
+- [ ] Large writes batched by key range over frozen keys; transaction-state and approved-identity guards repeated per batch; checkpoint persisted with each batch.
 - [ ] `MERGE` source deduplicated (all keys, matched or not); unique
       constraint on target join key; per-clause counts previewed.
 - [ ] Tuning proven result-preserving (full both-directions comparison + plan; counts/checksum/sample are only a screen).
@@ -380,3 +377,15 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Re-run behavior stated (idempotent or guarded).
 - [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
 - [ ] When the request path is in scope, performance traced browser to source; filters/pagination/cache/export checked; numbers classified as limit/estimate/measurement; tuning returns equal results.
+
+## Incident mode (live production)
+
+When production is already hurting — high CPU, a blocking chain, a stuck write — the goal changes: restore service with the smallest reversible action, keep the evidence, and let a human decide anything destructive. Speed matters, but a panicked fix that destroys evidence or data makes the incident longer.
+
+1. **Stabilize before you fix.** Stop the bleeding first: pause the job, deploy, or retry loop feeding the incident, and note the time and what you paused so it can be resumed deliberately.
+2. **Find the blocker, not the loudest victim.** Work the blocking chain to its head; killing blocked sessions one by one does nothing while the head blocker holds its locks. Capture the chain, wait types, and the head blocker's statement and plan before acting — once a session is killed, that evidence is gone.
+3. **Read before you kill.** Identify the session's owner, application, and transaction state, and estimate rollback cost: killing a session with a large uncommitted transaction can take longer to roll back than letting it finish, and it holds its locks throughout.
+4. **Prefer cancel over kill, and the narrowest stop that works.** Cancel the statement before killing the session, pause the job before disabling the schedule, throttle before blocking. Each step up in force needs a stated reason.
+5. **Say what happens next, and get a human decision for destructive steps.** Before killing a session, failing over, or discarding queued work, state the expected effect, the rollback or recovery path, and who approved it. "It was urgent" is not an approval record.
+6. **Do not tune during the fire.** No new indexes, statistics updates, or plan forcing as an incident fix unless that change is itself the agreed mitigation; tuning under incident load is unmeasured and often adds load. Record candidates for after.
+7. **Close the loop afterwards.** Resume what you paused deliberately, verify counts and queues drained, and write down what was killed, cancelled, or discarded and what still needs a follow-up fix under the normal rules above.
