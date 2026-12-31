@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -73,31 +73,61 @@ TEST_COMMAND = re.compile(
 SECRET_NAMES = (
     r"(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
 )
-SECRET_VALUE = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s"']+)"""
+SECRET_VALUE = (
+    r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
+    r"""[^\s"'\\;&|<>()])+)"""
+)
 SECRET_PATTERNS = (
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{20,})\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(
-        r"(?i)([\"']?authorization[\"']?[^\S\r\n]*:[^\S\r\n]*[\"']?"
-        r"(?:bearer|basic)[^\S\r\n]+)[^\s\"']+"
+    (
+        re.compile(
+            r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{20,})\b"
+        ),
+        "[REDACTED]",
     ),
-    re.compile(
-        rf"(?i)([\"']?(?:--?)?{SECRET_NAMES}[\"']?[^\S\r\n]*[:=][^\S\r\n]*){SECRET_VALUE}"
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
+    (
+        re.compile(
+            r"""(?i)([\"']?(?:(?:proxy-)?authorization|(?:set-)?cookie|"""
+            r"""x-api-key|x-auth-token)[\"']?[^\S\r\n]*:).*"""
+        ),
+        r"\1[REDACTED]",
     ),
-    re.compile(
-        rf"(?i)(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"
+    (
+        re.compile(
+            rf"""(?i)([\"']?(?:--?)?{SECRET_NAMES}[\"']?[^\S\r\n]*[:=][^\S\r\n]*)"""
+            rf"""{SECRET_VALUE}"""
+        ),
+        r"\1[REDACTED]",
     ),
-    re.compile(
-        r"(?i)((?:^|[\s])(?:-u|--(?:proxy-)?user)(?:=|[^\S\r\n]+))"
-        r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"']+)"""
+    (
+        re.compile(
+            rf"""(?i)(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
+        ),
+        r"\1[REDACTED]",
     ),
-    re.compile(
-        r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@\"']+(?=@)"
+    (
+        re.compile(
+            rf"""(?i)((?:^|[\s])(?:-u(?:=|[^\S\r\n]*)?|"""
+            rf"""--(?:proxy-)?user(?:=|[^\S\r\n]+))){SECRET_VALUE}"""
+        ),
+        r"\1[REDACTED]",
     ),
-    re.compile(
-        r"(?i)([?&](?:access_token|token|key|secret|password)=)"
-        r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+    (
+        re.compile(
+            r"""(?i)((?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://)[^/?#\s]*@"""
+        ),
+        r"\1[REDACTED]@",
     ),
+    (
+        re.compile(
+            r"""(?i)([?&](?:access_token|token|key|secret|password)=)"""
+            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+        ),
+        r"\1[REDACTED]",
+    ),
+)
+CONTROL_CHARACTERS = re.compile(
+    "[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 
 
@@ -121,6 +151,7 @@ def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
         if not stat.S_ISREG(before.st_mode):
             return ""
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags)
         opened = os.fstat(descriptor)
@@ -144,13 +175,14 @@ def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
+def strip_control_characters(value: object) -> str:
+    return CONTROL_CHARACTERS.sub(" ", str(value))
+
+
 def sanitize_evidence(text: object, limit: int = 140) -> str:
-    value = str(text).replace("\r", " ").replace("\n", " ")
-    for pattern in SECRET_PATTERNS:
-        if pattern.groups == 0:
-            value = pattern.sub("[REDACTED]", value)
-        else:
-            value = pattern.sub(r"\1[REDACTED]", value)
+    value = strip_control_characters(text)
+    for pattern, replacement in SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
     value = re.sub(r"\s+", " ", value).strip()
     if len(value) > limit:
         value = value[: limit - 3].rstrip() + "..."
@@ -723,7 +755,7 @@ def license_kind(text: str) -> Optional[str]:
     ):
         if has_title(marker):
             return versioned_family(marker, family)
-    if "gnu general public license" in lowered:
+    if has_title("gnu general public license"):
         return "GPL"
 
     if has_title("boost software license"):
@@ -1018,7 +1050,7 @@ def scan(root: Path) -> dict:
 
 
 def escape_markdown(value: object) -> str:
-    text = str(value).replace("\r", " ").replace("\n", " ")
+    text = strip_control_characters(value)
     text = html.escape(text, quote=False)
     return re.sub(r"""([\\`*_{}\[\]()#+\-.!|>:/?])""", r"\\\1", text)
 

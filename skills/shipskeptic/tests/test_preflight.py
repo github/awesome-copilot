@@ -276,6 +276,28 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(content, "")
 
+    @unittest.skipUnless(
+        hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"),
+        "requires POSIX FIFO and nonblocking open flags",
+    )
+    def test_read_text_opens_candidate_without_blocking_on_fifo_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readme = write(Path(directory), "README.md", "repository content")
+            real_open = os.open
+
+            def swap_to_fifo(path, flags, mode=0o777):
+                if Path(path) != readme:
+                    return real_open(path, flags, mode)
+                self.assertTrue(flags & os.O_NONBLOCK)
+                readme.unlink()
+                os.mkfifo(readme)
+                return real_open(path, flags, mode)
+
+            with mock.patch.object(preflight.os, "open", side_effect=swap_to_fifo):
+                content = preflight.read_text(readme)
+
+        self.assertEqual(content, "")
+
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -331,6 +353,51 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
 
+    def test_secret_redaction_consumes_compound_shell_arguments(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            """python3 demo.py --password=prefix\\ suffix --token=pre"middle"'tail' end""",
+            500,
+        )
+
+        for value in ("prefix", "suffix", "pre", "middle", "tail"):
+            self.assertNotIn(value, evidence)
+        self.assertIn("[REDACTED]", evidence)
+        self.assertTrue(evidence.endswith(" end"))
+
+    def test_sensitive_http_headers_redact_remaining_command_text(self) -> None:
+        for command, secret in (
+            (
+                "curl -H 'Authorization: Token opaque-credential' "
+                "https://example.com/private",
+                "opaque-credential",
+            ),
+            (
+                "curl -H 'Cookie: sessionid=synthetic-secret-123' "
+                "https://example.com/private",
+                "synthetic-secret-123",
+            ),
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secret, evidence)
+                self.assertNotIn("https://example.com", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_curl_short_option_redacts_attached_credentials(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            """curl -ualice:fixture-one -u"bob:fixture-two" """
+            """--user "carol:fixture-three" --username keep-me""",
+            500,
+        )
+
+        for value in (
+            "alice:fixture-one",
+            "bob:fixture-two",
+            "carol:fixture-three",
+        ):
+            self.assertNotIn(value, evidence)
+        self.assertIn("--username keep-me", evidence)
+
     def test_secret_redaction_handles_commas_and_http_credentials(self) -> None:
         values = (
             "correct,horse",
@@ -372,6 +439,26 @@ class ScanTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 evidence = preflight.sanitize_evidence(raw, 500)
                 self.assertEqual(evidence, expected)
+
+    def test_uri_redaction_handles_apostrophes_repeated_at_and_long_schemes(self) -> None:
+        cases = {
+            "postgres://alice:p'ass@db.example/app": (
+                "postgres://[REDACTED]@db.example/app"
+            ),
+            "https://alice:part@rest@example.com/path": (
+                "https://[REDACTED]@example.com/path"
+            ),
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    preflight.sanitize_evidence(raw, 500),
+                    expected,
+                )
+
+        long_scheme = "https://" + ("a" * 20_000)
+        evidence = preflight.sanitize_evidence(long_scheme, 100)
+        self.assertEqual(evidence, long_scheme[:97] + "...")
 
     def test_markdown_heading_parser_avoids_trailing_whitespace_backtracking(self) -> None:
         noisy = "# a" + (" " * 20_000) + "z"
@@ -438,6 +525,18 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("<img", markdown)
         self.assertIn("&lt;img", markdown)
         self.assertNotIn("[click](https://evil.example)", markdown)
+
+    def test_terminal_control_characters_are_removed_from_rendered_output(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo\x1b]52;c;c2VjcmV0\x07"
+            root.mkdir()
+            write(root, "README.md", "# Control fixture\n")
+            write(root, "docs/\x1b[31mproof.svg", "<svg></svg>\n")
+            report = preflight.scan(root)
+            markdown = preflight.to_markdown(report)
+
+        self.assertNotIn("\x1b", markdown)
+        self.assertNotIn("\x07", markdown)
 
     def test_read_text_reads_only_the_requested_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -777,6 +876,28 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(preflight.license_kind(gpl_v3), "GPL")
         self.assertEqual(preflight.license_kind(epl_v2), "EPL-2.0")
         self.assertEqual(preflight.license_kind(mpl_v2), "MPL-2.0")
+
+    def test_gpl_mentions_require_title_evidence(self) -> None:
+        self.assertIsNone(
+            preflight.license_kind(
+                "Proprietary software. It is not licensed under the "
+                "GNU General Public License."
+            )
+        )
+        self.assertEqual(
+            preflight.license_kind(
+                "Permission is hereby granted, free of charge, to any person. "
+                "This notice references the GNU General Public License."
+            ),
+            "MIT",
+        )
+        self.assertEqual(
+            preflight.license_kind(
+                "The Artistic License 2.0\nCopyright (c) 2000-2006. "
+                "The GNU General Public License is not the governing license."
+            ),
+            "Artistic-2.0",
+        )
 
     def test_fenced_block_parser_tracks_languages(self) -> None:
         blocks = preflight.fenced_blocks(
