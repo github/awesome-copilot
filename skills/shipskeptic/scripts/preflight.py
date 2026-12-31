@@ -23,7 +23,7 @@ from typing import Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -71,8 +71,8 @@ TEST_COMMAND = re.compile(
     r"gradle\s+test|make\s+test|just\s+test)\b"
 )
 SECRET_NAMES = (
-    r"""(?:authorization|auth|token|secret|password|passwd|api[_-]?key|"""
-    r"""access[_-]?key|private[_-]?key|oauth2[-_]?bearer)"""
+    r"""(?:[A-Za-z0-9]+[_-])*(?:authorization|auth|token|secret|password|"""
+    r"""passwd|api[_-]?key|access[_-]?key|private[_-]?key|oauth2[-_]?bearer)"""
 )
 SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
@@ -150,7 +150,6 @@ DOCKER_PASSWORD_OPTION = re.compile(
         --password(?![A-Za-z0-9_-])
     )"""
 )
-COMMAND_SEGMENT = re.compile(r"[^;&|\r\n]+")
 COMMAND_PREFIX = re.compile(
     r"""(?ix)
     ^[\s$>]*
@@ -197,9 +196,16 @@ def _shell_continuation_lines(body: str) -> list[str]:
     return logical
 
 
-def _consume_quoted_shell(text: str, start: int, quote: str) -> tuple[int, bool]:
+def _consume_quoted_shell(
+    text: str, start: int, quote: str, ansi_c: bool = False
+) -> tuple[int, bool]:
     index = start + 1
     length = len(text)
+    if quote == "'" and not ansi_c:
+        closing = text.find("'", index)
+        if closing < 0:
+            return length, False
+        return closing + 1, True
     while index < length:
         character = text[index]
         if character == "\\":
@@ -215,10 +221,10 @@ def _consume_quoted_shell(text: str, start: int, quote: str) -> tuple[int, bool]
                 return length, False
             continue
         if quote == '"' and character == "`":
-            index, complete = _consume_backtick(text, index)
-            if not complete:
-                return length, False
-            continue
+            # Backticks mean a command substitution in POSIX shells and an
+            # escape character in PowerShell. If the dialect is ambiguous,
+            # treat the remainder as part of the quoted value.
+            return length, False
         index += 1
     return length, False
 
@@ -255,6 +261,13 @@ def _consume_command_substitution(text: str, start: int) -> tuple[int, bool]:
                 return length, False
             index += 2
             continue
+        if character == "$" and text.startswith("$'", index):
+            index, complete = _consume_quoted_shell(
+                text, index + 1, "'", ansi_c=True
+            )
+            if not complete:
+                return length, False
+            continue
         if character in {"'", '"'}:
             index, complete = _consume_quoted_shell(text, index, character)
             if not complete:
@@ -280,12 +293,24 @@ def _consume_shell_argument(text: str, start: int) -> int:
     length = len(text)
     while index < length:
         character = text[index]
+        if text.startswith("<(", index) or text.startswith(">(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                return length
+            continue
         if character in " \t\r\n;&|<>()":
             break
         if character == "\\":
             if index + 1 >= length:
                 return length
             index += 2
+            continue
+        if character == "$" and text.startswith("$'", index):
+            index, complete = _consume_quoted_shell(
+                text, index + 1, "'", ansi_c=True
+            )
+            if not complete:
+                return length
             continue
         if character in {"'", '"'}:
             index, complete = _consume_quoted_shell(text, index, character)
@@ -298,10 +323,7 @@ def _consume_shell_argument(text: str, start: int) -> int:
                 return length
             continue
         if character == "`":
-            index, complete = _consume_backtick(text, index)
-            if not complete:
-                return length
-            continue
+            return length
         index += 1
     return index
 
@@ -405,18 +427,109 @@ def _redact_command_segment(segment: str) -> str:
     return segment
 
 
+def _uses_password_stdin(segment: str) -> bool:
+    command = _command_name(segment)
+    return (
+        command in {"docker", "podman"}
+        and bool(re.search(r"(?i)(?<![\w-])login(?![\w-])", segment))
+        and bool(
+            re.search(r"(?i)(?<![\w-])--password-stdin(?![\w-])", segment)
+        )
+    )
+
+
+def _command_segments(text: str) -> list[tuple[int, int]]:
+    segments: list[tuple[int, int]] = []
+    start = 0
+    index = 0
+    length = len(text)
+    separators = ";&|\r\n"
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            if index + 1 >= length:
+                break
+            index += 2
+            continue
+        if character == "$" and text.startswith("$'", index):
+            index, complete = _consume_quoted_shell(
+                text, index + 1, "'", ansi_c=True
+            )
+            if not complete:
+                break
+            continue
+        if character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                break
+            continue
+        if character in {"'", '"'}:
+            index, complete = _consume_quoted_shell(text, index, character)
+            if not complete:
+                break
+            continue
+        if character == "`":
+            # Shell dialects disagree on whether a backtick opens a
+            # substitution or escapes the next character. Keep the remainder
+            # in one segment rather than risking a split inside a credential.
+            break
+        if text.startswith("<(", index) or text.startswith(">(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                break
+            continue
+        if character in separators:
+            if index > start:
+                segments.append((start, index))
+            index += 1
+            while index < length and text[index] in separators:
+                index += 1
+            start = index
+            continue
+        index += 1
+    if start < length:
+        segments.append((start, length))
+    return segments
+
+
+def _is_pipeline_separator(gap: str) -> bool:
+    compact = gap.replace("\r", "").replace("\n", "")
+    return compact in {"|", "|&"}
+
+
 def _redact_command_credentials(text: str) -> str:
+    segments = _command_segments(text)
+    whole_redactions: set[int] = set()
+    for index, (start, end) in enumerate(segments):
+        if not _uses_password_stdin(text[start:end]):
+            continue
+        whole_redactions.add(index)
+        previous = index - 1
+        while previous >= 0 and _is_pipeline_separator(
+            text[segments[previous][1] : segments[previous + 1][0]]
+        ):
+            whole_redactions.add(previous)
+            previous -= 1
+
     pieces: list[str] = []
     cursor = 0
     changed = False
-    for match in COMMAND_SEGMENT.finditer(text):
-        segment = match.group(0)
-        redacted = _redact_command_segment(segment)
+    for index, (start, end) in enumerate(segments):
+        segment = text[start:end]
+        if index in whole_redactions:
+            leading = len(segment) - len(segment.lstrip(" \t"))
+            trailing = len(segment) - len(segment.rstrip(" \t"))
+            tail = segment[len(segment) - trailing :] if trailing else ""
+            redacted = (
+                segment[:leading] + "[REDACTED]" + tail
+            )
+        else:
+            redacted = _redact_command_segment(segment)
         if redacted == segment:
             continue
-        pieces.append(text[cursor : match.start()])
+        pieces.append(text[cursor:start])
         pieces.append(redacted)
-        cursor = match.end()
+        cursor = end
         changed = True
     if not changed:
         return text
@@ -472,68 +585,14 @@ def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
     parts = _relative_parts(relative)
     if parts is None:
         return []
-    if _supports_anchored_reads():
-        descriptor = _open_anchored_directory(root, parts)
-        if descriptor < 0:
-            return []
-        found = _walk_regular_files_fd(descriptor, parts)
-        os.close(descriptor)
-        return found
-
-    chain = _fallback_directory_chain(root, parts)
-    if chain is None:
+    if not _supports_anchored_reads():
         return []
-    base = chain[-1][0]
-    found = []
-    for current, dirs, names in os.walk(base, followlinks=False):
-        dirs[:] = sorted(
-            name
-            for name in dirs
-            if not (Path(current) / name).is_symlink()
-        )
-        for name in sorted(names):
-            path = Path(current) / name
-            try:
-                if not stat.S_ISREG(path.lstat().st_mode):
-                    continue
-                relative_path = path.relative_to(root).as_posix()
-            except (OSError, ValueError):
-                continue
-            found.append(relative_path)
-    if not _fallback_chain_unchanged(chain):
+    descriptor = _open_anchored_directory(root, parts)
+    if descriptor < 0:
         return []
+    found = _walk_regular_files_fd(descriptor, parts)
+    os.close(descriptor)
     return found
-
-
-def _fallback_directory_chain(
-    root: Path, parts: tuple[str, ...]
-) -> Optional[list[tuple[Path, int, int]]]:
-    current = root
-    chain: list[tuple[Path, int, int]] = []
-    try:
-        for index in range(len(parts) + 1):
-            if index:
-                current = current / parts[index - 1]
-            info = current.lstat()
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                return None
-            chain.append((current, info.st_dev, info.st_ino))
-    except OSError:
-        return None
-    return chain
-
-
-def _fallback_chain_unchanged(chain: list[tuple[Path, int, int]]) -> bool:
-    try:
-        for path, device, inode in chain:
-            info = path.lstat()
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                return False
-            if (info.st_dev, info.st_ino) != (device, inode):
-                return False
-    except OSError:
-        return False
-    return True
 
 
 def _walk_regular_files_fd(descriptor: int, prefix: tuple[str, ...]) -> list[str]:
@@ -563,53 +622,6 @@ def _walk_regular_files_fd(descriptor: int, prefix: tuple[str, ...]) -> list[str
     return found
 
 
-def _read_text_fallback(
-    root: Path, parts: tuple[str, ...], limit: int
-) -> str:
-    chain = _fallback_directory_chain(root, parts[:-1])
-    if chain is None:
-        return ""
-    current = chain[-1][0]
-    descriptor = -1
-    chunks: list[bytes] = []
-    try:
-        path = current / parts[-1]
-        before = path.lstat()
-        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-            return ""
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
-        flags |= getattr(os, "O_NONBLOCK", 0)
-        flags |= getattr(os, "O_NOFOLLOW", 0)
-        flags |= getattr(os, "O_CLOEXEC", 0)
-        descriptor = os.open(path, flags)
-        opened = os.fstat(descriptor)
-        if not stat.S_ISREG(opened.st_mode):
-            return ""
-        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-            return ""
-        if not _fallback_chain_unchanged(chain):
-            return ""
-        after = path.lstat()
-        if stat.S_ISLNK(after.st_mode) or not stat.S_ISREG(after.st_mode):
-            return ""
-        if (after.st_dev, after.st_ino) != (opened.st_dev, opened.st_ino):
-            return ""
-        remaining = max(0, limit)
-        while remaining:
-            chunk = os.read(descriptor, min(65_536, remaining))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-    except OSError:
-        return ""
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-    data = b"".join(chunks)
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
-
-
 def read_text(
     root: Path, relative: Union[str, Path], limit: int = MAX_TEXT_BYTES
 ) -> str:
@@ -617,7 +629,7 @@ def read_text(
     if parts is None:
         return ""
     if not _supports_anchored_reads():
-        return _read_text_fallback(root, parts, limit)
+        return ""
 
     parent_descriptor = _open_anchored_directory(root, parts[:-1])
     if parent_descriptor < 0:
@@ -909,6 +921,27 @@ def frontmatter(text: str) -> dict[str, str]:
     return meta
 
 
+def _atx_heading(line: str) -> Optional[tuple[int, str]]:
+    index = 0
+    length = len(line)
+    while index < length and index < 3 and line[index] in " \t":
+        index += 1
+    if index >= length or line[index] != "#":
+        return None
+    marker_start = index
+    while index < length and line[index] == "#":
+        index += 1
+    level = index - marker_start
+    if level > 6 or index >= length or line[index] not in " \t":
+        return None
+    while index < length and line[index] in " \t":
+        index += 1
+    title = line[index:].rstrip(" \t").rstrip("#").rstrip(" \t")
+    if not title:
+        return None
+    return level, title
+
+
 def markdown_headings(text: str) -> list[str]:
     headings: list[str] = []
     in_fence = False
@@ -918,12 +951,9 @@ def markdown_headings(text: str) -> list[str]:
             continue
         if in_fence:
             continue
-        match = re.match(r"^[^\S\r\n]{0,3}#{1,6}[^\S\r\n]+", line)
-        if not match:
-            continue
-        heading = line[match.end() :].rstrip(" \t").rstrip("#").rstrip(" \t")
-        if heading:
-            headings.append(heading)
+        parsed = _atx_heading(line)
+        if parsed:
+            headings.append(parsed[1])
     return headings
 
 
@@ -937,9 +967,6 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
     active: Optional[tuple[int, str, list[str]]] = None
     fence_open = re.compile(r"^[ \t]{0,3}```([^\n`]*)$")
     fence_close = re.compile(r"^[ \t]{0,3}```[ \t]*$")
-    heading_pattern = re.compile(
-        r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$"
-    )
     in_fence = False
     fence_language = ""
     fence_lines: list[str] = []
@@ -962,10 +989,9 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
                 fence_lines.append(line)
             continue
 
-        heading = heading_pattern.match(line)
+        heading = _atx_heading(line)
         if heading:
-            level = len(heading.group(1))
-            title = heading.group(2).rstrip(" \t")
+            level, title = heading
             if active is not None and level <= active[0]:
                 close_active()
             if active is None and re.search(
@@ -1043,6 +1069,24 @@ def has_demo_url(text: str) -> bool:
             continue
         if host.startswith("img.") and host_matches(host, "shields.io"):
             continue
+        path_segments = [
+            segment.lower()
+            for segment in parsed.path.split("/")
+            if segment
+        ]
+        is_badge_asset = any(
+            segment in {"badge", "badges", "badge.svg", "build-status", "coverage"}
+            or (
+                segment.endswith(".svg")
+                and any(
+                    token in {"badge", "badges", "coverage"}
+                    for token in token_separator.split(segment)
+                )
+            )
+            for segment in path_segments
+        )
+        if is_badge_asset:
+            continue
         if any(host_matches(host, suffix) for suffix in media_hosts):
             return True
         if any(host_matches(host, suffix) for suffix in hosting_hosts):
@@ -1055,7 +1099,7 @@ def has_demo_url(text: str) -> bool:
             return True
         tokens = [
             token
-            for part in parsed.path.split("/")
+            for part in path_segments
             for token in token_separator.split(part.lower())
             if token
         ]
@@ -1173,13 +1217,13 @@ def toml_has_nonempty_field(
         elif raw.startswith('"'):
             escaped = False
             closing = None
-            for index in range(1, len(raw)):
+            for character_index in range(1, len(raw)):
                 if escaped:
                     escaped = False
-                elif raw[index] == "\\":
+                elif raw[character_index] == "\\":
                     escaped = True
-                elif raw[index] == '"':
-                    closing = index
+                elif raw[character_index] == '"':
+                    closing = character_index
                     break
             if closing is not None:
                 fragment = raw[: closing + 1]
@@ -1658,7 +1702,7 @@ def scan(root: Path) -> dict:
             "pass",
             8,
             8,
-            sanitize_evidence(f"{readme}: {runnable_command}", 120),
+            f"{readme}: {sanitize_evidence(runnable_command, 500)}",
             "",
         )
     elif examples_file:
@@ -1747,7 +1791,10 @@ def scan(root: Path) -> dict:
     # 11. Support and security (6)
     support_file = first_match(files, is_support_policy_path)
     issue_template = first_match(files, lambda p: p.lower().startswith(".github/issue_template/"))
-    support_section = any(re.search(r"(?i)security|support|help|faq|getting help", h) for h in headings)
+    support_section = any(
+        re.search(r"(?i)\b(?:security|support|help|faqs?|getting help)\b", h)
+        for h in headings
+    )
     support_evidence = support_file or issue_template or (f"{readme}: support/security section" if support_section else "")
     if support_evidence:
         add("support", "Trust", "Support and security route", "pass", 6, 6, support_evidence, "")

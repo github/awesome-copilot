@@ -11,7 +11,8 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "scripts"
+SKILL = ROOT
+SCRIPTS = SKILL / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import preflight  # noqa: E402
@@ -220,6 +221,7 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(before, after)
 
+    @unittest.skipIf(os.name == "nt", "file symlink fixture needs Windows privileges")
     def test_symlinks_are_not_collected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -235,6 +237,7 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("README.md", files)
         self.assertEqual(report["signals"][0]["points"], 0)
 
+    @unittest.skipIf(os.name == "nt", "file symlink fixture needs Windows privileges")
     def test_read_text_rejects_symlink_after_collection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -403,6 +406,68 @@ class ScanTests(unittest.TestCase):
         self.assertGreaterEqual(evidence.count("[REDACTED]"), 2)
         self.assertIn("--author Alice", evidence)
 
+    def test_secret_redaction_handles_prefixed_environment_names(self) -> None:
+        values = (
+            "database-secret",
+            "github-secret",
+            "stripe-secret",
+            "aws-secret",
+        )
+        evidence = preflight.sanitize_evidence(
+            "export DATABASE_PASSWORD=database-secret "
+            "GITHUB_TOKEN=github-secret "
+            "STRIPE_API_KEY=stripe-secret "
+            "AWS_SECRET_ACCESS_KEY=aws-secret --author Alice",
+            500,
+        )
+
+        for value in values:
+            self.assertNotIn(value, evidence)
+        self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
+        self.assertIn("--author Alice", evidence)
+
+    def test_secret_redaction_respects_shell_quote_dialects(self) -> None:
+        cases = (
+            (
+                """curl --password='prefix\\''sensitive suffix' https://example.test""",
+                ("prefix", "sensitive suffix"),
+            ),
+            (
+                """curl -u 'alice:head;tail-value' https://example.invalid""",
+                ("alice:head", "tail-value"),
+            ),
+            (
+                """python3 demo.py --token=$'ansi\\'quoted-secret' --check""",
+                ("ansi", "quoted-secret"),
+            ),
+        )
+        for command, secrets in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                for secret in secrets:
+                    self.assertNotIn(secret, evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_secret_redaction_treats_ambiguous_backticks_conservatively(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            '''python3 demo.py --password "prefix`" inner`" suffix-secret" --verbose''',
+            500,
+        )
+
+        self.assertNotIn("prefix", evidence)
+        self.assertNotIn("suffix-secret", evidence)
+        self.assertEqual(evidence.count("[REDACTED]"), 1)
+
+    def test_secret_redaction_consumes_process_substitutions(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "python3 demo.py --private-key=<(printf 'opaque-private-key') --check",
+            500,
+        )
+
+        self.assertNotIn("opaque-private-key", evidence)
+        self.assertIn("--private-key=[REDACTED]", evidence)
+        self.assertIn("--check", evidence)
+
     def test_secret_redaction_consumes_shell_substitutions_and_continuations(self) -> None:
         cases = (
             (
@@ -451,6 +516,28 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("secret", runnable["evidence"])
         self.assertIn("--min-score 90", runnable["evidence"])
 
+    def test_readme_prefix_is_added_after_command_credentials_are_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Credential Fixture\n\n"
+                "A representative README long enough for the overview check.\n\n"
+                "## Quickstart\n\n"
+                "```bash\n"
+                "curl -u alice:example-password https://example.invalid\n"
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        runnable = next(
+            signal for signal in report["signals"] if signal["id"] == "runnable_command"
+        )
+        self.assertIn("README.md: curl -u", runnable["evidence"])
+        self.assertNotIn("example-password", runnable["evidence"])
+        self.assertIn("[REDACTED]", runnable["evidence"])
+
     def test_docker_and_podman_login_passwords_are_redacted(self) -> None:
         cases = (
             (
@@ -470,6 +557,20 @@ class ScanTests(unittest.TestCase):
             "docker run -p 8080:80 example/image", 500
         )
         self.assertEqual(ordinary, "docker run -p 8080:80 example/image")
+
+    def test_password_stdin_redacts_connected_pipeline_input_only(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "echo 'password-value' | cat | docker login --username alice "
+            "--password-stdin; echo safe-tail",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "[REDACTED] | [REDACTED] | [REDACTED]; echo safe-tail",
+        )
+        self.assertNotIn("password-value", evidence)
+        self.assertNotIn("cat", evidence)
 
     def test_sensitive_http_headers_redact_remaining_command_text(self) -> None:
         for command, secret in (
@@ -624,6 +725,7 @@ class ScanTests(unittest.TestCase):
         headings = preflight.markdown_headings(noisy + "\n# Title ###\n")
 
         self.assertEqual(headings, ["a" + (" " * 20_000) + "z", "Title"])
+        self.assertEqual(preflight.quickstart_sections(noisy), [])
 
     def test_demo_url_detection_accepts_short_youtu_be_and_repeated_prefixes(self) -> None:
         self.assertTrue(preflight.has_demo_url("Watch https://youtu.be/abc"))
@@ -634,7 +736,8 @@ class ScanTests(unittest.TestCase):
     ) -> None:
         rejected = (
             "https://img.shields.io/badge/demo-live-green",
-            "https://github.com/owner/repo/actions/workflows/ci.yml/badge.svg",
+            "https://github.com/acme/demo/actions/workflows/ci.yml/badge.svg",
+            "https://example.com/demo/badge.svg",
             "https://example.com/demographic-report",
             "https://example.com/demolition",
             "https://demonstration.example/path",
@@ -744,7 +847,7 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(text, "abcdefgh")
 
-    def test_git_tags_reads_refs_without_running_subprocesses(self) -> None:
+    def test_git_tags_reads_refs_without_subprocesses_or_unanchored_reads(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             git = root / ".git"
@@ -777,33 +880,29 @@ class ScanTests(unittest.TestCase):
 
         expected = ["nested/v2", "regular", "v1.2.3"]
         self.assertEqual(anchored, expected)
-        self.assertEqual(fallback, expected)
+        self.assertEqual(fallback, [])
 
     @unittest.skipIf(
         os.name == "nt",
         "directory symlink fixture needs Windows privileges",
     )
-    def test_fallback_walker_rejects_a_parent_replaced_during_walk(self) -> None:
+    def test_unanchored_platform_fails_closed_for_reads_and_walks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo"
-            outside = Path(directory) / "outside"
             write(root, "docs/note.txt", "repository content")
-            write(outside, "note.txt", "external secret")
-            real_walk = os.walk
-
-            def walk_then_replace_parent(base, *args, **kwargs):
-                yield from real_walk(base, *args, **kwargs)
-                shutil.rmtree(root / "docs")
-                os.symlink(outside, root / "docs")
 
             with mock.patch.object(
                 preflight, "_supports_anchored_reads", return_value=False
             ), mock.patch.object(
-                preflight.os, "walk", side_effect=walk_then_replace_parent
+                preflight.os, "walk", side_effect=AssertionError("walk must not run")
+            ), mock.patch.object(
+                preflight.os, "open", side_effect=AssertionError("open must not run")
             ):
                 files = preflight._walk_regular_files(root, "docs")
+                text = preflight.read_text(root, "docs/note.txt")
 
         self.assertEqual(files, [])
+        self.assertEqual(text, "")
 
     @unittest.skipIf(
         os.name == "nt",
@@ -919,7 +1018,35 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(support["status"], "fail")
         self.assertEqual(support["points"], 0)
 
+    def test_support_heading_detection_uses_word_boundaries(self) -> None:
+        for title, expected in (
+            ("Supported Python versions", "fail"),
+            ("Helpers", "fail"),
+            ("Support", "pass"),
+            ("FAQs", "pass"),
+            ("Security", "pass"),
+        ):
+            with self.subTest(title=title), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    f"# {title}\n\nA project README with a clearly named section.\n",
+                )
+                report = preflight.scan(root)
+                support = next(
+                    signal for signal in report["signals"] if signal["id"] == "support"
+                )
+                self.assertEqual(support["status"], expected)
+
     def test_metadata_rejects_out_of_scope_toml_and_deep_json(self) -> None:
+        self.assertFalse(
+            preflight.toml_has_nonempty_field(
+                '[project]\nname = "sample"\ndescription = ""\n',
+                "description",
+                {"project"},
+            )
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write(
@@ -1357,6 +1484,27 @@ class CliTests(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(payload["score"], 100)
         self.assertEqual(payload["max_score"], 100)
+
+    def test_root_entrypoint_reaches_packaged_cli(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "preflight.py"), "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage:", result.stdout.lower())
+
+    def test_packaged_skill_contains_its_referenced_assets(self) -> None:
+        for relative in (
+            "SKILL.md",
+            "scripts/preflight.py",
+            "references/rubric.md",
+            "references/output-template.md",
+            "references/launch-plan.md",
+        ):
+            self.assertTrue((SKILL / relative).is_file(), relative)
 
     def test_min_score_controls_exit_status(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
