@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Iterable, Optional, Union
 
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",

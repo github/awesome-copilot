@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: Cross-platform. Requires Python 3.9+ to run the bundled read-only preflight script; the rest of the workflow can be followed manually.
 metadata:
-  version: "0.4.5"
+  version: "0.4.6"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
