@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -244,7 +245,7 @@ class ScanTests(unittest.TestCase):
                 self.assertIn("README.md", preflight.collect_files(root))
                 readme.unlink()
                 os.symlink(outside, readme)
-                content = preflight.read_text(readme)
+                content = preflight.read_text(root, "README.md")
             finally:
                 outside.unlink(missing_ok=True)
 
@@ -257,22 +258,27 @@ class ScanTests(unittest.TestCase):
             replacement = write(root, "replacement.txt", "external secret")
             real_open = os.open
 
-            def open_replacement(path, flags, mode=0o777):
-                target = replacement if Path(path) == readme else path
-                return real_open(target, flags, mode)
+            def open_replacement(path, flags, *args, **kwargs):
+                if os.fspath(path) == "README.md" or Path(path) == readme:
+                    kwargs.pop("dir_fd", None)
+                    return real_open(replacement, flags, *args, **kwargs)
+                return real_open(path, flags, *args, **kwargs)
 
-            with mock.patch.object(preflight.os, "open", side_effect=open_replacement):
-                content = preflight.read_text(readme)
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=os.name != "nt"
+            ), mock.patch.object(preflight.os, "open", side_effect=open_replacement):
+                content = preflight.read_text(root, "README.md")
 
         self.assertEqual(content, "")
 
     def test_read_text_handles_open_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            readme = Path(directory) / "README.md"
+            root = Path(directory)
+            readme = root / "README.md"
             readme.write_text("repository content", encoding="utf-8")
 
             with mock.patch.object(preflight.os, "open", side_effect=PermissionError):
-                content = preflight.read_text(readme)
+                content = preflight.read_text(root, "README.md")
 
         self.assertEqual(content, "")
 
@@ -282,19 +288,40 @@ class ScanTests(unittest.TestCase):
     )
     def test_read_text_opens_candidate_without_blocking_on_fifo_swap(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            readme = write(Path(directory), "README.md", "repository content")
+            root = Path(directory)
+            readme = write(root, "README.md", "repository content")
             real_open = os.open
 
-            def swap_to_fifo(path, flags, mode=0o777):
-                if Path(path) != readme:
-                    return real_open(path, flags, mode)
+            def swap_to_fifo(path, flags, *args, **kwargs):
+                if os.fspath(path) != "README.md" and Path(path) != readme:
+                    return real_open(path, flags, *args, **kwargs)
                 self.assertTrue(flags & os.O_NONBLOCK)
                 readme.unlink()
                 os.mkfifo(readme)
-                return real_open(path, flags, mode)
+                kwargs.pop("dir_fd", None)
+                return real_open(readme, flags, *args, **kwargs)
 
-            with mock.patch.object(preflight.os, "open", side_effect=swap_to_fifo):
-                content = preflight.read_text(readme)
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ), mock.patch.object(preflight.os, "open", side_effect=swap_to_fifo):
+                content = preflight.read_text(root, "README.md")
+
+        self.assertEqual(content, "")
+
+    @unittest.skipIf(os.name == "nt", "directory symlink fixture needs Windows privileges")
+    def test_read_text_rejects_parent_directory_symlink_after_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            outside = Path(directory) / "outside"
+            root.mkdir()
+            outside.mkdir()
+            write(root, "docs/note.txt", "repository content")
+            write(outside, "note.txt", "external secret")
+            self.assertIn("docs/note.txt", preflight.collect_files(root))
+            shutil.rmtree(root / "docs")
+            os.symlink(outside, root / "docs")
+
+            content = preflight.read_text(root, "docs/note.txt")
 
         self.assertEqual(content, "")
 
@@ -363,6 +390,86 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertIn("[REDACTED]", evidence)
         self.assertTrue(evidence.endswith(" end"))
+
+    def test_secret_redaction_handles_authorization_and_auth_assignments(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            'AUTHORIZATION="Bearer authorization-secret" '
+            "--auth=auth-secret --author Alice",
+            500,
+        )
+
+        self.assertNotIn("authorization-secret", evidence)
+        self.assertNotIn("auth-secret", evidence)
+        self.assertGreaterEqual(evidence.count("[REDACTED]"), 2)
+        self.assertIn("--author Alice", evidence)
+
+    def test_secret_redaction_consumes_shell_substitutions_and_continuations(self) -> None:
+        cases = (
+            (
+                "python3 demo.py --password=$(printf synthetic-secret) end",
+                ("synthetic-secret",),
+                " end",
+            ),
+            (
+                'python3 demo.py --token="$(printf "%s" nested-secret)" end',
+                ("nested-secret",),
+                " end",
+            ),
+            (
+                'python3 demo.py --password="prefix\\\nsecret" end',
+                ("prefix", "secret"),
+                " end",
+            ),
+        )
+        for command, secrets, suffix in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secrets[0], evidence)
+                for secret in secrets:
+                    self.assertNotIn(secret, evidence)
+                self.assertIn("[REDACTED]", evidence)
+                self.assertTrue(evidence.endswith(suffix))
+
+    def test_command_selection_preserves_continued_credential_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Continued Command\n\n"
+                "This project explains a continued shell command for a reviewer "
+                "checking credential handling.\n\n"
+                "## Quickstart\n\n"
+                "```bash\n"
+                'python3 demo.py --password="prefix\\\nsecret" --min-score 90\n'
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        runnable = next(s for s in report["signals"] if s["id"] == "runnable_command")
+        self.assertNotIn("prefix", runnable["evidence"])
+        self.assertNotIn("secret", runnable["evidence"])
+        self.assertIn("--min-score 90", runnable["evidence"])
+
+    def test_docker_and_podman_login_passwords_are_redacted(self) -> None:
+        cases = (
+            (
+                "docker login -u alice -p synthetic-secret --email dev@example.com",
+                "synthetic-secret",
+            ),
+            ("podman login -u bob -p=attached-secret", "attached-secret"),
+            ("docker login -u carol -pglued-secret", "glued-secret"),
+        )
+        for command, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secret, evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+        ordinary = preflight.sanitize_evidence(
+            "docker run -p 8080:80 example/image", 500
+        )
+        self.assertEqual(ordinary, "docker run -p 8080:80 example/image")
 
     def test_sensitive_http_headers_redact_remaining_command_text(self) -> None:
         for command, secret in (
@@ -528,6 +635,18 @@ class ScanTests(unittest.TestCase):
 
     def test_terminal_control_characters_are_removed_from_rendered_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = preflight.scan(root)
+            report["target"] = "repo\x1b]52;c;c2VjcmV0\x07"
+            report["signals"][0]["evidence"] = "docs/\x1b[31mproof.svg"
+            markdown = preflight.to_markdown(report)
+
+        self.assertNotIn("\x1b", markdown)
+        self.assertNotIn("\x07", markdown)
+
+    @unittest.skipIf(os.name == "nt", "Windows forbids control characters in filenames")
+    def test_posix_control_character_filenames_are_removed_from_rendered_output(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo\x1b]52;c;c2VjcmV0\x07"
             root.mkdir()
             write(root, "README.md", "# Control fixture\n")
@@ -540,7 +659,8 @@ class ScanTests(unittest.TestCase):
 
     def test_read_text_reads_only_the_requested_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "large.txt"
+            root = Path(directory)
+            path = root / "large.txt"
             with path.open("wb") as handle:
                 handle.write(b"abcdefgh")
                 handle.truncate(10_000_000)
@@ -549,9 +669,44 @@ class ScanTests(unittest.TestCase):
                 "read_bytes",
                 side_effect=AssertionError("read_bytes must not be called"),
             ):
-                text = preflight.read_text(path, limit=8)
+                text = preflight.read_text(root, "large.txt", limit=8)
 
         self.assertEqual(text, "abcdefgh")
+
+    def test_git_tags_reads_refs_without_running_subprocesses(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = root / ".git"
+            write(
+                root,
+                ".git/packed-refs",
+                "# pack-refs with: peeled fully-peeled sorted\n"
+                + ("a" * 40)
+                + " refs/tags/v1.2.3\n"
+                + "^"
+                + ("b" * 40)
+                + "\n"
+                + ("c" * 40)
+                + " refs/heads/main\n",
+            )
+            write(root, ".git/refs/tags/nested/v2", ("d" * 40) + "\n")
+            write(root, ".git/refs/tags/regular", ("e" * 40) + "\n")
+            self.assertIsInstance(git, Path)
+
+            with mock.patch.object(
+                subprocess, "run", side_effect=AssertionError("git must not run")
+            ):
+                anchored = preflight.git_tags(root)
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=False
+            ), mock.patch.object(
+                subprocess, "run", side_effect=AssertionError("git must not run")
+            ):
+                fallback = preflight.git_tags(root)
+
+        expected = ["nested/v2", "regular", "v1.2.3"]
+        self.assertEqual(anchored, expected)
+        self.assertEqual(fallback, expected)
 
     def test_manifest_search_ignores_nested_skill_and_keeps_explicit_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

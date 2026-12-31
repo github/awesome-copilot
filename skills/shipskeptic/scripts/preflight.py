@@ -16,14 +16,13 @@ import os
 import posixpath
 import re
 import stat
-import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Union
 
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -71,7 +70,8 @@ TEST_COMMAND = re.compile(
     r"gradle\s+test|make\s+test|just\s+test)\b"
 )
 SECRET_NAMES = (
-    r"(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
+    r"""(?:authorization|auth|token|secret|password|passwd|api[_-]?key|"""
+    r"""access[_-]?key|private[_-]?key)"""
 )
 SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
@@ -129,6 +129,22 @@ SECRET_PATTERNS = (
 CONTROL_CHARACTERS = re.compile(
     "[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
+SECRET_ARGUMENT_PREFIX = re.compile(
+    rf"""(?ix)
+    (?P<prefix>
+        [\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        |
+        --?{SECRET_NAMES}\s+
+        |
+        (?:^|\s)(?:-u(?:=|\s*)|--(?:proxy-)?user(?:=|\s+))
+        |
+        [\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        |
+        [?&](?:access_token|token|key|secret|password|auth)=
+    )
+    """
+)
+DOCKER_LOGIN = re.compile(r"(?i)\b(?:docker|podman)[^\S\r\n]+login\b")
 
 
 @dataclass
@@ -143,10 +159,296 @@ class Signal:
     fix: str
 
 
-def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
+def _shell_continuation_lines(body: str) -> list[str]:
+    normalized = body.replace("\r\n", "\n").replace("\r", "\n")
+    logical: list[str] = []
+    buffer = ""
+    for line in normalized.split("\n"):
+        buffer += line
+        trailing = len(buffer) - len(buffer.rstrip("\\"))
+        if trailing % 2:
+            buffer = buffer[:-1]
+            continue
+        logical.append(buffer)
+        buffer = ""
+    if buffer:
+        logical.append(buffer)
+    return logical
+
+
+def _consume_quoted_shell(text: str, start: int, quote: str) -> tuple[int, bool]:
+    index = start + 1
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            if index + 1 >= length:
+                return length, False
+            index += 2
+            continue
+        if character == quote:
+            return index + 1, True
+        if quote == '"' and character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                return length, False
+            continue
+        if quote == '"' and character == "`":
+            index, complete = _consume_backtick(text, index)
+            if not complete:
+                return length, False
+            continue
+        index += 1
+    return length, False
+
+
+def _consume_backtick(text: str, start: int) -> tuple[int, bool]:
+    index = start + 1
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            if index + 1 >= length:
+                return length, False
+            index += 2
+            continue
+        if character == "`":
+            return index + 1, True
+        if character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                return length, False
+            continue
+        index += 1
+    return length, False
+
+
+def _consume_command_substitution(text: str, start: int) -> tuple[int, bool]:
+    index = start + 2
+    length = len(text)
+    depth = 1
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            if index + 1 >= length:
+                return length, False
+            index += 2
+            continue
+        if character in {"'", '"'}:
+            index, complete = _consume_quoted_shell(text, index, character)
+            if not complete:
+                return length, False
+            continue
+        if character == "`":
+            index, complete = _consume_backtick(text, index)
+            if not complete:
+                return length, False
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1, True
+        index += 1
+    return length, False
+
+
+def _consume_shell_argument(text: str, start: int) -> int:
+    index = start
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character in " \t\r\n;&|<>()":
+            break
+        if character == "\\":
+            if index + 1 >= length:
+                return length
+            index += 2
+            continue
+        if character in {"'", '"'}:
+            index, complete = _consume_quoted_shell(text, index, character)
+            if not complete:
+                return length
+            continue
+        if character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                return length
+            continue
+        if character == "`":
+            index, complete = _consume_backtick(text, index)
+            if not complete:
+                return length
+            continue
+        index += 1
+    return index
+
+
+def _redact_secret_arguments(text: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    search_cursor = 0
+    while search_cursor < len(text):
+        match = SECRET_ARGUMENT_PREFIX.search(text, search_cursor)
+        if not match:
+            break
+        value_start = match.end()
+        value_end = _consume_shell_argument(text, value_start)
+        if value_end == value_start:
+            search_cursor = value_start
+            continue
+        pieces.append(text[cursor : value_start])
+        pieces.append("[REDACTED]")
+        cursor = value_end
+        search_cursor = value_end
+    if not pieces:
+        return text
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _redact_docker_login_password(text: str) -> str:
+    search_cursor = 0
+    while search_cursor < len(text):
+        login = DOCKER_LOGIN.search(text, search_cursor)
+        if not login:
+            break
+        option = re.search(r"(?<![\w-])-p(?:\s*=\s*|\s+|(?=[^\s-]))", text[login.end() :])
+        if not option:
+            search_cursor = login.end()
+            continue
+        password_start = login.end() + option.start()
+        return text[:password_start] + "[REDACTED]"
+    return text
+
+
+def _relative_parts(relative: Union[str, Path]) -> Optional[tuple[str, ...]]:
+    raw = os.fspath(relative).replace("\\", "/")
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    parts = tuple(raw.split("/"))
+    if any(part in {"", ".", ".."} for part in parts):
+        return None
+    return parts
+
+
+def _supports_anchored_reads() -> bool:
+    return bool(
+        hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and os.open in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+    )
+
+
+def _open_anchored_directory(root: Path, parts: tuple[str, ...]) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    descriptor = -1
+    try:
+        descriptor = os.open(root, flags)
+        opened = os.fstat(descriptor)
+        if not stat.S_ISDIR(opened.st_mode):
+            os.close(descriptor)
+            return -1
+        for part in parts:
+            next_descriptor = os.open(part, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = next_descriptor
+            opened = os.fstat(descriptor)
+            if not stat.S_ISDIR(opened.st_mode):
+                os.close(descriptor)
+                return -1
+        return descriptor
+    except OSError:
+        if descriptor >= 0:
+            os.close(descriptor)
+        return -1
+
+
+def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
+    parts = _relative_parts(relative)
+    if parts is None:
+        return []
+    if _supports_anchored_reads():
+        descriptor = _open_anchored_directory(root, parts)
+        if descriptor < 0:
+            return []
+        found = _walk_regular_files_fd(descriptor, parts)
+        os.close(descriptor)
+        return found
+
+    base = root.joinpath(*parts)
+    try:
+        root_mode = root.lstat().st_mode
+        base_mode = base.lstat().st_mode
+    except OSError:
+        return []
+    if stat.S_ISLNK(root_mode) or not stat.S_ISDIR(base_mode):
+        return []
+    found = []
+    for current, dirs, names in os.walk(base, followlinks=False):
+        dirs[:] = sorted(
+            name
+            for name in dirs
+            if not (Path(current) / name).is_symlink()
+        )
+        for name in sorted(names):
+            path = Path(current) / name
+            try:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                relative_path = path.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+            found.append(relative_path)
+    return found
+
+
+def _walk_regular_files_fd(descriptor: int, prefix: tuple[str, ...]) -> list[str]:
+    found: list[str] = []
+    for name in sorted(os.listdir(descriptor)):
+        try:
+            info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        except OSError:
+            continue
+        child = prefix + (name,)
+        if stat.S_ISDIR(info.st_mode):
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            child_descriptor = -1
+            try:
+                child_descriptor = os.open(name, flags, dir_fd=descriptor)
+                opened = os.fstat(child_descriptor)
+                if stat.S_ISDIR(opened.st_mode):
+                    found.extend(_walk_regular_files_fd(child_descriptor, child))
+            except OSError:
+                pass
+            finally:
+                if child_descriptor >= 0:
+                    os.close(child_descriptor)
+        elif stat.S_ISREG(info.st_mode):
+            found.append("/".join(child))
+    return found
+
+
+def _read_text_fallback(
+    root: Path, parts: tuple[str, ...], limit: int
+) -> str:
+    current = root
     descriptor = -1
     chunks: list[bytes] = []
     try:
+        root_info = current.lstat()
+        if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+            return ""
+        for part in parts[:-1]:
+            current = current / part
+            parent_info = current.lstat()
+            if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode):
+                return ""
+        path = current / parts[-1]
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode):
             return ""
@@ -175,14 +477,63 @@ def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
+def read_text(
+    root: Path, relative: Union[str, Path], limit: int = MAX_TEXT_BYTES
+) -> str:
+    parts = _relative_parts(relative)
+    if parts is None:
+        return ""
+    if not _supports_anchored_reads():
+        return _read_text_fallback(root, parts, limit)
+
+    parent_descriptor = _open_anchored_directory(root, parts[:-1])
+    if parent_descriptor < 0:
+        return ""
+    descriptor = -1
+    chunks: list[bytes] = []
+    try:
+        before = os.stat(parts[-1], dir_fd=parent_descriptor, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            return ""
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        descriptor = os.open(parts[-1], flags, dir_fd=parent_descriptor)
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            return ""
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            return ""
+        remaining = max(0, limit)
+        while remaining:
+            chunk = os.read(descriptor, min(65_536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    except OSError:
+        return ""
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        os.close(parent_descriptor)
+    data = b"".join(chunks)
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
 def strip_control_characters(value: object) -> str:
     return CONTROL_CHARACTERS.sub(" ", str(value))
 
 
 def sanitize_evidence(text: object, limit: int = 140) -> str:
-    value = strip_control_characters(text)
+    value = _shell_continuation_lines(str(text))
+    value = " ".join(value)
+    value = strip_control_characters(value)
+    value = _redact_secret_arguments(value)
     for pattern, replacement in SECRET_PATTERNS:
         value = pattern.sub(replacement, value)
+    value = _redact_docker_login_password(value)
     value = re.sub(r"\s+", " ", value).strip()
     if len(value) > limit:
         value = value[: limit - 3].rstrip() + "..."
@@ -511,7 +862,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
 
     skill = exact_file(files, "SKILL.md")
     if skill:
-        meta = frontmatter(read_text(root / skill))
+        meta = frontmatter(read_text(root, skill))
         if meta.get("name") and meta.get("description"):
             return True, True, skill
         incomplete = incomplete or skill
@@ -519,7 +870,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     package_json = exact_file(files, "package.json")
     if package_json:
         try:
-            data = json.loads(read_text(root / package_json))
+            data = json.loads(read_text(root, package_json))
             if nonempty_json_fields(data, ("name", "description")):
                 return True, True, package_json
         except (ValueError, TypeError, AttributeError):
@@ -529,7 +880,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     for candidate in ("pyproject.toml", "cargo.toml"):
         found = exact_file(files, candidate)
         if found:
-            text = read_text(root / found)
+            text = read_text(root, found)
             if toml_has_nonempty_field(text, "name") and toml_has_nonempty_field(
                 text, "description"
             ):
@@ -540,7 +891,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
         found = exact_file(files, candidate)
         if found:
             try:
-                data = json.loads(read_text(root / found))
+                data = json.loads(read_text(root, found))
                 if nonempty_json_fields(data, ("name", "description")):
                     return True, True, found
             except (ValueError, TypeError, AttributeError):
@@ -551,7 +902,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     if setup_cfg:
         meta: dict[str, str] = {}
         in_metadata = False
-        for raw_line in read_text(root / setup_cfg).splitlines():
+        for raw_line in read_text(root, setup_cfg).splitlines():
             line = raw_line.strip()
             if not line or line.startswith(("#", ";")):
                 continue
@@ -571,7 +922,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     if setup_py:
         meta = {}
         try:
-            tree = ast.parse(read_text(root / setup_py))
+            tree = ast.parse(read_text(root, setup_py))
         except (SyntaxError, ValueError):
             tree = None
         if tree is not None:
@@ -621,7 +972,7 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
         "then",
         "while",
     }
-    for raw_line in body.splitlines():
+    for raw_line in _shell_continuation_lines(body):
         line = raw_line.strip()
         if not line or line.startswith(("#", "//")):
             continue
@@ -792,19 +1143,37 @@ def license_kind(text: str) -> Optional[str]:
 
 
 def git_tags(root: Path) -> list[str]:
-    if not (root / ".git").exists():
-        return []
+    git_directory = root / ".git"
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "tag", "--list"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-    except (OSError, subprocess.SubprocessError):
+        git_info = git_directory.lstat()
+    except OSError:
         return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if stat.S_ISLNK(git_info.st_mode) or not stat.S_ISDIR(git_info.st_mode):
+        return []
+
+    tags: set[str] = set()
+    packed_refs = read_text(root, ".git/packed-refs")
+    for raw_line in packed_refs.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", "^")):
+            continue
+        fields = line.split(" ", 1)
+        if len(fields) != 2:
+            continue
+        reference = fields[1]
+        if reference.startswith("refs/tags/"):
+            name = reference[len("refs/tags/") :]
+            if name:
+                tags.add(name)
+
+    prefix = (".git", "refs", "tags")
+    prefix_text = "/".join(prefix) + "/"
+    for relative in _walk_regular_files(root, ".git/refs/tags"):
+        if relative.startswith(prefix_text):
+            name = relative[len(prefix_text) :]
+            if name:
+                tags.add(name)
+    return sorted(tags)
 
 
 def scan(root: Path) -> dict:
@@ -813,7 +1182,7 @@ def scan(root: Path) -> dict:
         files,
         lambda p: "/" not in p and lname(p) in {"readme.md", "readme.rst", "readme.txt", "readme"},
     )
-    readme_text = read_text(root / readme) if readme else ""
+    readme_text = read_text(root, readme) if readme else ""
     headings = markdown_headings(readme_text)
     blocks = fenced_blocks(readme_text)
     shell_blocks = [body for lang, body in blocks if lang in SHELL_LANGS]
@@ -952,7 +1321,7 @@ def scan(root: Path) -> dict:
     # 7. CI automation (8)
     workflows = [p for p in files if p.startswith(".github/workflows/") and p.lower().endswith((".yml", ".yaml"))]
     runnable_workflow = next(
-        (path for path in workflows if workflow_has_runnable_step(read_text(root / path))),
+        (path for path in workflows if workflow_has_runnable_step(read_text(root, path))),
         None,
     )
     if runnable_workflow:
@@ -968,7 +1337,7 @@ def scan(root: Path) -> dict:
         lambda p: "/" not in p
         and lname(p).startswith(("license", "licence", "copying")),
     )
-    kind = license_kind(read_text(root / license_file)) if license_file else None
+    kind = license_kind(read_text(root, license_file)) if license_file else None
     if license_file and kind:
         add("license", "Trust", "Recognized license", "pass", 10, 10, f"{license_file} ({kind})", "")
     elif license_file:
