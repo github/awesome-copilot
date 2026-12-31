@@ -13,7 +13,7 @@ must inspect the evidence and run the safest available first-use check.
 | Proof | Product visual or live demo | 10 | A non-badge screenshot/GIF/video or a demo/playground URL. |
 | Proof | Verification path | 10 | Tests exist or the README documents a real test/verification command. |
 | Proof | CI workflow | 8 | A GitHub Actions workflow contains an executable `run` step. |
-| Trust | Recognized license | 10 | Standard OSI-approved license text is present and identified. |
+| Trust | Recognized license | 10 | A recognized common OSI-approved license text is present and identified. |
 | Clarity | Project metadata | 8 | A standard manifest or skill frontmatter includes a name and description. |
 | Trust | Contribution path | 6 | CONTRIBUTING file or a README contribution section. |
 | Trust | Support/security route | 6 | SECURITY/SUPPORT file, issue template, or README support/security section. |

@@ -234,6 +234,48 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("README.md", files)
         self.assertEqual(report["signals"][0]["points"], 0)
 
+    def test_read_text_rejects_symlink_after_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            readme = write(root, "README.md", "repository content")
+            outside = root.parent / (root.name + "-outside.txt")
+            outside.write_text("external secret", encoding="utf-8")
+            try:
+                self.assertIn("README.md", preflight.collect_files(root))
+                readme.unlink()
+                os.symlink(outside, readme)
+                content = preflight.read_text(readme)
+            finally:
+                outside.unlink(missing_ok=True)
+
+        self.assertEqual(content, "")
+
+    def test_read_text_rejects_file_identity_change(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            readme = write(root, "README.md", "repository content")
+            replacement = write(root, "replacement.txt", "external secret")
+            real_open = os.open
+
+            def open_replacement(path, flags, mode=0o777):
+                target = replacement if Path(path) == readme else path
+                return real_open(target, flags, mode)
+
+            with mock.patch.object(preflight.os, "open", side_effect=open_replacement):
+                content = preflight.read_text(readme)
+
+        self.assertEqual(content, "")
+
+    def test_read_text_handles_open_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            readme = Path(directory) / "README.md"
+            readme.write_text("repository content", encoding="utf-8")
+
+            with mock.patch.object(preflight.os, "open", side_effect=PermissionError):
+                content = preflight.read_text(readme)
+
+        self.assertEqual(content, "")
+
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -305,6 +347,31 @@ class ScanTests(unittest.TestCase):
         for value in values:
             self.assertNotIn(value, evidence)
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
+
+    def test_uri_userinfo_redaction_covers_schemes_and_token_usernames(self) -> None:
+        cases = {
+            "https://alice:url-secret@example.com/repo": (
+                "https://[REDACTED]@example.com/repo"
+            ),
+            "postgres://db-user:database-secret@db.example/app": (
+                "postgres://[REDACTED]@db.example/app"
+            ),
+            "mongodb+srv://service:cluster-secret@cluster.example/db": (
+                "mongodb+srv://[REDACTED]@cluster.example/db"
+            ),
+            "redis://:cache-secret@cache.example/0": (
+                "redis://[REDACTED]@cache.example/0"
+            ),
+            "ssh://token-value@git.example/repo": (
+                "ssh://[REDACTED]@git.example/repo"
+            ),
+            "https://example.com/public/path": "https://example.com/public/path",
+        }
+
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                evidence = preflight.sanitize_evidence(raw, 500)
+                self.assertEqual(evidence, expected)
 
     def test_markdown_heading_parser_avoids_trailing_whitespace_backtracking(self) -> None:
         noisy = "# a" + (" " * 20_000) + "z"
@@ -636,6 +703,27 @@ class HelperTests(unittest.TestCase):
             "Redistribution and use in source and binary forms": "BSD",
             "Mozilla Public License Version 2.0": "MPL-2.0",
             "This is free and unencumbered software released into the public domain": "Unlicense",
+            (
+                "Permission to use, copy, modify, and/or distribute this software "
+                "for any purpose with or without fee is hereby granted, provided "
+                "that the above copyright notice and this permission notice appear "
+                "in all copies."
+            ): "ISC",
+            "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007": "AGPL-3",
+            "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007": "LGPL-3",
+            "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999": "LGPL-2.1",
+            "Eclipse Public License - v 2.0": "EPL-2.0",
+            "Boost Software License - Version 1.0 - August 17th, 2003": "BSL-1.0",
+            "The Artistic License 2.0\nCopyright (c) 2000-2006": "Artistic-2.0",
+            (
+                "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler\n\n"
+                "This software is provided 'as-is', without any express or implied "
+                "warranty. In no event will the authors be held liable for any damages "
+                "arising from the use of this software.\n\n"
+                "Permission is granted to anyone to use this software for any purpose, "
+                "including commercial applications, and to alter it and redistribute "
+                "it freely, subject to the following restrictions:"
+            ): "Zlib",
         }
         for text, expected in cases.items():
             with self.subTest(expected=expected):
@@ -652,6 +740,31 @@ class HelperTests(unittest.TestCase):
             preflight.license_kind("Mozilla Public License Version 1.1"),
             "MPL-1.1",
         )
+
+    def test_license_family_mentions_do_not_override_the_title(self) -> None:
+        gpl_v2 = (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\n"
+            "Some other Free Software Foundation software is covered by the "
+            "GNU Lesser General Public License instead."
+        )
+        gpl_v3 = (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+            "The GNU Affero General Public License is a separate license."
+        )
+        epl_v2 = (
+            "Eclipse Public License - v 2.0\n\n"
+            "Secondary License means either the GNU General Public License, "
+            "Version 2.0, or any later versions of that license."
+        )
+        mpl_v2 = (
+            "Mozilla Public License Version 2.0\n\n"
+            "Secondary licenses include the GNU General Public License, "
+            "Version 2.0, and the GNU Lesser General Public License, Version 2.1."
+        )
+        self.assertEqual(preflight.license_kind(gpl_v2), "GPL")
+        self.assertEqual(preflight.license_kind(gpl_v3), "GPL")
+        self.assertEqual(preflight.license_kind(epl_v2), "EPL-2.0")
+        self.assertEqual(preflight.license_kind(mpl_v2), "MPL-2.0")
 
     def test_fenced_block_parser_tracks_languages(self) -> None:
         blocks = preflight.fenced_blocks(
