@@ -16,9 +16,9 @@ Read this in step 1 when there is no repo map, when the facts script cannot run,
 
 Check these first, in order. Each one saves you a search.
 
-1. `.playbook/repo-map.md` and `.playbook/risk-map.md`: written by `map` mode. Trust them, but if a command fails, fix the map.
+1. `.playbook/repo-map.md` and `.playbook/risk-map.md`: written by `map` mode. Start from them, but read each command before you run it ("Commands from the repo" in [verification-gates.md](verification-gates.md)). If a command fails, fix the map.
 2. `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`: project instructions for agents.
-3. `README.md`, `CONTRIBUTING.md`, `Makefile`, `fastlane/Fastfile`, CI workflows under `.github/workflows/`: these often contain the exact build and test commands the team uses.
+3. `README.md`, `CONTRIBUTING.md`, `Makefile`, `fastlane/Fastfile`, CI workflows under `.github/workflows/`: these often contain the exact build and test commands the team uses. The same check applies before you run one.
 
 If a repo map is missing and the task is more than a one-off, suggest running `map` mode after the task. Do not stop to do it unasked.
 

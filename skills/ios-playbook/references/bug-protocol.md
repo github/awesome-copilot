@@ -13,7 +13,7 @@ Read this for any bug, crash, hang, leak or flaky test, before proposing a fix.
 ## The five steps
 
 1. **Reproduce.** Get the failure to happen on demand: a failing test, or exact steps in the simulator with the log. If it reproduces one time in five, find the condition that makes it five in five.
-2. **Isolate.** Narrow it to the smallest input, the shortest path, the single line or interleaving. Bisect with the debugger, logging or `git bisect` when it used to work.
+2. **Isolate.** Narrow it to the smallest input, the shortest path, the single line or interleaving. Bisect with the debugger or logging. When it used to work, `git bisect` can find the commit, but it checks out other commits, so use it only with the user's OK and a clean working tree, and end with `git bisect reset`.
 3. **Explain.** State the cause as a chain of facts: this value is nil here because that write happened after this read. Then state what evidence would prove you wrong, and look for it.
 4. **Fix.** The smallest change that removes the cause. If the same flaw exists elsewhere, list the other places. Fix them in a separate slice.
 5. **Regress.** The reproduction from step 1 becomes a test that fails before the fix and passes after. Then run the tests around it.

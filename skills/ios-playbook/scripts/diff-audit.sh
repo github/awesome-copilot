@@ -14,6 +14,9 @@
 # PLAYBOOK_AUDIT_STRICT   set to 1 to exit 1 when a blocker is found
 
 set -u
+# Byte-wise text handling, so a file name or line that is not valid UTF-8
+# is read like any other instead of being taken for binary and skipped.
+export LC_ALL=C
 
 MAX="${PLAYBOOK_AUDIT_MAX:-15}"
 STRICT="${PLAYBOOK_AUDIT_STRICT:-0}"
@@ -22,10 +25,13 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "diff-audit: not inside a git repository" >&2
   exit 2
 fi
-cd "$(git rev-parse --show-toplevel)" || exit 2
+cd -- "$(git rev-parse --show-toplevel)" || exit 2
 
 EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 if [ -n "${1:-}" ]; then
+  case "$1" in
+    -*) echo "diff-audit: the base must be a branch, tag or commit, not an option: '$1'" >&2; exit 2 ;;
+  esac
   BASE="$(git merge-base "$1" HEAD 2>/dev/null)"
   if [ -z "$BASE" ]; then
     echo "diff-audit: cannot find a merge base with '$1'" >&2
@@ -41,29 +47,95 @@ else
 fi
 
 TMP="$(mktemp -d 2>/dev/null || mktemp -d -t iosplaybook)"
+if [ -z "$TMP" ] || [ ! -d "$TMP" ]; then
+  echo "diff-audit: could not make a temporary folder" >&2
+  exit 2
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 count_lines() { wc -l < "$1" | tr -d ' '; }
 
 # ------------------------------------------------------------- collect the diff
-git -c core.quotePath=false diff --no-color --no-ext-diff -U0 "$BASE" -- . > "$TMP/diff.txt" 2>/dev/null
+# Every git call fixes the settings that change what the diff looks like, so a
+# user's or repository's config cannot shift paths or line numbers, and runs no
+# program from config: no external diff, no textconv filter, no fsmonitor hook.
+# If a call fails, the audit stops: a partial diff would look like a clean one.
+G() {
+  git -c core.quotePath=false -c core.fsmonitor=false -c diff.noprefix=false \
+      -c diff.mnemonicPrefix=false -c diff.relative=false -c diff.interHunkContext=0 \
+      -c diff.suppressBlankEmpty=false -c color.ui=false "$@"
+}
+collect() {  # collect <output file> <git arguments...>
+  local out="$1"; shift
+  if ! G "$@" > "$out" 2> "$TMP/git-error.txt"; then
+    echo "diff-audit: could not read the changes ('git $1' failed), so nothing was audited:" >&2
+    head -n 3 "$TMP/git-error.txt" >&2
+    exit 2
+  fi
+}
+DIFF_OPTS="--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/"
+# shellcheck disable=SC2086
+collect "$TMP/diff.txt" diff $DIFF_OPTS -U0 "$BASE" -- .
 # The changed Swift files again with every line as context, so the secrets
 # rule can follow a multi-line literal across lines this change kept.
-git -c core.quotePath=false diff --no-color --no-ext-diff -U1000000 "$BASE" -- '*.swift' > "$TMP/diff-full.txt" 2>/dev/null
-git -c core.quotePath=false diff --name-only "$BASE" -- . > "$TMP/files.txt" 2>/dev/null
-git -c core.quotePath=false ls-files -o --exclude-standard > "$TMP/untracked.txt" 2>/dev/null
-cat "$TMP/untracked.txt" >> "$TMP/files.txt"
-sort -u "$TMP/files.txt" -o "$TMP/files.txt"
+# shellcheck disable=SC2086
+collect "$TMP/diff-full.txt" diff $DIFF_OPTS -U1000000 "$BASE" -- '*.swift'
+# File names are collected with NUL delimiters, so any name is read whole. A
+# name that holds a newline or a tab cannot be carried in the line and tab
+# separated lists below, so it is counted and named as skipped instead.
+collect "$TMP/files.z" diff --name-only -z "$BASE" -- .
+collect "$TMP/untracked.z" ls-files -z -o --exclude-standard
+SOH="$(printf '\001')"
+TAB="$(printf '\t')"
+# tr turns each newline inside a name into \001 and each NUL into a newline.
+tr '\n\0' '\001\n' < "$TMP/files.z" > "$TMP/files-all.txt"
+tr '\n\0' '\001\n' < "$TMP/untracked.z" > "$TMP/untracked-all.txt"
+cat "$TMP/files-all.txt" "$TMP/untracked-all.txt" | grep -E "[$SOH$TAB]" | sort -u > "$TMP/skipped.txt"
+grep -vE "[$SOH$TAB]" "$TMP/untracked-all.txt" > "$TMP/untracked.txt"
+cat "$TMP/files-all.txt" "$TMP/untracked.txt" | grep -vE "[$SOH$TAB]" | sort -u > "$TMP/files.txt"
 
 # lines.tsv: kind (A added, D removed, C an unchanged line of a changed Swift
 # file) <tab> file <tab> line <tab> text. A removed line carries its line number
 # before the change. Only the secrets rule reads C lines. The text is read by
 # the rules and is never printed.
 # git ends a ---/+++ path that has a space in it with a tab, which is dropped.
-awk '
+# A path with a quote, a backslash or a control character in it is written in
+# C-style quotes ("b/Say \"hi\".swift"), which unq() undoes. A file whose name
+# holds a newline or a tab is skipped, since it cannot be carried in a line.
+AWK_PATH='function unq(s,   out, i, c, n, d) {
+  sub(/\t$/, "", s)
+  if (substr(s, 1, 1) != "\"") return s
+  s = substr(s, 2, length(s) - 2); out = ""; n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (c != "\\") { out = out c; continue }
+    c = substr(s, ++i, 1)
+    if (c ~ /[0-7]/) {
+      d = (c + 0) * 64 + (substr(s, i + 1, 1) + 0) * 8 + (substr(s, i + 2, 1) + 0); i += 2
+      out = out sprintf("%c", d)
+    }
+    else if (c == "t") out = out "\t"
+    else if (c == "n") out = out "\n"
+    else if (c == "a") out = out "\a"
+    else if (c == "b") out = out "\b"
+    else if (c == "f") out = out "\f"
+    else if (c == "r") out = out "\r"
+    else if (c == "v") out = out "\v"
+    else out = out c
+  }
+  return out
+}
+function path(s, prefix) {
+  s = unq(s)
+  if (s == "/dev/null") return s
+  if (index(s, "\t") || index(s, "\n")) return ""
+  if (substr(s, 1, 2) == prefix) s = substr(s, 3)
+  return s
+}'
+awk "$AWK_PATH"'
   /^diff --git / { inhdr = 1; next }
-  inhdr && /^--- / { old = substr($0, 5); sub(/\t$/, "", old); sub(/^a\//, "", old); next }
-  inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/\t$/, "", new); sub(/^b\//, "", new); next }
+  inhdr && /^--- / { old = path(substr($0, 5), "a/"); next }
+  inhdr && /^\+\+\+ / { new = path(substr($0, 5), "b/"); next }
   /^@@ / {
     inhdr = 0
     s = $0; sub(/^@@ -/, "", s); oline = s + 0
@@ -71,12 +143,12 @@ awk '
     next
   }
   inhdr { next }
-  /^\+/ { printf "A\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
-  /^-/  { printf "D\t%s\t%d\t%s\n", old, oline, substr($0, 2); oline++; next }
+  /^\+/ { if (new != "") printf "A\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
+  /^-/  { if (old != "") printf "D\t%s\t%d\t%s\n", old, oline, substr($0, 2); oline++; next }
 ' "$TMP/diff.txt" > "$TMP/lines.tsv"
-awk '
+awk "$AWK_PATH"'
   /^diff --git / { inhdr = 1; next }
-  inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/\t$/, "", new); sub(/^b\//, "", new); next }
+  inhdr && /^\+\+\+ / { new = path(substr($0, 5), "b/"); next }
   /^@@ / { inhdr = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0; next }
   inhdr { next }
   /^ / && new ~ /\.swift$/ { printf "C\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
@@ -301,7 +373,9 @@ rule() {
 }
 
 rule "$TMP/b-silencers.txt"   '@unchecked[[:space:]]+Sendable|nonisolated[(]unsafe[)]|@preconcurrency'
-rule "$TMP/forced-all.txt"    'try!|[[:space:]]as![[:space:]]'
+# try and as are keywords, so a name that ends in them, such as retry! or
+# alias!, is a force unwrap and not a forced try or cast.
+rule "$TMP/forced-all.txt"    '(^|[^A-Za-z0-9_])(try|as)!'
 # try! and as! are allowed in tests and previews, so there they are worth a
 # look, not blockers. A preview is a #Preview or PreviewProvider block, or a
 # file under Preview Content.
@@ -370,14 +444,18 @@ $AWK_SECRET"'
 ' "$TMP/lines.tsv" > "$TMP/r-secrets.txt"
 
 # Possible force unwraps: an identifier, ")" or "]" followed by "!" that is not
-# "!=". try! and as! are reported separately, so they are removed first.
+# "!=". try! and as! are reported separately, so the "!" after the keyword is
+# removed first. Only the keyword is removed, not a name that ends in it.
 awk -F'\t' "$AWK_CODE"'
+  function nokw(s, kw,   out, re) {
+    out = ""; re = "(^|[^A-Za-z0-9_])" kw "!"
+    while (match(s, re)) { out = out substr(s, 1, RSTART + RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
+    return out s
+  }
   $1 == "A" && $2 ~ /\.swift$/ {
     text = code($0)
     if (text ~ /^[[:space:]]*\/\//) next
-    probe = text
-    gsub(/try!/, "try", probe)
-    gsub(/as!/, "as", probe)
+    probe = nokw(nokw(text, "try"), "as")
     if (probe ~ /[]A-Za-z0-9_)]!([^="]|$)/) printf "`%s:%d`\n", $2, $3
   }
 ' "$TMP/lines.tsv" > "$TMP/r-unwrap.txt"
@@ -452,7 +530,7 @@ total() {  # total <file>... : sum of line counts
   echo "$sum"
 }
 
-files_changed="$(count_lines "$TMP/files.txt")"
+files_changed="$(( $(count_lines "$TMP/files.txt") + $(count_lines "$TMP/skipped.txt") ))"
 swift_changed="$(count_lines "$TMP/changed-swift.txt")"
 added="$(awk -F'\t' '$1 == "A" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
 removed="$(awk -F'\t' '$1 == "D" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
@@ -476,6 +554,12 @@ fi
 
 echo "Each hit is a file and line. The audit never prints the text of a line, so open each one to read it."
 echo
+
+skipped="$(count_lines "$TMP/skipped.txt")"
+if [ "$skipped" -gt 0 ]; then
+  echo "Not audited: $skipped changed file(s) have a newline or a tab in the name, which this script cannot read. Check them by hand."
+  echo
+fi
 
 if [ "$added" -gt 150 ]; then
   echo "Note: $added added Swift lines is larger than one slice. If this is a single slice, consider splitting it."

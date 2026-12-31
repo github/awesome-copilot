@@ -2,6 +2,7 @@
 
 - Created: <date> by <model or person>
 - Planned against commit: <hash>
+- Resume point: <commit after the last finished slice, committed or not, latest baseline result>
 - Status: not started | in progress | done
 
 ## Goal

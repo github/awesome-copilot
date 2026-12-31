@@ -49,7 +49,7 @@ To execute: /ios-playbook execute .playbook/plans/dedupe-inspection-number.md
 In `execute` mode the plan replaces your own steps 0 to 2, but not your judgment.
 
 1. **Read the whole plan first**, then the repo map and risk map if they exist.
-2. **Check the plan still matches the code.** Compare the commit hash with `git log -1`. Open each file the first slice names and confirm the quoted lines are there. Re-run the baseline. If anything differs, stop and report the difference. A plan written against different code is not a plan.
+2. **Check the plan still matches the code.** Start from the plan's resume point: the commit it was planned against, or the one recorded after the last finished slice. Compare it with `git log -1` and `git status`. Changes made by the finished slices are expected. Open each file the next slice names and confirm the quoted lines are there. Re-run the baseline and compare it with the last recorded result. If something differs that the plan does not explain, stop and report it. A plan written against different code is not a plan.
 3. **Work one slice at a time.** Do the slice, run its gates, record one line of evidence in the plan file, mark it `[x]`, then start the next.
 4. **Do not redesign.** If you think the plan is wrong, stop and say why. Do not quietly substitute your own approach, because the planner may have had a reason you cannot see, and the user approved the plan as written.
 5. **Do not skip ahead** to "fix it properly" in a later slice. Each slice must pass before the next begins. For a bug's reproduction slice, passing means the new test fails for the reason the plan gives.
@@ -99,6 +99,6 @@ Aliases and pairings change between releases. Run `/advisor` with no argument to
 
 ## Session hygiene
 
-- Before ending a session mid-task, update the plan file: which slices are done, what the next one is, anything you learned. The next session starts from that file, not from your memory.
+- Before ending a session mid-task, update the plan file: which slices are done, what the next one is, the resume point (the current commit, whether the finished slices are committed, and the latest baseline result), anything you learned. The next session starts from that file, not from your memory.
 - After a context reset, re-read the plan file and the last gate evidence before touching code.
 - When handing to a person, the report from step 5 plus the plan file is the handoff. Nothing else should be needed.

@@ -100,7 +100,7 @@ A green build proves the types line up. Everything below compiles cleanly and st
 | Silent failure | How to check |
 |---|---|
 | A test filter matched nothing, so zero tests ran and the command still succeeded. | Read the executed test count. Zero is a failure. |
-| The new test passes without the fix. | Revert the fix (or stash it), run the test, confirm it fails, restore. |
+| The new test passes without the fix. | Edit the fix out (not with `git stash` or `git checkout`), run the test, confirm it fails, put the fix back. |
 | Tests share state and pass only in one order. Swift Testing runs tests in parallel by default. | Run the suite twice, and check for shared singletons, files or `UserDefaults`. |
 | A test waits with a sleep and passes on a fast machine only. | Search the diff for `sleep`. Inject a clock or await the real condition. |
 | A mock returns what the code expects, so the test checks the mock. | For each new test, ask what real behavior would have to break for it to fail. |

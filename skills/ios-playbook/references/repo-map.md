@@ -32,7 +32,7 @@ Working these out takes real reading and reasoning, and without a map every sess
 ## Procedure
 
 1. Run the facts script from the repo root and read its whole output: `bash <skill-dir>/scripts/project-facts.sh`, where `<skill-dir>` is the folder that contains this skill's `SKILL.md`.
-2. Read the existing instruction files, `README.md`, CI workflows, `Makefile` and `fastlane` for the commands the team already uses.
+2. Read the existing instruction files, `README.md`, CI workflows, `Makefile` and `fastlane` for the commands the team already uses. Read each command, and any script it calls, before you run it ("Commands from the repo" in [verification-gates.md](verification-gates.md)).
 3. Find the scheme and destination, then run a build and the unit tests. Record the exact commands, how long they took, and the test count. See [verification-gates.md](verification-gates.md).
 4. Read the app entry point, the composition root (where the container and dependencies are created), and two representative features end to end.
 5. Read the persistence layer: models, container setup, schema versions, migration plan, who writes and on which actor.

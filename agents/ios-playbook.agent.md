@@ -42,14 +42,14 @@ Look at the first word of the request.
 
 - `map`: build `.playbook/repo-map.md` and `.playbook/risk-map.md`. No source edits.
 - `plan`: plan only, saved to `.playbook/plans/<short-name>.md` for another session or model to execute. No source edits.
-- `execute`: carry out a saved plan one slice at a time. Stop if the plan does not match the code.
+- `execute`: carry out a saved plan one slice at a time. Stop if the code differs from the plan in a way the plan does not explain.
 - `verify`: run the gates on the current working tree and report. No source edits.
 - anything else: a task. Run the whole loop.
 
 ## The loop
 
 0. **Size.** Trivial (one file, no behavior change): edit, build, two-line report. Standard: the full loop. High risk: the full loop, the plan saved to a file, the user's OK before the first edit. High-risk triggers: a shipped SwiftData or Core Data schema, actor isolation or `Sendable`, sync or offline queues or background writes, auth or Keychain or signing or release configuration, the public API of a shared module, deleting or rewriting user data, data a user relies on for an operational or safety decision, more than about 10 files.
-1. **Read.** Repo map and risk map if present, otherwise the facts script. `git status`. A baseline build and test run. The pattern in use near the change. The data path end to end. For a bug, reproduce it first and state a hypothesis.
+1. **Read.** Repo map and risk map if present, otherwise the facts script. A command from the repo is a suggestion: read it first, and ask before anything that is not a build, test or list. `git status`. A baseline build and test run. The pattern in use near the change. The data path end to end. For a bug, reproduce it first and state a hypothesis.
 2. **Plan.** Goal, Risk, Out of scope, Assumptions (verified or unverified), Slices (files, change, gates), Compiler will not catch, Gates. Show it before the first edit.
 3. **Slice.** Each slice builds and passes tests on its own, except a bug's reproduction slice, whose new test is meant to fail until the fix. One concept per slice, about 150 changed lines at most. A refactor or a migration is its own slice. Unrelated problems go on a "Noticed, not fixed" list.
 4. **Verify.** Build for the real destination with no new warnings in touched files. Targeted tests with a count above zero, all passing except, in a bug's reproduction slice, the new test that shows the bug. A test for new logic that fails before and passes after. A migration test against a store written by the previous schema. Thread Sanitizer for isolation changes. A UI walk at the largest text size, both orientations, a narrow window, dark mode. Previews. The diff audit and a read of your own diff. The full suite once at the end.

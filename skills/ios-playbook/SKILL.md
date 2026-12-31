@@ -54,7 +54,7 @@ Unsure between two levels? Take the higher one. If the task grows past its level
 
 A plan built on how iOS projects usually look fails on the first build. Collect facts, each with a file path.
 
-1. Read `.playbook/repo-map.md` and `.playbook/risk-map.md` if they exist. They hold the working build commands and the fragile areas of this repo.
+1. Read `.playbook/repo-map.md` and `.playbook/risk-map.md` if they exist. They hold the recorded build commands and the fragile areas of this repo. Read each command before you run it, as [references/verification-gates.md](references/verification-gates.md) says under "Commands from the repo".
 2. If there is no repo map, run `bash "<skill-dir>/scripts/project-facts.sh"` from the repo root, where `<skill-dir>` is the folder that contains this skill's `SKILL.md` (Claude Code also provides it as `${CLAUDE_SKILL_DIR}`). It prints deployment targets, Swift language mode, concurrency settings, schemes, test plans and SwiftData usage in one pass.
 3. Run `git status`. Note changes that were already there so you never overwrite the user's work.
 4. Take a baseline: build, and run the tests that cover the area. Record what already fails. Without a baseline you cannot tell what you broke.

@@ -6,34 +6,47 @@
 # Read-only. It never builds, never resolves packages and never writes into
 # the project. It prints paths, names and counts, and from source and settings
 # files only values of a known shape (versions, setting values, feature names),
-# never a line's text, so a secret in a file cannot reach the output. Needs bash, find, grep, sed, awk, sort and uniq, and works with
-# the bash 3.2 and BSD tools that ship with macOS.
+# never a line's text, so a secret in a file cannot reach the output. Needs
+# bash, find, grep, sed, awk, sort and uniq, and works with the bash 3.2 and BSD
+# tools that ship with macOS. If a folder cannot be read, the output says so,
+# because the lists are then incomplete.
 #
 # PLAYBOOK_FACTS_MAX   lines shown per list (default 12)
 
 set -u
+# Byte-wise text handling, so a file name or line that is not valid UTF-8
+# is read like any other instead of being taken for binary and skipped.
+export LC_ALL=C
 
 ROOT="${1:-.}"
 if [ ! -d "$ROOT" ]; then
   echo "project-facts: not a directory: $ROOT" >&2
   exit 2
 fi
-cd "$ROOT" || exit 2
+cd -- "$ROOT" || exit 2
 
 MAX="${PLAYBOOK_FACTS_MAX:-12}"
 TMP="$(mktemp -d 2>/dev/null || mktemp -d -t iosplaybook)"
+if [ -z "$TMP" ] || [ ! -d "$TMP" ]; then
+  echo "project-facts: could not make a temporary folder" >&2
+  exit 2
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 # find_files <find expression>: paths relative to the root, build and
 # dependency folders skipped. The lists are one path per line, so a path with
-# a newline in it is skipped rather than split into two wrong paths.
+# a newline in it is skipped rather than split into two wrong paths, and so is
+# one with the \001 character that grep_list uses to separate a path from its
+# line number. A folder find cannot read is recorded, not ignored.
 NL='
 '
+SOH="$(printf '\001')"
 find_files() {
   find . \( -name .git -o -name .build -o -name DerivedData -o -name Pods \
             -o -name Carthage -o -name node_modules -o -name .swiftpm \
-            -o -name xcuserdata -o -name SourcePackages -o -name "*$NL*" \) -prune \
-         -o "$@" -print 2>/dev/null | sed 's|^\./||' | sort
+            -o -name xcuserdata -o -name SourcePackages -o -name "*$NL*" \
+            -o -name "*$SOH*" \) -prune \
+         -o "$@" -print 2>> "$TMP/find-errors.txt" | sed 's|^\./||' | sort
 }
 
 count_lines() { wc -l < "$1" | tr -d ' '; }
@@ -52,10 +65,12 @@ show() {
   fi
 }
 
-# grep_list <list file> <extended regex>: file:line:text for every match.
+# grep_list <list file> <extended regex>: file<\001>line:text for every match.
+# grep --null ends each file name with a NUL, which becomes \001 here, so a
+# path that holds ":" is still split from its line number in the right place.
 grep_list() {
   [ -s "$1" ] || return 0
-  tr '\n' '\0' < "$1" | xargs -0 grep -nE -- "$2" /dev/null 2>/dev/null
+  tr '\n' '\0' < "$1" | xargs -0 grep --null -nE -- "$2" /dev/null 2>/dev/null | tr '\0' '\001'
 }
 
 # grep_files <list file> <extended regex>: names of matching files.
@@ -64,11 +79,11 @@ grep_files() {
   tr '\n' '\0' < "$1" | xargs -0 grep -lE -- "$2" /dev/null 2>/dev/null
 }
 
-# as_refs [label]: turn file:line:text into "`file:line`", with the fixed label
-# after it when one is given. The text is dropped, and a line that does not
-# have that shape is dropped too, so no source text is printed.
+# as_refs [label]: turn grep_list's file<\001>line:text into "`file:line`", with
+# the fixed label after it when one is given. The text is dropped, and a line
+# that does not have that shape is dropped too, so no source text is printed.
 as_refs() {
-  sed -nE "s/^([^:]+):([0-9]+):.*\$/\`\1:\2\`${1:+ $1}/p"
+  sed -nE "s/^([^$SOH]+)$SOH([0-9]+):.*\$/\`\1:\2\`${1:+ $1}/p"
 }
 
 find_files -type f -name '*.swift' > "$TMP/swift.txt"
@@ -83,6 +98,10 @@ echo "# Project facts"
 echo
 echo "Root: \`$(pwd)\`"
 echo
+if [ -s "$TMP/find-errors.txt" ]; then
+  echo "Note: $(count_lines "$TMP/find-errors.txt") path(s) under the root could not be read, so the lists below may be incomplete. Check the folder permissions before relying on them."
+  echo
+fi
 
 # ---------------------------------------------------------------- containers
 echo "## Workspaces, projects and packages"
@@ -350,7 +369,7 @@ if [ "$swift_total" -gt 0 ]; then
   conc_row 'Unstructured `Task {`' '(^|[^A-Za-z0-9_.])Task[[:space:]]*(\([^)]*\))?[[:space:]]*\{'
   conc_row 'Actors declared' '(^|[[:space:]])actor[[:space:]]+[A-Z]'
   conc_row '`@MainActor`' '@MainActor'
-  conc_row '`try!` and `as!`' 'try!|[[:space:]]as![[:space:]]'
+  conc_row '`try!` and `as!`' '(^|[^A-Za-z0-9_])(try|as)!'
   echo
   {
     grep_list "$TMP/swift.txt" '@unchecked[[:space:]]+Sendable' | as_refs '`@unchecked Sendable`'
@@ -363,10 +382,7 @@ if [ "$swift_total" -gt 0 ]; then
 fi
 
 # ---------------------------------------------------------------------- tests
-find . \( -name .git -o -name .build -o -name DerivedData -o -name Pods -o -name Carthage \
-          -o -name node_modules -o -name .swiftpm -o -name SourcePackages \) -prune \
-       -o -type d \( -name '*Tests' -o -name '*UITests' \) -print 2>/dev/null \
-  | sed 's|^\./||' | sort > "$TMP/testdirs.txt"
+find_files -type d \( -name '*Tests' -o -name '*UITests' \) > "$TMP/testdirs.txt"
 echo "## Tests"
 echo
 echo "Test folders:"
@@ -410,12 +426,18 @@ fi
 echo
 
 # ------------------------------------------------------------------------ git
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+# core.fsmonitor is turned off so that a configured hook does not run.
+G() { git -c core.fsmonitor=false -c color.ui=false "$@"; }
+if G rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "## Git"
   echo
-  echo "- Branch: \`$(git branch --show-current 2>/dev/null)\`"
-  echo "- Uncommitted changes: $(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') files"
-  tags="$(git tag --sort=-creatordate 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
+  echo "- Branch: \`$(G branch --show-current 2>/dev/null)\`"
+  if changes="$(G status --porcelain 2>/dev/null)"; then
+    echo "- Uncommitted changes: $(printf '%s' "$changes" | grep -c '') files"
+  else
+    echo "- Uncommitted changes: unknown, \`git status\` failed"
+  fi
+  tags="$(G tag --sort=-creatordate 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
   if [ -n "$tags" ]; then
     echo "- Latest tags: $tags (release tags are evidence that a store has shipped)"
   else
