@@ -46,19 +46,33 @@ _STRUCT_KEYWORDS = re.compile(
 )
 
 
+def _is_private_path(path: Path) -> bool:
+    name = path.name
+    return ".git" in path.parts or (
+        (name == ".env" or name.startswith(".env."))
+        and not name.endswith((".example", ".sample", ".template", ".dist"))
+    )
+
+
 def _extract_paths_from_text(text: str, repo_root: Path) -> list[str]:
     """Extract inline code that looks like real file/directory paths."""
     candidates = _CODE_PATH.findall(text)
     found = []
     for c in candidates:
-        c = c.strip().lstrip("./")
-        if not c:
+        c = re.sub(r"^(?:\.*/)+", "", c.strip())
+        if _is_private_path(Path(c)):
+            continue
+        if c in ("", ".", ".."):
             continue
         if not _LOOKS_LIKE_PATH.match(c) and "/" not in c and "." not in c:
             continue
-        # check if path actually exists
+        # Confine newly preserved dot paths to public paths in the repository.
         full = repo_root / c
-        if full.exists():
+        if full.exists() and (
+            not c.startswith(".")
+            or (target := full.resolve()).is_relative_to(repo_root)
+            and not _is_private_path(target.relative_to(repo_root))
+        ):
             found.append(c)
     return found
 
@@ -192,8 +206,11 @@ def generate_skeleton(repo_root: str = ".", persona: str = "new-joiner") -> dict
             steps.append(_make_file_step(p))
 
     # 4. If very few file steps found, fall back to top-level directory scan
-    file_and_dir_steps = [s for s in steps if "file" in s or "directory" in s]
-    if len(file_and_dir_steps) < 3:
+    regular_steps = [
+        step for step in steps
+        if (path := step.get("file") or step.get("directory")) and not path.startswith(".")
+    ]
+    if len(regular_steps) < 3:
         # add top-level directories
         for item in sorted(repo.iterdir()):
             if item.name.startswith(".") or item.name in ("node_modules", "__pycache__", ".git"):
