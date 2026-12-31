@@ -827,6 +827,32 @@
     }
   },
   {
+    "name": "blueprint-review",
+    "description": "Security and code-quality reviews for agent-written code: authorization and data-exposure defects,  and reproducible quality scores graded against public benchmarks.",
+    "version": "0.7.1",
+    "author": {
+      "name": "Codalio",
+      "url": "https://github.com/codalio"
+    },
+    "repository": "https://github.com/codalio/codalio-blueprint",
+    "license": "MIT",
+    "keywords": [
+      "agent-skills",
+      "code-review",
+      "security",
+      "authorization",
+      "code-quality",
+      "maintainability"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "codalio/codalio-blueprint",
+      "path": "plugins/blueprint-review",
+      "ref": "v0.7.1",
+      "sha": "93ccb104b1a38291e917d96e112e1709b415b433"
+    }
+  },
+  {
     "name": "bootui",
     "description": "Diagnose running Spring Boot and Quarkus applications with BootUI. Includes a setup and troubleshooting skill plus a local MCP connection for runtime diagnostics and evidence-based recommendations.",
     "version": "2.1.0",
@@ -1951,6 +1977,30 @@
     }
   },
   {
+    "name": "game-design",
+    "description": "Design encounters, puzzles, economies and branching stories around what players can see, choose and do. The skills help developers turn those choices into playable rules and check how they hold up across changes in language, screen size or timing.",
+    "version": "0.3.0",
+    "author": {
+      "name": "Nikolai Muratov",
+      "url": "https://github.com/Muratovnik"
+    },
+    "repository": "https://github.com/Muratovnik/gamedesign-skills",
+    "homepage": "https://github.com/Muratovnik/gamedesign-skills",
+    "license": "MIT",
+    "keywords": [
+      "game-design",
+      "gameplay",
+      "puzzles",
+      "narrative",
+      "prototyping"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "Muratovnik/gamedesign-skills",
+      "sha": "7094a8fd971b0551f4d61b7e1bf56155c93e862e"
+    }
+  },
+  {
     "name": "gh-skills-builder",
     "description": "Design, build, review, and publish GitHub Skills-style exercises with one coordinating agent and five Agent Skills for learner journeys, workflow-backed validation, and release readiness.",
     "version": "3.1.1",
@@ -3048,6 +3098,35 @@
     }
   },
   {
+    "name": "podcast-production",
+    "description": "Podcast production skills from guest research to a published episode: guest notes and questions, transcript, cuts, a ready mp3 and release checks. Works in Claude Code, GitHub Copilot and other AI agents.",
+    "version": "1.2.1",
+    "author": {
+      "name": "Dmitrii Ilenkov",
+      "url": "https://github.com/ilenkov4you"
+    },
+    "repository": "https://github.com/ilenkov4you/murrow-podcast-production-skills",
+    "license": "MIT",
+    "keywords": [
+      "podcast",
+      "podcast-production",
+      "audio",
+      "video",
+      "transcription",
+      "whisper",
+      "ffmpeg",
+      "editing",
+      "guest-research",
+      "publishing"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ilenkov4you/murrow-podcast-production-skills",
+      "ref": "v1.2.1",
+      "sha": "b0df9df5d86e44f41b7eb52f30470a22fe38627b"
+    }
+  },
+  {
     "name": "postgres-skills",
     "description": "Expert PostgreSQL guidance and live database tools for Postgres anywhere, including local, self-hosted, containers, on-premises, AWS, Google Cloud, Azure Database for PostgreSQL, and Azure HorizonDB. Covers indexing, vector search and RAG, JSONB, partitioning, security, replication, and knowledge graphs with connection-aware guidance.",
     "version": "0.3.0",
@@ -3518,7 +3597,7 @@
   {
     "name": "speckit-companion",
     "description": "A live board of every spec in your repo, next to the chat: each spec's specify → plan → tasks → implement pipeline, its documents, task progress and run history, and a button that runs the next step. Works with stock Spec Kit and with SpecKit Companion.",
-    "version": "0.44.0",
+    "version": "0.45.0",
     "author": {
       "name": "Alfredo Perez",
       "url": "https://github.com/alfredoperez"
@@ -3538,8 +3617,8 @@
       "source": "github",
       "repo": "alfredoperez/speckit-companion",
       "path": "apps/copilot-canvas",
-      "ref": "canvas-v0.44.0",
-      "sha": "e51d043e56ec359e66875ff161150df8dc678d38"
+      "ref": "canvas-v0.45.0",
+      "sha": "288bbd30bd6ddabbc0e045370297b22855b43e4c"
     }
   },
   {
