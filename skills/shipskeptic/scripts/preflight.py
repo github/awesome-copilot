@@ -20,9 +20,10 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable, Optional, Union
+from urllib.parse import urlsplit
 
 
-VERSION = "0.4.6"
+VERSION = "0.4.8"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -71,7 +72,7 @@ TEST_COMMAND = re.compile(
 )
 SECRET_NAMES = (
     r"""(?:authorization|auth|token|secret|password|passwd|api[_-]?key|"""
-    r"""access[_-]?key|private[_-]?key)"""
+    r"""access[_-]?key|private[_-]?key|oauth2[-_]?bearer)"""
 )
 SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
@@ -87,36 +88,24 @@ SECRET_PATTERNS = (
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
     (
         re.compile(
-            r"""(?i)([\"']?(?:(?:proxy-)?authorization|(?:set-)?cookie|"""
+            r"""(?i)(?<![\w-])([\"']?(?:(?:proxy-)?authorization|(?:set-)?cookie|"""
             r"""x-api-key|x-auth-token)[\"']?[^\S\r\n]*:).*"""
         ),
         r"\1[REDACTED]",
     ),
     (
         re.compile(
-            rf"""(?i)([\"']?(?:--?)?{SECRET_NAMES}[\"']?[^\S\r\n]*[:=][^\S\r\n]*)"""
+            rf"""(?i)(?<![\w-])([\"']?(?:--?)?{SECRET_NAMES}[\"']?"""
+            rf"""[^\S\r\n]*[:=][^\S\r\n]*)"""
             rf"""{SECRET_VALUE}"""
         ),
         r"\1[REDACTED]",
     ),
     (
         re.compile(
-            rf"""(?i)(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
+            rf"""(?i)(?<![\w-])(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
         ),
         r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            rf"""(?i)((?:^|[\s])(?:-u(?:=|[^\S\r\n]*)?|"""
-            rf"""--(?:proxy-)?user(?:=|[^\S\r\n]+))){SECRET_VALUE}"""
-        ),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"""(?i)((?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://)[^/?#\s]*@"""
-        ),
-        r"\1[REDACTED]@",
     ),
     (
         re.compile(
@@ -126,25 +115,57 @@ SECRET_PATTERNS = (
         r"\1[REDACTED]",
     ),
 )
+URI_USERINFO = re.compile(
+    r"""(?i)((?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://)[^/?#\s]*@"""
+)
 CONTROL_CHARACTERS = re.compile(
     "[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 SECRET_ARGUMENT_PREFIX = re.compile(
     rf"""(?ix)
     (?P<prefix>
-        [\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![\w-])[\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
-        --?{SECRET_NAMES}\s+
+        (?<![\w-])--?{SECRET_NAMES}\s+
         |
-        (?:^|\s)(?:-u(?:=|\s*)|--(?:proxy-)?user(?:=|\s+))
-        |
-        [\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![\w-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
         [?&](?:access_token|token|key|secret|password|auth)=
     )
     """
 )
-DOCKER_LOGIN = re.compile(r"(?i)\b(?:docker|podman)[^\S\r\n]+login\b")
+CURL_CREDENTIAL_OPTION = re.compile(
+    r"""(?ix)(?<![\w-])(?:
+        -u(?=[\s=]|[^\s-])
+        |
+        --(?:proxy-)?user(?![A-Za-z0-9_-])
+        |
+        --http-password(?![A-Za-z0-9_-])
+    )"""
+)
+DOCKER_PASSWORD_OPTION = re.compile(
+    r"""(?ix)(?<![\w-])(?:
+        -p(?=[\s=]|[^\s-])
+        |
+        --password(?![A-Za-z0-9_-])
+    )"""
+)
+COMMAND_SEGMENT = re.compile(r"[^;&|\r\n]+")
+COMMAND_PREFIX = re.compile(
+    r"""(?ix)
+    ^[\s$>]*
+    (?:
+        sudo\s+(?:-\S+\s+)*
+    )?
+    (?:
+        env\s+
+    )?
+    (?:
+        [A-Za-z_][A-Za-z0-9_]*=\S+\s+
+    )*
+    (?P<command>[^\s]+)
+    """
+)
 
 
 @dataclass
@@ -285,7 +306,7 @@ def _consume_shell_argument(text: str, start: int) -> int:
     return index
 
 
-def _redact_secret_arguments(text: str) -> str:
+def _redact_secret_arguments_impl(text: str) -> str:
     pieces: list[str] = []
     cursor = 0
     search_cursor = 0
@@ -293,6 +314,17 @@ def _redact_secret_arguments(text: str) -> str:
         match = SECRET_ARGUMENT_PREFIX.search(text, search_cursor)
         if not match:
             break
+        prefix = match.group(0)
+        quote = prefix[:1] if prefix[:1] in {'"', "'"} else ""
+        if quote and text.startswith(quote, match.start()):
+            end, complete = _consume_quoted_shell(text, match.start(), quote)
+            redact_end = end - 1 if complete and end > match.start() else end
+            if redact_end > match.end():
+                pieces.append(text[cursor : match.end()])
+                pieces.append("[REDACTED]")
+                cursor = redact_end
+                search_cursor = end
+                continue
         value_start = match.end()
         value_end = _consume_shell_argument(text, value_start)
         if value_end == value_start:
@@ -308,19 +340,88 @@ def _redact_secret_arguments(text: str) -> str:
     return "".join(pieces)
 
 
-def _redact_docker_login_password(text: str) -> str:
+def _redact_secret_arguments(text: str) -> str:
+    try:
+        return _redact_secret_arguments_impl(text)
+    except RecursionError:
+        return "[REDACTED]"
+
+
+def _redact_option_values(segment: str, pattern: re.Pattern[str]) -> str:
+    pieces: list[str] = []
+    cursor = 0
     search_cursor = 0
-    while search_cursor < len(text):
-        login = DOCKER_LOGIN.search(text, search_cursor)
-        if not login:
+    changed = False
+    while search_cursor < len(segment):
+        match = pattern.search(segment, search_cursor)
+        if not match:
             break
-        option = re.search(r"(?<![\w-])-p(?:\s*=\s*|\s+|(?=[^\s-]))", text[login.end() :])
-        if not option:
-            search_cursor = login.end()
+        value_start = match.end()
+        while value_start < len(segment) and segment[value_start] in " \t":
+            value_start += 1
+        if value_start < len(segment) and segment[value_start] == "=":
+            value_start += 1
+            while value_start < len(segment) and segment[value_start] in " \t":
+                value_start += 1
+        value_end = _consume_shell_argument(segment, value_start)
+        if value_end <= value_start:
+            search_cursor = match.end()
             continue
-        password_start = login.end() + option.start()
-        return text[:password_start] + "[REDACTED]"
-    return text
+        pieces.append(segment[cursor:value_start])
+        pieces.append("[REDACTED]")
+        cursor = value_end
+        search_cursor = value_end
+        changed = True
+    if not changed:
+        return segment
+    pieces.append(segment[cursor:])
+    return "".join(pieces)
+
+
+def _command_name(segment: str) -> str:
+    match = COMMAND_PREFIX.match(segment)
+    if not match:
+        return ""
+    raw = match.group("command").strip("\"'")
+    if raw.endswith("\\"):
+        raw = raw.rstrip("\\")
+    raw = raw.rsplit("/", 1)[-1].lower()
+    if raw.endswith(".exe"):
+        raw = raw[:-4]
+    return raw
+
+
+def _redact_command_segment(segment: str) -> str:
+    command = _command_name(segment)
+    if command in {"curl", "wget"}:
+        return _redact_option_values(segment, CURL_CREDENTIAL_OPTION)
+    if command in {"docker", "podman"}:
+        if re.search(r"(?i)(?<![\w-])login(?![\w-])", segment):
+            return _redact_option_values(segment, DOCKER_PASSWORD_OPTION)
+        return segment
+    if command.startswith(("mysql", "mariadb")):
+        mysql_password = re.compile(r"(?<![\w-])-p(?=[^\s])")
+        return _redact_option_values(segment, mysql_password)
+    return segment
+
+
+def _redact_command_credentials(text: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    changed = False
+    for match in COMMAND_SEGMENT.finditer(text):
+        segment = match.group(0)
+        redacted = _redact_command_segment(segment)
+        if redacted == segment:
+            continue
+        pieces.append(text[cursor : match.start()])
+        pieces.append(redacted)
+        cursor = match.end()
+        changed = True
+    if not changed:
+        return text
+    pieces.append(text[cursor:])
+    return "".join(pieces)
 
 
 def _relative_parts(relative: Union[str, Path]) -> Optional[tuple[str, ...]]:
@@ -379,14 +480,10 @@ def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
         os.close(descriptor)
         return found
 
-    base = root.joinpath(*parts)
-    try:
-        root_mode = root.lstat().st_mode
-        base_mode = base.lstat().st_mode
-    except OSError:
+    chain = _fallback_directory_chain(root, parts)
+    if chain is None:
         return []
-    if stat.S_ISLNK(root_mode) or not stat.S_ISDIR(base_mode):
-        return []
+    base = chain[-1][0]
     found = []
     for current, dirs, names in os.walk(base, followlinks=False):
         dirs[:] = sorted(
@@ -403,7 +500,40 @@ def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
             except (OSError, ValueError):
                 continue
             found.append(relative_path)
+    if not _fallback_chain_unchanged(chain):
+        return []
     return found
+
+
+def _fallback_directory_chain(
+    root: Path, parts: tuple[str, ...]
+) -> Optional[list[tuple[Path, int, int]]]:
+    current = root
+    chain: list[tuple[Path, int, int]] = []
+    try:
+        for index in range(len(parts) + 1):
+            if index:
+                current = current / parts[index - 1]
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                return None
+            chain.append((current, info.st_dev, info.st_ino))
+    except OSError:
+        return None
+    return chain
+
+
+def _fallback_chain_unchanged(chain: list[tuple[Path, int, int]]) -> bool:
+    try:
+        for path, device, inode in chain:
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                return False
+            if (info.st_dev, info.st_ino) != (device, inode):
+                return False
+    except OSError:
+        return False
+    return True
 
 
 def _walk_regular_files_fd(descriptor: int, prefix: tuple[str, ...]) -> list[str]:
@@ -436,30 +566,33 @@ def _walk_regular_files_fd(descriptor: int, prefix: tuple[str, ...]) -> list[str
 def _read_text_fallback(
     root: Path, parts: tuple[str, ...], limit: int
 ) -> str:
-    current = root
+    chain = _fallback_directory_chain(root, parts[:-1])
+    if chain is None:
+        return ""
+    current = chain[-1][0]
     descriptor = -1
     chunks: list[bytes] = []
     try:
-        root_info = current.lstat()
-        if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
-            return ""
-        for part in parts[:-1]:
-            current = current / part
-            parent_info = current.lstat()
-            if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode):
-                return ""
         path = current / parts[-1]
         before = path.lstat()
-        if not stat.S_ISREG(before.st_mode):
+        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
             return ""
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         flags |= getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
         descriptor = os.open(path, flags)
         opened = os.fstat(descriptor)
         if not stat.S_ISREG(opened.st_mode):
             return ""
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            return ""
+        if not _fallback_chain_unchanged(chain):
+            return ""
+        after = path.lstat()
+        if stat.S_ISLNK(after.st_mode) or not stat.S_ISREG(after.st_mode):
+            return ""
+        if (after.st_dev, after.st_ino) != (opened.st_dev, opened.st_ino):
             return ""
         remaining = max(0, limit)
         while remaining:
@@ -530,10 +663,14 @@ def sanitize_evidence(text: object, limit: int = 140) -> str:
     value = _shell_continuation_lines(str(text))
     value = " ".join(value)
     value = strip_control_characters(value)
-    value = _redact_secret_arguments(value)
-    for pattern, replacement in SECRET_PATTERNS:
-        value = pattern.sub(replacement, value)
-    value = _redact_docker_login_password(value)
+    try:
+        value = URI_USERINFO.sub(r"\1[REDACTED]@", value)
+        value = _redact_command_credentials(value)
+        value = _redact_secret_arguments(value)
+        for pattern, replacement in SECRET_PATTERNS:
+            value = pattern.sub(replacement, value)
+    except RecursionError:
+        value = "[REDACTED]"
     value = re.sub(r"\s+", " ", value).strip()
     if len(value) > limit:
         value = value[: limit - 3].rstrip() + "..."
@@ -566,6 +703,97 @@ def collect_files(root: Path) -> list[str]:
 
 def lname(path: str) -> str:
     return path.rsplit("/", 1)[-1].lower()
+
+
+def is_project_license_file(path: str) -> bool:
+    if "/" in path:
+        return False
+    name = lname(path)
+    if not name.startswith(("license", "licence", "copying")):
+        return False
+    return not re.search(r"(?:^|[._-])third[._-]?party(?:[._-]|$)", name)
+
+
+def is_support_policy_path(path: str) -> bool:
+    parts = [part.lower() for part in path.split("/")]
+    name = parts[-1]
+    if not name.startswith(("security", "support")):
+        return False
+    if name.endswith(
+        (
+            ".c",
+            ".cc",
+            ".cpp",
+            ".cs",
+            ".go",
+            ".java",
+            ".js",
+            ".jsx",
+            ".kt",
+            ".kts",
+            ".php",
+            ".py",
+            ".rb",
+            ".rs",
+            ".swift",
+            ".ts",
+            ".tsx",
+        )
+    ):
+        return False
+    if len(parts) == 1:
+        return True
+    return parts[0] in {
+        ".github",
+        ".well-known",
+        "doc",
+        "docs",
+        "policies",
+        "policy",
+    }
+
+
+def is_test_file(path: str) -> bool:
+    parts = [part.lower() for part in path.split("/")]
+    if not parts or any(
+        part in {"fixture", "fixtures", "__fixtures__", "testdata", "__snapshots__"}
+        for part in parts[:-1]
+    ):
+        return False
+    name = parts[-1]
+    code_extensions = (
+        ".bats",
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cs",
+        ".go",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".kts",
+        ".mjs",
+        ".php",
+        ".ps1",
+        ".py",
+        ".rb",
+        ".rs",
+        ".sh",
+        ".swift",
+        ".ts",
+        ".tsx",
+    )
+    if not name.endswith(code_extensions):
+        return False
+    test_directories = {"test", "tests", "__tests__", "spec", "specs"}
+    if len(parts) > 1 and parts[-2] in test_directories:
+        return True
+    return bool(
+        name.startswith("test_")
+        or re.search(r"_test\.(?:go|py|rb|rs|swift)$", name)
+        or re.search(r"\.(?:test|spec)\.[^.]+$", name)
+    )
 
 
 def first_match(files: Iterable[str], predicate) -> Optional[str]:
@@ -618,7 +846,7 @@ def _yaml_scalar_value(raw: str) -> str:
                 fragment = raw[: index + 1]
                 try:
                     decoded = json.loads(fragment)
-                except ValueError:
+                except (ValueError, RecursionError):
                     decoded = fragment[1:-1]
                 return decoded if isinstance(decoded, str) and decoded.strip() else ""
         return ""
@@ -704,6 +932,61 @@ def fenced_blocks(text: str) -> list[tuple[str, str]]:
     return [(m.group(1).strip().lower().split()[0] if m.group(1).strip() else "", m.group(2)) for m in pattern.finditer(text)]
 
 
+def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
+    sections: list[tuple[str, list[str]]] = []
+    active: Optional[tuple[int, str, list[str]]] = None
+    fence_open = re.compile(r"^[ \t]{0,3}```([^\n`]*)$")
+    fence_close = re.compile(r"^[ \t]{0,3}```[ \t]*$")
+    heading_pattern = re.compile(
+        r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$"
+    )
+    in_fence = False
+    fence_language = ""
+    fence_lines: list[str] = []
+
+    def close_active() -> None:
+        nonlocal active
+        if active is not None:
+            sections.append((active[1], active[2]))
+            active = None
+
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if in_fence:
+            if fence_close.fullmatch(line):
+                if active is not None and fence_language in SHELL_LANGS:
+                    active[2].append("\n".join(fence_lines))
+                in_fence = False
+                fence_language = ""
+                fence_lines = []
+            else:
+                fence_lines.append(line)
+            continue
+
+        heading = heading_pattern.match(line)
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).rstrip(" \t")
+            if active is not None and level <= active[0]:
+                close_active()
+            if active is None and re.search(
+                r"(?i)quick\s*start|getting started|install|setup|first run",
+                title,
+            ):
+                active = (level, title, [])
+            continue
+
+        opening = fence_open.match(line)
+        if opening:
+            info = opening.group(1).strip().lower()
+            language = info.split()[0] if info else ""
+            in_fence = True
+            fence_language = language
+            fence_lines = []
+
+    close_active()
+    return sections
+
+
 def first_paragraph(text: str) -> str:
     lines = text.splitlines()
     i = 0
@@ -725,21 +1008,58 @@ def first_paragraph(text: str) -> str:
 
 
 def has_demo_url(text: str) -> bool:
-    markers = (
+    media_hosts = (
         "youtube.com",
         "youtu.be",
         "vimeo.com",
         "loom.com",
         "asciinema.org",
-        "demo",
-        "playground",
-        "pages.dev",
-        "vercel.app",
-        "streamlit.app",
     )
+    hosting_hosts = ("pages.dev", "vercel.app", "streamlit.app")
+    badge_hosts = (
+        "shields.io",
+        "badgen.net",
+        "codecov.io",
+        "coveralls.io",
+        "travis-ci.org",
+        "travis-ci.com",
+        "circleci.com",
+    )
+    token_separator = re.compile(r"[-_.]")
+
+    def host_matches(host: str, suffix: str) -> bool:
+        return host == suffix or host.endswith("." + suffix)
+
     for match in re.finditer(r"""(?i)https?://[^\s<>"'`)\]]+""", text):
-        token = match.group(0).lower()
-        if any(marker in token for marker in markers):
+        raw = match.group(0).rstrip(".,;:!?")
+        try:
+            parsed = urlsplit(raw)
+            host = (parsed.hostname or "").rstrip(".").lower()
+        except ValueError:
+            continue
+        if not host:
+            continue
+        if any(host_matches(host, suffix) for suffix in badge_hosts):
+            continue
+        if host.startswith("img.") and host_matches(host, "shields.io"):
+            continue
+        if any(host_matches(host, suffix) for suffix in media_hosts):
+            return True
+        if any(host_matches(host, suffix) for suffix in hosting_hosts):
+            return True
+        if any(
+            token_separator.split(label).count("demo")
+            or token_separator.split(label).count("playground")
+            for label in host.split(".")
+        ):
+            return True
+        tokens = [
+            token
+            for part in parsed.path.split("/")
+            for token in token_separator.split(part.lower())
+            if token
+        ]
+        if "demo" in tokens or "playground" in tokens:
             return True
     return False
 
@@ -806,11 +1126,25 @@ def nonempty_json_fields(data: object, fields: tuple[str, ...]) -> bool:
     return True
 
 
-def toml_has_nonempty_field(text: str, field: str) -> bool:
-    pattern = re.compile(
-        rf"(?m)^[ \t]*{re.escape(field)}[ \t]*=[ \t]*(.*)$"
-    )
-    for match in pattern.finditer(text):
+def toml_has_nonempty_field(
+    text: str, field: str, sections: Optional[set[str]] = None
+) -> bool:
+    lines = text.splitlines()
+    pattern = re.compile(rf"^[ \t]*{re.escape(field)}[ \t]*=[ \t]*(.*)$")
+    section_pattern = re.compile(r"^[ \t]*\[([^\[\]]+)\][ \t]*(?:#.*)?$")
+    current_section = ""
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        section = section_pattern.match(line)
+        if section:
+            current_section = section.group(1).strip().lower()
+            index += 1
+            continue
+        match = pattern.match(line)
+        if not match or (sections is not None and current_section not in sections):
+            index += 1
+            continue
         raw = match.group(1).lstrip()
         if raw.startswith(('"""', "'''")):
             delimiter = raw[:3]
@@ -818,11 +1152,22 @@ def toml_has_nonempty_field(text: str, field: str) -> bool:
             if delimiter in remainder:
                 value = remainder.split(delimiter, 1)[0]
             else:
-                tail = text[match.end() :]
-                closing = tail.find(delimiter)
-                if closing < 0:
+                parts = [remainder]
+                cursor = index + 1
+                found = False
+                while cursor < len(lines):
+                    closing = lines[cursor].find(delimiter)
+                    if closing >= 0:
+                        parts.append(lines[cursor][:closing])
+                        index = cursor
+                        found = True
+                        break
+                    parts.append(lines[cursor])
+                    cursor += 1
+                if not found:
+                    index += 1
                     continue
-                value = remainder + ("\n" if remainder else "") + tail[:closing]
+                value = "\n".join(parts)
             if value.strip():
                 return True
         elif raw.startswith('"'):
@@ -840,7 +1185,7 @@ def toml_has_nonempty_field(text: str, field: str) -> bool:
                 fragment = raw[: closing + 1]
                 try:
                     value = json.loads(fragment)
-                except ValueError:
+                except (ValueError, RecursionError):
                     value = fragment[1:-1]
                 if isinstance(value, str) and value.strip():
                     return True
@@ -848,6 +1193,7 @@ def toml_has_nonempty_field(text: str, field: str) -> bool:
             closing = raw.find("'", 1)
             if closing >= 0 and raw[1:closing].strip():
                 return True
+        index += 1
     return False
 
 
@@ -873,16 +1219,21 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
             data = json.loads(read_text(root, package_json))
             if nonempty_json_fields(data, ("name", "description")):
                 return True, True, package_json
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, RecursionError):
             pass
         incomplete = incomplete or package_json
 
-    for candidate in ("pyproject.toml", "cargo.toml"):
+    for candidate, sections in (
+        ("pyproject.toml", {"project", "tool.poetry"}),
+        ("cargo.toml", {"package"}),
+    ):
         found = exact_file(files, candidate)
         if found:
             text = read_text(root, found)
-            if toml_has_nonempty_field(text, "name") and toml_has_nonempty_field(
-                text, "description"
+            if toml_has_nonempty_field(
+                text, "name", sections
+            ) and toml_has_nonempty_field(
+                text, "description", sections
             ):
                 return True, True, found
             incomplete = incomplete or found
@@ -894,7 +1245,7 @@ def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
                 data = json.loads(read_text(root, found))
                 if nonempty_json_fields(data, ("name", "description")):
                     return True, True, found
-            except (ValueError, TypeError, AttributeError):
+            except (ValueError, TypeError, AttributeError, RecursionError):
                 pass
             incomplete = incomplete or found
 
@@ -972,6 +1323,13 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
         "then",
         "while",
     }
+    no_argument_commands = {
+        "nox",
+        "phpunit",
+        "pytest",
+        "rspec",
+        "tox",
+    }
     for raw_line in _shell_continuation_lines(body):
         line = raw_line.strip()
         if not line or line.startswith(("#", "//")):
@@ -990,7 +1348,13 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
             continue
         executable = match.group("executable")
         arguments = (match.group("arguments") or "").strip()
-        if executable.lower() in shell_keywords or not arguments:
+        executable_lower = executable.lower()
+        if executable_lower in shell_keywords:
+            continue
+        if not arguments and not (
+            executable.startswith(("./", "../"))
+            or executable_lower in no_argument_commands
+        ):
             continue
         return line
     return None
@@ -1053,8 +1417,10 @@ def workflow_has_runnable_step(text: str) -> bool:
                     if content and not content.startswith("#"):
                         return True
                     cursor += 1
-            elif _yaml_scalar_value(raw_value):
-                return True
+            else:
+                scalar = _yaml_scalar_value(raw_value)
+                if scalar and not scalar.lstrip().startswith("#"):
+                    return True
 
         stack.append((key_column, key))
         if BLOCK_SCALAR.fullmatch(raw_value):
@@ -1064,6 +1430,7 @@ def workflow_has_runnable_step(text: str) -> bool:
 
 def license_kind(text: str) -> Optional[str]:
     lowered = text.lower()
+    compact = re.sub(r"\s+", " ", lowered)
     header_lines = [
         re.sub(r"\s+", " ", line.strip(" \t\r\n#*_`")).lower()
         for line in lowered[:2048].splitlines()
@@ -1112,18 +1479,18 @@ def license_kind(text: str) -> Optional[str]:
     if has_title("boost software license"):
         return versioned_family("boost software license", "BSL")
     if (
-        "permission to use, copy, modify, and/or distribute this software" in lowered
+        "permission to use, copy, modify, and/or distribute this software" in compact
         and "provided that the above copyright notice and this permission notice"
-        in lowered
+        in compact
     ):
         return "ISC"
-    if "permission is hereby granted, free of charge" in lowered:
+    if "permission is hereby granted, free of charge" in compact:
         return "MIT"
-    if "redistribution and use in source and binary forms" in lowered:
+    if "redistribution and use in source and binary forms" in compact:
         return "BSD"
     if (
         "this is free and unencumbered software released into the public domain"
-        in lowered
+        in compact
     ):
         return "Unlicense"
 
@@ -1142,14 +1509,16 @@ def license_kind(text: str) -> Optional[str]:
     return None
 
 
-def git_tags(root: Path) -> list[str]:
+def git_tag_metadata(root: Path) -> tuple[list[str], bool]:
     git_directory = root / ".git"
     try:
         git_info = git_directory.lstat()
     except OSError:
-        return []
+        return [], False
+    if stat.S_ISREG(git_info.st_mode):
+        return [], True
     if stat.S_ISLNK(git_info.st_mode) or not stat.S_ISDIR(git_info.st_mode):
-        return []
+        return [], True
 
     tags: set[str] = set()
     packed_refs = read_text(root, ".git/packed-refs")
@@ -1173,7 +1542,12 @@ def git_tags(root: Path) -> list[str]:
             name = relative[len(prefix_text) :]
             if name:
                 tags.add(name)
-    return sorted(tags)
+    return sorted(tags), False
+
+
+def git_tags(root: Path) -> list[str]:
+    tags, _ = git_tag_metadata(root)
+    return tags
 
 
 def scan(root: Path) -> dict:
@@ -1247,12 +1621,18 @@ def scan(root: Path) -> dict:
         add("readme_structure", "Clarity", "Scannable README", "fail", 0, 6, "Fewer than two Markdown headings", "Break the README into short, plainly named sections.")
 
     # 3. Obvious quickstart (8)
-    quick_heading = next(
-        (h for h in headings if re.search(r"(?i)quick\s*start|getting started|install|setup|first run", h)),
+    quick_sections = quickstart_sections(readme_text)
+    quick_heading = quick_sections[0][0] if quick_sections else None
+    quick_runnable = next(
+        (
+            heading
+            for heading, blocks_in_section in quick_sections
+            if first_runnable_command(blocks_in_section)
+        ),
         None,
     )
-    if quick_heading and shell_blocks:
-        add("quickstart", "First win", "Quickstart section with command", "pass", 8, 8, f"{readme}: {quick_heading}", "")
+    if quick_runnable:
+        add("quickstart", "First win", "Quickstart section with command", "pass", 8, 8, f"{readme}: {quick_runnable}", "")
     elif quick_heading or shell_blocks:
         add(
             "quickstart",
@@ -1301,7 +1681,7 @@ def scan(root: Path) -> dict:
         add("visible_proof", "Proof", "Product visual or live demo", "fail", 0, 10, "No non-badge visual or demo URL detected", "Show the real result with one honest screenshot, GIF, or working demo.")
 
     # 6. Verification path (10)
-    test_file = first_match(files, lambda p: (p.startswith("tests/") or "/tests/" in p or lname(p).startswith("test_") or ".test." in p.lower()) and not p.endswith("/"))
+    test_file = first_match(files, is_test_file)
     readme_tests = bool(TEST_COMMAND.search(readme_text))
     if test_file or readme_tests:
         evidence = test_file or f"{readme}: documented test command"
@@ -1319,7 +1699,13 @@ def scan(root: Path) -> dict:
         )
 
     # 7. CI automation (8)
-    workflows = [p for p in files if p.startswith(".github/workflows/") and p.lower().endswith((".yml", ".yaml"))]
+    workflows = [
+        p
+        for p in files
+        if p.lower().startswith(".github/workflows/")
+        and "/" not in p[len(".github/workflows/") :]
+        and p.lower().endswith((".yml", ".yaml"))
+    ]
     runnable_workflow = next(
         (path for path in workflows if workflow_has_runnable_step(read_text(root, path))),
         None,
@@ -1332,11 +1718,7 @@ def scan(root: Path) -> dict:
         add("ci", "Proof", "CI workflow", "fail", 0, 8, "No GitHub Actions workflow found", "Run tests or a build on pull requests and pushes.")
 
     # 8. License (10)
-    license_file = first_match(
-        files,
-        lambda p: "/" not in p
-        and lname(p).startswith(("license", "licence", "copying")),
-    )
+    license_file = first_match(files, is_project_license_file)
     kind = license_kind(read_text(root, license_file)) if license_file else None
     if license_file and kind:
         add("license", "Trust", "Recognized license", "pass", 10, 10, f"{license_file} ({kind})", "")
@@ -1363,7 +1745,7 @@ def scan(root: Path) -> dict:
         add("contribution", "Trust", "Contribution path", "fail", 0, 6, "No CONTRIBUTING file or README section found", "Explain how to report bugs, propose changes, and run checks.")
 
     # 11. Support and security (6)
-    support_file = first_match(files, lambda p: lname(p).startswith(("security", "support")))
+    support_file = first_match(files, is_support_policy_path)
     issue_template = first_match(files, lambda p: p.lower().startswith(".github/issue_template/"))
     support_section = any(re.search(r"(?i)security|support|help|faq|getting help", h) for h in headings)
     support_evidence = support_file or issue_template or (f"{readme}: support/security section" if support_section else "")
@@ -1374,10 +1756,21 @@ def scan(root: Path) -> dict:
 
     # 12. Release evidence (5)
     changelog = first_match(files, lambda p: lname(p).startswith("changelog") or lname(p).startswith("releases"))
-    tags = git_tags(root)
+    tags, tag_metadata_unavailable = git_tag_metadata(root)
     if changelog or tags:
         evidence = changelog or f"git tags: {', '.join(tags[:3])}"
         add("release", "Trust", "Release evidence", "pass", 5, 5, evidence, "")
+    elif tag_metadata_unavailable:
+        add(
+            "release",
+            "Trust",
+            "Release evidence",
+            "warn",
+            0,
+            5,
+            "Git tag metadata unavailable because .git uses an external gitdir that is not read safely",
+            "Add a CHANGELOG or RELEASES file; worktree/submodule gitdir pointers are intentionally not followed.",
+        )
     else:
         add("release", "Trust", "Release evidence", "fail", 0, 5, "No changelog or git tags detected", "Tag the first usable release and record what changed.")
 
@@ -1518,7 +1911,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     root = Path(args.path).expanduser().resolve()
     if not root.is_dir():
-        print(f"error: not a directory: {root}", file=sys.stderr)
+        print(
+            f"error: not a directory: {strip_control_characters(root)}",
+            file=sys.stderr,
+        )
         return 2
     report = scan(root)
     integration_error = write_github_metadata(report, args.github_summary, args.github_output)

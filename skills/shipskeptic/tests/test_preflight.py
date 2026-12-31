@@ -505,6 +505,58 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertIn("--username keep-me", evidence)
 
+    def test_command_specific_credentials_are_redacted_without_false_positives(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "curl --oauth2-bearer oauth-secret https://example.com",
+                "oauth-secret",
+            ),
+            (
+                "curl --proxy-user alice:proxy-secret https://example.com",
+                "proxy-secret",
+            ),
+            (
+                "curl --http-password http-secret https://example.com",
+                "http-secret",
+            ),
+            (
+                "docker --context staging login -u alice -p container-secret",
+                "container-secret",
+            ),
+            ("mysql -u root -pGluedSecret", "GluedSecret"),
+        )
+        for command, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secret, evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+        for ordinary in (
+            "pip install -U requests",
+            "pip install --user shipskeptic",
+            "git push -u origin main",
+        ):
+            with self.subTest(ordinary=ordinary):
+                self.assertEqual(
+                    preflight.sanitize_evidence(ordinary, 500),
+                    ordinary,
+                )
+
+    def test_deeply_nested_shell_arguments_fail_closed(self) -> None:
+        command = (
+            'python3 demo.py --token="'
+            + '$("' * 1200
+            + "nested-secret"
+            + '")' * 1200
+            + '" end'
+        )
+
+        evidence = preflight.sanitize_evidence(command, 500)
+
+        self.assertEqual(evidence, "[REDACTED]")
+
     def test_secret_redaction_handles_commas_and_http_credentials(self) -> None:
         values = (
             "correct,horse",
@@ -576,6 +628,25 @@ class ScanTests(unittest.TestCase):
     def test_demo_url_detection_accepts_short_youtu_be_and_repeated_prefixes(self) -> None:
         self.assertTrue(preflight.has_demo_url("Watch https://youtu.be/abc"))
         self.assertFalse(preflight.has_demo_url("https://" * 10_000))
+
+    def test_demo_url_detection_rejects_badges_status_links_and_partial_terms(
+        self,
+    ) -> None:
+        rejected = (
+            "https://img.shields.io/badge/demo-live-green",
+            "https://github.com/owner/repo/actions/workflows/ci.yml/badge.svg",
+            "https://example.com/demographic-report",
+            "https://example.com/demolition",
+            "https://demonstration.example/path",
+        )
+        for raw in rejected:
+            with self.subTest(raw=raw):
+                self.assertFalse(preflight.has_demo_url(raw))
+
+        self.assertTrue(preflight.has_demo_url("https://demo.example.com"))
+        self.assertTrue(
+            preflight.has_demo_url("https://example.com/playground/try")
+        )
 
     def test_unclosed_markdown_image_markers_do_not_count_as_visuals(self) -> None:
         self.assertFalse(preflight.has_non_badge_visual("![" * 5000, []))
@@ -707,6 +778,192 @@ class ScanTests(unittest.TestCase):
         expected = ["nested/v2", "regular", "v1.2.3"]
         self.assertEqual(anchored, expected)
         self.assertEqual(fallback, expected)
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "directory symlink fixture needs Windows privileges",
+    )
+    def test_fallback_walker_rejects_a_parent_replaced_during_walk(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            outside = Path(directory) / "outside"
+            write(root, "docs/note.txt", "repository content")
+            write(outside, "note.txt", "external secret")
+            real_walk = os.walk
+
+            def walk_then_replace_parent(base, *args, **kwargs):
+                yield from real_walk(base, *args, **kwargs)
+                shutil.rmtree(root / "docs")
+                os.symlink(outside, root / "docs")
+
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=False
+            ), mock.patch.object(
+                preflight.os, "walk", side_effect=walk_then_replace_parent
+            ):
+                files = preflight._walk_regular_files(root, "docs")
+
+        self.assertEqual(files, [])
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "directory symlink fixture needs Windows privileges",
+    )
+    def test_git_refs_symlink_is_not_followed_by_either_walker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            outside = Path(directory) / "outside-refs"
+            root.mkdir()
+            (root / ".git").mkdir()
+            write(outside, "tags/v9", ("f" * 40) + "\n")
+            os.symlink(outside, root / ".git" / "refs")
+
+            anchored = preflight.git_tags(root)
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=False
+            ):
+                fallback = preflight.git_tags(root)
+
+        self.assertEqual(anchored, [])
+        self.assertEqual(fallback, [])
+
+    def test_external_gitdir_reports_release_metadata_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Worktree fixture\n")
+            write(root, ".git", "gitdir: ../external-worktree\n")
+            report = preflight.scan(root)
+
+        release = next(
+            signal for signal in report["signals"] if signal["id"] == "release"
+        )
+        self.assertEqual(release["status"], "warn")
+        self.assertEqual(release["points"], 0)
+        self.assertIn("external gitdir", release["evidence"])
+
+    def test_quickstart_section_does_not_borrow_a_later_shell_block(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Project\n\n"
+                "This project explains a real outcome for a visitor who is "
+                "trying it for the first time.\n\n"
+                "## Quickstart\n\n"
+                "Read the setup notes below before continuing.\n\n"
+                "## Reference\n\n"
+                "```bash\npython3 demo.py\n```\n",
+            )
+            report = preflight.scan(root)
+
+        quickstart = next(
+            signal for signal in report["signals"] if signal["id"] == "quickstart"
+        )
+        self.assertEqual(quickstart["status"], "warn")
+        self.assertEqual(quickstart["points"], 4)
+
+    def test_nested_workflow_directory_is_not_direct_ci_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                ".github/workflows/archive/old.yml",
+                "jobs:\n  test:\n    steps:\n      - run: echo old\n",
+            )
+            report = preflight.scan(root)
+
+        ci = next(signal for signal in report["signals"] if signal["id"] == "ci")
+        self.assertEqual(ci["status"], "fail")
+        self.assertEqual(ci["points"], 0)
+
+    def test_test_evidence_rejects_non_code_tests_and_fixture_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Fixture\n\nA project without a documented verification path.\n",
+            )
+            write(root, "tests/README.md", "Testing notes, not an executable check.\n")
+            write(root, "tests/fixtures/test_fixture.py", "import unittest\n")
+            write(root, "tests/fixtures/output.png", "not a code test\n")
+            report = preflight.scan(root)
+
+        verification = next(
+            signal for signal in report["signals"] if signal["id"] == "verification"
+        )
+        self.assertEqual(verification["status"], "fail")
+        self.assertEqual(verification["points"], 0)
+
+    def test_support_detection_rejects_source_names_that_start_with_security(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Source Fixture\n\nA project with no documented help route.\n",
+            )
+            write(
+                root,
+                "src/main/SecurityConfig.java",
+                "final class SecurityConfig {}\n",
+            )
+            report = preflight.scan(root)
+
+        support = next(
+            signal for signal in report["signals"] if signal["id"] == "support"
+        )
+        self.assertEqual(support["status"], "fail")
+        self.assertEqual(support["points"], 0)
+
+    def test_metadata_rejects_out_of_scope_toml_and_deep_json(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "pyproject.toml",
+                '[tool.notes]\nname = "sample"\ndescription = "Not project metadata."\n',
+            )
+            report = preflight.scan(root)
+
+        metadata = next(
+            signal for signal in report["signals"] if signal["id"] == "metadata"
+        )
+        self.assertEqual(metadata["status"], "warn")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            deep_array = "[" * 10_000 + "]" * 10_000
+            write(root, "package.json", '{"name": ' + deep_array + "}\n")
+            report = preflight.scan(root)
+
+        metadata = next(
+            signal for signal in report["signals"] if signal["id"] == "metadata"
+        )
+        self.assertEqual(metadata["status"], "warn")
+        self.assertEqual(metadata["points"], 4)
+
+    def test_third_party_license_notice_does_not_mask_missing_project_license(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "LICENSE-THIRD-PARTY.txt",
+                "Permission is hereby granted, free of charge, to any person "
+                "obtaining a copy of this software.\n",
+            )
+            report = preflight.scan(root)
+
+        license_signal = next(
+            signal for signal in report["signals"] if signal["id"] == "license"
+        )
+        self.assertEqual(license_signal["status"], "fail")
+        self.assertEqual(license_signal["evidence"], "No license file found")
 
     def test_manifest_search_ignores_nested_skill_and_keeps_explicit_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -996,6 +1253,16 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(preflight.license_kind(text), expected)
         self.assertIsNone(preflight.license_kind("All rights reserved."))
 
+    def test_license_detection_normalizes_newline_separated_isc_text(self) -> None:
+        text = (
+            "Permission to use, copy, modify, and/or distribute this software\n"
+            "for any purpose with or without fee is hereby granted, provided\n"
+            "that the above copyright notice and this permission notice\n"
+            "appear in all copies."
+        )
+
+        self.assertEqual(preflight.license_kind(text), "ISC")
+
     def test_license_families_do_not_invent_versions(self) -> None:
         self.assertEqual(preflight.license_kind("Apache License"), "Apache")
         self.assertEqual(
@@ -1108,6 +1375,16 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("not a directory", result.stderr)
+
+    def test_invalid_target_stderr_strips_control_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "bad\x1b]52;x\x07"
+            result = self.run_cli(str(missing))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not a directory", result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        self.assertNotIn("\x07", result.stderr)
 
     def test_min_score_must_be_between_zero_and_one_hundred(self) -> None:
         negative = self.run_cli(".", "--min-score", "-1")
