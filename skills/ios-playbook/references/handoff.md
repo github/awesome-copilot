@@ -84,7 +84,7 @@ Keeping the bill down:
 
 - One task per session. Clear the session between tasks, since every consult re-reads everything in it.
 - Keep logs out of the conversation (the skill already requires this). A session full of build output makes each consult cost more.
-- Do not consult on trivial or standard tasks.
+- Outside the Stuck gate, do not consult on trivial or standard tasks. The Stuck gate applies at every level.
 - For work that is hard on every turn, switching the main model for that task is usually better value than many consults.
 
 Typical setup in Claude Code, with the cheaper model doing the work:

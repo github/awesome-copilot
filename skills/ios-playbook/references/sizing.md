@@ -1,6 +1,8 @@
 # Sizing and risk
 
-Read this when the level of a task is not obvious, or when a task changes shape while you work on it.
+Read this when the level of a task is not obvious, or when a task changes shape while you work on it. The table below is the one place that says what each level requires. SKILL.md and the agent file give the same rules in short.
+
+A trivial task is one file and no behavior change. A String Catalog entry for text in that file does not count as a second file.
 
 ## Why size at all
 
@@ -10,8 +12,8 @@ The same process for every task fails in both directions. A full plan for a typo
 
 | Level | Plan | User OK before edits | Gates | Advisor |
 |---|---|---|---|---|
-| Trivial | One line stating the edit | No | 1 (build) and 8 (diff audit) | No |
-| Standard | Full plan, shown in the reply | No, start after showing it | All that apply | No |
+| Trivial | One line stating the edit | No | 1 (build) and 8 (diff audit) | Only when stuck |
+| Standard | Full plan, shown in the reply | No, start after showing it | All that apply | Only when stuck |
 | High risk | Full plan, saved to `.playbook/plans/` | Yes | All that apply, plus the protocol for the trigger | At the three gates |
 
 ## Examples

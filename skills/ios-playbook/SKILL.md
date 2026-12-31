@@ -11,7 +11,7 @@ Most failed iOS changes are process failures, not knowledge failures. The agent 
 
 What you owe the user on every task:
 
-1. Before the first edit, show the plan from step 2 and name the gates you will run.
+1. Before the first edit, show the plan from step 2 and name the gates you will run. A trivial task gets the one-line plan that step 0 gives instead. For a bug, the failing test that reproduces it in step 1 is the one change allowed before the plan, and before the user's OK on a high-risk task: it touches no app code, and it becomes the plan's first slice.
 2. Report something as verified only if you ran it and saw the result. Otherwise call it unverified.
 3. If you skip a step, say which one and why. Skipping is fine. Skipping silently is not.
 
@@ -33,7 +33,7 @@ Pick a level and say it. The level decides how much process the task gets, so a 
 
 | Level | When | What it requires |
 |---|---|---|
-| **Trivial** | One file, no behavior change beyond the ask | Edit, build, report in two lines. Skip steps 1 to 3. |
+| **Trivial** | One file (its String Catalog entry aside), no behavior change beyond the ask | State the edit in one line, edit, run gates 1 and 8, report in two lines. Skip steps 1 to 3. |
 | **Standard** | Everything that is neither trivial nor high risk | Steps 1 to 5. Start once the plan is shown. |
 | **High risk** | Any trigger below | Steps 1 to 5, the plan saved to a file, the user's OK before the first edit, and the advisor gates. |
 
@@ -151,7 +151,7 @@ Carry on by default. Stop and ask the user when:
 - what you found in the code contradicts the plan or the request
 - a requirement is ambiguous in a way that changes the design of a high-risk task
 - the work needs something outside the plan: a new dependency, a data deletion, a signing, entitlement or CI change
-- the baseline is broken before you touch anything
+- the baseline build fails before you touch anything (tests that already fail are recorded in the baseline, not a reason to stop)
 - the same failure survived two attempts and there is no advisor to consult
 
 If a gate cannot be run at all (no simulator, no build tool), keep going and list it under "Not verified". Do not pretend, and do not stall.
@@ -164,7 +164,7 @@ Some tools let a cheaper model consult a stronger one mid-task (in Claude Code, 
 2. **Stuck**: the same failure after two different fix attempts.
 3. **High-risk finish**: before the final report.
 
-Do not consult on trivial or standard tasks unless the user asks. Before each call, state the specific question in one or two sentences so the advice is targeted. If the advice conflicts with what the code or a test shows, say so and go with the evidence. With no advisor set, do the same three checks yourself: re-read the plan against the diff and say that you did. Setup and cost control: [references/handoff.md](references/handoff.md).
+The Stuck gate applies at every level. The other two are for high-risk tasks only, so on a trivial or standard task consult only when stuck, unless the user asks. Before each call, state the specific question in one or two sentences so the advice is targeted. If the advice conflicts with what the code or a test shows, say so and go with the evidence. With no advisor set, do the same three checks yourself: re-read the plan against the diff and say that you did. Setup and cost control: [references/handoff.md](references/handoff.md).
 
 ## References
 

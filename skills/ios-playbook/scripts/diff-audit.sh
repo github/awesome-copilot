@@ -242,15 +242,24 @@ if [ -s "$TMP/filtered.txt" ]; then
   awk -F'\t' 'NR == FNR { skip[$0] = 1; next } !($2 in skip)' "$TMP/filtered.txt" "$TMP/lines.tsv" > "$TMP/lines-kept.tsv"
   mv "$TMP/lines-kept.tsv" "$TMP/lines.tsv"
 fi
-LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -s "$TMP/lines.tsv" -o "$TMP/lines.tsv"
 
-# Untracked Swift files count as fully added.
-# A symlink is skipped, because it can point outside the repository.
-grep -E '\.swift$' "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
+# Configuration files whose lines the secrets rules read: .env files (.env,
+# .env.local, prod.env and the like) and .xcconfig files. A template, such as
+# .env.example or Config.sample.xcconfig, holds placeholders by design.
+CONF_RE='(^|/)[.]env([.][^/]*)?$|[^/][.]env$|[.]xcconfig$'
+CONF_TEMPLATE_RE='(^|/|[.])(example|sample|template|dist|defaults)([.][^/]*)?$'
+
+# Untracked Swift and configuration files count as fully added, so a new file
+# gives the same hits whether it is staged or not. A file git ignores is not
+# read. A symlink is skipped, because it can point outside the repository.
+grep -E "[.]swift\$|$CONF_RE" "$TMP/untracked.txt" 2>/dev/null | while IFS= read -r f; do
   [ -L "$f" ] && continue
   [ -f "$f" ] || continue
   awk -v f="$f" '{ printf "A\t%s\t%d\t%s\n", f, NR, $0 }' "$f"
 done >> "$TMP/lines.tsv"
+# Sorted by file and line, so tracked and untracked files are listed in the
+# same order.
+LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -s "$TMP/lines.tsv" -o "$TMP/lines.tsv"
 
 # The source text is everything after the third tab, so tabs inside the code
 # (tab indentation included) are kept.
@@ -267,8 +276,8 @@ AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); s
 # function named after a secret that returns a value) to its "}". The diff holds
 # only changed lines, so the unchanged lines of a changed file are read too, and
 # a line added inside a secret literal whose opening line did not change is
-# still followed. Other files, such as plists, .xcconfig and .env files, are
-# listed by name only.
+# still followed. .env and .xcconfig files have a secrets rule of their own,
+# below. Other files, such as plists, are not read for secrets.
 SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secret|token|api[_-]?key|(access|private|signing|auth|client|encryption|master|session|license|account|app|consumer|subscription|service|webhook|shared[_-]?access)[_-]?key|connection[_-]?string|credential|authorization|bearer'
 # The secrets rule lists a secret-named key given a literal value: let, var,
 # static, typed (String, String?, String!), raw (#"..."#), multi-line ("""),
@@ -531,6 +540,58 @@ $AWK_SECRET"'
   }
 ' "$TMP/lines.tsv" > "$TMP/r-secrets.txt"
 
+# Possible secrets in .env and .xcconfig files: a secret-named key given a real
+# value, or a value shaped like a credential. Comment lines count too, since a
+# key that is commented out is still in the file. Not listed: an empty value, a
+# value that only refers to another setting ($(VAR), ${VAR} or $VAR), a
+# placeholder (<your-key>, changeme, xxxx and the like), true or false, and a
+# key that names where a secret is rather than the secret (..._URL, ..._PATH
+# and the like). In a template, only a value shaped like a credential counts.
+secret_env env CONF_TEMPLATE_RE="$CONF_TEMPLATE_RE" CONF_RE="$CONF_RE" awk -F'\t' "$AWK_CODE"'
+  function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+  function fake(v,   lv) {
+    lv = tolower(v)
+    if (v == "") return 1
+    if (v ~ /^([$][(][^)]*[)]|[$][{][^}]*[}]|[$][A-Za-z_][A-Za-z0-9_]*|[[:space:]])+$/) return 1
+    if (v ~ /^<.*>$/) return 1
+    if (lv ~ /xxxx|[*][*][*]|[.][.][.]|your[_-]|placeholder|changeme|change[_-]me|replace[_-]?me|example|redacted/) return 1
+    if (lv ~ /^(true|false|yes|no|on|off|none|null|nil|empty|todo|tbd|dummy|secret|password)$/) return 1
+    return 0
+  }
+  function value(v, xc,   q, e) {
+    v = trim(v)
+    q = substr(v, 1, 1)
+    if (q == "\"" || q == "\047") {
+      e = index(substr(v, 2), q)
+      return e ? substr(v, 2, e - 1) : substr(v, 2)
+    }
+    if (xc) sub(/\/\/.*$/, "", v)
+    else sub(/[[:space:]]#.*$/, "", v)
+    return trim(v)
+  }
+  $1 == "A" && $2 ~ ENVIRON["CONF_RE"] {
+    t = code($0)
+    xc = ($2 ~ /[.]xcconfig$/)
+    tmpl = ($2 ~ ENVIRON["CONF_TEMPLATE_RE"])
+    sub(/^[[:space:]]*(#+|\/\/+)[[:space:]]*/, "", t)
+    sub(/^export[[:space:]]+/, "", t)
+    # An .xcconfig condition such as [config=Debug] holds a "=" of its own.
+    if (match(t, /^[^=[]*([[][^]]*[]][[:space:]]*)+/)) {
+      pre = substr(t, 1, RLENGTH); gsub(/[[][^]]*[]]/, "", pre); t = pre substr(t, RLENGTH + 1)
+    }
+    i = index(t, "=")
+    v = i ? value(substr(t, i + 1), xc) : trim(t)
+    if (t ~ ENVIRON["SECRET_VALUE_RE"] && !fake(v)) { printf "`%s:%d`\n", $2, $3; next }
+    if (tmpl || !i) next
+    k = substr(t, 1, i - 1)
+    k = tolower(trim(k))
+    if (k !~ /^[a-z_][a-z0-9_.-]*$/) next
+    if (k !~ ENVIRON["SECRET_KEY_RE"]) next
+    if (k ~ /[_.-](url|uri|host|endpoint|path|file|dir|name|enabled|timeout|ttl|expiry|expires|length|type|header|prefix)$/) next
+    if (!fake(v)) printf "`%s:%d`\n", $2, $3
+  }
+' "$TMP/lines.tsv" > "$TMP/r-conf-secrets.txt"
+
 # Possible force unwraps: an identifier, ")" or "]" followed by "!" that is not
 # "!=". try! and as! are reported separately, so the "!" after the keyword is
 # removed first. Only the keyword is removed, not a name that ends in it.
@@ -592,7 +653,11 @@ sort -u "$TMP/models-raw.txt" | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-models.txt"
 
 # Files where a mistake fails late: at signing, review or release.
 grep -E 'project[.]pbxproj$|[.]entitlements$|Info[.]plist$|PrivacyInfo[.]xcprivacy$|[.]xcconfig$|Package[.]swift$|Package[.]resolved$|[.]xcscheme$|[.]xctestplan$|(^|/)Podfile|[.]github/workflows/|(^|/)fastlane/|ExportOptions[.]plist$' \
-  "$TMP/files.txt" 2>/dev/null | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-sensitive.txt"
+  "$TMP/files.txt" 2>/dev/null > "$TMP/f-sensitive-raw.txt"
+# A .env file that is not a template is sensitive too.
+grep -E '(^|/)[.]env([.][^/]*)?$|[^/][.]env$' "$TMP/files.txt" 2>/dev/null \
+  | grep -vE "$CONF_TEMPLATE_RE" >> "$TMP/f-sensitive-raw.txt"
+sort -u "$TMP/f-sensitive-raw.txt" | sed -E 's/^(.*)$/`\1`/' > "$TMP/f-sensitive.txt"
 
 # ---------------------------------------------------------------------- output
 section() {  # section <title> <file> <advice>
@@ -624,7 +689,7 @@ added="$(awk -F'\t' '$1 == "A" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr
 removed="$(awk -F'\t' '$1 == "D" && $2 ~ /\.swift$/' "$TMP/lines.tsv" | wc -l | tr -d ' ')"
 
 blockers="$(total "$TMP/b-silencers.txt" "$TMP/b-forced.txt" "$TMP/b-lint.txt" "$TMP/b-disabled.txt" "$TMP/b-removed-tests.txt")"
-review="$(total "$TMP/r-forced-tests.txt" "$TMP/r-unwrap.txt" "$TMP/r-legacy.txt" "$TMP/r-tasks.txt" "$TMP/r-debug.txt" "$TMP/r-todo.txt" "$TMP/r-fatal.txt" "$TMP/r-sleep.txt" "$TMP/r-secrets.txt")"
+review="$(total "$TMP/r-forced-tests.txt" "$TMP/r-unwrap.txt" "$TMP/r-legacy.txt" "$TMP/r-tasks.txt" "$TMP/r-debug.txt" "$TMP/r-todo.txt" "$TMP/r-fatal.txt" "$TMP/r-sleep.txt" "$TMP/r-secrets.txt" "$TMP/r-conf-secrets.txt")"
 filenotes="$(total "$TMP/f-models.txt" "$TMP/f-sensitive.txt")"
 
 echo "# Diff audit"
@@ -688,7 +753,8 @@ if [ "$review" -gt 0 ]; then
   section "TODO, FIXME, HACK" "$TMP/r-todo.txt" "Finish it, or move it to the Follow-ups list in the report."
   section "fatalError and preconditionFailure" "$TMP/r-fatal.txt" "Confirm this state is truly unreachable."
   section "Sleeps" "$TMP/r-sleep.txt" "In tests this makes them slow and flaky. Inject a clock or await the real condition."
-  section "Possible secrets in source" "$TMP/r-secrets.txt" "Secrets belong in the Keychain or configuration, not in source. In the report, name the file and line only, never the value."
+  section "Possible secrets in source" "$TMP/r-secrets.txt" "Secrets belong in the Keychain or in configuration that the repository does not track, not in source. In the report, name the file and line only, never the value."
+  section "Possible secrets in .env and .xcconfig files" "$TMP/r-conf-secrets.txt" "Real keys belong in a file that git ignores, in CI secrets or in the Keychain. Confirm each file is ignored or holds only placeholders. In the report, name the file and line only, never the value."
 fi
 
 if [ "$filenotes" -gt 0 ]; then
