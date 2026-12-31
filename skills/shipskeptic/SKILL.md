@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: Cross-platform. Requires Python 3.9+ to run the bundled read-only preflight script; the rest of the workflow can be followed manually.
 metadata:
-  version: "0.4.9"
+  version: "0.4.10"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
@@ -41,6 +41,10 @@ or generate misleading claims. Reviews improve a real project for real people.
 - **Safe first run.** Use a temporary copy when practical. Never run destructive
   commands, privileged commands, untrusted scripts, or external network calls
   without the user's permission. "Not verified" is better than a guessed pass.
+- **Fail closed on unsafe reads.** The Python scanner requires root-anchored,
+  no-follow reads. If the host cannot guarantee them, it exits with status `2`
+  without reading target content or emitting a score. Do not replace that
+  result with a zero score or guessed findings; use the manual rubric below.
 
 ## Workflow
 
@@ -66,6 +70,9 @@ python3 scripts/preflight.py /path/to/repo
 For machine-readable evidence, add `--json`. The script is read-only, needs only
 Python 3.9+, and scans no network resources. If Python is unavailable, read
 [references/rubric.md](references/rubric.md) and perform the checks by hand.
+Do the same when the scanner exits with status `2` because the platform cannot
+guarantee root-anchored, no-follow reads. A missing score is not evidence that
+every check failed, and an empty report must never be presented as a review.
 The public browser preview at <https://forrestsweet.github.io/shipskeptic/> is
 optional and must be initiated by the user. Obtain explicit permission before
 opening it on the user's behalf or sending repository information to an
@@ -76,12 +83,13 @@ The score is a **surface readiness signal**, not a verdict on product quality.
 Treat evidence paths as leads to inspect, not as automatic passes.
 
 To verify the bundled script after inspecting or modifying it, run
-`python3 -m unittest discover -s tests -v` from the skill directory. The 81
+`python3 -m unittest discover -s tests -v` from the skill directory. The 95
 dependency-free tests cover scoring boundaries, command-specific, quoted-shell,
-and process-substitution redaction, hostile Markdown and workflow parsing,
-metadata typing, anchored file reads and replacement races, evidence boundaries,
-metadata and license discovery, subprocess-free Git tag discovery, bounded
-reads, read-only behavior, CLI errors, and GitHub output handling.
+process-substitution redaction, wrapper parsing, hostile Markdown, reStructuredText
+and workflow parsing, metadata typing, anchored file reads and replacement races,
+evidence boundaries, metadata and license discovery, subprocess-free Git tag
+discovery, bounded reads, read-only behavior, CLI errors, and GitHub output
+handling.
 
 ### 3. Do the cold-visitor test
 

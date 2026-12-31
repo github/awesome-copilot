@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -280,10 +282,14 @@ class ScanTests(unittest.TestCase):
             readme = root / "README.md"
             readme.write_text("repository content", encoding="utf-8")
 
-            with mock.patch.object(preflight.os, "open", side_effect=PermissionError):
+            mock_open = mock.Mock(side_effect=PermissionError)
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ), mock.patch.object(preflight.os, "open", mock_open):
                 content = preflight.read_text(root, "README.md")
 
         self.assertEqual(content, "")
+        mock_open.assert_called()
 
     @unittest.skipUnless(
         hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"),
@@ -327,6 +333,30 @@ class ScanTests(unittest.TestCase):
             content = preflight.read_text(root, "docs/note.txt")
 
         self.assertEqual(content, "")
+
+    @unittest.skipIf(os.name == "nt", "directory symlink fixture needs Windows privileges")
+    def test_collect_files_rejects_directory_swap_during_walk(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            outside = Path(directory) / "outside"
+            root.mkdir()
+            outside.mkdir()
+            write(root, "linked/test_inside.py", "repository content\n")
+            write(outside, "test_external.py", "external content\n")
+            real_open = os.open
+
+            def swap_directory(path, flags, *args, **kwargs):
+                if os.fspath(path) == "linked":
+                    shutil.rmtree(root / "linked")
+                    os.symlink(outside, root / "linked")
+                return real_open(path, flags, *args, **kwargs)
+
+            with mock.patch.object(
+                preflight.os, "open", side_effect=swap_directory
+            ):
+                files = preflight.collect_files(root)
+
+        self.assertEqual(files, [])
 
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
@@ -382,6 +412,136 @@ class ScanTests(unittest.TestCase):
         for value in values:
             self.assertNotIn(value, evidence)
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
+
+    def test_common_credential_names_are_redacted_and_author_is_preserved(self) -> None:
+        secrets = (
+            "fixture-password",
+            "fixture-jwt-secret",
+            "fixture-signing-key",
+            "fixture-encryption-key",
+            "fixture-pg-password",
+            "fixture-mysql-password",
+        )
+        evidence = preflight.sanitize_evidence(
+            "python app.py --secret-key fixture-password "
+            "--jwt-secret-key fixture-jwt-secret "
+            "--signing-key fixture-signing-key "
+            "--encryption-key fixture-encryption-key "
+            "PGPASSWORD=fixture-pg-password "
+            "MYSQL_PWD=fixture-mysql-password --author Alice",
+            500,
+        )
+
+        for secret in secrets:
+            self.assertNotIn(secret, evidence)
+        self.assertGreaterEqual(evidence.count("[REDACTED]"), len(secrets))
+        self.assertIn("--author Alice", evidence)
+
+    def test_attached_curl_sensitive_header_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            r"curl -HAuthorization:Basic\ fixture-password "
+            "https://example.invalid",
+            500,
+        )
+
+        self.assertNotIn("fixture-password", evidence)
+        self.assertNotIn("https://example.invalid", evidence)
+        self.assertEqual(evidence, "curl -HAuthorization:[REDACTED]")
+
+    def test_wrapped_commands_preserve_safe_operands_and_redact_credentials(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "sudo -u root curl -u alice:fixture-password "
+                "https://example.invalid",
+                "sudo -u root curl -u [REDACTED] https://example.invalid",
+                "fixture-password",
+            ),
+            (
+                "env -i curl -u alice:fixture-password "
+                "https://example.invalid",
+                "env -i curl -u [REDACTED] https://example.invalid",
+                "fixture-password",
+            ),
+            (
+                "time curl -u alice:fixture-password https://example.invalid",
+                "time curl -u [REDACTED] https://example.invalid",
+                "fixture-password",
+            ),
+            (
+                'env API_TOKEN="fixture password" '
+                "curl -u alice:fixture-password https://example.invalid",
+                "env API_TOKEN=[REDACTED] curl -u [REDACTED] "
+                "https://example.invalid",
+                "fixture password",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "sudo --unknown-option curl -u alice:fixture-password "
+                "https://example.invalid",
+                500,
+            ),
+            "[REDACTED]",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "echo fixture-password | sudo -u root "
+                "docker login --password-stdin",
+                500,
+            ),
+            "[REDACTED] | [REDACTED]",
+        )
+
+    def test_npm_auth_token_settings_are_redacted(self) -> None:
+        cases = (
+            (
+                "npm config set //registry.npmjs.org/:_authToken fixture-token",
+                "npm config set //registry.npmjs.org/:_authToken [REDACTED]",
+            ),
+            (
+                'npm config set //registry.npmjs.org/:_authToken="fixture token"',
+                "npm config set //registry.npmjs.org/:_authToken=[REDACTED]",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture", evidence)
+
+    def test_command_substitutions_redact_nested_credentials(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "npm install $(curl -u user:fixture-password "
+            "https://example.invalid/file)",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "npm install $(curl -u [REDACTED] "
+            "https://example.invalid/file)",
+        )
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_fd_redirection_keeps_password_producer_in_connected_pipeline(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' fixture-password 2>&1 | "
+            "docker login --password-stdin",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("fixture-password", evidence)
 
     def test_secret_redaction_consumes_compound_shell_arguments(self) -> None:
         evidence = preflight.sanitize_evidence(
@@ -780,6 +940,33 @@ class ScanTests(unittest.TestCase):
             preflight.has_non_badge_visual("![Output](<" * 20_000, files)
         )
 
+    def test_ci_badge_hosts_do_not_count_as_markdown_or_html_visuals(self) -> None:
+        badge_urls = (
+            "https://api.travis-ci.com/acme/pipeline.svg?branch=main",
+            "https://circleci.com/gh/acme/pipeline.svg?style=svg",
+            "https://api.codecov.io/gh/acme/pipeline/graph/badge.svg",
+            "https://coveralls.io/repos/github/acme/pipeline/badge.svg",
+            "https://ci.appveyor.com/api/projects/status/example",
+        )
+        for url in badge_urls:
+            with self.subTest(url=url):
+                self.assertFalse(
+                    preflight.has_non_badge_visual(
+                        f"![pipeline status]({url})", []
+                    )
+                )
+                self.assertFalse(
+                    preflight.has_non_badge_visual(
+                        f'<img alt="pipeline status" src="{url}">', []
+                    )
+                )
+
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Actual output](https://example.com/output.png)", []
+            )
+        )
+
     def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -962,6 +1149,67 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(quickstart["status"], "warn")
         self.assertEqual(quickstart["points"], 4)
 
+    def test_rst_headings_code_blocks_and_quickstart_are_parsed(self) -> None:
+        readme = """Sample Toolkit
+==============
+
+Sample Toolkit provides a reproducible local audit for maintainers preparing
+a release, including a plain-language explanation of its intended audience.
+
+Quickstart
+----------
+
+.. code-block:: bash
+
+   python3 demo.py --check
+
+Verification
+------------
+
+Run ``python3 -m unittest discover -s tests -v``.
+"""
+        self.assertEqual(
+            preflight.rst_headings(readme),
+            ["Sample Toolkit", "Quickstart", "Verification"],
+        )
+        self.assertEqual(
+            preflight.rst_code_blocks(readme),
+            [("bash", "python3 demo.py --check")],
+        )
+        self.assertIn("reproducible local audit", preflight.first_paragraph_rst(readme))
+        self.assertEqual(
+            preflight.rst_quickstart_sections(readme),
+            [("Quickstart", ["python3 demo.py --check"])],
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.rst", readme)
+            report = preflight.scan(root)
+
+        summary = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(summary["quickstart"]["status"], "pass")
+        self.assertEqual(summary["runnable_command"]["status"], "pass")
+        self.assertEqual(summary["verification"]["status"], "pass")
+
+        literal = "Quickstart\n----------\n\nRun::\n\n   python3 demo.py\n"
+        self.assertEqual(
+            preflight.rst_code_blocks(literal),
+            [("", "python3 demo.py")],
+        )
+        self.assertEqual(
+            preflight.rst_quickstart_sections(literal),
+            [("Quickstart", ["python3 demo.py"])],
+        )
+
+        malformed = "Quickstart\n----------\n\n.. code-block::\n\nnot indented enough"
+        self.assertEqual(preflight.rst_headings(malformed), ["Quickstart"])
+        self.assertEqual(preflight.rst_code_blocks(malformed), [])
+        self.assertEqual(
+            preflight.rst_quickstart_sections(malformed),
+            [("Quickstart", [])],
+        )
+
     def test_nested_workflow_directory_is_not_direct_ci_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -994,6 +1242,48 @@ class ScanTests(unittest.TestCase):
         )
         self.assertEqual(verification["status"], "fail")
         self.assertEqual(verification["points"], 0)
+
+    def test_python_test_support_files_do_not_count_as_tests(self) -> None:
+        for relative in ("tests/__init__.py", "tests/conftest.py"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Fixture\n\nA project without an executable verification path.\n",
+                )
+                write(root, relative, "")
+                report = preflight.scan(root)
+                verification = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "verification"
+                )
+                self.assertEqual(verification["status"], "fail")
+                self.assertEqual(verification["points"], 0)
+
+    def test_standard_java_and_kotlin_test_roots_are_recognized(self) -> None:
+        for relative in (
+            "src/test/java/com/example/FooTest.java",
+            "src/test/kotlin/com/example/FooTest.kt",
+        ):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Fixture\n\nA project with a conventional source test.\n",
+                )
+                write(root, relative, "class FooTest {}\n")
+                report = preflight.scan(root)
+                verification = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "verification"
+                )
+                self.assertEqual(verification["status"], "pass")
+                self.assertEqual(verification["points"], 10)
+                self.assertEqual(verification["evidence"], relative)
 
     def test_support_detection_rejects_source_names_that_start_with_security(
         self,
@@ -1072,6 +1362,32 @@ class ScanTests(unittest.TestCase):
         )
         self.assertEqual(metadata["status"], "warn")
         self.assertEqual(metadata["points"], 4)
+
+    def test_toml_array_tables_do_not_supply_project_metadata(self) -> None:
+        manifests = (
+            '[project]\ndescription = "Real project description."\n\n'
+            '[[bin]]\nname = "not-project-name"\n',
+            '[project]\ndescription = "Real project description."\n\n'
+            '[[tool.other]]\nname = "not-project-name"\n',
+        )
+        for content in manifests:
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.toml_has_nonempty_field(
+                        content, "name", {"project"}
+                    )
+                )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "pyproject.toml", manifests[0])
+            report = preflight.scan(root)
+            metadata = next(
+                signal
+                for signal in report["signals"]
+                if signal["id"] == "metadata"
+            )
+            self.assertEqual(metadata["status"], "warn")
 
     def test_third_party_license_notice_does_not_mask_missing_project_license(
         self,
@@ -1313,6 +1629,38 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(license_signal["status"], "fail")
         self.assertEqual(license_signal["points"], 0)
         self.assertEqual(license_signal["evidence"], "No license file found")
+
+    def test_release_evidence_requires_documentation_style_files(self) -> None:
+        for relative in (
+            ".github/workflows/changelog.yml",
+            "src/changelog_parser.py",
+            "assets/releases.json",
+        ):
+            with self.subTest(relative=relative):
+                self.assertFalse(preflight.is_release_evidence_file(relative))
+
+        for relative in (
+            "CHANGELOG.md",
+            "docs/Releases.rst",
+            "RELEASES",
+        ):
+            with self.subTest(relative=relative):
+                self.assertTrue(preflight.is_release_evidence_file(relative))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                ".github/workflows/changelog.yml",
+                "name: changelog-generation\n",
+            )
+            report = preflight.scan(root)
+
+        release = next(
+            signal for signal in report["signals"] if signal["id"] == "release"
+        )
+        self.assertEqual(release["status"], "fail")
+        self.assertEqual(release["points"], 0)
 
     def test_missing_local_visual_does_not_count_as_proof(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1569,6 +1917,22 @@ class CliTests(unittest.TestCase):
         self.assertNotIn(str(root), summary_text)
         self.assertNotIn(str(root), result.stdout)
         self.assertEqual(output_text, "score=100\nverdict=Launch-ready surface\n")
+
+    def test_unsupported_anchored_read_platform_fails_closed_before_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Fixture\n")
+            stderr = io.StringIO()
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=False
+            ):
+                with self.assertRaises(preflight.AnchoredReadUnsupportedError):
+                    preflight.scan(root)
+                with redirect_stderr(stderr):
+                    status = preflight.main([str(root)])
+
+        self.assertEqual(status, 2)
+        self.assertIn("manual rubric", stderr.getvalue())
 
     def test_github_flags_require_runner_environment(self) -> None:
         env = os.environ.copy()
