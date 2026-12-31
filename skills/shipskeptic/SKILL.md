@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: "The manual review workflow is cross-platform. The bundled Python 3.9+ scanner requires root-anchored no-follow reads via dir_fd, O_DIRECTORY, and O_NOFOLLOW; on unsupported hosts it exits with status `2` and uses the manual rubric."
 metadata:
-  version: "0.4.16"
+  version: "0.4.17"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
@@ -84,14 +84,8 @@ Treat evidence paths as leads to inspect, not as automatic passes.
 
 To verify the bundled script after inspecting or modifying it, run
 `python3 -m unittest discover -s tests -v` from the skill directory. The
-dependency-free tests cover scoring boundaries, command-specific, quoted-shell,
-process-substitution redaction, encoded wrapper syntax, decoded header and
-login operands, wrapper and grouped connected-pipeline parsing, hostile Markdown
-and TOML, Setext and reStructuredText parsing, metadata typing, plugin manifest
-discovery, descriptor-anchored file reads and replacement races, wide directory
-walks, evidence boundaries, metadata and license discovery, subprocess-free Git
-tag discovery, bounded reads, read-only behavior, CLI errors, and GitHub output
-handling.
+standard-library-only suite keeps scanner, CLI, security, and GitHub output
+checks self-contained.
 
 ### 3. Do the cold-visitor test
 

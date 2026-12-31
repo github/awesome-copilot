@@ -20,6 +20,11 @@ sys.path.insert(0, str(SCRIPTS))
 
 import preflight  # noqa: E402
 
+requires_anchored_reads = unittest.skipUnless(
+    preflight._supports_anchored_reads(),
+    "requires POSIX root-anchored no-follow reads",
+)
+
 
 def write(root: Path, relative: str, content: str) -> Path:
     path = root / relative
@@ -89,6 +94,7 @@ Use the private security route for vulnerabilities and issues for usage help.
 
 
 class ScanTests(unittest.TestCase):
+    @requires_anchored_reads
     def test_empty_repository_scores_zero(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             report = preflight.scan(Path(directory))
@@ -96,6 +102,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(report["score"], 0)
         self.assertEqual(report["counts"], {"pass": 0, "warn": 0, "fail": 13})
 
+    @requires_anchored_reads
     def test_complete_repository_scores_one_hundred(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -106,6 +113,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(report["counts"], {"pass": 13, "warn": 0, "fail": 0})
         self.assertEqual(report["verdict"], "Launch-ready surface")
 
+    @requires_anchored_reads
     def test_partial_signals_receive_partial_credit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -134,6 +142,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(by_id["hygiene"]["status"], "warn")
         self.assertEqual(by_id["hygiene"]["points"], 2)
 
+    @requires_anchored_reads
     def test_setup_cfg_metadata_counts_for_standard_python_project(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -149,6 +158,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(metadata["points"], 8)
         self.assertEqual(metadata["evidence"], "setup.cfg")
 
+    @requires_anchored_reads
     def test_setup_py_metadata_is_read_without_executing_the_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -166,6 +176,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(metadata["points"], 8)
         self.assertEqual(metadata["evidence"], "setup.py")
 
+    @requires_anchored_reads
     def test_project_specific_cli_example_counts_as_runnable_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -185,6 +196,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(runnable["points"], 8)
         self.assertIn("https httpie.io/hello", runnable["evidence"])
 
+    @requires_anchored_reads
     def test_assignment_only_shell_block_is_not_a_runnable_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -202,6 +214,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(runnable["status"], "fail")
         self.assertEqual(runnable["points"], 0)
 
+    @requires_anchored_reads
     def test_scan_does_not_modify_repository(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -472,6 +485,7 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(content, expected)
 
+    @requires_anchored_reads
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -491,6 +505,7 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn(token, runnable["evidence"])
         self.assertIn("[REDACTED]", runnable["evidence"])
 
+    @requires_anchored_reads
     def test_command_and_workflow_patterns_do_not_span_line_breaks(self) -> None:
         self.assertIsNone(
             preflight.COMMAND_HINT.match("\n" * 5000 + "python3 demo.py")
@@ -1082,6 +1097,7 @@ class ScanTests(unittest.TestCase):
                 self.assertIn("[REDACTED]", evidence)
                 self.assertTrue(evidence.endswith(suffix))
 
+    @requires_anchored_reads
     def test_command_selection_preserves_continued_credential_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1103,6 +1119,7 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("secret", runnable["evidence"])
         self.assertIn("--min-score 90", runnable["evidence"])
 
+    @requires_anchored_reads
     def test_readme_prefix_is_added_after_command_credentials_are_redacted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1322,6 +1339,7 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
 
+    @requires_anchored_reads
     def test_multiline_pipeline_is_selected_and_redacted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1517,6 +1535,7 @@ class ScanTests(unittest.TestCase):
             [("Quickstart", ["python3 demo.py"])],
         )
 
+    @requires_anchored_reads
     def test_readme_overview_excludes_fenced_body_without_prose(self) -> None:
         readme = (
             "# Code-only fixture\n\n"
@@ -1537,6 +1556,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(overview["status"], "warn")
         self.assertEqual(overview["points"], 5)
 
+    @requires_anchored_reads
     def test_hidden_comments_and_fences_do_not_supply_visible_proof(self) -> None:
         files = ["docs/demo.svg"]
         hidden = (
@@ -1729,6 +1749,7 @@ class ScanTests(unittest.TestCase):
             )
         )
 
+    @requires_anchored_reads
     def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -1756,6 +1777,7 @@ class ScanTests(unittest.TestCase):
         self.assertIn("&lt;img", markdown)
         self.assertNotIn("[click](https://evil.example)", markdown)
 
+    @requires_anchored_reads
     def test_terminal_control_characters_are_removed_from_rendered_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1780,6 +1802,7 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("\x1b", markdown)
         self.assertNotIn("\x07", markdown)
 
+    @requires_anchored_reads
     def test_read_text_reads_only_the_requested_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1796,6 +1819,7 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(text, "abcdefgh")
 
+    @requires_anchored_reads
     def test_git_tags_reads_refs_without_subprocesses_or_unanchored_reads(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1875,6 +1899,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(anchored, [])
         self.assertEqual(fallback, [])
 
+    @requires_anchored_reads
     def test_external_gitdir_reports_release_metadata_warning(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1889,6 +1914,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(release["points"], 0)
         self.assertIn("external gitdir", release["evidence"])
 
+    @requires_anchored_reads
     def test_quickstart_section_does_not_borrow_a_later_shell_block(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1911,6 +1937,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(quickstart["status"], "warn")
         self.assertEqual(quickstart["points"], 4)
 
+    @requires_anchored_reads
     def test_unlabeled_quickstart_hello_world_is_not_runnable_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1944,6 +1971,7 @@ class ScanTests(unittest.TestCase):
             "./demo",
         )
 
+    @requires_anchored_reads
     def test_rst_headings_code_blocks_and_quickstart_are_parsed(self) -> None:
         readme = """Sample Toolkit
 ==============
@@ -2005,6 +2033,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             [("Quickstart", [])],
         )
 
+    @requires_anchored_reads
     def test_nested_workflow_directory_is_not_direct_ci_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2019,6 +2048,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(ci["status"], "fail")
         self.assertEqual(ci["points"], 0)
 
+    @requires_anchored_reads
     def test_test_evidence_rejects_non_code_tests_and_fixture_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2038,6 +2068,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(verification["status"], "fail")
         self.assertEqual(verification["points"], 0)
 
+    @requires_anchored_reads
     def test_test_evidence_rejects_test_plan_and_results_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2058,6 +2089,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(verification["status"], "fail")
         self.assertEqual(verification["points"], 0)
 
+    @requires_anchored_reads
     def test_python_test_support_files_do_not_count_as_tests(self) -> None:
         for relative in ("tests/__init__.py", "tests/conftest.py"):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
@@ -2077,6 +2109,7 @@ Run ``python3 -m unittest discover -s tests -v``.
                 self.assertEqual(verification["status"], "fail")
                 self.assertEqual(verification["points"], 0)
 
+    @requires_anchored_reads
     def test_standard_java_and_kotlin_test_roots_are_recognized(self) -> None:
         for relative in (
             "src/test/java/com/example/FooTest.java",
@@ -2100,6 +2133,7 @@ Run ``python3 -m unittest discover -s tests -v``.
                 self.assertEqual(verification["points"], 10)
                 self.assertEqual(verification["evidence"], relative)
 
+    @requires_anchored_reads
     def test_support_detection_rejects_source_names_that_start_with_security(
         self,
     ) -> None:
@@ -2123,6 +2157,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(support["status"], "fail")
         self.assertEqual(support["points"], 0)
 
+    @requires_anchored_reads
     def test_support_heading_detection_uses_word_boundaries(self) -> None:
         for title, expected in (
             ("Supported Python versions", "fail"),
@@ -2144,6 +2179,7 @@ Run ``python3 -m unittest discover -s tests -v``.
                 )
                 self.assertEqual(support["status"], expected)
 
+    @requires_anchored_reads
     def test_metadata_rejects_out_of_scope_toml_and_deep_json(self) -> None:
         self.assertFalse(
             preflight.toml_has_nonempty_field(
@@ -2178,6 +2214,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(metadata["status"], "warn")
         self.assertEqual(metadata["points"], 4)
 
+    @requires_anchored_reads
     def test_toml_array_tables_do_not_supply_project_metadata(self) -> None:
         manifests = (
             '[project]\ndescription = "Real project description."\n\n'
@@ -2204,6 +2241,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             )
             self.assertEqual(metadata["status"], "warn")
 
+    @requires_anchored_reads
     def test_third_party_license_notice_does_not_mask_missing_project_license(
         self,
     ) -> None:
@@ -2223,6 +2261,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(license_signal["status"], "fail")
         self.assertEqual(license_signal["evidence"], "No license file found")
 
+    @requires_anchored_reads
     def test_manifest_search_ignores_nested_skill_and_keeps_explicit_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2253,6 +2292,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             self.assertEqual(metadata["status"], "pass")
             self.assertEqual(metadata["evidence"], ".codex-plugin/plugin.json")
 
+    @requires_anchored_reads
     def test_plugin_metadata_is_recognized_in_supported_plugin_directories(
         self,
     ) -> None:
@@ -2281,6 +2321,7 @@ Run ``python3 -m unittest discover -s tests -v``.
                 self.assertEqual(metadata["points"], 8)
                 self.assertEqual(metadata["evidence"], manifest)
 
+    @requires_anchored_reads
     def test_missing_root_manifest_names_ignored_nested_manifests(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2304,6 +2345,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertIn("repository root", metadata["fix"])
         self.assertIn(".codex-plugin/plugin.json", metadata["fix"])
 
+    @requires_anchored_reads
     def test_manifest_fields_must_have_nonempty_values(self) -> None:
         fixtures = (
             ("pyproject.toml", 'name = ""\ndescription = ""\n'),
@@ -2337,6 +2379,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             )
             self.assertEqual(metadata["status"], "pass")
 
+    @requires_anchored_reads
     def test_toml_metadata_requires_string_values(self) -> None:
         fixtures = (
             "[project]\nname = false\ndescription = 123\n",
@@ -2371,6 +2414,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             )
             self.assertEqual(metadata["status"], "pass")
 
+    @requires_anchored_reads
     def test_frontmatter_requires_nonempty_string_values(self) -> None:
         invalid_values = ("null", "~", "false", "true", '""', "''", "[]", "{}")
         for value in invalid_values:
@@ -2412,6 +2456,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertNotIn("README.md", files)
         self.assertEqual(report["score"], 0)
 
+    @requires_anchored_reads
     def test_relative_executable_path_counts_as_runnable_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2431,6 +2476,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(runnable["points"], 8)
         self.assertIn("./scripts/demo.sh --help", runnable["evidence"])
 
+    @requires_anchored_reads
     def test_workflow_detection_requires_command_and_reports_matching_file(self) -> None:
         empty_workflows = (
             "jobs:\n  test:\n    steps:\n      - run: # TODO\n",
@@ -2478,6 +2524,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(ci["status"], "pass")
         self.assertEqual(ci["evidence"], ".github/workflows/b-test.yml")
 
+    @requires_anchored_reads
     def test_nested_license_does_not_mask_a_missing_root_license(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2496,6 +2543,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(license_signal["points"], 0)
         self.assertEqual(license_signal["evidence"], "No license file found")
 
+    @requires_anchored_reads
     def test_release_evidence_requires_documentation_style_files(self) -> None:
         for relative in (
             ".github/workflows/changelog.yml",
@@ -2528,6 +2576,7 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(release["status"], "fail")
         self.assertEqual(release["points"], 0)
 
+    @requires_anchored_reads
     def test_missing_local_visual_does_not_count_as_proof(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2662,6 +2711,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             "[REDACTED]",
         )
 
+    @requires_anchored_reads
     def test_read_text_handles_bom_and_strict_access_failures(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2807,6 +2857,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             with self.subTest(url=url):
                 self.assertFalse(preflight.has_demo_url(url))
 
+    @requires_anchored_reads
     def test_composer_metadata_and_unlicense_are_recognized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2912,6 +2963,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             [("python", "# hidden\n```\n# still hidden")],
         )
 
+    @requires_anchored_reads
     def test_markdown_and_json_have_expected_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3055,6 +3107,7 @@ class CliTests(unittest.TestCase):
             env=env,
         )
 
+    @requires_anchored_reads
     def test_json_output_is_valid(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3087,6 +3140,7 @@ class CliTests(unittest.TestCase):
         ):
             self.assertTrue((SKILL / relative).is_file(), relative)
 
+    @requires_anchored_reads
     def test_min_score_controls_exit_status(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3123,6 +3177,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(too_high.returncode, 2)
         self.assertIn("between 0 and 100", too_high.stderr)
 
+    @requires_anchored_reads
     def test_github_summary_and_outputs_use_runner_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "fixture"
@@ -3166,6 +3221,20 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(status, 2)
         self.assertIn("manual rubric", stderr.getvalue())
+
+    @unittest.skipUnless(
+        not preflight._supports_anchored_reads(),
+        "requires a host without POSIX root-anchored reads",
+    )
+    def test_native_cli_fails_closed_without_anchored_read_support(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Fixture\n")
+            result = self.run_cli(str(root))
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("manual rubric", result.stderr)
 
     def test_github_flags_require_runner_environment(self) -> None:
         env = os.environ.copy()

@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.16"
+VERSION = "0.4.17"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -5097,6 +5097,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     if args.min_score < 0 or args.min_score > 100:
         print("error: --min-score must be between 0 and 100", file=sys.stderr)
+        return 2
+    if args.github_summary and not os.environ.get("GITHUB_STEP_SUMMARY"):
+        print(
+            "error: --github-summary requires GITHUB_STEP_SUMMARY",
+            file=sys.stderr,
+        )
+        return 2
+    if args.github_output and not os.environ.get("GITHUB_OUTPUT"):
+        print("error: --github-output requires GITHUB_OUTPUT", file=sys.stderr)
         return 2
     root = Path(args.path).expanduser().resolve()
     if not root.is_dir():
