@@ -789,6 +789,132 @@ class ScanTests(unittest.TestCase):
         self.assertIn("[REDACTED]", evidence)
         self.assertTrue(evidence.endswith(" end"))
 
+    def test_env_split_string_fails_closed_for_invocation_and_pipeline(
+        self,
+    ) -> None:
+        invocation = preflight.sanitize_evidence(
+            "env -S 'curl -u alice:fixture-password' https://example.invalid",
+            500,
+        )
+        self.assertEqual(invocation, "[REDACTED]")
+        self.assertNotIn("fixture-password", invocation)
+
+        pipeline = preflight.sanitize_evidence(
+            "echo fixture-pipeline-password | "
+            "env -S 'docker login --password-stdin' trailing",
+            500,
+        )
+        self.assertEqual(pipeline, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("fixture-pipeline-password", pipeline)
+
+    def test_shell_command_positional_operands_are_redacted_when_consumed(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "sh -c 'curl -u \"$1\" https://example.invalid' sh "
+            "alice:fixture-positional-secret",
+            500,
+        )
+
+        self.assertNotIn("fixture-positional-secret", evidence)
+        self.assertNotIn("alice:", evidence)
+        self.assertEqual(
+            evidence,
+            "sh -c 'curl -u [REDACTED] https://example.invalid' "
+            "[REDACTED] [REDACTED]",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "sh -c 'echo \"$1\"' sh harmless-value", 500
+            ),
+            "sh -c 'echo \"$1\"' sh harmless-value",
+        )
+
+    def test_quoted_header_fragments_are_redacted_through_decoded_options(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "curl -H 'Author''ization: Bearer fixture-secret' "
+                "https://example.invalid",
+                "fixture-secret",
+            ),
+            (
+                "curl --proxy-header 'Proxy-Author''ization: Basic "
+                "fixture-proxy-secret' https://example.invalid",
+                "fixture-proxy-secret",
+            ),
+            (
+                "curl --header='X-API-K''ey: fixture-api-secret' "
+                "https://example.invalid",
+                "fixture-api-secret",
+            ),
+        )
+        for command, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secret, evidence)
+                self.assertNotIn("example.invalid", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_docker_login_redacts_password_with_decoded_subcommand(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "docker l'o'gin -u alice -p fixture-login-secret",
+                "docker l'o'gin -u alice -p [REDACTED]",
+                "fixture-login-secret",
+            ),
+            (
+                "podman lo\\gin -u bob -p fixture-podman-secret",
+                "podman lo\\gin -u bob -p [REDACTED]",
+                "fixture-podman-secret",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+    def test_password_stdin_boolean_assignment_redacts_producers(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "echo fixture-password | docker login --password-stdin=true",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_grouped_intermediate_stage_keeps_pipeline_redaction_connected(
+        self,
+    ) -> None:
+        commands = (
+            (
+                "printf '%s' fixture-password | { cat; } | "
+                "docker login --password-stdin",
+                "[REDACTED] | { [REDACTED]; } | [REDACTED]",
+            ),
+            (
+                "printf '%s' fixture-password | ( cat; ) | "
+                "docker login --password-stdin",
+                "[REDACTED] | ( [REDACTED]; ) | [REDACTED]",
+            ),
+        )
+        for command, expected in commands:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-password", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "echo fixture-unconnected; docker login --password-stdin", 500
+            ),
+            "echo fixture-unconnected; [REDACTED]",
+        )
+
     def test_secret_redaction_handles_authorization_and_auth_assignments(self) -> None:
         evidence = preflight.sanitize_evidence(
             'AUTHORIZATION="Bearer authorization-secret" '
@@ -1662,6 +1788,39 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(quickstart["status"], "warn")
         self.assertEqual(quickstart["points"], 4)
 
+    def test_unlabeled_quickstart_hello_world_is_not_runnable_command(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Sample Project\n\n"
+                "Sample Project explains its user, problem, and intended outcome "
+                "in a plain-language opening paragraph.\n\n"
+                "## Quickstart\n\n"
+                "```\n"
+                "Hello, world!\n"
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        quickstart = next(
+            signal for signal in report["signals"] if signal["id"] == "quickstart"
+        )
+        self.assertEqual(quickstart["status"], "warn")
+        self.assertEqual(quickstart["points"], 4)
+        self.assertIsNone(
+            preflight.first_runnable_command([("", "Hello, world!")])
+        )
+        self.assertEqual(
+            preflight.first_runnable_command([("console", "$ ./demo")]),
+            "./demo",
+        )
+        self.assertEqual(
+            preflight.first_runnable_command([("sh", "./demo")]),
+            "./demo",
+        )
+
     def test_rst_headings_code_blocks_and_quickstart_are_parsed(self) -> None:
         readme = """Sample Toolkit
 ==============
@@ -1970,6 +2129,33 @@ Run ``python3 -m unittest discover -s tests -v``.
             )
             self.assertEqual(metadata["status"], "pass")
             self.assertEqual(metadata["evidence"], ".codex-plugin/plugin.json")
+
+    def test_plugin_metadata_is_recognized_in_supported_plugin_directories(
+        self,
+    ) -> None:
+        manifests = (
+            ".github/plugin/plugin.json",
+            ".plugin/plugin.json",
+            ".claude-plugin/plugin.json",
+        )
+        for manifest in manifests:
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    manifest,
+                    '{"name": "plugin-demo", '
+                    '"description": "Explicit plugin metadata."}\n',
+                )
+                report = preflight.scan(root)
+                metadata = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "metadata"
+                )
+                self.assertEqual(metadata["status"], "pass")
+                self.assertEqual(metadata["points"], 8)
+                self.assertEqual(metadata["evidence"], manifest)
 
     def test_missing_root_manifest_names_ignored_nested_manifests(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

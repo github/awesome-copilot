@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.14"
+VERSION = "0.4.15"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -66,6 +66,16 @@ SHELL_LANGS = {
     "ps1",
     "cmd",
 }
+PERMISSIVE_SHELL_LANGS = SHELL_LANGS - {"", "console"}
+PROMPT_PREFIX = re.compile(r"^(?:\$|>)\s+")
+POSITIONAL_PARAMETER_REFERENCE = re.compile(
+    r"\$(?:[0-9]+|\{(?:[0-9]+|[@*])[^}]*\}|[@*])"
+)
+SENSITIVE_HEADER_NAME = re.compile(
+    r"(?i)^[ \t]*(?:proxy-)?authorization[ \t]*:"
+    r"|^[ \t]*(?:set-)?cookie[ \t]*:"
+    r"|^[ \t]*x(?:-api-key|-auth-token)[ \t]*:"
+)
 COMMAND_HINT = re.compile(
     r"(?m)^[^\S\r\n]*(?:\$[^\S\r\n]*)?(?:python3?|pipx?|uv|npm|npx|pnpm|yarn|bun|cargo|go|"
     r"make|docker|git|curl|brew|apt|winget|deno|just)\b"
@@ -953,6 +963,16 @@ def _command_basename(word: str) -> Optional[str]:
     return raw
 
 
+def _is_env_split_string_option(word: str) -> bool:
+    if word.startswith("--"):
+        return word.split("=", 1)[0] == "--split-string"
+    return (
+        word.startswith("-")
+        and len(word) > 1
+        and "S" in word[1:]
+    )
+
+
 def _command_token(
     segment: str, depth: int = 0
 ) -> Optional[tuple[str, int, int]]:
@@ -1017,6 +1037,13 @@ def _command_token(
             next_index = _skip_wrapper_options(
                 words, index + 1, env_arguments, env_flags
             )
+            if next_index is not None and any(
+                _is_env_split_string_option(words[option_index])
+                for option_index in range(
+                    index + 1, max(index + 1, min(next_index, len(words)))
+                )
+            ):
+                return None
         elif command == "time":
             next_index = _skip_wrapper_options(
                 words, index + 1, time_arguments, time_flags
@@ -1266,6 +1293,84 @@ def _shell_command_operand_range(
     return True, (start, end)
 
 
+def _redact_curl_sensitive_headers(
+    segment: str, depth: int = 0
+) -> Optional[str]:
+    raw_redacted = segment
+    for pattern, replacement in SECRET_PATTERNS[2:4]:
+        raw_redacted = pattern.sub(replacement, raw_redacted)
+    if raw_redacted != segment:
+        return raw_redacted
+    records = _shell_word_records(segment, depth)
+    if records is None:
+        return None
+    for index, (start, end, decoded) in enumerate(records):
+        if decoded == "--":
+            break
+        lowered = decoded.lower()
+        header_decoded: Optional[str] = None
+        header_offset = 0
+        raw_start, raw_end = start, end
+        if lowered.startswith("--"):
+            option = lowered.split("=", 1)[0]
+            if option not in {"--header", "--proxy-header"}:
+                continue
+            if "=" in decoded:
+                equals_index = decoded.index("=")
+                header_decoded = decoded[equals_index + 1 :]
+                header_offset = equals_index + 1
+            elif index + 1 < len(records):
+                raw_start, raw_end, header_decoded = records[index + 1]
+            else:
+                continue
+        elif decoded.startswith("-") and len(decoded) > 1:
+            offset = 1
+            found = False
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option == "H":
+                    if offset + 1 < len(decoded):
+                        value_offset = offset + 1
+                        if decoded.startswith("=", value_offset):
+                            value_offset += 1
+                        header_decoded = decoded[value_offset:]
+                        header_offset = value_offset
+                    elif index + 1 < len(records):
+                        raw_start, raw_end, header_decoded = records[index + 1]
+                    found = True
+                    break
+                if (
+                    option in CURL_SHORT_CREDENTIAL_OPTIONS
+                    or option in CURL_SHORT_VALUE_OPTIONS
+                ):
+                    break
+                offset += 1
+            if not found:
+                continue
+        else:
+            continue
+        if not header_decoded:
+            continue
+        match = SENSITIVE_HEADER_NAME.match(header_decoded)
+        if match is None:
+            continue
+        colon_index = match.end() - 1
+        raw_word = segment[raw_start:raw_end]
+        parsed = _decode_shell_word_with_positions(raw_word)
+        if parsed is None:
+            return None
+        _, starts, _ = parsed
+        decoded_index = header_offset + colon_index
+        if decoded_index >= len(starts):
+            return None
+        colon_raw = raw_start + starts[decoded_index]
+        if colon_raw < 0 or colon_raw >= len(segment):
+            return None
+        trailing = segment[len(segment.rstrip(" \t")) :]
+        return segment[: colon_raw + 1] + "[REDACTED]" + trailing
+    return segment
+
+
 def _redact_shell_command_operand(raw: str, depth: int = 0) -> Optional[str]:
     if depth >= MAX_SHELL_DEPTH:
         return None
@@ -1288,10 +1393,29 @@ def _redact_shell_command_string(
         return command_text
     start, end = operand_range
     raw_operand = command_text[start:end]
+    decoded_operand = _decode_shell_word(raw_operand)
     redacted_operand = _redact_shell_command_operand(raw_operand, depth + 1)
     if redacted_operand is None:
         return None
-    return command_text[:start] + redacted_operand + command_text[end:]
+    edits: list[tuple[int, int, str]] = [(start, end, redacted_operand)]
+    redacted_decoded = _decode_shell_word(redacted_operand)
+    if (
+        decoded_operand is not None
+        and redacted_decoded is not None
+        and redacted_decoded != decoded_operand
+        and POSITIONAL_PARAMETER_REFERENCE.search(decoded_operand)
+    ):
+        records = _shell_word_records(command_text, depth)
+        if records is None:
+            return None
+        operand_seen = False
+        for record_start, record_end, _ in records:
+            if record_start == start and record_end == end:
+                operand_seen = True
+                continue
+            if operand_seen:
+                edits.append((record_start, record_end, "[REDACTED]"))
+    return _apply_text_edits(command_text, edits)
 
 
 def _redact_command_segment(segment: str, depth: int = 0) -> str:
@@ -1329,6 +1453,9 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         )
         if redacted is None:
             return _whole_segment_redaction(segment)
+        redacted = _redact_curl_sensitive_headers(redacted, depth + 1)
+        if redacted is None:
+            return _whole_segment_redaction(segment)
         redacted = _redact_option_values(
             redacted, CURL_CREDENTIAL_OPTION, depth + 1
         )
@@ -1348,7 +1475,12 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         )
         return prefix + redacted
     if command in {"docker", "podman"}:
-        if re.search(r"(?i)(?<![\w-])login(?![\w-])", generic_redacted):
+        login_records = _shell_word_records(generic_redacted, depth + 1)
+        if login_records is None:
+            return _whole_segment_redaction(segment)
+        if any(
+            record[2].lower() == "login" for record in login_records
+        ):
             redacted = _redact_option_word_values(
                 generic_redacted,
                 {"--password"},
@@ -1433,7 +1565,15 @@ def _uses_password_stdin(
         return True
     words = [record[2].lower() for record in records]
     if command in {"docker", "podman"}:
-        return "login" in words and "--password-stdin" in words
+        if "login" not in words:
+            return False
+        for word in words:
+            if word == "--password-stdin":
+                return True
+            if word.startswith("--password-stdin="):
+                if word.split("=", 1)[1] in {"true", "1", "yes", "on", "t"}:
+                    return True
+        return False
     if command == "gh":
         return (
             "auth" in words
@@ -1619,7 +1759,15 @@ def _shell_group_records(
 
 def _is_pipeline_separator(gap: str) -> bool:
     compact = re.sub(r"[\s{}()]+", "", gap)
-    return compact in {"|", "|&"}
+    if compact in {"|", "|&"}:
+        return True
+    if compact.endswith("|&"):
+        prefix = compact[:-2]
+    elif compact.endswith("|"):
+        prefix = compact[:-1]
+    else:
+        return False
+    return bool(prefix) and all(character in ";})" for character in prefix)
 
 
 def _redact_command_substitutions(text: str, depth: int = 0) -> str:
@@ -2946,7 +3094,9 @@ def first_paragraph_rst(text: str) -> str:
     return " ".join(paragraph)
 
 
-def rst_quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
+def _rst_quickstart_block_sections(
+    text: str,
+) -> list[tuple[str, list[tuple[str, str]]]]:
     heading_records = _rst_heading_records(text)
     code_records = _rst_code_block_records(text)
     selected: list[tuple[int, int, int, str]] = []
@@ -2962,16 +3112,23 @@ def rst_quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
         ):
             continue
         selected.append((start, section_end, heading_end, title))
-    result: list[tuple[str, list[str]]] = []
+    result: list[tuple[str, list[tuple[str, str]]]] = []
     for start, section_end, heading_end, title in selected:
-        bodies = [
-            body
+        entries = [
+            (language, body)
             for code_start, _, language, body in code_records
             if heading_end <= code_start < section_end
             and language in SHELL_LANGS
         ]
-        result.append((title, bodies))
+        result.append((title, entries))
     return result
+
+
+def rst_quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
+    return [
+        (title, [body for _, body in entries])
+        for title, entries in _rst_quickstart_block_sections(text)
+    ]
 
 
 def readme_format(path: Optional[str], text: str) -> str:
@@ -2988,7 +3145,9 @@ def readme_format(path: Optional[str], text: str) -> str:
     return "markdown"
 
 
-def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
+def _markdown_quickstart_block_sections(
+    text: str,
+) -> list[tuple[str, list[tuple[str, str]]]]:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     headings = _markdown_heading_records(text)
     blocks = _markdown_fenced_block_records(text)
@@ -3011,16 +3170,23 @@ def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
             continue
         sections.append((start, section_end, heading_end, title))
 
-    result: list[tuple[str, list[str]]] = []
+    result: list[tuple[str, list[tuple[str, str]]]] = []
     for _, section_end, heading_end, title in sections:
-        bodies = [
-            body
+        entries = [
+            (language, body)
             for block_start, _, language, body in blocks
             if heading_end <= block_start < section_end
             and language in SHELL_LANGS
         ]
-        result.append((title, bodies))
+        result.append((title, entries))
     return result
+
+
+def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
+    return [
+        (title, [body for _, body in entries])
+        for title, entries in _markdown_quickstart_block_sections(text)
+    ]
 
 
 def first_paragraph(text: str) -> str:
@@ -3505,7 +3671,13 @@ def read_manifest(
                 return True, True, found
             incomplete = incomplete or found
 
-    for candidate in ("plugin.json", ".codex-plugin/plugin.json"):
+    for candidate in (
+        "plugin.json",
+        ".codex-plugin/plugin.json",
+        ".github/plugin/plugin.json",
+        ".plugin/plugin.json",
+        ".claude-plugin/plugin.json",
+    ):
         found = exact_file(files, candidate)
         if found:
             try:
@@ -3575,7 +3747,11 @@ def read_manifest(
     return bool(incomplete), False, incomplete or ""
 
 
-def command_line(body: str, require_known_command: bool) -> Optional[str]:
+def command_line(
+    body: str,
+    require_known_command: bool,
+    prompt_only: bool = False,
+) -> Optional[str]:
     shell_keywords = {
         "case",
         "do",
@@ -3601,6 +3777,7 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
         line = raw_line.strip()
         if not line or line.startswith(("#", "//")):
             continue
+        prompted = bool(PROMPT_PREFIX.match(line))
         line = re.sub(r"^(?:\$\s+|>\s+)", "", line)
         command = line
         records = _shell_word_records(line)
@@ -3615,7 +3792,7 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
                 continue
             if assignment_count:
                 command = line[records[assignment_count][0] :]
-        if require_known_command:
+        if require_known_command or (prompt_only and not prompted):
             if COMMAND_HINT.match(command):
                 return line
             continue
@@ -3640,13 +3817,26 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
     return None
 
 
-def first_runnable_command(blocks: Iterable[str]) -> Optional[str]:
-    for body in blocks:
+def first_runnable_command(
+    blocks: Iterable[Union[str, tuple[str, str]]],
+) -> Optional[str]:
+    entries: list[tuple[Optional[str], str]] = []
+    for block in blocks:
+        if isinstance(block, tuple):
+            entries.append((block[0], block[1]))
+        else:
+            entries.append((None, block))
+    for _, body in entries:
         found = command_line(body, require_known_command=True)
         if found:
             return found
-    for body in blocks:
-        found = command_line(body, require_known_command=False)
+    for language, body in entries:
+        if language is None or language in PERMISSIVE_SHELL_LANGS:
+            found = command_line(body, require_known_command=False)
+        else:
+            found = command_line(
+                body, require_known_command=False, prompt_only=True
+            )
         if found:
             return found
     return None
@@ -3901,13 +4091,17 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         headings = rst_headings(readme_text)
         blocks = rst_code_blocks(readme_text)
         quick_sections = rst_quickstart_sections(readme_text)
+        quick_block_sections = _rst_quickstart_block_sections(readme_text)
         paragraph = first_paragraph_rst(readme_text)
     else:
         headings = markdown_headings(readme_text)
         blocks = fenced_blocks(readme_text)
         quick_sections = quickstart_sections(readme_text)
+        quick_block_sections = _markdown_quickstart_block_sections(readme_text)
         paragraph = first_paragraph(readme_text)
-    shell_blocks = [body for lang, body in blocks if lang in SHELL_LANGS]
+    shell_blocks = [
+        (language, body) for language, body in blocks if language in SHELL_LANGS
+    ]
     signals: list[Signal] = []
 
     def add(
@@ -3972,7 +4166,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     quick_runnable = next(
         (
             heading
-            for heading, blocks_in_section in quick_sections
+            for heading, blocks_in_section in quick_block_sections
             if first_runnable_command(blocks_in_section)
         ),
         None,
@@ -4097,7 +4291,12 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
                 f"No supported root manifest or SKILL.md frontmatter; ignored "
                 f"{len(nested_manifests)} nested {noun} (first: {nested_manifests[0]})"
             )
-            fix = "Add or move a supported manifest to the repository root; nested metadata is ignored except .codex-plugin/plugin.json."
+            fix = (
+                "Add or move a supported manifest to the repository root; "
+                "nested metadata is ignored except .codex-plugin/plugin.json, "
+                ".github/plugin/plugin.json, .plugin/plugin.json, and "
+                ".claude-plugin/plugin.json."
+            )
         else:
             evidence = "No supported manifest or SKILL.md frontmatter found"
             fix = "Add standard metadata that a catalog or package manager can read."
