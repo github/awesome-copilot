@@ -1,9 +1,12 @@
+import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from "./verify-hooks.mjs";
+
 export const WORKFLOW = "foundry-agentic-loop-workflow";
 export const PHASES = Object.freeze(["Specify", "Implement", "Verify", "Deploy"]);
 export const MAX_FIX_LOOPS = 5;
 export const LESSONS = "docs/LOOP.md";
 
-const KEYS = Object.freeze(["brief", "subscriptionId", "location", "environmentName", "scenarioId", "autonomy", "maxFixLoops", "skipDeploy", "from", "to"]);
+const KEYS = Object.freeze(["brief", "subscriptionId", "location", "environmentName", "scenarioId", "autonomy", "maxFixLoops", "skipDeploy", "from", "to", "verifyConfig"]);
+const VERIFY_KEYS = Object.freeze(["oracleCmd", "holdoutDir", "mutationCmd", "timeoutSeconds"]);
 const optionalString = { type: ["string", "null"] };
 
 // argsSchema stays inside the runtime's structural subset; validateArgs enforces the finer rules.
@@ -19,7 +22,8 @@ export const META = {
         + "environmentName?: azd environment (2-20 chars), scenarioId?: canvas scenario, autonomy?: 'gated' | 'auto', "
         + "maxFixLoops?: 0-5 (default 2), skipDeploy?: boolean, from?: 'Specify' | 'Implement' | 'Verify' | 'Deploy' (default Specify; a later phase "
         + "only when the latest flight record in the workspace passed every earlier phase), to?: the last phase to run (default Deploy, or Verify with skipDeploy; "
-        + "from and to set to the same phase run that phase alone) }.",
+        + "from and to set to the same phase run that phase alone), verifyConfig?: { oracleCmd?: string, holdoutDir?: string, mutationCmd?: string, "
+        + "timeoutSeconds?: 1-3600 } (optional host-executed deterministic Verify hooks) }.",
     phases: [
         { title: "Specify", detail: "EARS spec, frozen contract and deployment plan; independent review; spec approval" },
         { title: "Implement", detail: "azd scaffold and provision, hosted checkpoint, parallel workstreams, integration" },
@@ -40,6 +44,15 @@ export const META = {
             skipDeploy: { type: ["boolean", "null"] },
             from: { type: ["string", "null"], enum: [...PHASES, null] },
             to: { type: ["string", "null"], enum: [...PHASES, null] },
+            verifyConfig: {
+                type: ["object", "null"],
+                properties: {
+                    oracleCmd: optionalString,
+                    holdoutDir: optionalString,
+                    mutationCmd: optionalString,
+                    timeoutSeconds: { type: ["integer", "null"] },
+                },
+            },
         },
     },
     // Default ceilings, overridable per invocation; README.md (Limits) shows the subagent-call math behind them.
@@ -55,6 +68,36 @@ function optional(raw, key, pattern, message) {
     if (value == null || value === "") return null;
     if (typeof value !== "string" || !pattern.test(value.trim())) throw new TypeError(message);
     return value.trim();
+}
+
+function optionalText(raw, key, max) {
+    const value = raw[key];
+    if (value == null || value === "") return null;
+    if (typeof value !== "string") throw new TypeError(`args.verifyConfig.${key} must be a string.`);
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (trimmed.includes("\u0000")) throw new TypeError(`args.verifyConfig.${key} must not contain NUL bytes.`);
+    if (trimmed.length > max) throw new TypeError(`args.verifyConfig.${key} must be at most ${max} characters.`);
+    return trimmed;
+}
+
+function validateVerifyConfig(raw) {
+    if (raw == null) return null;
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("args.verifyConfig must be an object.");
+    const unknown = Object.keys(raw).filter(key => !VERIFY_KEYS.includes(key));
+    if (unknown.length) throw new TypeError(`Unknown args.verifyConfig keys: ${unknown.join(", ")}. Allowed: ${VERIFY_KEYS.join(", ")}.`);
+    const oracleCmd = optionalText(raw, "oracleCmd", 2000);
+    const holdoutDir = optionalText(raw, "holdoutDir", 500);
+    const mutationCmd = optionalText(raw, "mutationCmd", 2000);
+    const timeoutSeconds = raw.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_TIMEOUT_SECONDS) {
+        throw new TypeError(`args.verifyConfig.timeoutSeconds must be an integer from 1 to ${MAX_TIMEOUT_SECONDS}.`);
+    }
+    if (!oracleCmd && !holdoutDir && !mutationCmd) {
+        if (raw.timeoutSeconds != null) throw new TypeError("args.verifyConfig requires at least one of oracleCmd, holdoutDir or mutationCmd.");
+        return null;
+    }
+    return Object.freeze({ oracleCmd, holdoutDir, mutationCmd, timeoutSeconds });
 }
 
 export function validateArgs(raw) {
@@ -78,6 +121,7 @@ export function validateArgs(raw) {
     if (!PHASES.includes(to)) throw new TypeError(`args.to must be one of ${PHASES.join(", ")}.`);
     if (to === "Deploy" && skipDeploy) throw new TypeError("args.to cannot be Deploy when skipDeploy is set.");
     if (PHASES.indexOf(to) < PHASES.indexOf(from)) throw new TypeError(`args.to (${to}) cannot come before args.from (${from}).`);
+    const verifyConfig = validateVerifyConfig(raw.verifyConfig);
     return Object.freeze({
         brief,
         subscriptionId: optional(raw, "subscriptionId", /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i, "args.subscriptionId must be an Azure subscription GUID."),
@@ -89,5 +133,6 @@ export function validateArgs(raw) {
         skipDeploy,
         from,
         to,
+        verifyConfig,
     });
 }
