@@ -766,6 +766,155 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertIn("--username keep-me", evidence)
 
+    def test_npm_and_shell_assignments_redact_outside_npm_commands(self) -> None:
+        cases = (
+            "echo '//registry.npmjs.org/:_authToken=fixture-token' >> ~/.npmrc",
+            "echo '//registry.npmjs.org/:_auth=fixture-auth' >> ~/.npmrc",
+            "echo '//registry.npmjs.org/:_password=fixture-password' >> ~/.npmrc",
+        )
+        for command in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn("fixture-", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_signed_url_query_values_are_redacted(self) -> None:
+        cases = (
+            (
+                "curl 'https://example.invalid/?sv=1&sig=fixture-sig'",
+                "fixture-sig",
+            ),
+            (
+                "curl 'https://bucket.example/file?X-Amz-Signature=fixture-amz'",
+                "fixture-amz",
+            ),
+            (
+                "curl 'https://storage.example/file?X-Goog-Credential=fixture-google'",
+                "fixture-google",
+            ),
+        )
+        for command, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn(secret, evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_curl_option_clusters_redact_separate_and_attached_credentials(
+        self,
+    ) -> None:
+        for command in (
+            "curl -su alice:fixture-one https://example.invalid",
+            "curl -sualice:fixture-two https://example.invalid",
+            "curl -fsu alice:fixture-three https://example.invalid",
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn("fixture-", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_quoted_and_escaped_curl_options_are_decoded_before_redaction(
+        self,
+    ) -> None:
+        for command in (
+            "curl -'u' alice:fixture-quoted https://example.invalid",
+            r"curl --us\er alice:fixture-escaped https://example.invalid",
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn("fixture-", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_redis_cli_credentials_are_redacted(self) -> None:
+        for command in (
+            "redis-cli -a fixture-one ping",
+            "redis-cli -afixture-two ping",
+            "redis-cli --pass fixture-three ping",
+            "redis-cli --pass=fixture-four ping",
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn("fixture-", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    def test_shell_and_timeout_wrappers_recursively_redact_commands(self) -> None:
+        for command in (
+            "sh -c 'curl -u alice:fixture-sh https://example.invalid'",
+            "bash -lc 'curl -su alice:fixture-bash https://example.invalid'",
+            "zsh -c 'redis-cli -a fixture-zsh ping'",
+            "timeout 10 curl -u alice:fixture-timeout https://example.invalid",
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertNotIn("fixture-", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "sh --unknown-wrapper -c 'curl -u alice:fixture-secret "
+                "https://example.invalid'",
+                500,
+            ),
+            "[REDACTED]",
+        )
+
+    def test_shell_grouping_keeps_password_stdin_pipeline_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "echo 'fixture-password' | { docker login --password-stdin; }",
+            500,
+        )
+
+        self.assertNotIn("fixture-password", evidence)
+        self.assertIn("[REDACTED] | { [REDACTED]; }", evidence)
+
+    def test_quoted_password_stdin_option_is_recognized(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "echo fixture-password | docker login --'password-stdin'",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+
+    def test_multiline_pipeline_is_selected_and_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Continued Pipeline\n\n"
+                "This project explains a continued pipeline for a reviewer "
+                "checking credential handling.\n\n"
+                "## Quickstart\n\n"
+                "```bash\n"
+                "python3 producer.py |\n"
+                "docker login --password-stdin\n"
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        runnable = next(
+            signal for signal in report["signals"] if signal["id"] == "runnable_command"
+        )
+        self.assertEqual(runnable["evidence"], "README.md: [REDACTED] | [REDACTED]")
+        self.assertNotIn("producer.py", runnable["evidence"])
+        self.assertNotIn("docker login", runnable["evidence"])
+
+    def test_packaged_skill_distinguishes_manual_and_scanner_compatibility(
+        self,
+    ) -> None:
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        frontmatter = skill.split("---", 2)[1]
+        compatibility = next(
+            line
+            for line in frontmatter.splitlines()
+            if line.startswith("compatibility:")
+        )
+
+        self.assertIn("manual review workflow is cross-platform", compatibility.lower())
+        self.assertIn("dir_fd", compatibility)
+        self.assertIn("o_directory", compatibility.lower())
+        self.assertIn("o_nofollow", compatibility.lower())
+        self.assertIn("exits with status `2`", compatibility.lower())
+
     def test_command_specific_credentials_are_redacted_without_false_positives(
         self,
     ) -> None:

@@ -23,7 +23,7 @@ from typing import Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.10"
+VERSION = "0.4.11"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -71,7 +71,8 @@ TEST_COMMAND = re.compile(
     r"gradle\s+test|make\s+test|just\s+test)\b"
 )
 SECRET_NAMES = (
-    r"""(?:[A-Za-z0-9]+[_-])*(?:authorization|auth(?![A-Za-z0-9_-])|token|"""
+    r"""(?:[A-Za-z0-9]+[_-])*(?:authorization|auth[-_]?token|"""
+    r"""auth(?![A-Za-z0-9_-])|token|"""
     r"""secret(?:[_-]?key)?|password|passwd|pgpassword|mysql_pwd|api[_-]?key|"""
     r"""access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|"""
     r"""oauth2[-_]?bearer)"""
@@ -105,7 +106,7 @@ SECRET_PATTERNS = (
     ),
     (
         re.compile(
-            rf"""(?i)(?<![\w-])([\"']?(?:--?)?{SECRET_NAMES}[\"']?"""
+            rf"""(?i)(?<![A-Za-z0-9-])([\"']?(?:--?)?{SECRET_NAMES}[\"']?"""
             rf"""[^\S\r\n]*[:=][^\S\r\n]*)"""
             rf"""{SECRET_VALUE}"""
         ),
@@ -113,13 +114,22 @@ SECRET_PATTERNS = (
     ),
     (
         re.compile(
-            rf"""(?i)(?<![\w-])(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
+            rf"""(?i)(?<![A-Za-z0-9-])(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
         ),
         r"\1[REDACTED]",
     ),
     (
         re.compile(
             r"""(?i)([?&](?:access_token|token|key|secret|password)=)"""
+            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"""(?i)([?&](?:sig|signature|x-amz-signature|x-amz-credential|"""
+            r"""x-amz-security-token|x-goog-signature|x-goog-credential|"""
+            r"""x-goog-security-token)=)"""
             r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
         ),
         r"\1[REDACTED]",
@@ -134,13 +144,15 @@ CONTROL_CHARACTERS = re.compile(
 SECRET_ARGUMENT_PREFIX = re.compile(
     rf"""(?ix)
     (?P<prefix>
-        (?<![\w-])[\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![A-Za-z0-9-])[\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
-        (?<![\w-])--?{SECRET_NAMES}\s+
+        (?<![A-Za-z0-9-])--?{SECRET_NAMES}\s+
         |
-        (?<![\w-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![A-Za-z0-9-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
-        [?&](?:access_token|token|key|secret|password|auth)=
+        [?&](?:access_token|token|key|secret|password|auth|sig|signature|
+        x-amz-signature|x-amz-credential|x-amz-security-token|
+        x-goog-signature|x-goog-credential|x-goog-security-token)=
     )
     """
 )
@@ -163,6 +175,7 @@ DOCKER_PASSWORD_OPTION = re.compile(
         --password(?![A-Za-z0-9_-])
     )"""
 )
+CURL_SHORT_VALUE_OPTIONS = set("AbcCdDeEFHKmoPQrTtuUwxXyYz")
 
 
 @dataclass
@@ -186,6 +199,9 @@ def _shell_continuation_lines(body: str) -> list[str]:
         trailing = len(buffer) - len(buffer.rstrip("\\"))
         if trailing % 2:
             buffer = buffer[:-1]
+            continue
+        if re.search(r"(?<!\|)\|&?[ \t]*$", buffer):
+            buffer = buffer.rstrip(" \t") + " "
             continue
         logical.append(buffer)
         buffer = ""
@@ -286,7 +302,9 @@ def _consume_command_substitution(text: str, start: int) -> tuple[int, bool]:
     return length, False
 
 
-def _consume_shell_argument_checked(text: str, start: int) -> tuple[int, bool]:
+def _consume_shell_argument_checked(
+    text: str, start: int, outer_quote: str = ""
+) -> tuple[int, bool]:
     index = start
     length = len(text)
     while index < length:
@@ -297,6 +315,8 @@ def _consume_shell_argument_checked(text: str, start: int) -> tuple[int, bool]:
                 return length, False
             continue
         if character in " \t\r\n;&|<>()":
+            break
+        if outer_quote and character == outer_quote:
             break
         if character == "\\":
             if index + 1 >= length:
@@ -335,10 +355,20 @@ def _redact_secret_arguments_impl(text: str) -> str:
     pieces: list[str] = []
     cursor = 0
     search_cursor = 0
+    context_cursor = 0
+    outer_quote = ""
     while search_cursor < len(text):
+        outer_quote = _advance_shell_quote_context(
+            text, context_cursor, search_cursor, outer_quote
+        )
+        context_cursor = search_cursor
         match = SECRET_ARGUMENT_PREFIX.search(text, search_cursor)
         if not match:
             break
+        outer_quote = _advance_shell_quote_context(
+            text, context_cursor, match.start(), outer_quote
+        )
+        context_cursor = match.start()
         prefix = match.group(0)
         quote = prefix[:1] if prefix[:1] in {'"', "'"} else ""
         if quote and text.startswith(quote, match.start()):
@@ -351,7 +381,11 @@ def _redact_secret_arguments_impl(text: str) -> str:
                 search_cursor = end
                 continue
         value_start = match.end()
-        value_end = _consume_shell_argument(text, value_start)
+        value_end, complete = _consume_shell_argument_checked(
+            text, value_start, outer_quote
+        )
+        if not complete:
+            value_end = len(text)
         if value_end == value_start:
             search_cursor = value_start
             continue
@@ -363,6 +397,58 @@ def _redact_secret_arguments_impl(text: str) -> str:
         return text
     pieces.append(text[cursor:])
     return "".join(pieces)
+
+
+def _advance_shell_quote_context(
+    text: str, start: int, end: int, quote: str = ""
+) -> str:
+    index = start
+    while index < end:
+        character = text[index]
+        if quote == "'":
+            if character == "'":
+                quote = ""
+            index += 1
+            continue
+        if quote == '"':
+            if character == "\\":
+                index += 2
+                continue
+            if character == '"':
+                quote = ""
+                index += 1
+                continue
+            if character == "$" and text.startswith("$(", index):
+                index, complete = _consume_command_substitution(text, index)
+                if not complete:
+                    return quote
+                continue
+            if character == "`":
+                index, complete = _consume_backtick(text, index)
+                if not complete:
+                    return quote
+                continue
+            index += 1
+            continue
+        if character == "\\":
+            index += 2
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            index += 1
+            continue
+        if character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(text, index)
+            if not complete:
+                return quote
+            continue
+        if character == "`":
+            index, complete = _consume_backtick(text, index)
+            if not complete:
+                return quote
+            continue
+        index += 1
+    return quote
 
 
 def _redact_secret_arguments(text: str) -> str:
@@ -403,17 +489,60 @@ def _redact_option_values(segment: str, pattern: re.Pattern[str]) -> str:
     return "".join(pieces)
 
 
-def _decode_shell_word(raw: str) -> Optional[str]:
+def _decode_shell_word_with_positions(
+    raw: str,
+) -> Optional[tuple[str, list[int], int]]:
     decoded: list[str] = []
+    starts: list[int] = []
     index = 0
+
+    def emit(character: str, raw_start: int) -> None:
+        decoded.append(character)
+        starts.append(raw_start)
+
     while index < len(raw):
         character = raw[index]
         if character == "'":
             closing = raw.find("'", index + 1)
             if closing < 0:
                 return None
-            decoded.append(raw[index + 1 : closing])
+            for offset in range(index + 1, closing):
+                emit(raw[offset], offset)
             index = closing + 1
+            continue
+        if raw.startswith("$'", index):
+            index += 2
+            escapes = {
+                "a": "\a",
+                "b": "\b",
+                "e": "\x1b",
+                "E": "\x1b",
+                "f": "\f",
+                "n": "\n",
+                "r": "\r",
+                "t": "\t",
+                "v": "\v",
+                "\\": "\\",
+                "'": "'",
+                '"': '"',
+            }
+            while index < len(raw):
+                current = raw[index]
+                if current == "'":
+                    index += 1
+                    break
+                if current == "\\" and index + 1 < len(raw):
+                    following = raw[index + 1]
+                    mapped = escapes.get(following)
+                    if mapped is not None:
+                        emit(mapped, index)
+                        index += 2
+                        continue
+                    return None
+                emit(current, index)
+                index += 1
+            else:
+                return None
             continue
         if character == '"':
             index += 1
@@ -422,13 +551,21 @@ def _decode_shell_word(raw: str) -> Optional[str]:
                 if current == "\\" and index + 1 < len(raw):
                     following = raw[index + 1]
                     if following in '"\\`$':
-                        decoded.append(following)
+                        emit(following, index)
                         index += 2
                         continue
+                    if following == "\n":
+                        index += 2
+                        continue
+                    emit("\\", index)
+                    index += 1
+                    continue
                 if current == '"':
                     index += 1
                     break
-                decoded.append(current)
+                if current == "`":
+                    return None
+                emit(current, index)
                 index += 1
             else:
                 return None
@@ -436,12 +573,17 @@ def _decode_shell_word(raw: str) -> Optional[str]:
         if character == "\\":
             if index + 1 >= len(raw):
                 return None
-            decoded.append(raw[index + 1])
+            emit(raw[index + 1], index)
             index += 2
             continue
-        decoded.append(character)
+        emit(character, index)
         index += 1
-    return "".join(decoded)
+    return "".join(decoded), starts, len(raw)
+
+
+def _decode_shell_word(raw: str) -> Optional[str]:
+    result = _decode_shell_word_with_positions(raw)
+    return result[0] if result is not None else None
 
 
 REDIRECTION_OPERATOR = re.compile(
@@ -496,7 +638,7 @@ def _shell_word_records(
                 if not complete:
                     return None
             continue
-        if segment[index] in "|;()<>":
+        if segment[index] in "|;(){}<>":
             index += 1
             continue
         start = index
@@ -626,6 +768,15 @@ def _command_token(segment: str) -> Optional[tuple[str, int, int]]:
             next_index = _skip_wrapper_options(
                 words, index + 1, time_arguments, time_flags
             )
+        elif command == "timeout":
+            next_index = _skip_wrapper_options(
+                words,
+                index + 1,
+                {"-k", "--kill-after", "-s", "--signal"},
+                {"--preserve-status", "--foreground", "-v", "--verbose"},
+            )
+            if next_index is not None and next_index < len(words):
+                next_index += 1
         elif command in {"command", "nohup"}:
             next_index = _skip_wrapper_options(
                 words,
@@ -648,32 +799,273 @@ def _command_name(segment: str) -> Optional[str]:
     return token[0] if token is not None else None
 
 
+def _apply_text_edits(
+    text: str, edits: list[tuple[int, int, str]]
+) -> Optional[str]:
+    if not edits:
+        return text
+    ordered = sorted(edits)
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, replacement in ordered:
+        if start < cursor or end < start or end > len(text):
+            return None
+        pieces.append(text[cursor:start])
+        pieces.append(replacement)
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _redact_option_word_values(
+    segment: str,
+    long_options: set[str],
+    short_options: set[str],
+    short_value_options: set[str] = set(),
+) -> Optional[str]:
+    records = _shell_word_records(segment)
+    if records is None:
+        return None
+    edits: list[tuple[int, int, str]] = []
+    consumed: set[int] = set()
+    index = 1
+    while index < len(records):
+        if index in consumed:
+            index += 1
+            continue
+        start, end, decoded = records[index]
+        parsed = _decode_shell_word_with_positions(segment[start:end])
+        if parsed is None:
+            return None
+        _, starts, raw_end = parsed
+        lowered = decoded.lower()
+        if lowered == "--":
+            break
+        if lowered.startswith("--") and len(decoded) > 2:
+            option, separator, _ = lowered.partition("=")
+            if option in long_options:
+                if separator:
+                    value_index = len(option) + 1
+                    if value_index < len(decoded):
+                        value_start = starts[value_index]
+                        if (
+                            value_start > 0
+                            and segment[start + value_start - 1] in {"'", '"'}
+                        ):
+                            value_start -= 1
+                        elif (
+                            value_start > 1
+                            and segment[
+                                start + value_start - 2 : start + value_start
+                            ]
+                            == "$'"
+                        ):
+                            value_start -= 2
+                        edits.append(
+                            (
+                                start + value_start,
+                                start + raw_end,
+                                "[REDACTED]",
+                            )
+                        )
+                elif index + 1 < len(records):
+                    next_start, next_end, _ = records[index + 1]
+                    edits.append((next_start, next_end, "[REDACTED]"))
+                    consumed.add(index + 1)
+        elif decoded.startswith("-") and len(decoded) > 1:
+            offset = 1
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option in short_options:
+                    if offset + 1 < len(decoded):
+                        value_index = offset + 1
+                        if decoded[value_index] == "=":
+                            value_index += 1
+                        if value_index < len(decoded):
+                            value_start = starts[value_index]
+                            if (
+                                value_start > 0
+                                and segment[
+                                    start + value_start - 1
+                                ] in {"'", '"'}
+                            ):
+                                value_start -= 1
+                            elif (
+                                value_start > 1
+                                and segment[
+                                    start + value_start - 2 : start + value_start
+                                ]
+                                == "$'"
+                            ):
+                                value_start -= 2
+                            edits.append(
+                                (
+                                    start + value_start,
+                                    start + raw_end,
+                                    "[REDACTED]",
+                                )
+                            )
+                    elif index + 1 < len(records):
+                        next_start, next_end, _ = records[index + 1]
+                        edits.append((next_start, next_end, "[REDACTED]"))
+                        consumed.add(index + 1)
+                    break
+                if option in short_value_options:
+                    break
+                offset += 1
+        index += 1
+    return _apply_text_edits(segment, edits)
+
+
+def _whole_segment_redaction(segment: str) -> str:
+    leading = len(segment) - len(segment.lstrip(" \t"))
+    trailing = len(segment) - len(segment.rstrip(" \t"))
+    tail = segment[len(segment) - trailing :] if trailing else ""
+    return segment[:leading] + "[REDACTED]" + tail
+
+
+SHELL_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"}
+SHELL_FLAG_OPTIONS = set("abefhiklmnprstuvxBCEHPT")
+SHELL_ARGUMENT_OPTIONS = {"-o", "+o", "-O", "+O"}
+SHELL_LONG_FLAGS = {
+    "--debugger",
+    "--dump-po-strings",
+    "--dump-strings",
+    "--help",
+    "--login",
+    "--noediting",
+    "--noprofile",
+    "--norc",
+    "--posix",
+    "--restricted",
+    "--verbose",
+    "--version",
+}
+SHELL_LONG_ARGUMENTS = {"--init-file", "--rcfile"}
+
+
+def _redact_shell_command_operand(raw: str) -> Optional[str]:
+    if raw.startswith("$'"):
+        return None
+    if (
+        len(raw) >= 2
+        and raw[0] in {"'", '"'}
+        and raw[-1] == raw[0]
+    ):
+        inner = raw[1:-1]
+        redacted = _redact_command_credentials(inner)
+        return raw[0] + redacted + raw[-1]
+    return _redact_command_credentials(raw)
+
+
+def _redact_shell_command_string(command_text: str) -> Optional[str]:
+    records = _shell_word_records(command_text)
+    if records is None:
+        return None
+    command_string_index: Optional[int] = None
+    index = 1
+    while index < len(records):
+        _, _, decoded = records[index]
+        lowered = decoded.lower()
+        if lowered == "--":
+            break
+        if lowered.startswith("--"):
+            option, separator, _ = lowered.partition("=")
+            if option in SHELL_LONG_ARGUMENTS:
+                if not separator:
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if option in SHELL_LONG_FLAGS and not separator:
+                index += 1
+                continue
+            return None
+        if len(decoded) > 1 and decoded[0] in {"-", "+"}:
+            offset = 1
+            found_command = False
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option == "c" and decoded[0] == "-":
+                    found_command = True
+                    offset += 1
+                    continue
+                if "-" + option in SHELL_ARGUMENT_OPTIONS:
+                    index += 1 if offset + 1 < len(decoded) else 2
+                    break
+                if option not in SHELL_FLAG_OPTIONS:
+                    return None
+                offset += 1
+            else:
+                if found_command:
+                    command_string_index = index + 1
+                    break
+                index += 1
+                continue
+            if index >= len(records):
+                return None
+            continue
+        break
+    if command_string_index is None:
+        return command_text
+    if command_string_index >= len(records):
+        return None
+    start, end, _ = records[command_string_index]
+    raw_operand = command_text[start:end]
+    redacted_operand = _redact_shell_command_operand(raw_operand)
+    if redacted_operand is None:
+        return None
+    return command_text[:start] + redacted_operand + command_text[end:]
+
+
 def _redact_command_segment(segment: str) -> str:
     token = _command_token(segment)
     if token is None:
-        leading = len(segment) - len(segment.lstrip(" \t"))
-        trailing = len(segment) - len(segment.rstrip(" \t"))
-        tail = segment[len(segment) - trailing :] if trailing else ""
-        return segment[:leading] + "[REDACTED]" + tail
+        return _whole_segment_redaction(segment)
     command, command_start, _ = token
     prefix = segment[:command_start]
     command_text = segment[command_start:]
     if not command:
         return segment
-    if command in {"curl", "wget"}:
-        return prefix + _redact_option_values(
-            command_text, CURL_CREDENTIAL_OPTION
+    if command in SHELL_INTERPRETERS:
+        redacted = _redact_shell_command_string(command_text)
+        return (
+            _whole_segment_redaction(segment)
+            if redacted is None
+            else prefix + redacted
         )
+    if command in {"curl", "wget"}:
+        redacted = _redact_option_word_values(
+            command_text,
+            {"--user", "--proxy-user", "--http-password", "--oauth2-bearer"},
+            {"u", "U"},
+            CURL_SHORT_VALUE_OPTIONS,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        redacted = _redact_option_values(redacted, CURL_CREDENTIAL_OPTION)
+        return prefix + redacted
     if command in {"docker", "podman"}:
         if re.search(r"(?i)(?<![\w-])login(?![\w-])", command_text):
-            return prefix + _redact_option_values(
-                command_text, DOCKER_PASSWORD_OPTION
+            redacted = _redact_option_word_values(
+                command_text, {"--password"}, {"p"}
             )
+            if redacted is None:
+                return _whole_segment_redaction(segment)
+            redacted = _redact_option_values(redacted, DOCKER_PASSWORD_OPTION)
+            return prefix + redacted
         return segment
     if command == "npm":
         return prefix + _redact_option_values(
             command_text, NPM_AUTH_TOKEN_OPTION
         )
+    if command == "redis-cli":
+        redacted = _redact_option_word_values(
+            command_text, {"--pass"}, {"a"}
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
     if command.startswith(("mysql", "mariadb")):
         mysql_password = re.compile(r"(?<![\w-])-p(?=[^\s])")
         return prefix + _redact_option_values(command_text, mysql_password)
@@ -685,13 +1077,13 @@ def _uses_password_stdin(
 ) -> bool:
     if command is None:
         command = _command_name(segment)
-    return (
-        command in {"docker", "podman"}
-        and bool(re.search(r"(?i)(?<![\w-])login(?![\w-])", segment))
-        and bool(
-            re.search(r"(?i)(?<![\w-])--password-stdin(?![\w-])", segment)
-        )
-    )
+    if command not in {"docker", "podman"}:
+        return False
+    records = _shell_word_records(segment)
+    if records is None:
+        return False
+    words = [record[2].lower() for record in records]
+    return "login" in words and "--password-stdin" in words
 
 
 def _command_segments(text: str) -> list[tuple[int, int]]:
@@ -700,6 +1092,8 @@ def _command_segments(text: str) -> list[tuple[int, int]]:
     index = 0
     length = len(text)
     separators = ";&|\r\n"
+    grouping = "{}()"
+    delimiters = " \t\r\n;&|()"
     while index < length:
         character = text[index]
         if character == "\\":
@@ -738,12 +1132,33 @@ def _command_segments(text: str) -> list[tuple[int, int]]:
             (index > 0 and text[index - 1] in "<>")
             or (index + 1 < length and text[index + 1] == ">")
         )
-        if character in separators and not is_redirection_ampersand:
-            if index > start:
+        is_grouping = False
+        if character in grouping:
+            if character in "{}":
+                previous_is_delimiter = (
+                    index == 0 or text[index - 1] in delimiters
+                )
+                next_is_delimiter = (
+                    index + 1 == length or text[index + 1] in delimiters
+                )
+                is_grouping = (
+                    not (index > 0 and text[index - 1] == "$")
+                    and previous_is_delimiter
+                    and next_is_delimiter
+                )
+            else:
+                is_grouping = not (
+                    character == "("
+                    and index > 0
+                    and text[index - 1] == "$"
+                )
+        if (
+            (character in separators and not is_redirection_ampersand)
+            or is_grouping
+        ):
+            if index > start and text[start:index].strip():
                 segments.append((start, index))
             index += 1
-            while index < length and text[index] in separators:
-                index += 1
             start = index
             continue
         index += 1
@@ -753,7 +1168,7 @@ def _command_segments(text: str) -> list[tuple[int, int]]:
 
 
 def _is_pipeline_separator(gap: str) -> bool:
-    compact = gap.replace("\r", "").replace("\n", "")
+    compact = re.sub(r"[\s{}()]+", "", gap)
     return compact in {"|", "|&"}
 
 
