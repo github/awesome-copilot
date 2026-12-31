@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.9"
+  version: "1.2.10"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -251,7 +251,12 @@ END;
 -- Capture session settings before changing them; restore on every exit path.
 DECLARE @OrigLockTimeout int = @@LOCK_TIMEOUT;
 DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0 END;
-SET LOCK_TIMEOUT 2000;
+-- Tighten only an infinite wait. A finite session timeout is the caller's
+-- policy: keep it and state it in the preview instead of overriding a value
+-- this batch cannot restore (SET LOCK_TIMEOUT takes a literal, not a
+-- variable). If the finite value is above the agreed bound, stop and get
+-- approval before changing it.
+IF @OrigLockTimeout = -1 SET LOCK_TIMEOUT 2000;
 SET XACT_ABORT ON;
 BEGIN TRY
 -- Phase B write: join only the frozen #ApprovedKeys (the entire approved
@@ -279,17 +284,17 @@ COMMIT;
 END TRY
 BEGIN CATCH
     IF @@TRANCOUNT > 0 ROLLBACK;
-    SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
+    IF @OrigLockTimeout = -1 SET LOCK_TIMEOUT -1; -- restore only the infinite wait this batch replaced; a finite captured timeout was never changed
     IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
     THROW;
 END CATCH;
-SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
+IF @OrigLockTimeout = -1 SET LOCK_TIMEOUT -1; -- restore only the infinite wait this batch replaced; a finite captured timeout was never changed
 IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 ```
 
 ## Operational details that bite
 
-- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported. `SET LOCK_TIMEOUT` takes a literal only — restore the captured value by writing it as a literal, never as a variable or via dynamic SQL (a SET inside dynamic SQL does not persist to the session).
+- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported. For SQL Server, `SET LOCK_TIMEOUT` takes a literal only, so tighten only an infinite wait (`-1` -> a finite bound, restored to `-1` on exit) and keep a finite session timeout as the caller's policy, stated in the preview; never hard-code a restore value the session did not enter with.
 - **Lock timeouts fail cleanly:** on timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is different), roll back if a transaction is still active, restore session settings, and rethrow the original error. Never swallow it, commit partial work, or retry in a tight loop; a retry is a new attempt with re-preview/re-approval if anything changed.
 - **NULL is a scope decision:** `Status <> 'archived'` silently drops `NULL` rows as UNKNOWN. Decide explicitly — `(Status IS NULL OR Status <> 'archived')` or `IS NOT NULL AND ...` — and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target.
 - **Rowcount semantics:** capture the expected count inside the transaction under lock and the actual immediately after the statement (`@@ROWCOUNT` resets on the next statement; or `OUTPUT`/`RETURNING`). Exclude no-ops so matched-vs-changed semantics cannot cause false mismatches.
@@ -363,7 +368,7 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
       same session, only after approval.
 - [ ] Approved keys, server/database identity and predicate/sample values frozen; Phase B revalidates the identity before BEGIN TRANSACTION; approved rows revalidated exactly
       under lock; rowcount asserted.
-- [ ] Lock timeout set; explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
+- [ ] Lock timeout bounded (infinite wait tightened and restored; finite session value kept and stated); explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
       transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
 - [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
       no production trial run relying on rollback.
