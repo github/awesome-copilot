@@ -827,6 +827,32 @@
     }
   },
   {
+    "name": "blueprint-review",
+    "description": "Security and code-quality reviews for agent-written code: authorization and data-exposure defects,  and reproducible quality scores graded against public benchmarks.",
+    "version": "0.7.1",
+    "author": {
+      "name": "Codalio",
+      "url": "https://github.com/codalio"
+    },
+    "repository": "https://github.com/codalio/codalio-blueprint",
+    "license": "MIT",
+    "keywords": [
+      "agent-skills",
+      "code-review",
+      "security",
+      "authorization",
+      "code-quality",
+      "maintainability"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "codalio/codalio-blueprint",
+      "path": "plugins/blueprint-review",
+      "ref": "v0.7.1",
+      "sha": "93ccb104b1a38291e917d96e112e1709b415b433"
+    }
+  },
+  {
     "name": "bootui",
     "description": "Diagnose running Spring Boot and Quarkus applications with BootUI. Includes a setup and troubleshooting skill plus a local MCP connection for runtime diagnostics and evidence-based recommendations.",
     "version": "2.1.0",
@@ -3045,6 +3071,35 @@
       "path": "plugins/pmx-canvas",
       "ref": "v0.14.1",
       "sha": "8692d416b653f67c886d35ad7f519865385dfea2"
+    }
+  },
+  {
+    "name": "podcast-production",
+    "description": "Podcast production skills from guest research to a published episode: guest notes and questions, transcript, cuts, a ready mp3 and release checks. Works in Claude Code, GitHub Copilot and other AI agents.",
+    "version": "1.2.1",
+    "author": {
+      "name": "Dmitrii Ilenkov",
+      "url": "https://github.com/ilenkov4you"
+    },
+    "repository": "https://github.com/ilenkov4you/murrow-podcast-production-skills",
+    "license": "MIT",
+    "keywords": [
+      "podcast",
+      "podcast-production",
+      "audio",
+      "video",
+      "transcription",
+      "whisper",
+      "ffmpeg",
+      "editing",
+      "guest-research",
+      "publishing"
+    ],
+    "source": {
+      "source": "github",
+      "repo": "ilenkov4you/murrow-podcast-production-skills",
+      "ref": "v1.2.1",
+      "sha": "b0df9df5d86e44f41b7eb52f30470a22fe38627b"
     }
   },
   {
