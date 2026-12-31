@@ -6,7 +6,7 @@
 
 ## 1. Phase A Canonical Security & Canonical-Defect Gate (`MODE-03`)
 
-1. **Pre-Render Gate (`INP-01`, `SAFE-01..07`, `OD-07`):** Inspect canonical SVG + `OD-07` sprites before any render/derivation (`[Parser-Audit]` or manual + `SECURITY_UNVERIFIED_NO_PARSER`). Malformed/unparseable XML halts cleanly (`BLOCKED_PRECONDITION` / `TYPE_MISMATCH`).
+1. **Pre-Render Gate (`INP-01`, `SAFE-01..07`, `OD-07`):** Inspect canonical SVG + `OD-07` sprites before any render/derivation (`[Parser-Audit]` or manual + `SECURITY_UNVERIFIED_NO_PARSER`). Malformed XML that cannot be parsed halts cleanly (`BLOCKED_PRECONDITION` / `TYPE_MISMATCH`).
 2. **Canonical Source Lock (`PRES-02`, `MODE-03`):** Compute canonical baseline `sha256` (or exact immutable snapshot). **Zero edits may touch the canonical source file.**
 3. **Canonical-Defect Tier 3 Gate (`MODE-03`):** If the canonical source holds a non-hazard Confirmed Defect impacting derived variants (e.g., clipped `viewBox`, dangling `#ref`, invalid path, collapsed `objectBoundingBox`), pause at Tier 3 (Meta-Consumer: fail closed `BLOCKED_PRECONDITION` unless `canonical_defect_policy` is set):
    - Option (a) Repair canonical source first via `[[debug-and-repair]]` (`Mode 5`) before deriving;

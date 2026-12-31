@@ -6,7 +6,7 @@
 
 ## 1. Phase A Pre-Render Security & Intake Gate *(Before Any Render or Edit)*
 
-1. **Workspace & Byte Validation (`INP-01`, `SAFE-07/01/02`):** Verify workspace containment (`.git/` blocked, symlink containment checked via `[Parser-Audit]` or lexical + host-`FS` disclosure under `EXEC = None`), `.svg` extension, UTF-8/16 decoding, DTD/entity absence (`DTD_FORBIDDEN`, unless explicit `allow_w3c_doctype_strip`), and resource ceilings (`RESOURCE_LIMIT_REACHED`). Unparseable/binary/`.tsx`/`.vue`/`.html` fails `TYPE_MISMATCH`.
+1. **Workspace & Byte Validation (`INP-01`, `SAFE-07/01/02`):** Verify workspace containment (`.git/` blocked, symlink containment checked via `[Parser-Audit]` or lexical + host-`FS` disclosure under `EXEC = None`), `.svg` extension, UTF-8/16 decoding, DTD/entity absence (`DTD_FORBIDDEN`, unless explicit `allow_w3c_doctype_strip`), and resource ceilings (`RESOURCE_LIMIT_REACHED`). Inputs that cannot be parsed, binary files, and `.tsx`/`.vue`/`.html` files fail with `TYPE_MISMATCH`.
 2. **Pre-Edit Hazard Quarantine (`SAFE-03`, `PRES-01`):** Run `[Parser-Audit]` (or manual scan + `SECURITY_UNVERIFIED_NO_PARSER`). Never mount raw hazard-retaining or unaudited SVGs into `InteractiveDOM` or `PassiveArtifact`; use `[Sanitized-Preview]` under `EXEC != None`, or emit `PREVIEW_BLOCKED_UNSAFE` (`EXEC = None`).
 
 ---

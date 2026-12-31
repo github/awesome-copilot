@@ -1705,14 +1705,14 @@ def _inherited_node_props(node: ASTNode, parsed: ParsedSVG) -> Dict[str, str]:
         chain.append(cn)
         cur = cn.parent
     merged: Dict[str, str] = {}
-    for idx, anc in enumerate(reversed(chain)):
-        anc_props = _effective_node_props(anc, parsed.css_rules)
+    for idx, ancestor in enumerate(reversed(chain)):
+        ancestor_props = _effective_node_props(ancestor, parsed.css_rules)
         if idx < len(chain) - 1:
-            for k, v in anc_props.items():
+            for k, v in ancestor_props.items():
                 if k in _INHERITABLE_SVG_PROPS:
                     merged[k] = v
         else:
-            merged.update(anc_props)
+            merged.update(ancestor_props)
     return merged
 
 
@@ -3521,7 +3521,7 @@ def _scan_doc_security_hazards(
                     "External sprite reference is not allowed in standalone newly authored output.",
                 ))
 
-        # 6. CSS hazards in <style> element text (non-CDATA, split CDATA & mixed CDATA boundaries), inline style="", and pres attrs
+        # 6. CSS hazards in <style> element text (non-CDATA, split CDATA & mixed CDATA boundaries), inline style="", and presentation attributes
         if tag == "style":
             seen_style_msgs: Set[str] = set()
             non_cdata_css = "".join(node.non_cdata_text_parts)
