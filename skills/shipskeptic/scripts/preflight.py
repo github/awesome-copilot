@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.17"
+VERSION = "0.4.18"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -93,7 +93,8 @@ BLOCK_SCALAR = re.compile(
 )
 SECRET_NAMES = (
     r"""[A-Za-z0-9_-]*(?:authorization|auth[-_]?token|secret[-_]?key|"""
-    r"""secretkey|secret|passphrase|password|passwd|pgpassword|mysql_pwd|"""
+    r"""secret[-_]?key[-_]?base|secretkey|secret|passphrase|password|passwd|"""
+    r"""pgpassword|mysql_pwd|"""
     r"""api[-_]?key|openai[-_]?key|access[-_]?key|private[-_]?key|"""
     r"""signing[-_]?key|encryption[-_]?key|oauth2[-_]?bearer|token|"""
     r"""auth(?![A-Za-z0-9_-]))"""
@@ -108,6 +109,31 @@ SECRET_PATTERNS = (
     (
         re.compile(
             r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{20,})\b"
+        ),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\b(?:xox[abprs]-[A-Za-z0-9-]{10,}|"
+            r"xapp-[0-9]+-[A-Za-z0-9-]{10,})\b"
+        ),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\bsk-(?:(?:proj|svcacct)-)?[A-Za-z0-9_-]{20,}\b"
+        ),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b"
+        ),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\bgl(?:pat|rt|dt|ptt|ft)-[A-Za-z0-9_-]{20,}\b"
         ),
         "[REDACTED]",
     ),
@@ -165,6 +191,9 @@ URI_USERINFO = re.compile(
 )
 CONTROL_CHARACTERS = re.compile(
     "[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
+CONTROL_CHARACTERS_PRESERVING_NEWLINES = re.compile(
+    "[\x00-\x09\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 SECRET_ARGUMENT_PREFIX = re.compile(
     rf"""(?ix)
@@ -255,50 +284,110 @@ class Signal:
     fix: str
 
 
-def _shell_continuation_lines(body: str) -> list[str]:
-    normalized = body.replace("\r\n", "\n").replace("\r", "\n")
-    logical: list[str] = []
-    buffer = ""
-    for line in normalized.split("\n"):
-        trailing = len(line) - len(line.rstrip("\\"))
-        if trailing % 2:
-            buffer += line[:-1]
-            continue
-        buffer += line
-        if _shell_buffer_requires_continuation(buffer):
-            buffer += " "
-            continue
-        logical.append(buffer)
-        buffer = ""
-    if buffer:
-        logical.append(buffer)
-    return logical
+@dataclass
+class _ShellContinuationState:
+    # Each frame is (kind, closing_character, expects_command). Shell frames
+    # carry the command expectation; quote and backtick frames only delimit.
+    frames: list[tuple[str, Optional[str], bool]]
+    in_comment: bool = False
+    at_boundary: bool = True
 
 
-def _shell_buffer_requires_continuation(text: str) -> bool:
-    quote: Optional[str] = None
-    grouping: list[str] = []
-    expects_command = False
+def _new_shell_continuation_state() -> _ShellContinuationState:
+    return _ShellContinuationState([("shell", None, False)])
+
+
+def _mark_current_shell_has_word(state: _ShellContinuationState) -> None:
+    for index in range(len(state.frames) - 1, -1, -1):
+        kind, closing, _ = state.frames[index]
+        if kind == "shell":
+            state.frames[index] = (kind, closing, False)
+            return
+
+
+def _set_current_shell_expects(
+    state: _ShellContinuationState, expects: bool
+) -> None:
+    for index in range(len(state.frames) - 1, -1, -1):
+        kind, closing, _ = state.frames[index]
+        if kind == "shell":
+            state.frames[index] = (kind, closing, expects)
+            return
+
+
+def _advance_shell_continuation_state(
+    state: _ShellContinuationState, text: str
+) -> bool:
+    """Advance shell continuation state over only newly appended text.
+
+    Returns True when the chunk ends in an unfinished escape sequence.
+    """
     index = 0
     length = len(text)
+    shell_delimiters = " \t\r\n;&|(){}"
     while index < length:
+        if state.in_comment:
+            newline = text.find("\n", index)
+            if newline < 0:
+                return False
+            state.in_comment = False
+            state.at_boundary = True
+            index = newline + 1
+            continue
+
+        kind, closing, _ = state.frames[-1]
         character = text[index]
-        if quote is not None:
-            if character == "\\" and quote != "'":
+        if kind == "quote_single":
+            if character == "'":
+                state.frames.pop()
+                state.at_boundary = False
+            index += 1
+            continue
+        if kind == "quote_ansi":
+            if character == "\\":
                 if index + 1 >= length:
                     return True
                 index += 2
                 continue
-            if character == quote:
-                quote = None
-            elif (
-                quote == '"'
-                and character == "$"
-                and text.startswith("$(", index)
-            ):
-                grouping.append("(")
-                expects_command = True
-                quote = None
+            if character == "'":
+                state.frames.pop()
+                state.at_boundary = False
+            index += 1
+            continue
+        if kind == "quote_double":
+            if character == "\\":
+                if index + 1 >= length:
+                    return True
+                index += 2
+                continue
+            if character == '"':
+                state.frames.pop()
+                state.at_boundary = False
+                index += 1
+                continue
+            if character == "$" and text.startswith("$(", index):
+                state.frames.append(("shell", ")", True))
+                index += 2
+                continue
+            if character == "`":
+                state.frames.append(("backtick", "`", False))
+                index += 1
+                continue
+            index += 1
+            continue
+        if kind == "backtick":
+            if character == "\\":
+                if index + 1 >= length:
+                    return True
+                index += 2
+                continue
+            if character == "`":
+                state.frames.pop()
+                state.at_boundary = False
+                index += 1
+                continue
+            if character == "$" and text.startswith("$(", index):
+                state.frames.append(("shell", ")", True))
                 index += 2
                 continue
             index += 1
@@ -307,59 +396,67 @@ def _shell_buffer_requires_continuation(text: str) -> bool:
         if character == "\\":
             if index + 1 >= length:
                 return True
+            state.at_boundary = False
             index += 2
             continue
-        if character == "#" and (
-            index == 0
-            or text[index - 1].isspace()
-            or text[index - 1] in ";&|(){}"
-        ):
+        if character == "#" and state.at_boundary:
             newline = text.find("\n", index)
             if newline < 0:
-                break
-            index = newline
+                state.in_comment = True
+                return False
+            state.at_boundary = True
+            index = newline + 1
             continue
-        if (
-            character == "$"
-            and index + 1 < length
-            and text[index + 1] in {"'", '"'}
-        ):
-            quote = text[index + 1]
+        if character == "$" and text.startswith("$'", index):
+            _mark_current_shell_has_word(state)
+            state.frames.append(("quote_ansi", "'", False))
+            state.at_boundary = False
+            index += 2
+            continue
+        if character == "$" and text.startswith("$(", index):
+            _mark_current_shell_has_word(state)
+            state.frames.append(("shell", ")", True))
+            state.at_boundary = True
             index += 2
             continue
         if character in {"'", '"'}:
-            quote = character
+            _mark_current_shell_has_word(state)
+            state.frames.append(
+                ("quote_single" if character == "'" else "quote_double",
+                 character, False)
+            )
+            state.at_boundary = False
             index += 1
             continue
         if character == "`":
-            closing = index + 1
-            while closing < length:
-                if text[closing] == "\\":
-                    closing += 2
-                    continue
-                if text[closing] == "`":
-                    break
-                closing += 1
-            if closing >= length:
-                return True
-            index = closing + 1
-            if expects_command:
-                expects_command = False
-            continue
-        if character == "$" and text.startswith("$(", index):
-            grouping.append("(")
-            expects_command = True
-            index += 2
-            continue
-        if character in "({":
-            grouping.append(")" if character == "(" else "}")
-            if character == "{" and expects_command:
-                expects_command = False
+            _mark_current_shell_has_word(state)
+            state.frames.append(("backtick", "`", False))
+            state.at_boundary = False
             index += 1
             continue
-        if character in ")}":
-            if grouping and grouping[-1] == character:
-                grouping.pop()
+        if character == "(":
+            _mark_current_shell_has_word(state)
+            state.frames.append(("shell", ")", True))
+            state.at_boundary = True
+            index += 1
+            continue
+        if character == "{":
+            next_is_delimiter = (
+                index + 1 >= length
+                or text[index + 1] in shell_delimiters
+            )
+            if state.at_boundary and next_is_delimiter:
+                _mark_current_shell_has_word(state)
+                state.frames.append(("shell", "}", True))
+                state.at_boundary = True
+            else:
+                _mark_current_shell_has_word(state)
+                state.at_boundary = False
+            index += 1
+            continue
+        if character in {")", "}"} and closing == character:
+            state.frames.pop()
+            state.at_boundary = False
             index += 1
             continue
         if (
@@ -367,20 +464,63 @@ def _shell_buffer_requires_continuation(text: str) -> bool:
             or text.startswith("&&", index)
             or text.startswith("||", index)
         ):
-            expects_command = True
+            _set_current_shell_expects(state, True)
+            state.at_boundary = True
             index += 2
             continue
         if character == "|":
-            expects_command = True
+            _set_current_shell_expects(state, True)
+            state.at_boundary = True
             index += 1
             continue
-        if character in ";\n\r":
+        if character.isspace() or character in ";)}":
+            state.at_boundary = True
             index += 1
             continue
-        if not character.isspace():
-            expects_command = False
+        _mark_current_shell_has_word(state)
+        state.at_boundary = False
         index += 1
-    return bool(quote is not None or grouping or expects_command)
+    return False
+
+
+def _shell_continuation_state_requires_more(
+    state: _ShellContinuationState,
+) -> bool:
+    if len(state.frames) > 1:
+        return True
+    return state.frames[0][2]
+
+
+def _shell_continuation_lines(body: str) -> list[str]:
+    normalized = body.replace("\r\n", "\n").replace("\r", "\n")
+    logical: list[str] = []
+    buffer = ""
+    state = _new_shell_continuation_state()
+    for line in normalized.split("\n"):
+        trailing = len(line) - len(line.rstrip("\\"))
+        if trailing % 2:
+            fragment = line[:-1]
+            buffer += fragment
+            _advance_shell_continuation_state(state, fragment)
+            continue
+        buffer += line
+        _advance_shell_continuation_state(state, line)
+        if _shell_continuation_state_requires_more(state):
+            buffer += "\n"
+            _advance_shell_continuation_state(state, "\n")
+            continue
+        logical.append(buffer)
+        buffer = ""
+        state = _new_shell_continuation_state()
+    if buffer:
+        logical.append(buffer)
+    return logical
+
+
+def _shell_buffer_requires_continuation(text: str) -> bool:
+    state = _new_shell_continuation_state()
+    unfinished_escape = _advance_shell_continuation_state(state, text)
+    return unfinished_escape or _shell_continuation_state_requires_more(state)
 
 
 def _consume_quoted_shell(
@@ -1120,7 +1260,7 @@ def _command_token(
     }
     shell_keywords = {
         "if", "then", "elif", "else", "fi", "for", "while", "until",
-        "do", "done", "case", "esac", "function", "select",
+        "do", "done", "case", "esac", "function", "select", "eval",
     }
     env_arguments = {
         "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
@@ -1560,6 +1700,14 @@ AWS_CONFIGURE_SET_SECRET_KEYS = {
 }
 
 
+def _aws_configure_set_key_is_secret(name: str) -> bool:
+    final_component = name.rsplit(".", 1)[-1]
+    return (
+        final_component.lower() in AWS_CONFIGURE_SET_SECRET_KEYS
+        or SECRET_NAME_ONLY.fullmatch(final_component) is not None
+    )
+
+
 def _redact_aws_configure_set(
     command_text: str, depth: int = 0
 ) -> Optional[str]:
@@ -1584,10 +1732,7 @@ def _redact_aws_configure_set(
     key = words[key_index]
     if "=" in key:
         name, _ = key.split("=", 1)
-        if (
-            name.lower() not in AWS_CONFIGURE_SET_SECRET_KEYS
-            and SECRET_NAME_ONLY.fullmatch(name) is None
-        ):
+        if not _aws_configure_set_key_is_secret(name):
             return command_text
         start, end, _ = records[key_index]
         raw = command_text[start:end]
@@ -1598,10 +1743,7 @@ def _redact_aws_configure_set(
             command_text,
             [(start + span_start, start + span_end, replacement)],
         )
-    if (
-        key.lower() not in AWS_CONFIGURE_SET_SECRET_KEYS
-        and SECRET_NAME_ONLY.fullmatch(key) is None
-    ):
+    if not _aws_configure_set_key_is_secret(key):
         return command_text
     if key_index + 1 >= len(records):
         return command_text
@@ -1848,6 +1990,50 @@ def _uses_password_stdin(
                 if word.split("=", 1)[1] in {"true", "1", "yes", "on", "t"}:
                     return True
         return False
+    if command == "helm":
+        return (
+            "registry" in words
+            and "login" in words
+            and any(
+                word == "--password-stdin"
+                or (
+                    word.startswith("--password-stdin=")
+                    and word.split("=", 1)[1]
+                    in {"true", "1", "yes", "on", "t"}
+                )
+                for word in words
+            )
+        )
+    if command == "sshpass":
+        index = 1
+        while index < len(records):
+            decoded = records[index][2]
+            if decoded == "--" or decoded == "-" or not decoded.startswith("-"):
+                return True
+            if decoded.startswith("--"):
+                return True
+            offset = 1
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option in {"p", "f", "d"}:
+                    if offset + 1 < len(decoded):
+                        value = decoded[offset + 1 :]
+                        if value.startswith("="):
+                            value = value[1:]
+                        if option == "d":
+                            return value == "0"
+                        return False
+                    if index + 1 >= len(records):
+                        return option == "d"
+                    if option == "d":
+                        return records[index + 1][2] == "0"
+                    return False
+                if option in {"e", "P", "v", "V", "h"}:
+                    offset += 1
+                    continue
+                return True
+            index += 1
+        return True
     if command == "gh":
         return (
             "auth" in words
@@ -2478,19 +2664,19 @@ def _collect_files_checked(root: Path) -> list[str]:
         os.close(descriptor)
 
 
-def _read_text_from_fd(
+def _read_text_from_fd_status(
     root_descriptor: int,
     relative: Union[str, Path],
     limit: int = MAX_TEXT_BYTES,
     strict: bool = False,
-) -> str:
+) -> tuple[str, bool]:
     parts = _relative_parts(relative)
     if parts is None:
         if strict:
             raise RepositoryAccessError(
                 "cannot read repository file: invalid relative path"
             )
-        return ""
+        return "", False
     if parts[:-1]:
         parent_descriptor = _open_anchored_subdirectory(
             root_descriptor, parts[:-1]
@@ -2500,7 +2686,7 @@ def _read_text_from_fd(
         parent_descriptor = root_descriptor
         close_parent = False
     if parent_descriptor < 0:
-        return ""
+        return "", False
     descriptor = -1
     chunks: list[bytes] = []
     try:
@@ -2515,9 +2701,9 @@ def _read_text_from_fd(
                 raise _repository_access_error(
                     "cannot inspect repository file", error
                 ) from error
-            return ""
+            return "", False
         if not stat.S_ISREG(before.st_mode):
-            return ""
+            return "", False
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         flags |= getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -2533,12 +2719,13 @@ def _read_text_from_fd(
                 raise _repository_access_error(
                     "cannot open repository file", error
                 ) from error
-            return ""
+            return "", False
         if not stat.S_ISREG(opened.st_mode):
-            return ""
+            return "", False
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-            return ""
-        remaining = max(0, limit)
+            return "", False
+        byte_limit = max(0, limit)
+        remaining = byte_limit + 1
         while remaining:
             try:
                 chunk = os.read(descriptor, min(65_536, remaining))
@@ -2547,7 +2734,7 @@ def _read_text_from_fd(
                     raise _repository_access_error(
                         "cannot read repository file", error
                     ) from error
-                return ""
+                return "", False
             if not chunk:
                 break
             chunks.append(chunk)
@@ -2558,7 +2745,24 @@ def _read_text_from_fd(
         if close_parent:
             os.close(parent_descriptor)
     data = b"".join(chunks)
-    return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    truncated = len(data) > byte_limit
+    if truncated:
+        data = data[:byte_limit]
+    return (
+        data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n"),
+        truncated,
+    )
+
+
+def _read_text_from_fd(
+    root_descriptor: int,
+    relative: Union[str, Path],
+    limit: int = MAX_TEXT_BYTES,
+    strict: bool = False,
+) -> str:
+    return _read_text_from_fd_status(
+        root_descriptor, relative, limit=limit, strict=strict
+    )[0]
 
 
 def _read_text_mode(
@@ -2607,9 +2811,8 @@ def strip_control_characters(value: object) -> str:
 
 
 def sanitize_evidence(text: object, limit: int = 140) -> str:
-    value = _shell_continuation_lines(str(text))
-    value = " ".join(value)
-    value = strip_control_characters(value)
+    value = "\n".join(_shell_continuation_lines(str(text)))
+    value = CONTROL_CHARACTERS_PRESERVING_NEWLINES.sub(" ", value)
     try:
         value = URI_USERINFO.sub(r"\1[REDACTED]@", value)
         value = _redact_command_credentials(value)
@@ -2719,6 +2922,11 @@ def is_contributing_file(path: str) -> bool:
 
 
 def is_release_evidence_file(path: str) -> bool:
+    parts = path.lower().split("/")
+    if len(parts) > 1 and not (
+        len(parts) == 2 and parts[0] in {"doc", "docs"}
+    ):
+        return False
     name = lname(path)
     if not name.startswith(("changelog", "releases")):
         return False
@@ -2752,6 +2960,8 @@ TEST_CONTENT = re.compile(
         \b(?:assert[A-Za-z_]*|expect)[ \t]*\(
         |
         \bassert\b
+        |
+        (?:^|\s)func[ \t]+Test[A-Za-z0-9_]*[ \t]*\(
     )"""
 )
 
@@ -2806,6 +3016,7 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         name.startswith("test_")
         or re.search(r"_test\.[^.]+$", name)
         or re.search(r"\.(?:test|spec)\.[^.]+$", name)
+        or re.search(r"tests?\.(?:cs|swift)$", name)
         or re.search(r"_spec\.rb$", name)
         or name.endswith(".bats")
     ):
@@ -3028,37 +3239,57 @@ def _line_mask(text: str, ranges: Iterable[tuple[int, int]]) -> bytearray:
     return mask
 
 
-def _mark_inline_code_spans(text: str, mask: bytearray) -> None:
+def _inline_code_pairs(
+    text: str, protected: bytearray
+) -> list[tuple[int, int, int, int]]:
+    runs: list[tuple[int, int, int, int]] = []
     index = 0
     length = len(text)
+    segment = 0
     while index < length:
-        if mask[index] or text[index] != "`":
+        if protected[index]:
+            segment += 1
+            while index < length and protected[index]:
+                index += 1
+            continue
+        if text[index] != "`":
             index += 1
             continue
         run_end = index + 1
         while run_end < length and text[run_end] == "`":
             run_end += 1
-        run_length = run_end - index
-        cursor = run_end
-        closing_end = -1
-        while cursor < length:
-            if mask[cursor]:
-                break
-            if text[cursor] != "`":
-                cursor += 1
-                continue
-            candidate_end = cursor + 1
-            while candidate_end < length and text[candidate_end] == "`":
-                candidate_end += 1
-            if candidate_end - cursor == run_length:
-                closing_end = candidate_end
-                break
-            cursor = candidate_end
-        if closing_end < 0:
-            index = run_end
+        runs.append((index, run_end, run_end - index, segment))
+        index = run_end
+
+    nearest: dict[tuple[int, int], int] = {}
+    next_same = [-1] * len(runs)
+    for run_index in range(len(runs) - 1, -1, -1):
+        _, _, run_length, run_segment = runs[run_index]
+        key = (run_segment, run_length)
+        next_same[run_index] = nearest.get(key, -1)
+        nearest[key] = run_index
+
+    pairs: list[tuple[int, int, int, int]] = []
+    run_index = 0
+    while run_index < len(runs):
+        closing_index = next_same[run_index]
+        if closing_index < 0:
+            run_index += 1
             continue
-        mask[index:closing_end] = b"\x01" * (closing_end - index)
-        index = closing_end
+        opening_start, opening_end, _, _ = runs[run_index]
+        closing_start, closing_end, _, _ = runs[closing_index]
+        pairs.append(
+            (opening_start, opening_end, closing_start, closing_end)
+        )
+        run_index = closing_index + 1
+    return pairs
+
+
+def _mark_inline_code_spans(text: str, mask: bytearray) -> None:
+    for opening_start, _, _, closing_end in _inline_code_pairs(text, mask):
+        mask[opening_start:closing_end] = b"\x01" * (
+            closing_end - opening_start
+        )
 
 
 def _readme_code_mask(text: str) -> bytearray:
@@ -3117,40 +3348,16 @@ def _inline_code_span_records(
     block_ranges: Iterable[tuple[int, int]],
 ) -> list[tuple[int, int, str]]:
     protected = _line_mask(text, block_ranges)
-    records: list[tuple[int, int, str]] = []
-    index = 0
-    length = len(text)
-    while index < length:
-        if protected[index] or text[index] != "`":
-            index += 1
-            continue
-        run_end = index + 1
-        while run_end < length and text[run_end] == "`":
-            run_end += 1
-        run_length = run_end - index
-        cursor = run_end
-        closing_start = -1
-        closing_end = -1
-        while cursor < length:
-            if protected[cursor]:
-                break
-            if text[cursor] != "`":
-                cursor += 1
-                continue
-            candidate_end = cursor + 1
-            while candidate_end < length and text[candidate_end] == "`":
-                candidate_end += 1
-            if candidate_end - cursor == run_length:
-                closing_start = cursor
-                closing_end = candidate_end
-                break
-            cursor = candidate_end
-        if closing_start < 0:
-            index = run_end
-            continue
-        records.append((run_end, closing_start, text[run_end:closing_start]))
-        index = closing_end
-    return records
+    return [
+        (
+            opening_end,
+            closing_start,
+            text[opening_end:closing_start],
+        )
+        for _, opening_end, closing_start, _ in _inline_code_pairs(
+            text, protected
+        )
+    ]
 
 
 def _strip_markdown_fenced_code(text: str) -> str:
@@ -3412,21 +3619,20 @@ def _rst_heading_records(
     for start, title_line, heading_end, title, style in raw_headings:
         level = style_levels.setdefault(style, len(style_levels) + 1)
         leveled.append((start, title_line, heading_end, level, title))
+    section_ends = [len(lines)] * len(leveled)
+    open_sections: list[int] = []
+    for index, record in enumerate(leveled):
+        level = record[3]
+        while open_sections and leveled[open_sections[-1]][3] >= level:
+            section_ends[open_sections.pop()] = record[0]
+        open_sections.append(index)
     records: list[tuple[int, int, int, int, str]] = []
     for index, record in enumerate(leveled):
-        section_end = len(lines)
-        later_index = index + 1
-        while later_index < len(leveled):
-            later = leveled[later_index]
-            if later[3] <= record[3]:
-                section_end = later[0]
-                break
-            later_index += 1
         records.append(
             (
                 record[0],
                 record[2],
-                section_end,
+                section_ends[index],
                 record[3],
                 record[4],
             )
@@ -3505,18 +3711,17 @@ def _rst_quickstart_block_sections(
     heading_records = _rst_heading_records(text)
     code_records = _rst_code_block_records(text)
     selected: list[tuple[int, int, int, str]] = []
+    covered_until = -1
     for start, heading_end, section_end, _, title in heading_records:
         if not re.search(
             r"(?i)quick\s*start|getting started|install|setup|first run",
             title,
         ):
             continue
-        if any(
-            previous_start < start and section_end <= previous_end
-            for previous_start, previous_end, _, _ in selected
-        ):
+        if start < covered_until:
             continue
         selected.append((start, section_end, heading_end, title))
+        covered_until = section_end
     result: list[tuple[str, list[tuple[str, str]]]] = []
     for start, section_end, heading_end, title in selected:
         entries = [
@@ -3563,24 +3768,25 @@ def _markdown_quickstart_block_sections(
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     headings = _markdown_heading_records(text)
     blocks = _markdown_fenced_block_records(text)
+    section_ends = [len(lines)] * len(headings)
+    open_sections: list[int] = []
+    for index, (start, _, level, _) in enumerate(headings):
+        while open_sections and headings[open_sections[-1]][2] >= level:
+            section_ends[open_sections.pop()] = start
+        open_sections.append(index)
     sections: list[tuple[int, int, int, str]] = []
+    covered_until = -1
     for heading_index, (start, heading_end, level, title) in enumerate(headings):
         if not re.search(
             r"(?i)quick\s*start|getting started|install|setup|first run",
             title,
         ):
             continue
-        section_end = len(lines)
-        for later_start, _, later_level, _ in headings[heading_index + 1 :]:
-            if later_level <= level:
-                section_end = later_start
-                break
-        if any(
-            previous_start < start < previous_end
-            for previous_start, previous_end, _, _ in sections
-        ):
+        if start < covered_until:
             continue
+        section_end = section_ends[heading_index]
         sections.append((start, section_end, heading_end, title))
+        covered_until = section_end
 
     result: list[tuple[str, list[tuple[str, str]]]] = []
     for _, section_end, heading_end, title in sections:
@@ -4340,7 +4546,7 @@ def _documented_test_command(
     if records is None or not records:
         return None
     words = [record[2].lower() for record in records]
-    if words[0] != command:
+    if _command_basename(records[0][2]) != command:
         return None
     matched = False
     argument_start = 1
@@ -4584,7 +4790,7 @@ def license_kind(text: str) -> Optional[str]:
 
 def git_tag_metadata(
     root: Path,
-    reader: Callable[[Path, str], str] = read_text,
+    reader: Optional[Callable[[Path, str], str]] = None,
     checked: bool = False,
 ) -> tuple[list[str], bool]:
     if not _supports_anchored_reads():
@@ -4615,7 +4821,7 @@ def git_tag_metadata(
 def _git_tag_metadata_from_fd(
     root: Path,
     root_descriptor: int,
-    reader: Callable[[Path, str], str] = read_text,
+    reader: Optional[Callable[[Path, str], str]] = None,
     checked: bool = False,
 ) -> tuple[list[str], bool]:
     try:
@@ -4629,7 +4835,15 @@ def _git_tag_metadata_from_fd(
     if stat.S_ISLNK(git_info.st_mode) or not stat.S_ISDIR(git_info.st_mode):
         return [], True
     tags: set[str] = set()
-    packed_refs = reader(root, ".git/packed-refs")
+    packed_refs_truncated = False
+    if reader is None:
+        packed_refs, packed_refs_truncated = _read_text_from_fd_status(
+            root_descriptor,
+            ".git/packed-refs",
+            strict=checked,
+        )
+    else:
+        packed_refs = reader(root, ".git/packed-refs")
     for raw_line in packed_refs.splitlines():
         line = raw_line.strip()
         if not line or line.startswith(("#", "^")):
@@ -4652,7 +4866,7 @@ def _git_tag_metadata_from_fd(
             name = relative[len(prefix_text) :]
             if name:
                 tags.add(name)
-    return sorted(tags), False
+    return sorted(tags), packed_refs_truncated
 
 
 def git_tags(root: Path) -> list[str]:
@@ -4769,14 +4983,15 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 3. Obvious quickstart (8)
     quick_heading = quick_sections[0][0] if quick_sections else None
-    quick_runnable = next(
-        (
-            (heading, first_runnable_command(blocks_in_section))
-            for heading, blocks_in_section in quick_block_sections
-            if first_runnable_command(blocks_in_section)
-        ),
-        None,
-    )
+    quick_runnable = None
+    for heading, blocks_in_section in quick_block_sections:
+        quick_command = first_runnable_command(blocks_in_section)
+        if quick_command:
+            quick_runnable = (
+                heading,
+                sanitize_evidence(quick_command, 500),
+            )
+            break
     if quick_runnable:
         add(
             "quickstart",
@@ -4919,7 +5134,13 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 10. Contribution path (6)
     contrib_file = first_match(files, is_contributing_file)
-    contrib_section = any(re.search(r"(?i)contribut", h) for h in headings)
+    contrib_section = any(
+        re.search(
+            r"(?i)\bcontribut(?:e|es|ing|ion(?:s)?)\b",
+            heading,
+        )
+        for heading in headings
+    )
     if contrib_file or contrib_section:
         add("contribution", "Trust", "Contribution path", "pass", 6, 6, contrib_file or f"{readme}: Contributing section", "")
     else:
@@ -4943,7 +5164,6 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     tags, tag_metadata_unavailable = _git_tag_metadata_from_fd(
         root,
         root_descriptor,
-        reader=lambda _root, path: read(path),
         checked=True,
     )
     if changelog or tags:
@@ -4957,8 +5177,11 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             "warn",
             0,
             5,
-            "Git tag metadata unavailable because .git uses an external gitdir that is not read safely",
-            "Add a CHANGELOG or RELEASES file; worktree/submodule gitdir pointers are intentionally not followed.",
+            "Git tag metadata unavailable: external gitdir is not followed or "
+            f"packed-refs exceeds the {MAX_TEXT_BYTES}-byte read limit",
+            "Add a CHANGELOG or RELEASES file; worktree/submodule gitdir "
+            "pointers are intentionally not followed and oversized tag "
+            "metadata is treated as unverified.",
         )
     else:
         add("release", "Trust", "Release evidence", "fail", 0, 5, "No changelog or git tags detected", "Tag the first usable release and record what changed.")
