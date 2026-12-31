@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.11"
+  version: "1.2.12"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill), when tuning a slow query, or during a live database incident (high CPU, blocking, a stuck write). Not for schema migrations.
 ---
 
@@ -384,7 +384,7 @@ When production is already hurting — CPU saturated, sessions piling up, a writ
 
 1. **Stabilize before you fix.** Stop the bleeding first: pause the job, deploy, or backfill feeding the incident if you can. Do not start a new heavy query, index build, or backfill "to help" while the database is saturated.
 2. **Find the blocker, not the loudest victim.** Build the blocking chain (who blocks whom, since when, running what SQL) and identify the root session. A hundred waiting sessions are a symptom; the one session holding the lock is the incident. In PostgreSQL start from `pg_stat_activity` / `pg_blocking_pids()`; in Oracle from `v$session` blocking columns and ASH if licensed; in SQL Server from `sys.dm_exec_requests` (`blocking_session_id`).
-3. **Read before you kill.** For the root blocker, capture: session id, user, application, SQL text, start time, transaction age, locks held, and whether it is active or idle-in-transaction. An idle-in-transaction blocker is usually safe to terminate after confirmation; an active long write is not — killing it starts a rollback that can take as long as the write and keeps locks until it finishes.
+3. **Read before you kill — and price the rollback first.** For the root blocker, capture: session id, user, application, SQL text, start time, transaction age, locks held, and whether it is active or idle-in-transaction. Idle does not mean empty: an idle-in-transaction blocker may hold uncommitted writes, so before terminating either kind, assess the rollback cost — how much it has written (undo/WAL/log volume), how long rollback is likely to take, and that locks stay held until rollback finishes. Compare that cost with waiting or cancelling the statement, state it to the incident owner, and terminate only with their approval.
 4. **Prefer cancel over kill, and confirm the target.** Cancel the statement first (`pg_cancel_backend`, `ALTER SYSTEM CANCEL SQL`); escalate to terminating the session only with the session identity confirmed out loud and approval from the incident owner. Never kill by pattern ("kill everything from app X") without listing exactly which sessions that hits.
 5. **Say what happens next, before it happens.** State the expected effect and the cost: rollback duration, locks released, sessions that will proceed, and what to watch for the next minutes (active sessions, wait events, replication lag, error rate).
 6. **Do not tune during the fire.** No new indexes, statistics rebuilds, parameter changes, or restarts as a first response unless the evidence points there and the change is reversible. Record the offending SQL and plan for the post-incident fix instead.
