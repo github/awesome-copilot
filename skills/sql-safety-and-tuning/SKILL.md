@@ -266,7 +266,7 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - Exact value comparison must defeat case-insensitive collation and trailing spaces: binary collation (Latin1_General_BIN2) plus DATALENGTH, or compare Phase A hashes.
 - A lock timeout cancelling revalidation must never continue on a stale validity flag: SET XACT_ABORT ON / TRY-CATCH rolls back and rethrows.
 - Affected count must match the approved count exactly; no tolerance band, any deviation re-previews and re-approves.
-- MySQL ON DUPLICATE KEY UPDATE fires on any unique index (no conflict target): enumerate all unique indexes and preview which each row collides with. For the affected-rows tally, an inserted row counts 1, an existing row updated to new values counts 2, and an existing row set to its current values counts 0 (unless `CLIENT_FOUND_ROWS` is set, when a matched row counts 1 even if unchanged).
+- MySQL ON DUPLICATE KEY UPDATE fires on any unique index (no conflict target): enumerate all unique indexes and preview which each row collides with. For the affected-rows tally, an inserted row counts 1, an existing row updated to new values counts 2, and an existing row set to its current values counts 0 (unless `CLIENT_FOUND_ROWS` is set, when a matched row counts 1 even if unchanged). Compare the reported total against the expected total derived from the approved insert/update actions, not against the number of submitted keys.
 - MySQL innodb_lock_wait_timeout bounds InnoDB row locks only; metadata locks need lock_wait_timeout (seconds). Capture and restore both.
 - Alias scope by engine: MySQL 8.0.19+ INSERT ... AS new ... SET col = new.col is valid with unqualified SET target; do not copy that form to SQL Server/PostgreSQL.
 ## Anti-patterns
