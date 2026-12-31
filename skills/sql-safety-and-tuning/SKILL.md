@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.7"
+  version: "1.2.8"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -206,7 +206,11 @@ BEGIN
 END;
 -- Phase A runs here as its own batch and ends with RETURN; (freeze +
 -- preview + approval). Phase B is a separate batch in the same session,
--- run only after approval.
+-- run only after approval. Phase A also freezes the approved identity
+-- alongside #ApprovedKeys, exactly one row from the preview context:
+-- CREATE TABLE #ApprovedIdentity (ServerName sysname, DatabaseName sysname,
+-- DatabaseId int); INSERT INTO #ApprovedIdentity
+-- VALUES (@@SERVERNAME, DB_NAME(), DB_ID());
 RETURN;
 -- Phase B batch: repeat the guard at the very start of EVERY Phase B
 -- batch, immediately before changing session settings or beginning the
@@ -219,6 +223,24 @@ BEGIN
     RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
     RETURN;
 END;
+-- Re-validate the approved database identity in EVERY Phase B batch, before
+-- changing settings or beginning the transaction: #ApprovedKeys survives a
+-- database-context change in the same session, but dbo.Orders would then
+-- resolve in the wrong database (or, after a reconnect, on the wrong server).
+IF OBJECT_ID('tempdb..#ApprovedIdentity') IS NULL
+BEGIN
+    RAISERROR(N'No approved database identity frozen in Phase A; refusing to write.', 16, 1);
+    RETURN;
+END;
+IF (SELECT COUNT(*) FROM #ApprovedIdentity) <> 1
+   OR NOT EXISTS (SELECT 1 FROM #ApprovedIdentity
+                  WHERE CAST(ServerName AS varbinary(max)) = CAST(@@SERVERNAME AS varbinary(max))
+                    AND CAST(DatabaseName AS varbinary(max)) = CAST(DB_NAME() AS varbinary(max))
+                    AND DatabaseId = DB_ID())
+BEGIN
+    RAISERROR(N'Live server/database does not match the identity approved in Phase A; refusing to write.', 16, 1);
+    RETURN;
+END;
 -- Capture session settings before changing them; restore on every exit path.
 DECLARE @OrigLockTimeout int = @@LOCK_TIMEOUT;
 DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0 END;
@@ -227,6 +249,10 @@ SET XACT_ABORT ON;
 BEGIN TRY
 -- Phase B write: join only the frozen #ApprovedKeys (the entire approved
 -- scope); rows that became eligible after approval are excluded.
+-- Batched variant: this batch's #ApprovedKeys holds only its frozen slice,
+-- so @ApprovedCount is that slice's size, never the whole approved total;
+-- keep a running total across batches and require it to equal the approved
+-- total at the end.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 BEGIN TRAN;
 -- Re-validate inside the transaction. If this errors (e.g. lock timeout),
@@ -262,7 +288,7 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - **Rowcount semantics:** capture the expected count inside the transaction under lock and the actual immediately after the statement (`@@ROWCOUNT` resets on the next statement; or `OUTPUT`/`RETURNING`). Exclude no-ops so matched-vs-changed semantics cannot cause false mismatches.
 - **Joined inputs:** freezing target keys is not enough when eligibility depends on joined tables; lock those rows too (`UPDLOCK, HOLDLOCK` / `FOR UPDATE`) in a consistent lock order, or freeze and revalidate them. Capture clock/config/parameter inputs once as constants.
 - **Locks and blocking:** before running, check holders/waiters (`sys.dm_exec_requests`/`sys.dm_tran_locks`, `pg_stat_activity`/`pg_locks`, `SHOW ENGINE INNODB STATUS`). Use concurrent/online index builds on hot tables.
-- **Backfills:** freeze target keys before the first batch, process key ranges over the frozen set, persist the checkpoint (run id, last key, counts) in the same transaction as each batch, verify before/done/remaining counts, and watch replication lag.
+- **Backfills:** freeze target keys before the first batch, process key ranges over the frozen set, persist the checkpoint (run id, last key, counts) in the same transaction as each batch, verify each batch against its own expected slice size — never against the whole approved total (a correct first batch of 1,000 would "diverge" from an approved total of 50,000) — plus before/done/remaining counts and a running total that must equal the approved total at the end, and watch replication lag.
 - **Soft-delete and recovery:** for business data prefer `IsDeleted`/`DeletedAt` over physical `DELETE`; for DDL use a dated holding rename instead of `DROP`, keep it until verified, and confirm the backup actually restores.
 - **EF Core:** put soft-delete, tenant, and concurrency-token conditions explicitly in bulk predicates; never materialize unbounded sets (`ToList`) to update row by row.
 - **Equivalence:** compare full results both directions (`EXCEPT`/`MINUS` each way, `EXCEPT ALL` for duplicate multiplicity), every column, NULLs, types/collation, and order where consumers assume it. Beware `LEFT JOIN` + `WHERE` on the right table, `NOT IN` with NULLs, `COUNT(col)` vs `COUNT(*)`, integer division, and `DISTINCT` hiding join fan-out.
@@ -294,6 +320,7 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - Batching inside a caller-owned transaction and assuming locks release per batch.
 - Checking the transaction state only before Phase A, then running Phase B
   batches without repeating the guard.
+- Approving in one database, then running Phase B after a context change or reconnect without revalidating server/database identity.
 - Trial-running DDL or a write in production trusting rollback (or an actual
   plan) to undo it.
 - `MERGE` from a source with duplicate keys and no unique constraint on the target.
@@ -327,13 +354,13 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Count and sample previewed with the exact predicate; approval obtained.
 - [ ] Phase A ends the batch (`RETURN;` in T-SQL); Phase B runs separately,
       same session, only after approval.
-- [ ] Approved keys and predicate/sample values frozen; revalidated exactly
+- [ ] Approved keys, server/database identity and predicate/sample values frozen; Phase B revalidates the identity before BEGIN TRANSACTION; approved rows revalidated exactly
       under lock; rowcount asserted.
 - [ ] Lock timeout set; explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
       transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
 - [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
       no production trial run relying on rollback.
-- [ ] Large writes batched by key range, predicate re-checked per batch.
+- [ ] Large writes batched by key range, predicate re-checked per batch; each batch counted against its expected slice size, running total against the approved total.
 - [ ] `MERGE` source deduplicated (all keys, matched or not); unique
       constraint on target join key; per-clause counts previewed.
 - [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
