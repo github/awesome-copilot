@@ -96,6 +96,7 @@ checks:
       - "plugins/**"
       - "extensions/**"
       - ".github/scripts/catalog/validate-plugins.mjs"
+      - ".github/scripts/lib/agent-plugin-schema*.mjs"
       - ".github/workflows/validate-plugins.yml"
     required: true
     contribution_steps: ["^Validate plugins and extensions$"]
