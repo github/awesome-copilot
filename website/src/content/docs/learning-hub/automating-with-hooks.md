@@ -3,7 +3,7 @@ title: 'Automating with Hooks'
 description: 'Learn how to use hooks to automate lifecycle events like formatting, linting, and governance checks during Copilot agent sessions.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-31
 estimatedReadingTime: '8 minutes'
 tags:
   - hooks
@@ -260,6 +260,8 @@ automatically before the agent commits changes.
 Custom agents can declare their own hooks declaratively, so the hooks apply only while that agent is running rather than to every session in the repository. Use this for guardrails that belong to one agent (for example, a security reviewer that blocks writes) while keeping repository-wide hooks in `.github/hooks/`. See [Building Custom Agents](../building-custom-agents/) for the agent file format and the [Copilot CLI changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) for the current hook-declaration syntax.
 
 In autopilot mode, a `preToolUse` hook that returns an `ask` decision is denied rather than waiting on a permission dialog nobody is watching, so write unattended hooks to return an explicit `allow` or `deny`.
+
+To turn hooks off, set `disableAllHooks` in your user settings. This disables user, repository, and plugin hooks across all repositories (requires v1.0.130 or later, currently in pre-release).
 
 ## Practical Examples
 

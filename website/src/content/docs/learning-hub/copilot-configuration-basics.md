@@ -3,7 +3,7 @@ title: 'Copilot Configuration Basics'
 description: 'Learn how to configure GitHub Copilot at user, workspace, and repository levels to optimize your AI-assisted development experience.'
 authors:
   - GitHub Copilot Learning Hub Team
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-31
 estimatedReadingTime: '10 minutes'
 tags:
   - configuration
@@ -961,7 +961,7 @@ Run `/config` to open a dedicated sidebar configuration screen inside the CLI, g
 
 `/sandbox` supports per-host network allow/deny rules that layer on top of your configured upstream proxy, instead of replacing it. This lets you permit or block specific hosts for sandboxed commands without reconfiguring your whole proxy setup — useful when a sandboxed build or test needs to reach one extra domain (like a package registry mirror) while keeping the rest of your network policy intact. Host rules accept IPv4/IPv6 CIDR ranges (for example, a private subnet), and filesystem deny rules accept glob patterns. A **Sandbox extensions** setting runs extension processes inside the sandbox too, and on Windows `sandbox.userPolicy.filesystem.enumeratePaths` in `settings.json` grants enumerate-only access to directories. Windows sandboxes allow package queries by default; set `sandbox.userPolicy.capabilities` to `[]` to opt out. On macOS, `sandbox.userPolicy.seatbelt.extraMachLookups` permits specific Mach service lookups (by name or prefix) and global Mach service registration without enabling Keychain access, and `/sandbox policy` shows which GitHub account sandboxed `gh` commands use. If your network uses a TLS-intercepting proxy, set `sandbox.userPolicy.network.extraCaCertificates` in user or managed settings so sandboxed commands trust your custom CA certificates. On Linux and macOS, sandboxed processes cannot reach the host SSH agent and get a private temporary directory when none is configured. When MCP sandboxing is enabled, built-in Computer Use is disabled by default; set `sandbox.computerUseBypass` (also available in managed settings and the `/sandbox` dialog) to opt in to running it unsandboxed. Use the `reasoningSummary` setting to choose automatic, concise, detailed, or no reasoning summaries. Use `sandbox.userPolicy.filesystem.platforms` to define filesystem rules separately for Windows, Linux, and macOS. `/sandbox policy` also warns about grants that point to broken symlinks, which can prevent sandboxed commands from starting.
 
-Set `showTimelineTimestamps` in `/settings` to show start times, end times, and elapsed durations on timeline items.
+Set `showTimelineTimestamps` in `/settings` to show start times, end times, and elapsed durations on timeline items. Set `timelineView` to `chronological` to see every message and tool call in order when starting or resuming a session (requires v1.0.130 or later, currently in pre-release).
 
 ### Sandbox Session Control
 
