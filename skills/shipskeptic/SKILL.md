@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: Cross-platform. Requires Python 3.9+ to run the bundled read-only preflight script; the rest of the workflow can be followed manually.
 metadata:
-  version: "0.2.0"
+  version: "0.3.1"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
@@ -66,14 +66,19 @@ python3 scripts/preflight.py /path/to/repo
 For machine-readable evidence, add `--json`. The script is read-only, needs only
 Python 3.9+, and scans no network resources. If Python is unavailable, read
 [references/rubric.md](references/rubric.md) and perform the checks by hand.
+For a quick public-repository preview in a browser, open
+<https://forrestsweet.github.io/shipskeptic/>. Browser results cannot inspect
+local git tags or private files, so use the local scanner when those signals
+matter.
 
 The score is a **surface readiness signal**, not a verdict on product quality.
 Treat evidence paths as leads to inspect, not as automatic passes.
 
 To verify the bundled script after inspecting or modifying it, run
-`python3 -m unittest discover -s tests -v` from the skill directory. The 17
-dependency-free tests cover scoring boundaries, secret redaction, read-only
-behavior, CLI errors, and GitHub output handling.
+`python3 -m unittest discover -s tests -v` from the skill directory. The 32
+dependency-free tests cover scoring boundaries, redaction, hostile parsing,
+root-only manifest and license discovery, bounded reads, read-only behavior,
+CLI errors, and GitHub output handling.
 
 ### 3. Do the cold-visitor test
 

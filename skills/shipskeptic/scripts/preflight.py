@@ -9,6 +9,8 @@ never edits the target repository.
 from __future__ import annotations
 
 import argparse
+import ast
+import html
 import json
 import os
 import posixpath
@@ -20,7 +22,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.1"
 MAX_TEXT_BYTES = 512_000
 SKIP_DIRS = {
     ".git",
@@ -49,23 +51,38 @@ SHELL_LANGS = {
     "cmd",
 }
 COMMAND_HINT = re.compile(
-    r"(?m)^\s*(?:\$\s*)?(?:python3?|pipx?|uv|npm|npx|pnpm|yarn|bun|cargo|go|"
+    r"(?m)^[^\S\r\n]*(?:\$[^\S\r\n]*)?(?:python3?|pipx?|uv|npm|npx|pnpm|yarn|bun|cargo|go|"
     r"make|docker|git|curl|brew|apt|winget|deno|just)\b"
+)
+WORKFLOW_RUN = re.compile(
+    r"(?m)^[^\S\r\n]*(?:-[^\S\r\n]*)?run:[^\S\r\n]*\S"
 )
 TEST_COMMAND = re.compile(
     r"(?im)\b(?:pytest|python3?\s+-m\s+unittest|npm\s+test|pnpm\s+test|"
     r"yarn\s+test|cargo\s+test|go\s+test|dotnet\s+test|mvn\s+test|"
     r"gradle\s+test|make\s+test|just\s+test)\b"
 )
+SECRET_NAMES = (
+    r"(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
+)
+SECRET_VALUE = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s"',;]+)"""
 SECRET_PATTERNS = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{20,})\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"(?i)(authorization\s*:\s*(?:bearer|basic)\s+)[^\s\"']+"),
     re.compile(
-        r"(?i)((?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
-        r"\s*[:=]\s*)[^\s\"',;]+"
+        r"(?i)([\"']?authorization[\"']?[^\S\r\n]*:[^\S\r\n]*[\"']?"
+        r"(?:bearer|basic)[^\S\r\n]+)[^\s\"']+"
     ),
-    re.compile(r"(?i)([?&](?:access_token|token|key|secret|password)=)[^&\s]+"),
+    re.compile(
+        rf"(?i)([\"']?(?:--?)?{SECRET_NAMES}[\"']?[^\S\r\n]*[:=][^\S\r\n]*){SECRET_VALUE}"
+    ),
+    re.compile(
+        rf"(?i)(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"
+    ),
+    re.compile(
+        r"(?i)([?&](?:access_token|token|key|secret|password)=)"
+        r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+    ),
 )
 
 
@@ -83,11 +100,10 @@ class Signal:
 
 def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
     try:
-        data = path.read_bytes()
+        with path.open("rb") as handle:
+            data = handle.read(max(0, limit))
     except OSError:
         return ""
-    if len(data) > limit:
-        data = data[:limit]
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
@@ -143,7 +159,7 @@ def frontmatter(text: str) -> dict[str, str]:
         if ":" not in line or line.startswith((" ", "\t")):
             continue
         key, value = line.split(":", 1)
-        meta[key.strip().lower()] = value.strip().strip("\"'")
+        meta[key.strip().lower()] = value.strip().strip("\"'").strip()
     return meta
 
 
@@ -154,10 +170,14 @@ def markdown_headings(text: str) -> list[str]:
         if line.strip().startswith("```"):
             in_fence = not in_fence
             continue
-        if not in_fence:
-            match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
-            if match:
-                headings.append(match.group(1))
+        if in_fence:
+            continue
+        match = re.match(r"^[^\S\r\n]{0,3}#{1,6}[^\S\r\n]+", line)
+        if not match:
+            continue
+        heading = line[match.end() :].rstrip(" \t").rstrip("#").rstrip(" \t")
+        if heading:
+            headings.append(heading)
     return headings
 
 
@@ -187,11 +207,23 @@ def first_paragraph(text: str) -> str:
 
 
 def has_demo_url(text: str) -> bool:
-    pattern = re.compile(
-        r"(?i)https?://[^\s)\"'>]+(?:youtube\.com|youtu\.be|vimeo\.com|loom\.com|"
-        r"asciinema\.org|demo|playground|pages\.dev|vercel\.app|streamlit\.app)"
+    markers = (
+        "youtube.com",
+        "youtu.be",
+        "vimeo.com",
+        "loom.com",
+        "asciinema.org",
+        "demo",
+        "playground",
+        "pages.dev",
+        "vercel.app",
+        "streamlit.app",
     )
-    return bool(pattern.search(text))
+    for match in re.finditer(r"""(?i)https?://[^\s<>"'`)\]]+""", text):
+        token = match.group(0).lower()
+        if any(marker in token for marker in markers):
+            return True
+    return False
 
 
 def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
@@ -210,7 +242,7 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
             and relative in local_files
         )
 
-    markdown_images = re.findall(r"!\[([^\]]*)\]\(([^)\s]+)", text)
+    markdown_images = re.findall(r"!\[([^\[\]]*)\]\(([^)\s]+)", text)
     for alt, url in markdown_images:
         marker = (alt + " " + url).lower()
         is_badge = any(
@@ -228,50 +260,211 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
     )
 
 
+def nonempty_json_fields(data: object, fields: tuple[str, ...]) -> bool:
+    if not isinstance(data, dict):
+        return False
+    for field in fields:
+        value = data.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return False
+    return True
+
+
+def toml_has_nonempty_field(text: str, field: str) -> bool:
+    pattern = re.compile(
+        rf"""(?mi)^[^\S\r\n]*{re.escape(field)}[^\S\r\n]*=[^\S\r\n]*"""
+        r"""(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s#]+))"""
+    )
+    for match in pattern.finditer(text):
+        value = next((group for group in match.groups() if group is not None), "")
+        if value.strip():
+            return True
+    return False
+
+
+def exact_file(files: Iterable[str], name: str) -> Optional[str]:
+    target = name.lower()
+    return first_match(files, lambda path: path.lower() == target)
+
+
 def read_manifest(root: Path, files: list[str]) -> tuple[bool, bool, str]:
     """Return (manifest exists, name and description found, evidence)."""
-    skill = first_match(files, lambda p: lname(p) == "skill.md")
+    incomplete: Optional[str] = None
+
+    skill = exact_file(files, "SKILL.md")
     if skill:
         meta = frontmatter(read_text(root / skill))
         if meta.get("name") and meta.get("description"):
             return True, True, skill
-    package_json = first_match(files, lambda p: lname(p) == "package.json")
+        incomplete = incomplete or skill
+
+    package_json = exact_file(files, "package.json")
     if package_json:
         try:
             data = json.loads(read_text(root / package_json))
-            return True, bool(data.get("name") and data.get("description")), package_json
+            if nonempty_json_fields(data, ("name", "description")):
+                return True, True, package_json
         except (ValueError, TypeError, AttributeError):
-            return True, False, package_json
-    for candidate in ("pyproject.toml", "cargo.toml", "plugin.json", ".codex-plugin/plugin.json"):
-        found = first_match(files, lambda p, c=candidate: p.lower() == c)
+            pass
+        incomplete = incomplete or package_json
+
+    for candidate in ("pyproject.toml", "cargo.toml"):
+        found = exact_file(files, candidate)
         if found:
-            text = read_text(root / found).lower()
-            has_name = bool(re.search(r'["\']?name["\']?\s*[:=]', text) or re.search(r"^name\s*=", text, re.M))
-            has_desc = bool(
-                re.search(r'["\']?description["\']?\s*[:=]', text)
-                or re.search(r"^description\s*=", text, re.M)
-            )
-            return True, has_name and has_desc, found
+            text = read_text(root / found)
+            if toml_has_nonempty_field(text, "name") and toml_has_nonempty_field(
+                text, "description"
+            ):
+                return True, True, found
+            incomplete = incomplete or found
+
+    for candidate in ("plugin.json", ".codex-plugin/plugin.json"):
+        found = exact_file(files, candidate)
+        if found:
+            try:
+                data = json.loads(read_text(root / found))
+                if nonempty_json_fields(data, ("name", "description")):
+                    return True, True, found
+            except (ValueError, TypeError, AttributeError):
+                pass
+            incomplete = incomplete or found
+
+    setup_cfg = exact_file(files, "setup.cfg")
+    if setup_cfg:
+        meta: dict[str, str] = {}
+        in_metadata = False
+        for raw_line in read_text(root / setup_cfg).splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_metadata = line[1:-1].strip().lower() == "metadata"
+                continue
+            if in_metadata and "=" in line:
+                key, value = line.split("=", 1)
+                normalized = key.strip().lower()
+                if normalized in {"name", "description"}:
+                    meta[normalized] = value.strip()
+        if meta.get("name") and meta.get("description"):
+            return True, True, setup_cfg
+        incomplete = incomplete or setup_cfg
+
+    setup_py = exact_file(files, "setup.py")
+    if setup_py:
+        meta = {}
+        try:
+            tree = ast.parse(read_text(root / setup_py))
+        except (SyntaxError, ValueError):
+            tree = None
+        if tree is not None:
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                function = node.func
+                is_setup = (
+                    isinstance(function, ast.Name) and function.id == "setup"
+                ) or (
+                    isinstance(function, ast.Attribute) and function.attr == "setup"
+                )
+                if not is_setup:
+                    continue
+                for keyword in node.keywords:
+                    if (
+                        keyword.arg in {"name", "description"}
+                        and isinstance(keyword.value, ast.Constant)
+                        and isinstance(keyword.value.value, str)
+                    ):
+                        meta[keyword.arg] = keyword.value.value.strip()
+                if meta.get("name") and meta.get("description"):
+                    break
+        if meta.get("name") and meta.get("description"):
+            return True, True, setup_py
+        incomplete = incomplete or setup_py
+
     for candidate in ("go.mod", "gemfile", "composer.json"):
-        found = first_match(files, lambda p, c=candidate: lname(p) == c)
+        found = exact_file(files, candidate)
         if found:
-            return True, False, found
-    return False, False, ""
+            incomplete = incomplete or found
+    return bool(incomplete), False, incomplete or ""
+
+
+def command_line(body: str, require_known_command: bool) -> Optional[str]:
+    shell_keywords = {
+        "case",
+        "do",
+        "done",
+        "elif",
+        "else",
+        "esac",
+        "fi",
+        "for",
+        "function",
+        "if",
+        "then",
+        "while",
+    }
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", "//")):
+            continue
+        line = re.sub(r"^(?:\$\s+|>\s+)", "", line)
+        if require_known_command:
+            if COMMAND_HINT.match(line):
+                return line
+            continue
+        match = re.match(r"^([A-Za-z][A-Za-z0-9_.+-]*)(?:\s+(.+))?$", line)
+        if not match:
+            continue
+        executable = match.group(1)
+        arguments = (match.group(2) or "").strip()
+        if executable.lower() in shell_keywords or not arguments:
+            continue
+        return line
+    return None
+
+
+def first_runnable_command(blocks: Iterable[str]) -> Optional[str]:
+    for body in blocks:
+        found = command_line(body, require_known_command=True)
+        if found:
+            return found
+    for body in blocks:
+        found = command_line(body, require_known_command=False)
+        if found:
+            return found
+    return None
 
 
 def license_kind(text: str) -> Optional[str]:
     lowered = text.lower()
-    markers = (
-        ("MIT", "permission is hereby granted, free of charge"),
-        ("Apache-2.0", "apache license"),
-        ("GPL", "gnu general public license"),
-        ("BSD", "redistribution and use in source and binary forms"),
-        ("MPL-2.0", "mozilla public license"),
-        ("Unlicense", "this is free and unencumbered software released into the public domain"),
-    )
-    for name, marker in markers:
-        if marker in lowered:
-            return name
+    if "permission is hereby granted, free of charge" in lowered:
+        return "MIT"
+    if "gnu general public license" in lowered:
+        return "GPL"
+    if "redistribution and use in source and binary forms" in lowered:
+        return "BSD"
+    if (
+        "this is free and unencumbered software released into the public domain"
+        in lowered
+    ):
+        return "Unlicense"
+
+    def versioned_family(marker: str, family: str) -> Optional[str]:
+        if marker not in lowered:
+            return None
+        version = re.search(
+            rf"{re.escape(marker)}[,\s]+version[ \t\r\n]+([0-9]+(?:\.[0-9]+)?)",
+            lowered,
+        )
+        return f"{family}-{version.group(1)}" if version else family
+
+    for marker, family in (
+        ("apache license", "Apache"),
+        ("mozilla public license", "MPL"),
+    ):
+        result = versioned_family(marker, family)
+        if result:
+            return result
     return None
 
 
@@ -313,7 +506,18 @@ def scan(root: Path) -> dict:
         evidence: str,
         fix: str,
     ) -> None:
-        signals.append(Signal(id_, category, label, status, points, max_points, evidence, fix))
+        signals.append(
+            Signal(
+                id_,
+                category,
+                label,
+                status,
+                points,
+                max_points,
+                sanitize_evidence(evidence),
+                fix,
+            )
+        )
 
     # 1. README with a real overview (10)
     paragraph = first_paragraph(readme_text)
@@ -372,10 +576,9 @@ def scan(root: Path) -> dict:
         add("quickstart", "First win", "Quickstart section with command", "fail", 0, 8, readme or "No README", "Show the shortest path from arrival to a first result.")
 
     # 4. Runnable command (8)
-    command_block = next((body for body in shell_blocks if COMMAND_HINT.search(body)), None)
+    runnable_command = first_runnable_command(shell_blocks)
     examples_file = first_match(files, lambda p: p.lower().startswith(("examples/", "example/", "samples/")) and not p.endswith("/"))
-    if command_block:
-        first_line = next((line.strip() for line in command_block.splitlines() if line.strip()), "command")
+    if runnable_command:
         add(
             "runnable_command",
             "First win",
@@ -383,7 +586,7 @@ def scan(root: Path) -> dict:
             "pass",
             8,
             8,
-            sanitize_evidence(f"{readme}: {first_line}", 120),
+            sanitize_evidence(f"{readme}: {runnable_command}", 120),
             "",
         )
     elif examples_file:
@@ -426,7 +629,7 @@ def scan(root: Path) -> dict:
     # 7. CI automation (8)
     workflows = [p for p in files if p.startswith(".github/workflows/") and p.lower().endswith((".yml", ".yaml"))]
     workflow_text = "\n".join(read_text(root / p) for p in workflows)
-    if workflows and re.search(r"(?m)^\s*(?:-\s*)?run:\s*\S+", workflow_text):
+    if workflows and WORKFLOW_RUN.search(workflow_text):
         add("ci", "Proof", "CI workflow", "pass", 8, 8, workflows[0], "")
     elif workflows:
         add("ci", "Proof", "CI workflow", "warn", 4, 8, workflows[0], "Add a meaningful test or build step to the workflow.")
@@ -434,7 +637,11 @@ def scan(root: Path) -> dict:
         add("ci", "Proof", "CI workflow", "fail", 0, 8, "No GitHub Actions workflow found", "Run tests or a build on pull requests and pushes.")
 
     # 8. License (10)
-    license_file = first_match(files, lambda p: lname(p).startswith(("license", "licence", "copying")))
+    license_file = first_match(
+        files,
+        lambda p: "/" not in p
+        and lname(p).startswith(("license", "licence", "copying")),
+    )
     kind = license_kind(read_text(root / license_file)) if license_file else None
     if license_file and kind:
         add("license", "Trust", "Recognized license", "pass", 10, 10, f"{license_file} ({kind})", "")
@@ -516,24 +723,43 @@ def scan(root: Path) -> dict:
     }
 
 
+def escape_markdown(value: object) -> str:
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    text = html.escape(text, quote=False)
+    return re.sub(r"""([\\`*_{}\[\]()#+\-.!|>:/?])""", r"\\\1", text)
+
+
+def markdown_code_span(value: object) -> str:
+    text = sanitize_evidence(value, 500)
+    fence = "`"
+    while fence in text:
+        fence += "`"
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{padding}{text}{padding}{fence}"
+
+
 def to_markdown(report: dict) -> str:
     lines = [
         "# ShipSkeptic Preflight",
         "",
-        f"**Target:** `{report['target']}`  ",
+        f"**Target:** {markdown_code_span(report['target'])}  ",
         f"**Mechanical score:** **{report['score']}/{report['max_score']}** - {report['verdict']}  ",
         f"**Signals:** {report['counts']['pass']} pass, {report['counts']['warn']} warn, {report['counts']['fail']} fail",
         "",
         "> This is a read-only surface scan, not a product-quality verdict. A reviewer must verify the claims and the first-run experience.",
         "",
-        "| Area | Signal | Result | Points | Evidence |",
-        "| --- | --- | --- | --- | --- |",
+        "| Area | Signal | Result | Points | Evidence | Next fix |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for signal in report["signals"]:
-        evidence = str(signal["evidence"]).replace("|", "\\|").replace("\n", " ")
+        category = escape_markdown(signal["category"])
+        label = escape_markdown(signal["label"])
+        status = escape_markdown(signal["status"].upper())
+        evidence = escape_markdown(signal["evidence"])
+        fix = escape_markdown(signal["fix"])
         lines.append(
-            f"| {signal['category']} | {signal['label']} | {signal['status'].upper()} | "
-            f"{signal['points']}/{signal['max_points']} | {evidence} |"
+            f"| {category} | {label} | {status} | "
+            f"{signal['points']}/{signal['max_points']} | {evidence} | {fix} |"
         )
     fixes = [s for s in report["signals"] if s["status"] != "pass"]
     fixes.sort(key=lambda s: (s["points"] - s["max_points"], s["id"]))
@@ -541,7 +767,9 @@ def to_markdown(report: dict) -> str:
         lines.extend(["", "## Highest-leverage edits", ""])
         for index, signal in enumerate(fixes, start=1):
             lost = signal["max_points"] - signal["points"]
-            lines.append(f"{index}. **{signal['label']}** (-{lost} pts): {signal['fix']}")
+            label = escape_markdown(signal["label"])
+            fix = escape_markdown(signal["fix"])
+            lines.append(f"{index}. **{label}** (-{lost} pts): {fix}")
     return "\n".join(lines) + "\n"
 
 
