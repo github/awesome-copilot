@@ -125,7 +125,7 @@ let package = Package(
 - Resources: `Bundle.module`; String Catalogs per module with `String(localized:bundle: .module)`, or the `#bundle` macro (Xcode 26+) which resolves the correct bundle for the current module.
 - Package traits (Swift 6.1+) for optional features.
 - Keep macro targets separate; prebuilt swift-syntax reduces build cost (6.3).
-- Verify `swiftSettings` names against your tools version; set the tools version comment to what the team's Xcode supports.
+- Verify `swiftSettings` names against your tools version; make the tools version comment match what the team's Xcode supports.
 
 ## 5. Dependency injection
 Options, from lightest:
@@ -176,7 +176,7 @@ Logger.sync.error("Upload failed for trip \(tripID, privacy: .private): \(String
 - Keep error text private too. `localizedDescription` and `String(describing: error)` can hold URLs with query parameters, file paths, server messages or decoded values. Log the error's type or code as `.public` so field logs stay useful, and the description as `.private`.
 - Signposts for performance: `OSSignposter` intervals around expensive operations; visible in Instruments.
 - MetricKit (`MXMetricManager`) for crash, hang, launch and energy diagnostics from the field.
-- Retrieve logs from devices with `log collect` or `OSLogStore` for in-app diagnostic export (with consent).
+- Retrieve logs from devices with `log collect` or `OSLogStore` for in-app diagnostics the user chooses to share.
 
 ## 8. Configuration and feature flags
 - Build configurations (Debug, Release, Staging) with `.xcconfig` files for base URLs and bundle IDs. No secrets in xcconfig or source.

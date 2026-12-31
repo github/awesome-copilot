@@ -76,7 +76,7 @@ void releaseRenderer(Renderer *);
 
 ## 7. Calling Swift from C++
 - Xcode and SwiftPM generate a header named `<Module>-Swift.h`. Include it as `#include <Module/Module-Swift.h>`.
-- With another build system, pass `-emit-clang-header-path Module-Swift.h` together with `-cxx-interoperability-mode=default` to the Swift frontend.
+- With another build system, add `-emit-clang-header-path Module-Swift.h` together with `-cxx-interoperability-mode=default` to the Swift frontend.
 - Public Swift structs, classes, enums and functions appear in a C++ namespace named after the module. Include the headers for any C++ types used in Swift signatures before the generated header.
 - Not everything is exposed: async functions, actors, and some generic and protocol features aren't available to C++. Keep the exposed API to concrete synchronous types.
 

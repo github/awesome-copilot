@@ -77,7 +77,7 @@ struct FlightScreen: View {
 - Views depend only on observable properties read during `body`. Reading inside closures (button actions) does not create dependencies.
 - Make observable property types `Equatable`. The `@Observable` macro's setter skips notifications for equal values only when it can compare them. Arrays are Equatable only if elements are.
 - Avoid a single "god" observable that every view reads. Split by feature, or read narrow properties.
-- Do not read `store.items` in a parent just to pass `store` to children; pass the store and let children read.
+- Do not read `store.items` in a parent just to hand `store` to children; give children the store and let them read.
 - `@State private var store = Store()` is lazily initialized in the 2027 SDK (back-deployed to iOS 17): the initializer expression runs once per view lifetime. On older toolchains, an expensive init in the default value ran on every parent update, so initialize in `.task` or pass the object in.
 - Frequent updates (sensor data, streaming): throttle or coalesce in the store before assigning.
 
@@ -144,7 +144,7 @@ It creates two view types, destroys state when the condition flips and breaks an
 ## 10. Animations and identity
 - Animations need stable identity to interpolate. Identity changes produce transitions (insert/remove) instead.
 - Scope `.animation(_, value:)` to the smallest subtree.
-- `transaction { $0.animation = nil }` to disable animation for a subtree.
+- `transaction { tx in tx.animation = nil }` to disable animation for a subtree.
 - `contentTransition(.identity)` to stop cross-fades.
 
 ## 11. Build-time performance

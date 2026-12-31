@@ -30,11 +30,11 @@ let prefs = try await withDeadline(clock.now.advanced(by: .seconds(5)), clock: c
 
 Accepted in December 2026, not yet in a shipping toolchain: task cancellation scopes (SE-0568), `TopLevelEncoder`/`TopLevelDecoder` moved into the standard library (SE-0569), dynamic casting of noncopyable values (SE-0572). Check the dashboard for which release they land in before suggesting them.
 
-In review as of December 2026 (may change or be rejected): `Cell`/`MutableCell` (SE-0556), `@once` functions (SE-0571), importing C arrays as `InlineArray` instead of tuples (SE-0573), synchronous `withTaskCancellationHandler` and `withTaskPriorityEscalationHandler` (SE-0574). SE-0554 (`#if deploymentTargetAtLeast`) was **rejected**; keep using `#available` and `@available`.
+In review as of December 2026 (may change or be rejected): `Cell`/`MutableCell` (SE-0556), `@once` functions (SE-0571), importing C arrays as `InlineArray` instead of tuples (SE-0573), synchronous `withTaskCancellationHandler` and `withTaskPriorityEscalationHandler` (SE-0574), `nowait` actor method calls and `@oneway` distributed methods (SE-0575). SE-0554 (`#if deploymentTargetAtLeast`) was **rejected**; keep using `#available` and `@available`.
 
 ## Swift 6.4 (Xcode 27, released September 2026)
 
-Current point releases: **Swift 6.4.2** ships in Xcode 27.2 (the current Xcode as of December 2026). Swift 6.4.3 is a Linux/Windows-only fix release and is not part of Xcode.
+Current point releases: **Swift 6.4.4** ships in Xcode 27.3 (the current Xcode as of December 2026). Xcode 27.2 has Swift 6.4.2. Swift 6.4.3 is a Linux/Windows-only fix release and is not part of Xcode.
 
 ### Language ergonomics
 - **`anyAppleOS` availability** covers iOS, iPadOS, macOS, watchOS, tvOS and visionOS at a shared version: `@available(anyAppleOS 27, *)`, `#if os(anyAppleOS)`. Combine with a separate `@available(tvOS ..., unavailable)` when one platform differs.

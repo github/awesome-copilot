@@ -488,7 +488,7 @@ struct FoldAwareBoard: View {
     }
 }
 ```
-- Frames are in the reading view's own coordinates and already include `margins`. Regions are mirrored for right-to-left layouts by default; pass `layoutDirectionBehavior: .fixed` for unmirrored frames.
+- Frames are in the reading view's own coordinates and already include `margins`. Regions are mirrored for right-to-left layouts by default; use `layoutDirectionBehavior: .fixed` for unmirrored frames.
 - Pass `options: .includeInactive` and check `isActive` to reserve space ahead of time so the layout does not jump when the device folds or the inner camera turns on.
 - `ReservedRegion` is `Identifiable` (`ReservedRegion.ID` is stable across queries), so you can `ForEach` over regions.
 - Scrolling containers do not split content at the fold; check `.division` yourself if rows become hard to read. Grids: prefer an even column count.

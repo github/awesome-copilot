@@ -256,7 +256,7 @@ enum LoadState<Value> {
 - `any P` (existential box): dynamic type, dynamic dispatch, allocation cost. Use for heterogeneous collections or stored properties that must vary at runtime.
 - Write `any` explicitly for existentials. The compiler only requires it when the `ExistentialAny` upcoming feature is on; Swift 6 language mode alone doesn't.
 - Swift 6.4 lets you drop parentheses in some existential type positions, e.g. `any P?` instead of `(any P)?` where unambiguous.
-- Unboxing: pass `any P` to a function taking `some P` to open the existential implicitly.
+- Unboxing: giving `any P` to a function taking `some P` opens the existential implicitly.
 
 ## 26. Automatic Reference Counting
 - Strong references keep objects alive. Cycles leak.
