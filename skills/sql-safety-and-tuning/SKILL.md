@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.8"
+  version: "1.2.9"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -37,7 +37,7 @@ never copy — when porting:
 ## When NOT to use
 
 - Schema changes and online DDL.
-- Application performance work outside the database — [`performance-optimization`](../../instructions/performance-optimization.instructions.md).
+- Application performance work outside the database — [`performance-optimization`](https://github.com/github/awesome-copilot/blob/main/instructions/performance-optimization.instructions.md).
 
 ## Rule 1: No write without a proven, approved row count
 
@@ -146,8 +146,13 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
 
 ## Rule 4: Tuning must not change results
 
-- **Prove equivalence.** Before/after row counts and a checksum or ordered
-  sample must match. "Faster" with different rows is a bug, not a tuning win.
+- **Prove equivalence.** Compare the full before/after results in both
+  directions (`EXCEPT`/`MINUS` each way, `EXCEPT ALL` where duplicates
+  matter), every column, NULLs, types/collation, and order where consumers
+  assume it. Row counts, a checksum, or an ordered sample are only a quick
+  screen — they can match while rows differ, so they never prove
+  equivalence on their own. "Faster" with different rows is a bug, not a
+  tuning win.
 - **Read the actual plan** (`EXPLAIN ANALYZE`, actual execution plan) — but
   remember it executes the statement (Rule 2); for writes/DDL use the
   estimated plan or a clone. Confirm the plan changed the way you intended
@@ -187,9 +192,11 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
   source keys (`GROUP BY key HAVING COUNT(*) > 1`), matched or not, and
   require a unique constraint/index on the target join key. Preview the
   insert/update/delete counts per `WHEN` clause before executing.
-- Prefer the engine's native upsert (`ON CONFLICT`, `ON DUPLICATE KEY`) with
-  an explicit conflict target over hand-rolled check-then-insert, which races
-  under concurrency.
+- Prefer the engine's native upsert over hand-rolled check-then-insert,
+  which races under concurrency. Where the engine supports a conflict
+  target (PostgreSQL `ON CONFLICT (key)`), name it explicitly. MySQL
+  `ON DUPLICATE KEY UPDATE` has no conflict target — it fires on any unique
+  index — so enumerate every unique index first (see Edge cases).
 
 ## T-SQL template (adapt, don't copy blindly)
 
@@ -208,9 +215,9 @@ END;
 -- preview + approval). Phase B is a separate batch in the same session,
 -- run only after approval. Phase A also freezes the approved identity
 -- alongside #ApprovedKeys, exactly one row from the preview context:
--- CREATE TABLE #ApprovedIdentity (ServerName sysname, DatabaseName sysname,
--- DatabaseId int); INSERT INTO #ApprovedIdentity
--- VALUES (@@SERVERNAME, DB_NAME(), DB_ID());
+CREATE TABLE #ApprovedIdentity (ServerName sysname, DatabaseName sysname,
+    DatabaseId int); INSERT INTO #ApprovedIdentity
+    VALUES (@@SERVERNAME, DB_NAME(), DB_ID());
 RETURN;
 -- Phase B batch: repeat the guard at the very start of EVERY Phase B
 -- batch, immediately before changing session settings or beginning the
@@ -264,7 +271,7 @@ WHERE CAST(o.Status AS varbinary(max)) = CAST(k.ApprovedStatus AS varbinary(max)
   AND o.CreatedAt = k.ApprovedCreatedAt;   -- still satisfying the predicate
 IF @StillValid <> @ApprovedCount
 THROW 51001, 'Approved rows changed; re-preview.', 1;
-UPDATE o SET o.Status = 'archived' FROM dbo.Orders o
+UPDATE o SET Status = 'archived' FROM dbo.Orders o
 JOIN #ApprovedKeys k ON k.Id = o.Id;
 IF @@ROWCOUNT <> @ApprovedCount
 THROW 51002, 'Rowcount mismatch.', 1;
@@ -272,17 +279,17 @@ COMMIT;
 END TRY
 BEGIN CATCH
     IF @@TRANCOUNT > 0 ROLLBACK;
-    SET LOCK_TIMEOUT @OrigLockTimeout;
+    SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
     IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
     THROW;
 END CATCH;
-SET LOCK_TIMEOUT @OrigLockTimeout;
+SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
 IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 ```
 
 ## Operational details that bite
 
-- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported.
+- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported. `SET LOCK_TIMEOUT` takes a literal only — restore the captured value by writing it as a literal, never as a variable or via dynamic SQL (a SET inside dynamic SQL does not persist to the session).
 - **Lock timeouts fail cleanly:** on timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is different), roll back if a transaction is still active, restore session settings, and rethrow the original error. Never swallow it, commit partial work, or retry in a tight loop; a retry is a new attempt with re-preview/re-approval if anything changed.
 - **NULL is a scope decision:** `Status <> 'archived'` silently drops `NULL` rows as UNKNOWN. Decide explicitly — `(Status IS NULL OR Status <> 'archived')` or `IS NOT NULL AND ...` — and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target.
 - **Rowcount semantics:** capture the expected count inside the transaction under lock and the actual immediately after the statement (`@@ROWCOUNT` resets on the next statement; or `OUTPUT`/`RETURNING`). Exclude no-ops so matched-vs-changed semantics cannot cause false mismatches.
@@ -363,7 +370,7 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Large writes batched by key range, predicate re-checked per batch; each batch counted against its expected slice size, running total against the approved total.
 - [ ] `MERGE` source deduplicated (all keys, matched or not); unique
       constraint on target join key; per-clause counts previewed.
-- [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
+- [ ] Tuning proven result-preserving (full both-directions comparison + plan; counts/checksum/sample are only a screen).
 - [ ] EF Core: generated SQL checked; bulk ops previewed and count asserted.
 - [ ] Re-run behavior stated (idempotent or guarded).
 - [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
