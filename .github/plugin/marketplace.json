@@ -2281,6 +2281,30 @@
       }
     },
     {
+      "name": "game-design",
+      "description": "Design encounters, puzzles, economies and branching stories around what players can see, choose and do. The skills help developers turn those choices into playable rules and check how they hold up across changes in language, screen size or timing.",
+      "version": "0.3.0",
+      "author": {
+        "name": "Nikolai Muratov",
+        "url": "https://github.com/Muratovnik"
+      },
+      "repository": "https://github.com/Muratovnik/gamedesign-skills",
+      "homepage": "https://github.com/Muratovnik/gamedesign-skills",
+      "license": "MIT",
+      "keywords": [
+        "game-design",
+        "gameplay",
+        "puzzles",
+        "narrative",
+        "prototyping"
+      ],
+      "source": {
+        "source": "github",
+        "repo": "Muratovnik/gamedesign-skills",
+        "sha": "7094a8fd971b0551f4d61b7e1bf56155c93e862e"
+      }
+    },
+    {
       "name": "gem-team",
       "source": "plugins/gem-team",
       "description": "Self-Learning Multi-agent orchestration framework for spec-driven development and automated verification. With smarter tool calling and leaner context.",
