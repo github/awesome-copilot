@@ -138,6 +138,7 @@ Skills are self-contained folders in the `skills/` directory that include a `SKI
 2. **Edit `SKILL.md`**: Ensure the `name` matches the folder name (lowercase with hyphens) and the `description` is clear and non-empty
 3. **Add optional assets**: Keep bundled assets reasonably sized (under 5MB each) and reference them from `SKILL.md`
 4. **Validate and update docs**: Run `npm run skill:validate` and then `npm run build` to update the generated README tables
+5. **Add an eval (optional, recommended)**: Add `evals/skills/<skill-name>/eval.yaml` to check how Copilot uses the skill. See [Adding skill evals](docs/adding-skill-evals.md)
 
 ### Adding Canvas Extensions
 

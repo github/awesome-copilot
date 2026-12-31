@@ -82,6 +82,7 @@ Frontmatter must be valid YAML and meet the metadata requirements below. Any val
 - Bundled assets should be referenced in the SKILL.md instructions
 - Asset files should be reasonably sized (under 5MB per file)
 - Skills follow the [Agent Skills specification](https://agentskills.io/specification)
+- Skills can have an optional behavioral eval at `evals/skills/<skill-name>/eval.yaml`; follow [docs/adding-skill-evals.md](docs/adding-skill-evals.md)
 
 #### Canvas Extensions (extensions/\*)
 
