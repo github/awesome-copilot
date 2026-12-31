@@ -3565,7 +3565,7 @@
     {
       "name": "pmx-canvas",
       "description": "PMX Canvas is a collaborative canvas where you and your AI agent collect evidence, analyze findings, and develop ideas together. Pin material as context for your agent, then ask it to add findings, comparisons, or diagrams to the board for you to review, present, and build on.",
-      "version": "0.14.1",
+      "version": "0.15.1",
       "author": {
         "name": "pskoett",
         "url": "https://github.com/pskoett"
@@ -3583,8 +3583,8 @@
         "source": "github",
         "repo": "pskoett/pmx-canvas",
         "path": "plugins/pmx-canvas",
-        "ref": "v0.14.1",
-        "sha": "8692d416b653f67c886d35ad7f519865385dfea2"
+        "ref": "v0.15.1",
+        "sha": "cbc9e946c04f4b777886b638978f1ee012af3de4"
       }
     },
     {
