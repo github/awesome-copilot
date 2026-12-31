@@ -40,6 +40,8 @@ bash <skill-dir>/scripts/project-facts.sh path/to/repo
 - concurrency escape hatches and legacy concurrency already in the code
 - tooling present: SwiftLint, SwiftFormat, fastlane, Tuist, XcodeGen, CocoaPods, CI, agent instruction files
 
+It never prints a line of source. Matches in Swift files are listed by file and line, and settings and manifests show only values of a known shape, such as a version or a feature name. Open the file at that line to read the code.
+
 Mixed values are a finding, not noise. Two deployment targets or two Swift versions usually mean targets with different settings, and you need to know which target you are changing.
 
 ## Where each fact lives

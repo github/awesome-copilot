@@ -180,7 +180,7 @@ bash <skill-dir>/scripts/diff-audit.sh            # working tree against HEAD
 bash <skill-dir>/scripts/diff-audit.sh main       # everything since the branch left main
 ```
 
-`<skill-dir>` is the folder that contains this skill's `SKILL.md`. The script lists, with file and line: force unwraps and `try!`/`as!`, new concurrency silencers, legacy concurrency (`DispatchQueue`, `Task.detached`), leftover `print` and `TODO`, lint suppressions, tests that were removed or disabled, changes to files that hold `@Model` types, and changes to sensitive files (project file, entitlements, `Info.plist`, privacy manifest, package manifests). It is a list of things to look at, not a verdict. Explain each hit in the report or fix it.
+`<skill-dir>` is the folder that contains this skill's `SKILL.md`. The script lists, with file and line: force unwraps and `try!`/`as!`, new concurrency silencers, legacy concurrency (`DispatchQueue`, `Task.detached`), leftover `print` and `TODO`, lint suppressions, tests that were removed or disabled, changes to files that hold `@Model` types, and changes to sensitive files (project file, entitlements, `Info.plist`, privacy manifest, package manifests). It prints only the file and line of each hit, never the text of the line, so nothing from the source, a secret included, reaches its output. Open each hit to read it. It is a list of things to look at, not a verdict. Explain each hit in the report or fix it.
 
 Then read the whole diff yourself as a reviewer who did not write it:
 

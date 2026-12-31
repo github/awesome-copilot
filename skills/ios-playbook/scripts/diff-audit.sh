@@ -4,9 +4,10 @@
 #   diff-audit.sh            working tree (staged, unstaged, untracked) against HEAD
 #   diff-audit.sh <base>     everything since the merge base with <base>, plus the working tree
 #
-# Read-only. Prints Markdown with file and line for each hit. It is a list for
-# a reviewer, not a verdict: explain each hit in the report or fix it. A line
-# that may hold a secret is listed by file and line only, never its text.
+# Read-only. Prints Markdown with the file and line of each hit and never the
+# text of a line, so nothing from the source, a secret included, reaches the
+# output, a log or a model. It is a list for a reviewer, not a verdict: open
+# each hit, then explain it in the report or fix it.
 # Works with the bash 3.2 and BSD tools that ship with macOS.
 #
 # PLAYBOOK_AUDIT_MAX      hits shown per rule (default 15)
@@ -46,8 +47,8 @@ count_lines() { wc -l < "$1" | tr -d ' '; }
 
 # ------------------------------------------------------------- collect the diff
 git -c core.quotePath=false diff --no-color --no-ext-diff -U0 "$BASE" -- . > "$TMP/diff.txt" 2>/dev/null
-# The changed Swift files again with every line as context, so the secret
-# redaction can follow a multi-line literal across lines this change kept.
+# The changed Swift files again with every line as context, so the secrets
+# rule can follow a multi-line literal across lines this change kept.
 git -c core.quotePath=false diff --no-color --no-ext-diff -U1000000 "$BASE" -- '*.swift' > "$TMP/diff-full.txt" 2>/dev/null
 git -c core.quotePath=false diff --name-only "$BASE" -- . > "$TMP/files.txt" 2>/dev/null
 git -c core.quotePath=false ls-files -o --exclude-standard > "$TMP/untracked.txt" 2>/dev/null
@@ -55,16 +56,23 @@ cat "$TMP/untracked.txt" >> "$TMP/files.txt"
 sort -u "$TMP/files.txt" -o "$TMP/files.txt"
 
 # lines.tsv: kind (A added, D removed, C an unchanged line of a changed Swift
-# file) <tab> file <tab> line <tab> text. Only the redaction reads C lines.
+# file) <tab> file <tab> line <tab> text. A removed line carries its line number
+# before the change. Only the secrets rule reads C lines. The text is read by
+# the rules and is never printed.
 # git ends a ---/+++ path that has a space in it with a tab, which is dropped.
 awk '
   /^diff --git / { inhdr = 1; next }
   inhdr && /^--- / { old = substr($0, 5); sub(/\t$/, "", old); sub(/^a\//, "", old); next }
   inhdr && /^\+\+\+ / { new = substr($0, 5); sub(/\t$/, "", new); sub(/^b\//, "", new); next }
-  /^@@ / { inhdr = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0; next }
+  /^@@ / {
+    inhdr = 0
+    s = $0; sub(/^@@ -/, "", s); oline = s + 0
+    s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); line = s + 0
+    next
+  }
   inhdr { next }
   /^\+/ { printf "A\t%s\t%d\t%s\n", new, line, substr($0, 2); line++; next }
-  /^-/  { printf "D\t%s\t0\t%s\n", old, substr($0, 2); next }
+  /^-/  { printf "D\t%s\t%d\t%s\n", old, oline, substr($0, 2); oline++; next }
 ' "$TMP/diff.txt" > "$TMP/lines.tsv"
 awk '
   /^diff --git / { inhdr = 1; next }
@@ -88,29 +96,19 @@ done >> "$TMP/lines.tsv"
 # (tab indentation included) are kept.
 AWK_CODE='function code(s) { sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); sub(/^[^\t]*\t/, "", s); return s }'
 
-# Lines that may hold a credential are listed by file and line only, so a value
-# never reaches the output, a log or a model. Key names are matched in lower case
-# after tolower(), so API_KEY, apiKey and Api_Key all count. A line is hidden when:
-#   - it names a secret anywhere (a declaration, a dictionary key, an "ENV=" string),
-#     even when the name is not one (tokenizer, URLCredential): the file and line
-#     are still listed, so nothing is lost,
-#   - it holds a value shaped like a known credential (a PEM private key, an AWS,
-#     GitHub, Slack, Stripe, OpenAI-style or Google key, a Slack webhook, a JWT, a
-#     bearer token, or a long quoted run of base64 or hex),
-#   - it continues a multi-line string literal that a secret-named line opened, or
-#   - it continues an expression that a secret-named line started: a value after
-#     "=" or ":", a "=" that starts the next line, a "+" or "??" at the end of a
-#     line or the start of the next, or an open "(" or "[", until the expression
-#     ends, past comments of either kind, or the body of a secret declared with
-#     braces (a computed property, a closure or a function named after a secret
-#     that returns a value) to its "}", with the "{" on the same line or the next.
-# The diff holds only changed lines, so a line added inside a multi-line literal
-# whose opening line did not change is hidden only when it looks like a key
-# itself. Long quoted runs and long base64-like runs are hidden too, so a hash
-# in a string can be listed as a possible secret.
-# Only added Swift lines are ever printed, and in those a quoted value with no
-# spaces shows as "***", so a secret the rules above miss is still not printed.
-# Other files, such as plists, .xcconfig and .env files, are listed by name only.
+# Possible secrets. The audit prints no source text, so these patterns decide
+# only what is listed: a secret they miss is a missed finding, never a printed
+# value. Key names are matched in lower case after tolower(), so API_KEY, apiKey
+# and Api_Key all count. track() follows a secret-named line through what it
+# starts: a multi-line string literal, an expression continued after "=" or ":",
+# a "=" that starts the next line, a "+" or "??" at the end of a line or the
+# start of the next, or an open "(" or "[", past comments of either kind, and the
+# body of a secret declared with braces (a computed property, a closure or a
+# function named after a secret that returns a value) to its "}". The diff holds
+# only changed lines, so the unchanged lines of a changed file are read too, and
+# a line added inside a secret literal whose opening line did not change is
+# still followed. Other files, such as plists, .xcconfig and .env files, are
+# listed by name only.
 SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secret|token|api[_-]?key|(access|private|signing|auth|client|encryption|master|session|license|account|app|consumer|subscription|service|webhook|shared[_-]?access)[_-]?key|connection[_-]?string|credential|authorization|bearer'
 # The secrets rule lists a secret-named key given a literal value: let, var,
 # static, typed (String, String?, String!), raw (#"..."#), multi-line ("""),
@@ -119,9 +117,9 @@ SECRET_KEY_RE='password|passwd|passphrase|passcode|(^|[^a-z])pwd([^a-z]|$)|secre
 # It also lists any line with a value shaped like a credential.
 SECRET_DECL_RE="($SECRET_KEY_RE)"'[a-z0-9_-]*"?[[:space:]]*(:[[:space:]]*string[?!]?[[:space:]]*)?(=|:)[[:space:]]*#*"|('"$SECRET_KEY_RE"')[a-z0-9_-]*=[a-z0-9+/]|('"$SECRET_KEY_RE"')[a-z0-9_-]*</key>[[:space:]]*<string>[^<]'
 SECRET_VALUE_RE='-----BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]|gh[pousr]_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|github_pat_|xox[abprs]-|hooks[.]slack[.]com/services/|(sk|rk)_(live|test)_[A-Za-z0-9]|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|AIza[0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-][0-9A-Za-z_-]|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.]|[Bb]earer [A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-][A-Za-z0-9._~+/-]|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]"@]+@|glpat-[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]|npm_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|SG[.][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]*[.]|[Bb]asic [A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=][A-Za-z0-9+/=]'
-# hidden() keeps state per file, so every awk program calls it for each added
-# Swift line, in file order, before any rule decides to print.
-AWK_SHOW='function longrun(t,   r, m) {
+# track() keeps state per file, so the secrets rule calls it for every Swift
+# line it reads, in file order.
+AWK_SECRET='function longrun(t,   r, m) {
   r = t
   while (match(r, /"[A-Za-z0-9+\/=_-]+"/)) {
     if (RLENGTH >= 42) return 1
@@ -140,7 +138,7 @@ AWK_SHOW='function longrun(t,   r, m) {
 }
 # A secret expression can run over several lines: "+" or "??" at the end of a
 # line or the start of the next, an open "(" or "[", or a value after "=" or
-# ":". Each line of it is hidden until the expression ends, comments included.
+# ":". Each line of it is followed until the expression ends, comments included.
 # strip removes comments outside string literals: "//" to the end of the line
 # and "/* */", which can run over several lines (hcom is set while one is open).
 function strip(s,   out, i, n, c, inq) {
@@ -218,17 +216,17 @@ function tq(s, inside,   p, k, n, d, c) {
   }
   return n % 2
 }
-# When a literal closes inside a continued expression or a body, hiding goes
+# When a literal closes inside a continued expression or a body, tracking goes
 # on until that expression or body ends.
 function tqclose(   r) {
   r = strip(tqrest)
   hdepth += hdelta(r)
   hstate = hmore(r) ? 1 : 3
 }
-function hidden(file, line, text,   h, q, lc, t, blank, fn) {
+function track(file, line, text,   h, q, lc, t, blank, fn) {
   if (file != hf || line != hl + 1) { hstate = 0; hdepth = 0; hbrace = 0; hraw = 0 }
   if (hstate == 0) hcom = 0
-  hf = file; hl = line; hcont = 0; h = 0
+  hf = file; hl = line; hcont = 0; h = 0; hwas = hstate
   q = tq(text, hstate == 2)
   t = text; gsub(/"""/, "", t)
   if (hstate != 2) t = strip(t)
@@ -264,12 +262,12 @@ function hidden(file, line, text,   h, q, lc, t, blank, fn) {
     h = 1
     if (q) { hbrace = 0; hdepth = hdelta(t); hstate = 2 }
     else if (lc ~ ENVIRON["SECRET_KEY_RE"] && hstate != 1 && hstate != 2) {
-      # A secret with a body is hidden to its "}": a computed property or a
+      # A secret with a body is followed to its "}": a computed property or a
       # closure ("var apiKey: String {", "let token = { () -> String in",
       # "let key = make { seed in"), an assignment that opens a body
       # ("password = switch mode {"), and a function named after a secret that
-      # returns a value ("func apiKey() -> String {"). A function that returns
-      # nothing still shows its body.
+      # returns a value ("func apiKey() -> String {"). The body of a function
+      # that returns nothing is not followed.
       fn = ""
       if (match(lc, /func[[:space:]]+[a-z0-9_]+/)) { fn = substr(lc, RSTART, RLENGTH); sub(/^func[[:space:]]+/, "", fn) }
       hbrace = ((lc ~ /(^|[^a-z0-9_])(var|let)[[:space:]]/ || t ~ /(^|[^=!<>])=([^=]|$)/ \
@@ -282,44 +280,22 @@ function hidden(file, line, text,   h, q, lc, t, blank, fn) {
 function secretdecl(text) {
   return (tolower(text) ~ ENVIRON["SECRET_DECL_RE"] || (hcont && text ~ /^[[:space:]]*(return[[:space:]]+|=[[:space:]]*)?#*"/) \
     || text ~ ENVIRON["SECRET_VALUE_RE"] || longrun(text))
-}
-# mask hides the text of every quoted value with no spaces in it, which is
-# how keys and tokens look, so a secret the tracking above missed is still
-# not printed. Quoted text with spaces, such as a message, is kept.
-function mask(s,   out, m) {
-  out = ""
-  while (match(s, /"([^"\\]|\\.)*"/)) {
-    m = substr(s, RSTART, RLENGTH)
-    if (RLENGTH > 2 && m !~ /[[:space:]]/) m = "\"***\""
-    out = out substr(s, 1, RSTART - 1) m
-    s = substr(s, RSTART + RLENGTH)
-  }
-  if (match(s, /"[^"[:space:]]+/)) s = substr(s, 1, RSTART) "***"
-  return out s
-}
-function show(file, line, text, h) {
-  if (h) return sprintf("`%s:%d` (line not shown, it may hold a secret)", file, line)
-  sub(/^[[:space:]]+/, "", text)
-  return sprintf("`%s:%d` %s", file, line, substr(mask(text), 1, 140))
 }'
 secret_env() {  # secret_env <command...>: runs it with the secret patterns set
   SECRET_KEY_RE="$SECRET_KEY_RE" SECRET_DECL_RE="$SECRET_DECL_RE" SECRET_VALUE_RE="$SECRET_VALUE_RE" "$@"
 }
 
 # -------------------------------------------------------------------- the rules
-# rule <output file> <extended regex | SECRET> [skip-comments]
-# Matches added lines in Swift files and writes "`file:line` code", or only
-# "`file:line`" for a line that may hold a secret. SECRET runs the secrets rule.
+# Every hit is written as "`file:line`" and nothing else. The rule's own
+# heading and advice say what was found, so no text from the line is printed.
+# rule <output file> <extended regex> [skip-comments]
+# Matches added lines in Swift files.
 rule() {
-  RE="$2" SKIP="${3:-yes}" secret_env awk -F'\t' "$AWK_CODE
-$AWK_SHOW"'
-    ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
+  RE="$2" SKIP="${3:-yes}" awk -F'\t' "$AWK_CODE"'
+    $1 == "A" && $2 ~ /\.swift$/ {
       text = code($0)
-      h = hidden($2, $3, text)
-      if ($1 == "C") next
       if (ENVIRON["SKIP"] == "yes" && text ~ /^[[:space:]]*\/\//) next
-      if (ENVIRON["RE"] == "SECRET") { if (secretdecl(text)) print show($2, $3, text, h) }
-      else if (text ~ ENVIRON["RE"]) print show($2, $3, text, h)
+      if (text ~ ENVIRON["RE"]) printf "`%s:%d`\n", $2, $3
     }
   ' "$TMP/lines.tsv" > "$1"
 }
@@ -357,8 +333,8 @@ in_preview() {  # in_preview <file> <line>: prints 1 if the line is in a preview
 : > "$TMP/r-forced-tests.txt"
 : > "$TMP/b-forced.txt"
 while IFS= read -r hit; do
-  f="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)` .*/\1/')"
-  n="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)` .*/\2/')"
+  f="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)`$/\1/')"
+  n="$(printf '%s\n' "$hit" | sed -E 's/^`(.*):([0-9]+)`$/\2/')"
   if printf '%s\n' "$f" | grep -qE '(Tests?/|Tests?[.]swift$|Preview Content/)' \
      || [ "$(in_preview "$f" "$n")" = 1 ]; then
     printf '%s\n' "$hit" >> "$TMP/r-forced-tests.txt"
@@ -377,26 +353,39 @@ rule "$TMP/r-debug.txt"       '(^|[^A-Za-z0-9_.])(print|debugPrint|dump|NSLog)[(
 rule "$TMP/r-todo.txt"        'TODO|FIXME|HACK' no
 rule "$TMP/r-fatal.txt"       'fatalError[(]|preconditionFailure[(]'
 rule "$TMP/r-sleep.txt"       'Task[.]sleep|Thread[.]sleep|(^|[^A-Za-z0-9_.])u?sleep[(]'
-rule "$TMP/r-secrets.txt"     SECRET no
+
+# Possible secrets: a secret-named key given a literal value, a value shaped
+# like a credential, and every line with text that a secret-named line carries
+# on: a line inside its multi-line literal, or a line of its expression or body
+# that holds a quote. Comment lines count too.
+secret_env awk -F'\t' "$AWK_CODE
+$AWK_SECRET"'
+  ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
+    text = code($0)
+    h = track($2, $3, text)
+    if ($1 != "A") next
+    if (secretdecl(text) || (h && text ~ /[A-Za-z0-9]/ && (hwas == 2 || index(text, "\""))))
+      printf "`%s:%d`\n", $2, $3
+  }
+' "$TMP/lines.tsv" > "$TMP/r-secrets.txt"
 
 # Possible force unwraps: an identifier, ")" or "]" followed by "!" that is not
 # "!=". try! and as! are reported separately, so they are removed first.
-secret_env awk -F'\t' "$AWK_CODE
-$AWK_SHOW"'
-  ($1 == "A" || $1 == "C") && $2 ~ /\.swift$/ {
+awk -F'\t' "$AWK_CODE"'
+  $1 == "A" && $2 ~ /\.swift$/ {
     text = code($0)
-    h = hidden($2, $3, text)
-    if ($1 == "C") next
     if (text ~ /^[[:space:]]*\/\//) next
     probe = text
     gsub(/try!/, "try", probe)
     gsub(/as!/, "as", probe)
-    if (probe ~ /[]A-Za-z0-9_)]!([^="]|$)/) print show($2, $3, text, h)
+    if (probe ~ /[]A-Za-z0-9_)]!([^="]|$)/) printf "`%s:%d`\n", $2, $3
   }
 ' "$TMP/lines.tsv" > "$TMP/r-unwrap.txt"
 
 # Functions removed from test files whose name does not reappear in the same
-# file. A test that was only edited keeps its name, so it is not listed.
+# file. A test that was only edited keeps its name, so it is not listed. The
+# name is used only to compare: each one is listed by its line before the
+# change, so no text from the file is printed.
 awk -F'\t' "$AWK_CODE"'
   function fname(s,   m) {
     if (match(s, /func[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/)) {
@@ -410,12 +399,12 @@ awk -F'\t' "$AWK_CODE"'
   $2 !~ /Tests?\// && $2 !~ /Tests?\.swift$/ { next }
   { name = fname(code($0)); if (name == "") next }
   $1 == "A" { added[$2 SUBSEP name] = 1; next }
-  $1 == "D" { removed[++count] = $2 SUBSEP name }
+  $1 == "D" { removed[++count] = $2 SUBSEP name; was[count] = $3 }
   END {
     for (i = 1; i <= count; i++) {
       if (!(removed[i] in added)) {
         split(removed[i], parts, SUBSEP)
-        printf "`%s` func %s\n", parts[1], parts[2]
+        printf "`%s`, line %d before this change\n", parts[1], was[i]
       }
     }
   }
@@ -485,6 +474,9 @@ if [ "$files_changed" -eq 0 ]; then
   exit 0
 fi
 
+echo "Each hit is a file and line. The audit never prints the text of a line, so open each one to read it."
+echo
+
 if [ "$added" -gt 150 ]; then
   echo "Note: $added added Swift lines is larger than one slice. If this is a single slice, consider splitting it."
   echo
@@ -499,7 +491,7 @@ if [ "$blockers" -gt 0 ]; then
   section "Forced try or cast" "$TMP/b-forced.txt" "A failure here is a crash. Handle the error or prove the invariant in a comment."
   section "Lint suppressions" "$TMP/b-lint.txt" "A rule was switched off. Fix the code or justify it."
   section "Tests disabled or skipped" "$TMP/b-disabled.txt" "Never disable a test to get to green."
-  section "Test functions removed" "$TMP/b-removed-tests.txt" "These functions were deleted from test files and do not reappear there. If a test was renamed or moved, say so."
+  section "Test functions removed" "$TMP/b-removed-tests.txt" "A function was deleted from a test file at this line and its name does not reappear there. If a test was renamed or moved, say so."
 fi
 
 if [ "$review" -gt 0 ]; then
@@ -513,7 +505,7 @@ if [ "$review" -gt 0 ]; then
   section "TODO, FIXME, HACK" "$TMP/r-todo.txt" "Finish it, or move it to the Follow-ups list in the report."
   section "fatalError and preconditionFailure" "$TMP/r-fatal.txt" "Confirm this state is truly unreachable."
   section "Sleeps" "$TMP/r-sleep.txt" "In tests this makes them slow and flaky. Inject a clock or await the real condition."
-  section "Possible secrets in source" "$TMP/r-secrets.txt" "Shown by file and line only. Secrets belong in the Keychain or configuration, not in source."
+  section "Possible secrets in source" "$TMP/r-secrets.txt" "Secrets belong in the Keychain or configuration, not in source. In the report, name the file and line only, never the value."
 fi
 
 if [ "$filenotes" -gt 0 ]; then

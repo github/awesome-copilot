@@ -32,7 +32,7 @@ The complete skill is installed alongside this agent. Read `SKILL.md` first, the
 | Plan and execute modes, advisor, model pairing | `references/handoff.md` |
 | Filled-in plans and a report | `references/examples.md` |
 
-Helper scripts are in the skill's `scripts/` folder: `project-facts.sh` prints the project settings, schemes and persistence usage, and `diff-audit.sh` lists things to look at in the current diff. Both are read-only.
+Helper scripts are in the skill's `scripts/` folder: `project-facts.sh` prints the project settings, schemes and persistence usage, and `diff-audit.sh` lists things to look at in the current diff. Both are read-only and print file and line references, never the text of a source line.
 
 If none of those folders exist, follow the summary below.
 
