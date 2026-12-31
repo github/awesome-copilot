@@ -289,6 +289,23 @@ class ScanTests(unittest.TestCase):
             self.assertNotIn(value, evidence)
         self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
 
+    def test_secret_redaction_handles_commas_and_http_credentials(self) -> None:
+        values = (
+            "correct,horse",
+            "alice:basic-secret",
+            "bob:url-secret",
+        )
+        evidence = preflight.sanitize_evidence(
+            "curl -u alice:basic-secret "
+            "https://bob:url-secret@example.com/repo "
+            "python3 demo.py --password=correct,horse",
+            500,
+        )
+
+        for value in values:
+            self.assertNotIn(value, evidence)
+        self.assertGreaterEqual(evidence.count("[REDACTED]"), len(values))
+
     def test_markdown_heading_parser_avoids_trailing_whitespace_backtracking(self) -> None:
         noisy = "# a" + (" " * 20_000) + "z"
         headings = preflight.markdown_headings(noisy + "\n# Title ###\n")
@@ -301,6 +318,24 @@ class ScanTests(unittest.TestCase):
 
     def test_unclosed_markdown_image_markers_do_not_count_as_visuals(self) -> None:
         self.assertFalse(preflight.has_non_badge_visual("![" * 5000, []))
+
+    def test_broken_markdown_and_incomplete_html_images_do_not_count(self) -> None:
+        files = ["docs/demo.svg"]
+
+        self.assertFalse(
+            preflight.has_non_badge_visual("![Output](docs/demo.svg", files)
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                '![Output](docs/demo.svg "Real demo")', files
+            )
+        )
+        self.assertFalse(preflight.has_non_badge_visual("<img" * 5000, files))
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                '<img alt="Output" src="docs/demo.svg">', files
+            )
+        )
 
     def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
         token = "ghp_" + ("A" * 24)
@@ -406,6 +441,143 @@ class ScanTests(unittest.TestCase):
                 signal for signal in report["signals"] if signal["id"] == "metadata"
             )
             self.assertEqual(metadata["status"], "pass")
+
+    def test_toml_metadata_requires_string_values(self) -> None:
+        fixtures = (
+            "[project]\nname = false\ndescription = 123\n",
+            "[project]\nname = 123\ndescription = false\n",
+            '[project]\nname = ["sample"]\ndescription = "Real description."\n',
+            '[project]\nname = "sample"\ndescription = { text = "Real description." }\n',
+            '[project]\nname = "sample"\ndescription = """"""\n',
+        )
+        for content in fixtures:
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, "pyproject.toml", content)
+                report = preflight.scan(root)
+                metadata = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "metadata"
+                )
+                self.assertEqual(metadata["status"], "warn")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "pyproject.toml",
+                "[project]\nname = 'sample'\n"
+                "description = '''A real multiline description.'''\n",
+            )
+            report = preflight.scan(root)
+            metadata = next(
+                signal for signal in report["signals"] if signal["id"] == "metadata"
+            )
+            self.assertEqual(metadata["status"], "pass")
+
+    def test_frontmatter_requires_nonempty_string_values(self) -> None:
+        invalid_values = ("null", "~", "false", "true", '""', "''", "[]", "{}")
+        for value in invalid_values:
+            with self.subTest(value=value):
+                meta = preflight.frontmatter(
+                    f"---\nname: demo\ndescription: {value}\n---\n"
+                )
+                self.assertEqual(meta.get("description", ""), "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "SKILL.md",
+                "---\nname: demo\ndescription: |\n  \n---\n",
+            )
+            metadata = next(
+                signal
+                for signal in preflight.scan(root)["signals"]
+                if signal["id"] == "metadata"
+            )
+            self.assertEqual(metadata["status"], "warn")
+
+        meta = preflight.frontmatter(
+            "---\nname: demo\ndescription: |\n"
+            "  Review a repository before launch.\n---\n"
+        )
+        self.assertEqual(meta["description"], "Review a repository before launch.")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires os.mkfifo")
+    def test_special_files_are_not_collected_or_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            os.mkfifo(root / "README.md")
+
+            files = preflight.collect_files(root)
+            report = preflight.scan(root)
+
+        self.assertNotIn("README.md", files)
+        self.assertEqual(report["score"], 0)
+
+    def test_relative_executable_path_counts_as_runnable_command(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Relative CLI\n\n"
+                "Relative CLI explains a repository-local command for a visitor "
+                "who is trying the project for the first time.\n\n"
+                "## Quickstart\n\n"
+                "```bash\n./scripts/demo.sh --help\n```\n",
+            )
+            report = preflight.scan(root)
+
+        runnable = next(s for s in report["signals"] if s["id"] == "runnable_command")
+        self.assertEqual(runnable["status"], "pass")
+        self.assertEqual(runnable["points"], 8)
+        self.assertIn("./scripts/demo.sh --help", runnable["evidence"])
+
+    def test_workflow_detection_requires_command_and_reports_matching_file(self) -> None:
+        empty_workflows = (
+            "jobs:\n  test:\n    steps:\n      - run: # TODO\n",
+            'jobs:\n  test:\n    steps:\n      - run: ""\n',
+            "jobs:\n  test:\n    steps:\n      - run: ''\n",
+            "jobs:\n  test:\n    steps:\n      - run: null\n",
+            "jobs:\n  test:\n    steps:\n      - run: |\n          # comment only\n",
+        )
+        for workflow in empty_workflows:
+            with self.subTest(workflow=workflow):
+                self.assertFalse(preflight.workflow_has_runnable_step(workflow))
+
+        runnable_workflows = (
+            "jobs:\n  test:\n    steps:\n      - run: echo ready\n",
+            'jobs:\n  test:\n    steps:\n      - run: "echo ready"\n',
+            "jobs:\n  test:\n    steps:\n      - run: |\n          echo ready\n",
+            "jobs:\n  test:\n    steps:\n      - run: >-\n          echo ready\n",
+        )
+        for workflow in runnable_workflows:
+            with self.subTest(workflow=workflow):
+                self.assertTrue(preflight.workflow_has_runnable_step(workflow))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                ".github/workflows/a-reusable.yml",
+                "name: reusable\non: [push]\njobs:\n  call:\n"
+                "    uses: example/repo/.github/workflows/ci.yml@main\n",
+            )
+            write(
+                root,
+                ".github/workflows/b-test.yml",
+                "name: test\non: [push]\njobs:\n  test:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo ready\n",
+            )
+            report = preflight.scan(root)
+
+        ci = next(signal for signal in report["signals"] if signal["id"] == "ci")
+        self.assertEqual(ci["status"], "pass")
+        self.assertEqual(ci["evidence"], ".github/workflows/b-test.yml")
 
     def test_nested_license_does_not_mask_a_missing_root_license(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

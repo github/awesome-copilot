@@ -15,6 +15,7 @@ import json
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -54,8 +55,11 @@ COMMAND_HINT = re.compile(
     r"(?m)^[^\S\r\n]*(?:\$[^\S\r\n]*)?(?:python3?|pipx?|uv|npm|npx|pnpm|yarn|bun|cargo|go|"
     r"make|docker|git|curl|brew|apt|winget|deno|just)\b"
 )
-WORKFLOW_RUN = re.compile(
-    r"(?m)^[^\S\r\n]*(?:-[^\S\r\n]*)?run:[^\S\r\n]*\S"
+WORKFLOW_RUN_KEY = re.compile(
+    r"^(?P<indent>[^\S\r\n]*)(?:-[^\S\r\n]+)?(?P<key>run):(?P<value>.*)$"
+)
+BLOCK_SCALAR = re.compile(
+    r"^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)[^\S\r\n]*(?:#.*)?$"
 )
 TEST_COMMAND = re.compile(
     r"(?im)\b(?:pytest|python3?\s+-m\s+unittest|npm\s+test|pnpm\s+test|"
@@ -65,7 +69,7 @@ TEST_COMMAND = re.compile(
 SECRET_NAMES = (
     r"(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
 )
-SECRET_VALUE = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s"',;]+)"""
+SECRET_VALUE = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s"']+)"""
 SECRET_PATTERNS = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{20,})\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
@@ -78,6 +82,13 @@ SECRET_PATTERNS = (
     ),
     re.compile(
         rf"(?i)(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"
+    ),
+    re.compile(
+        r"(?i)((?:^|[\s])(?:-u|--(?:proxy-)?user)(?:=|[^\S\r\n]+))"
+        r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"']+)"""
+    ),
+    re.compile(
+        r"(?i)\b((?:https?|ssh|git|ftp)://[^/\s\"']*:[^/\s\"']+)(?=@)"
     ),
     re.compile(
         r"(?i)([?&](?:access_token|token|key|secret|password)=)"
@@ -100,6 +111,8 @@ class Signal:
 
 def read_text(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return ""
         with path.open("rb") as handle:
             data = handle.read(max(0, limit))
     except OSError:
@@ -130,7 +143,11 @@ def collect_files(root: Path) -> list[str]:
         )
         for name in sorted(names):
             path = Path(current) / name
-            if path.is_symlink():
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if not stat.S_ISREG(mode):
                 continue
             try:
                 relative = path.relative_to(root).as_posix()
@@ -148,18 +165,112 @@ def first_match(files: Iterable[str], predicate) -> Optional[str]:
     return next((name for name in files if predicate(name)), None)
 
 
+def _plain_yaml_value(raw: str) -> str:
+    value = raw.lstrip(" \t").rstrip()
+    if not value or value.startswith("#"):
+        return ""
+    if value[0] in "[{":
+        return ""
+    for index, character in enumerate(value):
+        if character == "#" and (index == 0 or value[index - 1].isspace()):
+            value = value[:index].rstrip()
+            break
+    lowered = value.lower()
+    if lowered in {
+        "null",
+        "~",
+        "true",
+        "false",
+        ".nan",
+        ".inf",
+        "-.inf",
+        "+.inf",
+    }:
+        return ""
+    if re.fullmatch(
+        r"[-+]?(?:0|[1-9][0-9_]*)(?:\.[0-9_]+)?(?:[eE][-+]?[0-9_]+)?",
+        value,
+    ):
+        return ""
+    return value
+
+
+def _yaml_scalar_value(raw: str) -> str:
+    raw = raw.lstrip(" \t")
+    if not raw or raw.startswith("#"):
+        return ""
+    if raw.startswith('"'):
+        escaped = False
+        for index in range(1, len(raw)):
+            character = raw[index]
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                fragment = raw[: index + 1]
+                try:
+                    decoded = json.loads(fragment)
+                except ValueError:
+                    decoded = fragment[1:-1]
+                return decoded if isinstance(decoded, str) and decoded.strip() else ""
+        return ""
+    if raw.startswith("'"):
+        index = 1
+        while index < len(raw):
+            if raw[index] == "'":
+                if index + 1 < len(raw) and raw[index + 1] == "'":
+                    index += 2
+                    continue
+                value = raw[1:index].replace("''", "'")
+                return value if value.strip() else ""
+            index += 1
+        return ""
+    return _plain_yaml_value(raw)
+
+
 def frontmatter(text: str) -> dict[str, str]:
-    if not text.startswith("---\n"):
+    lines = text.splitlines()
+    if not lines or not re.fullmatch(r"---[ \t]*", lines[0]):
         return {}
-    end = text.find("\n---", 4)
-    if end < 0:
+    end = next(
+        (
+            index
+            for index in range(1, len(lines))
+            if re.fullmatch(r"---[ \t]*", lines[index])
+        ),
+        None,
+    )
+    if end is None:
         return {}
     meta: dict[str, str] = {}
-    for line in text[4:end].splitlines():
+    index = 1
+    while index < end:
+        line = lines[index]
         if ":" not in line or line.startswith((" ", "\t")):
+            index += 1
             continue
         key, value = line.split(":", 1)
-        meta[key.strip().lower()] = value.strip().strip("\"'").strip()
+        raw_value = value.strip()
+        if BLOCK_SCALAR.fullmatch(raw_value):
+            block: list[str] = []
+            index += 1
+            while index < end:
+                candidate = lines[index]
+                if candidate.strip() and not candidate.startswith((" ", "\t")):
+                    break
+                block.append(candidate)
+                index += 1
+            nonempty = [item for item in block if item.strip()]
+            if nonempty:
+                indent = min(len(item) - len(item.lstrip(" \t")) for item in nonempty)
+                parsed = "\n".join(item[indent:] for item in block).strip()
+            else:
+                parsed = ""
+            meta[key.strip().lower()] = parsed
+            continue
+        meta[key.strip().lower()] = _yaml_scalar_value(raw_value)
+        index += 1
     return meta
 
 
@@ -242,22 +353,40 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
             and relative in local_files
         )
 
-    markdown_images = re.findall(r"!\[([^\[\]]*)\]\(([^)\s]+)", text)
-    for alt, url in markdown_images:
+    markdown_images = re.findall(
+        r"""!\[([^\[\]]*)\]\([ \t]*
+        (?:
+            <([^>\r\n]+)>
+            |
+            ([^()\s]+)
+        )
+        (?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?
+        [ \t]*\)""",
+        text,
+        flags=re.VERBOSE,
+    )
+    for alt, angle_url, plain_url in markdown_images:
+        url = angle_url or plain_url
         marker = (alt + " " + url).lower()
         is_badge = any(
             word in marker for word in ("badge", "shield", "build-status", "coverage")
         )
         if not is_badge and usable(url):
             return True
-    html_images = re.findall(r"<img\b[^>]*\bsrc=[\"']([^\"']+)", text, flags=re.IGNORECASE)
-    return any(
-        not any(
-            word in url.lower() for word in ("badge", "shield", "build-status", "coverage")
+    for tag in re.findall(r"<img\b[^<>]*>", text, flags=re.IGNORECASE):
+        source = re.search(
+            r"""\bsrc[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""",
+            tag,
+            flags=re.IGNORECASE,
         )
-        and usable(url)
-        for url in html_images
-    )
+        if not source:
+            continue
+        url = next(group for group in source.groups() if group is not None)
+        if not any(
+            word in url.lower() for word in ("badge", "shield", "build-status", "coverage")
+        ) and usable(url):
+            return True
+    return False
 
 
 def nonempty_json_fields(data: object, fields: tuple[str, ...]) -> bool:
@@ -272,13 +401,46 @@ def nonempty_json_fields(data: object, fields: tuple[str, ...]) -> bool:
 
 def toml_has_nonempty_field(text: str, field: str) -> bool:
     pattern = re.compile(
-        rf"""(?mi)^[^\S\r\n]*{re.escape(field)}[^\S\r\n]*=[^\S\r\n]*"""
-        r"""(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s#]+))"""
+        rf"(?m)^[ \t]*{re.escape(field)}[ \t]*=[ \t]*(.*)$"
     )
     for match in pattern.finditer(text):
-        value = next((group for group in match.groups() if group is not None), "")
-        if value.strip():
-            return True
+        raw = match.group(1).lstrip()
+        if raw.startswith(('"""', "'''")):
+            delimiter = raw[:3]
+            remainder = raw[3:]
+            if delimiter in remainder:
+                value = remainder.split(delimiter, 1)[0]
+            else:
+                tail = text[match.end() :]
+                closing = tail.find(delimiter)
+                if closing < 0:
+                    continue
+                value = remainder + ("\n" if remainder else "") + tail[:closing]
+            if value.strip():
+                return True
+        elif raw.startswith('"'):
+            escaped = False
+            closing = None
+            for index in range(1, len(raw)):
+                if escaped:
+                    escaped = False
+                elif raw[index] == "\\":
+                    escaped = True
+                elif raw[index] == '"':
+                    closing = index
+                    break
+            if closing is not None:
+                fragment = raw[: closing + 1]
+                try:
+                    value = json.loads(fragment)
+                except ValueError:
+                    value = fragment[1:-1]
+                if isinstance(value, str) and value.strip():
+                    return True
+        elif raw.startswith("'"):
+            closing = raw.find("'", 1)
+            if closing >= 0 and raw[1:closing].strip():
+                return True
     return False
 
 
@@ -412,11 +574,15 @@ def command_line(body: str, require_known_command: bool) -> Optional[str]:
             if COMMAND_HINT.match(line):
                 return line
             continue
-        match = re.match(r"^([A-Za-z][A-Za-z0-9_.+-]*)(?:\s+(.+))?$", line)
+        match = re.match(
+            r"^(?P<executable>[A-Za-z][A-Za-z0-9_.+-]*|(?:\.{1,2}/)[^\s]+)"
+            r"(?:\s+(?P<arguments>.+))?$",
+            line,
+        )
         if not match:
             continue
-        executable = match.group(1)
-        arguments = (match.group(2) or "").strip()
+        executable = match.group("executable")
+        arguments = (match.group("arguments") or "").strip()
         if executable.lower() in shell_keywords or not arguments:
             continue
         return line
@@ -433,6 +599,33 @@ def first_runnable_command(blocks: Iterable[str]) -> Optional[str]:
         if found:
             return found
     return None
+
+
+def workflow_has_runnable_step(text: str) -> bool:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        match = WORKFLOW_RUN_KEY.match(line)
+        if not match:
+            continue
+        raw_value = match.group("value").lstrip(" \t")
+        if BLOCK_SCALAR.fullmatch(raw_value):
+            key_column = match.start("key")
+            cursor = index + 1
+            while cursor < len(lines):
+                candidate = lines[cursor]
+                if not candidate.strip():
+                    cursor += 1
+                    continue
+                indent = len(candidate) - len(candidate.lstrip(" \t"))
+                if indent <= key_column:
+                    break
+                content = candidate.strip()
+                if content and not content.startswith("#"):
+                    return True
+                cursor += 1
+        elif _yaml_scalar_value(raw_value):
+            return True
+    return False
 
 
 def license_kind(text: str) -> Optional[str]:
@@ -628,9 +821,12 @@ def scan(root: Path) -> dict:
 
     # 7. CI automation (8)
     workflows = [p for p in files if p.startswith(".github/workflows/") and p.lower().endswith((".yml", ".yaml"))]
-    workflow_text = "\n".join(read_text(root / p) for p in workflows)
-    if workflows and WORKFLOW_RUN.search(workflow_text):
-        add("ci", "Proof", "CI workflow", "pass", 8, 8, workflows[0], "")
+    runnable_workflow = next(
+        (path for path in workflows if workflow_has_runnable_step(read_text(root / path))),
+        None,
+    )
+    if runnable_workflow:
+        add("ci", "Proof", "CI workflow", "pass", 8, 8, runnable_workflow, "")
     elif workflows:
         add("ci", "Proof", "CI workflow", "warn", 4, 8, workflows[0], "Add a meaningful test or build step to the workflow.")
     else:
