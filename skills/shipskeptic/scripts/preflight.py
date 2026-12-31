@@ -25,7 +25,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.13"
+VERSION = "0.4.14"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -122,7 +122,7 @@ SECRET_PATTERNS = (
     ),
     (
         re.compile(
-            rf"""(?i)(?<![A-Za-z0-9-])([\"']?(?:--?)?{SECRET_NAMES}[\"']?"""
+            rf"""(?i)(?<![A-Za-z0-9_-])([\"']?(?:--?)?{SECRET_NAMES}[\"']?"""
             rf"""[^\S\r\n]*[:=][^\S\r\n]*)"""
             rf"""{SECRET_VALUE}"""
         ),
@@ -130,7 +130,7 @@ SECRET_PATTERNS = (
     ),
     (
         re.compile(
-            rf"""(?i)(?<![A-Za-z0-9-])(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
+            rf"""(?i)(?<![A-Za-z0-9_-])(--?{SECRET_NAMES}[^\S\r\n]+){SECRET_VALUE}"""
         ),
         r"\1[REDACTED]",
     ),
@@ -160,11 +160,11 @@ CONTROL_CHARACTERS = re.compile(
 SECRET_ARGUMENT_PREFIX = re.compile(
     rf"""(?ix)
     (?P<prefix>
-        (?<![A-Za-z0-9-])[\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![A-Za-z0-9_-])[\"']?--?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
-        (?<![A-Za-z0-9-])--?{SECRET_NAMES}\s+
+        (?<![A-Za-z0-9_-])--?{SECRET_NAMES}\s+
         |
-        (?<![A-Za-z0-9-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
+        (?<![A-Za-z0-9_-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
         [?&](?:access_token|token|key|secret|password|auth|sig|signature|
         x-amz-signature|x-amz-credential|x-amz-security-token|
@@ -205,7 +205,7 @@ WGET_CREDENTIAL_OPTION = re.compile(
     )"""
 )
 NPM_AUTH_TOKEN_OPTION = re.compile(
-    r"""(?ix)(?<![\w:/-])(//registry[^\s"'`]*:_authToken)(?:[ \t]*=[ \t]*|[ \t]+)"""
+    r"""(?ix)(?<![\w:/-])(//[^\s"'`]*:_authToken)(?:[ \t]*=[ \t]*|[ \t]+)"""
 )
 DOCKER_PASSWORD_OPTION = re.compile(
     r"""(?ix)(?<![\w-])(?:
@@ -549,8 +549,18 @@ def _redact_option_values(
     pieces: list[str] = []
     cursor = 0
     search_cursor = 0
+    context_cursor = 0
+    outer_quote = ""
     changed = False
     while search_cursor < len(segment):
+        outer_quote = _advance_shell_quote_context(
+            segment,
+            context_cursor,
+            search_cursor,
+            outer_quote,
+            depth=depth + 1,
+        )
+        context_cursor = search_cursor
         match = pattern.search(segment, search_cursor)
         if not match:
             break
@@ -562,8 +572,13 @@ def _redact_option_values(
             while value_start < len(segment) and segment[value_start] in " \t":
                 value_start += 1
         outer_quote = _advance_shell_quote_context(
-            segment, 0, value_start, depth=depth + 1
+            segment,
+            context_cursor,
+            value_start,
+            outer_quote,
+            depth=depth + 1,
         )
+        context_cursor = value_start
         value_end, complete = _consume_shell_argument_checked(
             segment, value_start, outer_quote, depth=depth + 1
         )
@@ -749,6 +764,31 @@ def _redact_decoded_sensitive_options(
             next_start, next_end, _ = records[index + 1]
             edits.append((next_start, next_end, "[REDACTED]"))
             consumed.add(index + 1)
+    if not edits:
+        return segment
+    return _apply_text_edits(segment, edits)
+
+
+def _redact_decoded_sensitive_assignments(
+    segment: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(segment, depth)
+    if records is None:
+        return None
+    edits: list[tuple[int, int, str]] = []
+    for start, end, decoded in records:
+        if "=" not in decoded:
+            continue
+        name, value = decoded.split("=", 1)
+        if not value or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            continue
+        if not SECRET_NAME_ONLY.fullmatch(name):
+            continue
+        raw = segment[start:end]
+        span_start, span_end, replacement = _redaction_span_for_word_value(
+            raw, len(name) + 1
+        )
+        edits.append((start + span_start, start + span_end, replacement))
     if not edits:
         return segment
     return _apply_text_edits(segment, edits)
@@ -997,6 +1037,13 @@ def _command_token(
                 set(),
                 {"-p", "-v", "-V", "--help", "--version"},
             )
+        elif command == "exec":
+            next_index = _skip_wrapper_options(
+                words,
+                index + 1,
+                {"-a"},
+                {"-c", "-l"},
+            )
         elif command == "xargs":
             next_index = _skip_wrapper_options(
                 words, index + 1, xargs_arguments, xargs_flags
@@ -1036,12 +1083,26 @@ def _apply_text_edits(
     return "".join(pieces)
 
 
+def _option_word_value_start(raw: str, value_start: int) -> int:
+    quote = _advance_shell_quote_context(raw, 0, value_start)
+    if quote and value_start > 0 and raw[value_start - 1] == quote:
+        if (
+            quote == "'"
+            and value_start > 1
+            and raw[value_start - 2] == "$"
+        ):
+            return value_start - 2
+        return value_start - 1
+    return value_start
+
+
 def _redact_option_word_values(
     segment: str,
     long_options: set[str],
     short_options: set[str],
     short_value_options: set[str] = set(),
     depth: int = 0,
+    short_attached_only: set[str] = set(),
 ) -> Optional[str]:
     records = _shell_word_records(segment, depth)
     if records is None:
@@ -1067,20 +1128,10 @@ def _redact_option_word_values(
                 if separator:
                     value_index = len(option) + 1
                     if value_index < len(decoded):
-                        value_start = starts[value_index]
-                        if (
-                            value_start > 0
-                            and segment[start + value_start - 1] in {"'", '"'}
-                        ):
-                            value_start -= 1
-                        elif (
-                            value_start > 1
-                            and segment[
-                                start + value_start - 2 : start + value_start
-                            ]
-                            == "$'"
-                        ):
-                            value_start -= 2
+                        value_start = _option_word_value_start(
+                            segment[start:end],
+                            starts[value_index],
+                        )
                         edits.append(
                             (
                                 start + value_start,
@@ -1102,22 +1153,10 @@ def _redact_option_word_values(
                         if decoded[value_index] == "=":
                             value_index += 1
                         if value_index < len(decoded):
-                            value_start = starts[value_index]
-                            if (
-                                value_start > 0
-                                and segment[
-                                    start + value_start - 1
-                                ] in {"'", '"'}
-                            ):
-                                value_start -= 1
-                            elif (
-                                value_start > 1
-                                and segment[
-                                    start + value_start - 2 : start + value_start
-                                ]
-                                == "$'"
-                            ):
-                                value_start -= 2
+                            value_start = _option_word_value_start(
+                                segment[start:end],
+                                starts[value_index],
+                            )
                             edits.append(
                                 (
                                     start + value_start,
@@ -1125,7 +1164,10 @@ def _redact_option_word_values(
                                     "[REDACTED]",
                                 )
                             )
-                    elif index + 1 < len(records):
+                    elif (
+                        option not in short_attached_only
+                        and index + 1 < len(records)
+                    ):
                         next_start, next_end, _ = records[index + 1]
                         edits.append((next_start, next_end, "[REDACTED]"))
                         consumed.add(index + 1)
@@ -1255,6 +1297,10 @@ def _redact_shell_command_string(
 def _redact_command_segment(segment: str, depth: int = 0) -> str:
     if depth >= MAX_SHELL_DEPTH:
         return _whole_segment_redaction(segment)
+    assignment_redacted = _redact_decoded_sensitive_assignments(segment, depth + 1)
+    if assignment_redacted is None:
+        return _whole_segment_redaction(segment)
+    segment = assignment_redacted
     token = _command_token(segment, depth)
     if token is None:
         return _whole_segment_redaction(segment)
@@ -1330,11 +1376,27 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         if redacted is None:
             return _whole_segment_redaction(segment)
         return prefix + redacted
-    if command.startswith(("mysql", "mariadb")):
-        mysql_password = re.compile(r"(?<![\w-])-p(?=[^\s])")
-        return prefix + _redact_option_values(
-            generic_redacted, mysql_password, depth + 1
+    if command == "sshpass":
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            set(),
+            {"p"},
+            depth=depth + 1,
         )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command.startswith(("mysql", "mariadb")):
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            set(),
+            {"p"},
+            depth=depth + 1,
+            short_attached_only={"p"},
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
     return prefix + generic_redacted
 
 
@@ -1366,13 +1428,19 @@ def _uses_password_stdin(
             if _uses_password_stdin(inner, depth=depth + 1):
                 return True
         return False
-    if command not in {"docker", "podman"}:
-        return False
     records = _shell_word_records(command_text, depth)
     if records is None:
         return True
     words = [record[2].lower() for record in records]
-    return "login" in words and "--password-stdin" in words
+    if command in {"docker", "podman"}:
+        return "login" in words and "--password-stdin" in words
+    if command == "gh":
+        return (
+            "auth" in words
+            and "login" in words
+            and "--with-token" in words
+        )
+    return False
 
 
 def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
@@ -1464,6 +1532,91 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
     return segments
 
 
+def _shell_group_records(
+    text: str, depth: int = 0
+) -> list[tuple[int, int, Optional[int]]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return []
+    groups: list[list[Optional[int]]] = []
+    stack: list[tuple[str, int]] = []
+    delimiters = " \t\r\n;&|()"
+    index = 0
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            if index + 1 >= length:
+                break
+            index += 2
+            continue
+        if character == "$" and text.startswith("$'", index):
+            index, complete = _consume_quoted_shell(
+                text, index + 1, "'", ansi_c=True, depth=depth + 1
+            )
+            if not complete:
+                break
+            continue
+        if character == "$" and text.startswith("$(", index):
+            index, complete = _consume_command_substitution(
+                text, index, depth + 1
+            )
+            if not complete:
+                break
+            continue
+        if character in {"'", '"'}:
+            index, complete = _consume_quoted_shell(
+                text, index, character, depth=depth + 1
+            )
+            if not complete:
+                break
+            continue
+        if character == "`":
+            break
+        if text.startswith("<(", index) or text.startswith(">(", index):
+            index, complete = _consume_command_substitution(
+                text, index, depth + 1
+            )
+            if not complete:
+                break
+            continue
+        is_group_open = False
+        if character == "{":
+            previous_is_delimiter = (
+                index == 0 or text[index - 1] in delimiters
+            )
+            next_is_delimiter = (
+                index + 1 == length or text[index + 1] in delimiters
+            )
+            is_group_open = (
+                previous_is_delimiter
+                and next_is_delimiter
+                and not (index > 0 and text[index - 1] == "$")
+            )
+        elif character == "(":
+            is_group_open = not (
+                index > 0 and text[index - 1] in {"$", "<", ">"}
+            )
+        if is_group_open:
+            parent = stack[-1][1] if stack else None
+            group_id = len(groups)
+            groups.append([index, None, parent])
+            stack.append((character, group_id))
+            index += 1
+            continue
+        if character in {"}", ")"} and stack:
+            expected = "{" if character == "}" else "("
+            if stack[-1][0] == expected:
+                _, group_id = stack.pop()
+                groups[group_id][1] = index
+        index += 1
+    for _, group_id in stack:
+        groups[group_id][1] = length
+    return [
+        (int(opened), int(closed), parent)
+        for opened, closed, parent in groups
+    ]
+
+
 def _is_pipeline_separator(gap: str) -> bool:
     compact = re.sub(r"[\s{}()]+", "", gap)
     return compact in {"|", "|&"}
@@ -1539,20 +1692,50 @@ def _redact_command_credentials(text: str, depth: int = 0) -> str:
     if text == "[REDACTED]":
         return text
     segments = _command_segments(text, depth + 1)
+    groups = _shell_group_records(text, depth + 1)
+    segment_groups: list[list[int]] = []
+    group_members: dict[int, set[int]] = {}
+    for segment_index, (start, end) in enumerate(segments):
+        ancestry = [
+            group_id
+            for group_id, (opened, closed, _) in enumerate(groups)
+            if opened < start and end <= closed
+        ]
+        ancestry.sort(key=lambda group_id: groups[group_id][0])
+        segment_groups.append(ancestry)
+        for group_id in ancestry:
+            group_members.setdefault(group_id, set()).add(segment_index)
     whole_redactions: set[int] = set()
+    pending: list[int] = []
+
+    def add_redaction(index: int) -> None:
+        if index in whole_redactions:
+            return
+        whole_redactions.add(index)
+        pending.append(index)
+        for group_id in segment_groups[index]:
+            for member in group_members[group_id]:
+                if member not in whole_redactions:
+                    whole_redactions.add(member)
+                    pending.append(member)
+
     for index, (start, end) in enumerate(segments):
         segment = text[start:end]
-        if not _uses_password_stdin(
+        token = _command_token(segment, depth + 1)
+        if token is not None and not _uses_password_stdin(
             segment,
             depth=depth + 1,
         ):
             continue
-        whole_redactions.add(index)
+        add_redaction(index)
+
+    while pending:
+        index = pending.pop()
         previous = index - 1
         while previous >= 0 and _is_pipeline_separator(
             text[segments[previous][1] : segments[previous + 1][0]]
         ):
-            whole_redactions.add(previous)
+            add_redaction(previous)
             previous -= 1
 
     pieces: list[str] = []
@@ -1670,6 +1853,47 @@ def _open_anchored_directory(root: Path, parts: tuple[str, ...]) -> int:
     return descriptor
 
 
+def _open_anchored_subdirectory(
+    parent_descriptor: int, parts: tuple[str, ...]
+) -> int:
+    descriptor = parent_descriptor
+    owns_descriptor = False
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    for part in parts:
+        try:
+            next_descriptor = os.open(
+                part, flags, dir_fd=descriptor
+            )
+        except OSError as error:
+            if owns_descriptor:
+                os.close(descriptor)
+            if _is_transient_repository_error(error):
+                return -1
+            raise _repository_access_error(
+                "cannot open repository subdirectory", error
+            ) from error
+        if owns_descriptor:
+            os.close(descriptor)
+        descriptor = next_descriptor
+        owns_descriptor = True
+        try:
+            opened = os.fstat(descriptor)
+        except OSError as error:
+            os.close(descriptor)
+            raise _repository_access_error(
+                "cannot inspect repository subdirectory", error
+            ) from error
+        if not stat.S_ISDIR(opened.st_mode):
+            os.close(descriptor)
+            return -1
+    if not owns_descriptor:
+        raise RepositoryAccessError(
+            "cannot open repository subdirectory: invalid path"
+        )
+    return descriptor
+
+
 def _walk_regular_files(root: Path, relative: Union[str, Path]) -> list[str]:
     if not _supports_anchored_reads():
         return []
@@ -1695,6 +1919,35 @@ def _walk_regular_files_checked(
         os.close(descriptor)
 
 
+def _walk_regular_files_from_fd(
+    root_descriptor: int,
+    relative: Union[str, Path],
+    checked: bool = False,
+) -> list[str]:
+    parts = _relative_parts(relative)
+    if parts is None:
+        return []
+
+    def walk() -> list[str]:
+        _require_anchored_reads()
+        if not parts:
+            return _walk_regular_files_fd(root_descriptor, ())
+        descriptor = _open_anchored_subdirectory(root_descriptor, parts)
+        if descriptor < 0:
+            return []
+        try:
+            return _walk_regular_files_fd(descriptor, parts)
+        finally:
+            os.close(descriptor)
+
+    if checked:
+        return walk()
+    try:
+        return walk()
+    except RepositoryAccessError:
+        return []
+
+
 def _walk_regular_files_fd(
     descriptor: int,
     prefix: tuple[str, ...],
@@ -1703,85 +1956,124 @@ def _walk_regular_files_fd(
     found: list[str] = []
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    stack: list[tuple[int, tuple[str, ...], bool, bool]] = [
-        (descriptor, prefix, skip_dirs, False)
-    ]
-    owned_descriptors: set[int] = set()
+    frames: list[
+        tuple[int, list[str], int, tuple[str, ...], bool, bool]
+    ] = []
+
+    def push_frame(
+        current: int,
+        names: list[str],
+        current_prefix: tuple[str, ...],
+        current_skip_dirs: bool,
+        close_current: bool,
+    ) -> None:
+        frames.append(
+            (
+                current,
+                names,
+                0,
+                current_prefix,
+                current_skip_dirs,
+                close_current,
+            )
+        )
+
     try:
-        while stack:
-            current, current_prefix, current_skip_dirs, close_current = stack.pop()
-            owned_descriptors.discard(current)
-            try:
-                try:
-                    names = sorted(os.listdir(current))
-                except OSError as error:
-                    if close_current and _is_transient_repository_error(error):
-                        continue
-                    raise _repository_access_error(
-                        "cannot list repository directory", error
-                    ) from error
-                child_directories: list[
-                    tuple[int, tuple[str, ...], bool, bool]
-                ] = []
-                for name in names:
-                    if current_skip_dirs and name in SKIP_DIRS:
-                        continue
-                    try:
-                        info = os.stat(
-                            name, dir_fd=current, follow_symlinks=False
-                        )
-                    except OSError as error:
-                        if _is_transient_repository_error(error):
-                            continue
-                        raise _repository_access_error(
-                            "cannot inspect repository entry", error
-                        ) from error
-                    child = current_prefix + (name,)
-                    if stat.S_ISDIR(info.st_mode):
-                        child_descriptor = -1
-                        try:
-                            child_descriptor = os.open(
-                                name, flags, dir_fd=current
-                            )
-                            opened = os.fstat(child_descriptor)
-                        except OSError as error:
-                            if child_descriptor >= 0:
-                                os.close(child_descriptor)
-                            if _is_transient_repository_error(error):
-                                continue
-                            raise _repository_access_error(
-                                "cannot open repository directory", error
-                            ) from error
-                        if not stat.S_ISDIR(opened.st_mode):
-                            os.close(child_descriptor)
-                            continue
-                        child_directories.append(
-                            (child_descriptor, child, current_skip_dirs, True)
-                        )
-                        owned_descriptors.add(child_descriptor)
-                    elif stat.S_ISREG(info.st_mode):
-                        found.append("/".join(child))
-                stack.extend(reversed(child_directories))
-            finally:
+        try:
+            root_names = sorted(os.listdir(descriptor))
+        except OSError as error:
+            raise _repository_access_error(
+                "cannot list repository directory", error
+            ) from error
+        push_frame(descriptor, root_names, prefix, skip_dirs, False)
+        while frames:
+            (
+                current,
+                names,
+                name_index,
+                current_prefix,
+                current_skip_dirs,
+                close_current,
+            ) = frames[-1]
+            if name_index >= len(names):
+                frames.pop()
                 if close_current:
                     os.close(current)
+                continue
+
+            name = names[name_index]
+            frames[-1] = (
+                current,
+                names,
+                name_index + 1,
+                current_prefix,
+                current_skip_dirs,
+                close_current,
+            )
+            if current_skip_dirs and name in SKIP_DIRS:
+                continue
+            try:
+                info = os.stat(
+                    name, dir_fd=current, follow_symlinks=False
+                )
+            except OSError as error:
+                if _is_transient_repository_error(error):
+                    continue
+                raise _repository_access_error(
+                    "cannot inspect repository entry", error
+                ) from error
+            child = current_prefix + (name,)
+            if stat.S_ISDIR(info.st_mode):
+                child_descriptor = -1
+                try:
+                    child_descriptor = os.open(
+                        name, flags, dir_fd=current
+                    )
+                    opened = os.fstat(child_descriptor)
+                    child_names = sorted(os.listdir(child_descriptor))
+                except OSError as error:
+                    if child_descriptor >= 0:
+                        os.close(child_descriptor)
+                    if _is_transient_repository_error(error):
+                        continue
+                    raise _repository_access_error(
+                        "cannot open or list repository directory", error
+                    ) from error
+                if not stat.S_ISDIR(opened.st_mode):
+                    os.close(child_descriptor)
+                    continue
+                push_frame(
+                    child_descriptor,
+                    child_names,
+                    child,
+                    current_skip_dirs,
+                    True,
+                )
+            elif stat.S_ISREG(info.st_mode):
+                found.append("/".join(child))
     finally:
-        for pending_descriptor in owned_descriptors:
-            os.close(pending_descriptor)
+        for frame in frames:
+            if frame[5]:
+                os.close(frame[0])
     return found
+
+
+def _collect_files_from_fd(root_descriptor: int) -> list[str]:
+    _require_anchored_reads()
+    return _walk_regular_files_fd(root_descriptor, (), skip_dirs=True)
 
 
 def _collect_files_checked(root: Path) -> list[str]:
     _require_anchored_reads()
     descriptor = _open_anchored_directory(root, ())
     try:
-        return _walk_regular_files_fd(descriptor, (), skip_dirs=True)
+        return _collect_files_from_fd(descriptor)
     finally:
         os.close(descriptor)
 
 
-def _read_text_mode(
-    root: Path,
+def _read_text_from_fd(
+    root_descriptor: int,
     relative: Union[str, Path],
     limit: int = MAX_TEXT_BYTES,
     strict: bool = False,
@@ -1793,12 +2085,14 @@ def _read_text_mode(
                 "cannot read repository file: invalid relative path"
             )
         return ""
-    if not _supports_anchored_reads():
-        if strict:
-            _require_anchored_reads()
-        return ""
-
-    parent_descriptor = _open_anchored_directory(root, parts[:-1])
+    if parts[:-1]:
+        parent_descriptor = _open_anchored_subdirectory(
+            root_descriptor, parts[:-1]
+        )
+        close_parent = True
+    else:
+        parent_descriptor = root_descriptor
+        close_parent = False
     if parent_descriptor < 0:
         return ""
     descriptor = -1
@@ -1855,9 +2149,36 @@ def _read_text_mode(
     finally:
         if descriptor >= 0:
             os.close(descriptor)
-        os.close(parent_descriptor)
+        if close_parent:
+            os.close(parent_descriptor)
     data = b"".join(chunks)
     return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+
+
+def _read_text_mode(
+    root: Path,
+    relative: Union[str, Path],
+    limit: int = MAX_TEXT_BYTES,
+    strict: bool = False,
+) -> str:
+    parts = _relative_parts(relative)
+    if parts is None:
+        if strict:
+            raise RepositoryAccessError(
+                "cannot read repository file: invalid relative path"
+            )
+        return ""
+    if not _supports_anchored_reads():
+        if strict:
+            _require_anchored_reads()
+        return ""
+    root_descriptor = _open_anchored_directory(root, ())
+    try:
+        return _read_text_from_fd(
+            root_descriptor, relative, limit=limit, strict=strict
+        )
+    finally:
+        os.close(root_descriptor)
 
 
 def _read_text_checked(
@@ -2048,15 +2369,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
     name = parts[-1]
     if name in {"__init__.py", "conftest.py"}:
         return False
-    if (
-        name.startswith("test_")
-        or re.search(r"_test\.[^.]+$", name)
-        or re.search(r"\.(?:test|spec)\.[^.]+$", name)
-        or re.search(r"_spec\.rb$", name)
-        or name.endswith(".bats")
-    ):
-        return True
     code_extensions = (
+        ".bats",
         ".c",
         ".cc",
         ".cpp",
@@ -2080,6 +2394,14 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
     )
     if not name.endswith(code_extensions):
         return False
+    if (
+        name.startswith("test_")
+        or re.search(r"_test\.[^.]+$", name)
+        or re.search(r"\.(?:test|spec)\.[^.]+$", name)
+        or re.search(r"_spec\.rb$", name)
+        or name.endswith(".bats")
+    ):
+        return True
     test_directories = {"test", "tests", "__tests__", "spec", "specs"}
     in_test_directory = len(parts) > 1 and parts[-2] in test_directories
     is_language_test_root = any(
@@ -2253,42 +2575,153 @@ def _markdown_fence_closes(
     )
 
 
-def markdown_headings(text: str) -> list[str]:
-    headings: list[str] = []
+MARKDOWN_SETEXT_UNDERLINE = re.compile(
+    r"^( {0,3})(=+|-+)[ \t]*$"
+)
+MARKDOWN_THEMATIC_BREAK = re.compile(
+    r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$"
+)
+MARKDOWN_LIST_ITEM = re.compile(
+    r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+|$)"
+)
+
+
+def _strip_html_comments(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    pieces: list[str] = []
+    cursor = 0
+    search = 0
+    while search < len(text):
+        opening = text.find("<!--", search)
+        if opening < 0:
+            pieces.append(text[cursor:])
+            return "".join(pieces)
+        pieces.append(text[cursor:opening])
+        closing = text.find("-->", opening + 4)
+        if closing < 0:
+            return "".join(pieces)
+        comment = text[opening : closing + 3]
+        pieces.append(
+            "".join("\n" if character == "\n" else " " for character in comment)
+        )
+        cursor = closing + 3
+        search = cursor
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _strip_markdown_fenced_code(text: str) -> str:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    visible: list[str] = []
     fence: Optional[tuple[str, int]] = None
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for line in lines:
         if fence is not None:
             if _markdown_fence_closes(line, *fence):
                 fence = None
+            visible.append("")
             continue
         opening = _markdown_fence_open(line)
         if opening is not None:
             fence = (opening[0], opening[1])
+            visible.append("")
             continue
-        parsed = _atx_heading(line)
-        if parsed:
-            headings.append(parsed[1])
-    return headings
+        visible.append(line)
+    return "\n".join(visible)
 
 
-def fenced_blocks(text: str) -> list[tuple[str, str]]:
-    blocks: list[tuple[str, str]] = []
+def _markdown_fenced_block_records(
+    text: str,
+) -> list[tuple[int, int, str, str]]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    records: list[tuple[int, int, str, str]] = []
     fence: Optional[tuple[str, int, str]] = None
+    opened_at = 0
     body: list[str] = []
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for index, line in enumerate(lines):
         if fence is None:
             opening = _markdown_fence_open(line)
             if opening is not None:
                 fence = opening
+                opened_at = index
                 body = []
             continue
         if _markdown_fence_closes(line, fence[0], fence[1]):
-            blocks.append((fence[2], "\n".join(body)))
+            records.append(
+                (opened_at, index + 1, fence[2], "\n".join(body))
+            )
             fence = None
             body = []
         else:
             body.append(line)
-    return blocks
+    return records
+
+
+def _markdown_setext_title(line: str) -> Optional[str]:
+    if line.startswith(("\t", "    ")):
+        return None
+    stripped = line.strip()
+    if not stripped:
+        return None
+    if _atx_heading(line) is not None:
+        return None
+    if MARKDOWN_THEMATIC_BREAK.fullmatch(line):
+        return None
+    if MARKDOWN_LIST_ITEM.match(line):
+        return None
+    if stripped.startswith((">", "<!--")):
+        return None
+    return stripped
+
+
+def _markdown_heading_records(
+    text: str,
+) -> list[tuple[int, int, int, str]]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    records: list[tuple[int, int, int, str]] = []
+    fence: Optional[tuple[str, int]] = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if fence is not None:
+            if _markdown_fence_closes(line, *fence):
+                fence = None
+            index += 1
+            continue
+        opening = _markdown_fence_open(line)
+        if opening is not None:
+            fence = (opening[0], opening[1])
+            index += 1
+            continue
+        parsed = _atx_heading(line)
+        if parsed is not None:
+            level, title = parsed
+            records.append((index, index + 1, level, title))
+            index += 1
+            continue
+        if index + 1 < len(lines):
+            underline = MARKDOWN_SETEXT_UNDERLINE.fullmatch(lines[index + 1])
+            title = _markdown_setext_title(line)
+            if underline is not None and title is not None:
+                level = 1 if underline.group(2).startswith("=") else 2
+                records.append((index, index + 2, level, title))
+                index += 2
+                continue
+        index += 1
+    return records
+
+
+def markdown_headings(text: str) -> list[str]:
+    return [
+        title
+        for _, _, _, title in _markdown_heading_records(text)
+    ]
+
+
+def fenced_blocks(text: str) -> list[tuple[str, str]]:
+    return [
+        (language, body)
+        for _, _, language, body in _markdown_fenced_block_records(text)
+    ]
 
 
 RST_ADORNMENT = re.compile(
@@ -2556,65 +2989,75 @@ def readme_format(path: Optional[str], text: str) -> str:
 
 
 def quickstart_sections(text: str) -> list[tuple[str, list[str]]]:
-    sections: list[tuple[str, list[str]]] = []
-    active: Optional[tuple[int, str, list[str]]] = None
-    fence: Optional[tuple[str, int]] = None
-    fence_language = ""
-    fence_lines: list[str] = []
-
-    def close_active() -> None:
-        nonlocal active
-        if active is not None:
-            sections.append((active[1], active[2]))
-            active = None
-
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if fence is not None:
-            if _markdown_fence_closes(line, *fence):
-                if active is not None and fence_language in SHELL_LANGS:
-                    active[2].append("\n".join(fence_lines))
-                fence = None
-                fence_language = ""
-                fence_lines = []
-            else:
-                fence_lines.append(line)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    headings = _markdown_heading_records(text)
+    blocks = _markdown_fenced_block_records(text)
+    sections: list[tuple[int, int, int, str]] = []
+    for heading_index, (start, heading_end, level, title) in enumerate(headings):
+        if not re.search(
+            r"(?i)quick\s*start|getting started|install|setup|first run",
+            title,
+        ):
             continue
-
-        heading = _atx_heading(line)
-        if heading:
-            level, title = heading
-            if active is not None and level <= active[0]:
-                close_active()
-            if active is None and re.search(
-                r"(?i)quick\s*start|getting started|install|setup|first run",
-                title,
-            ):
-                active = (level, title, [])
+        section_end = len(lines)
+        for later_start, _, later_level, _ in headings[heading_index + 1 :]:
+            if later_level <= level:
+                section_end = later_start
+                break
+        if any(
+            previous_start < start < previous_end
+            for previous_start, previous_end, _, _ in sections
+        ):
             continue
+        sections.append((start, section_end, heading_end, title))
 
-        opening = _markdown_fence_open(line)
-        if opening is not None:
-            fence = (opening[0], opening[1])
-            fence_language = opening[2]
-            fence_lines = []
-
-    close_active()
-    return sections
+    result: list[tuple[str, list[str]]] = []
+    for _, section_end, heading_end, title in sections:
+        bodies = [
+            body
+            for block_start, _, language, body in blocks
+            if heading_end <= block_start < section_end
+            and language in SHELL_LANGS
+        ]
+        result.append((title, bodies))
+    return result
 
 
 def first_paragraph(text: str) -> str:
-    lines = text.splitlines()
-    i = 0
-    if lines and lines[0].strip().startswith("#"):
-        i = 1
+    visible = _strip_html_comments(text)
+    lines = visible.split("\n")
+    heading_lines = {
+        line_index
+        for start, end, _, _ in _markdown_heading_records(visible)
+        for line_index in range(start, end)
+    }
     paragraph: list[str] = []
-    for line in lines[i:]:
+    fence: Optional[tuple[str, int]] = None
+    for index, line in enumerate(lines):
+        if fence is not None:
+            if _markdown_fence_closes(line, *fence):
+                fence = None
+            continue
+        opening = _markdown_fence_open(line)
+        if opening is not None:
+            if paragraph:
+                break
+            fence = (opening[0], opening[1])
+            continue
         stripped = line.strip()
         if not stripped:
+            if paragraph and index not in heading_lines:
+                break
+            continue
+        if index in heading_lines:
             if paragraph:
                 break
             continue
-        if stripped.startswith(("#", "```", "![", "<img", "[![", "---")):
+        if stripped.startswith(("#", "```", "~~~", "![", "<img", "[![", "---")):
+            if paragraph:
+                break
+            continue
+        if MARKDOWN_THEMATIC_BREAK.fullmatch(line):
             if paragraph:
                 break
             continue
@@ -2699,8 +3142,22 @@ def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
     return False
 
 
+def _visible_readme_evidence(text: str) -> str:
+    visible = _strip_html_comments(text)
+    visible = _strip_markdown_fenced_code(visible)
+    lines = visible.split("\n")
+    for start, end, _, _ in _rst_code_block_records(visible):
+        for line_index in range(start, end):
+            if 0 <= line_index < len(lines):
+                lines[line_index] = ""
+    return "\n".join(lines)
+
+
 def has_demo_url(text: str) -> bool:
-    for match in re.finditer(r"""(?i)https?://[^\s<>"'`)\]]+""", text):
+    visible = _visible_readme_evidence(text)
+    for match in re.finditer(
+        r"""(?i)https?://[^\s<>"'`)\]]+""", visible
+    ):
         raw = match.group(0).rstrip(".,;:!?")
         try:
             parsed = urlsplit(raw)
@@ -2804,6 +3261,7 @@ def _rst_visual_images(text: str) -> list[tuple[str, str]]:
 
 def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
     local_files = set(files)
+    visible = _visible_readme_evidence(text)
 
     def usable(url: str) -> bool:
         trimmed = url.split("#", 1)[0].split("?", 1)[0]
@@ -2827,7 +3285,7 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
         )
         (?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?
         [ \t]*\)""",
-        text,
+        visible,
         flags=re.VERBOSE,
     )
     for alt, angle_url, plain_url in markdown_images:
@@ -2835,7 +3293,9 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
         marker = alt + " " + url
         if not _is_badge_or_status_url(url, marker) and usable(url):
             return True
-    for tag in re.findall(r"<img\b[^<>]*>", text, flags=re.IGNORECASE):
+    for tag in re.findall(
+        r"<img\b[^<>]*>", visible, flags=re.IGNORECASE
+    ):
         source = re.search(
             r"""\bsrc[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""",
             tag,
@@ -2866,7 +3326,7 @@ def has_non_badge_visual(text: str, files: Iterable[str]) -> bool:
             and usable(url)
         ):
             return True
-    for url, alt in _rst_visual_images(text):
+    for url, alt in _rst_visual_images(visible):
         marker = f"{alt} {url}"
         if (
             not _is_badge_or_status_url(url, marker)
@@ -2886,11 +3346,23 @@ def nonempty_json_fields(data: object, fields: tuple[str, ...]) -> bool:
     return True
 
 
+def _toml_assignment(line: str) -> Optional[tuple[str, str]]:
+    stripped = line.lstrip(" \t")
+    if not stripped or stripped.startswith("#"):
+        return None
+    equals = stripped.find("=")
+    if equals <= 0:
+        return None
+    key = stripped[:equals].rstrip(" \t")
+    if not key:
+        return None
+    return key, stripped[equals + 1 :].lstrip(" \t")
+
+
 def toml_has_nonempty_field(
     text: str, field: str, sections: Optional[set[str]] = None
 ) -> bool:
     lines = text.splitlines()
-    pattern = re.compile(rf"^[ \t]*{re.escape(field)}[ \t]*=[ \t]*(.*)$")
     section_pattern = re.compile(r"^[ \t]*\[([^\[\]]+)\][ \t]*(?:#.*)?$")
     array_section_pattern = re.compile(
         r"^[ \t]*\[\[([^\[\]]+)\]\][ \t]*(?:#.*)?$"
@@ -2906,9 +3378,9 @@ def toml_has_nonempty_field(
             index += 1
             continue
 
-        assignment = re.match(r"^[ \t]*[^=]+?[ \t]*=[ \t]*(.*)$", line)
-        if assignment:
-            assigned_value = assignment.group(1)
+        assignment = _toml_assignment(line)
+        if assignment is not None:
+            _, assigned_value = assignment
             if assigned_value.startswith(('"""', "'''")):
                 delimiter = assigned_value[:3]
                 if delimiter not in assigned_value[3:]:
@@ -2924,11 +3396,14 @@ def toml_has_nonempty_field(
             current_section = section.group(1).strip().lower()
             index += 1
             continue
-        match = pattern.match(line)
-        if not match or (sections is not None and current_section not in sections):
+        if (
+            assignment is None
+            or assignment[0] != field
+            or (sections is not None and current_section not in sections)
+        ):
             index += 1
             continue
-        raw = match.group(1).lstrip()
+        raw = assignment[1]
         if raw.startswith(('"""', "'''")):
             delimiter = raw[:3]
             remainder = raw[3:]
@@ -3319,16 +3794,47 @@ def git_tag_metadata(
     reader: Callable[[Path, str], str] = read_text,
     checked: bool = False,
 ) -> tuple[list[str], bool]:
-    git_directory = root / ".git"
+    if not _supports_anchored_reads():
+        try:
+            git_info = (root / ".git").lstat()
+        except OSError:
+            return [], False
+        return [], not stat.S_ISDIR(git_info.st_mode) or stat.S_ISLNK(
+            git_info.st_mode
+        )
     try:
-        git_info = git_directory.lstat()
+        root_descriptor = _open_anchored_directory(root, ())
+    except RepositoryAccessError:
+        if checked:
+            raise
+        return [], False
+    try:
+        return _git_tag_metadata_from_fd(
+            root,
+            root_descriptor,
+            reader=reader,
+            checked=checked,
+        )
+    finally:
+        os.close(root_descriptor)
+
+
+def _git_tag_metadata_from_fd(
+    root: Path,
+    root_descriptor: int,
+    reader: Callable[[Path, str], str] = read_text,
+    checked: bool = False,
+) -> tuple[list[str], bool]:
+    try:
+        git_info = os.stat(
+            ".git", dir_fd=root_descriptor, follow_symlinks=False
+        )
     except OSError:
         return [], False
     if stat.S_ISREG(git_info.st_mode):
         return [], True
     if stat.S_ISLNK(git_info.st_mode) or not stat.S_ISDIR(git_info.st_mode):
         return [], True
-
     tags: set[str] = set()
     packed_refs = reader(root, ".git/packed-refs")
     for raw_line in packed_refs.splitlines():
@@ -3346,10 +3852,9 @@ def git_tag_metadata(
 
     prefix = (".git", "refs", "tags")
     prefix_text = "/".join(prefix) + "/"
-    walker = (
-        _walk_regular_files_checked if checked else _walk_regular_files
-    )
-    for relative in walker(root, ".git/refs/tags"):
+    for relative in _walk_regular_files_from_fd(
+        root_descriptor, ".git/refs/tags", checked=checked
+    ):
         if relative.startswith(prefix_text):
             name = relative[len(prefix_text) :]
             if name:
@@ -3364,9 +3869,18 @@ def git_tags(root: Path) -> list[str]:
 
 def scan(root: Path) -> dict:
     _require_anchored_reads()
-    files = _collect_files_checked(root)
+    root_descriptor = _open_anchored_directory(root, ())
+    try:
+        return _scan_pinned(root, root_descriptor)
+    finally:
+        os.close(root_descriptor)
+
+
+def _scan_pinned(root: Path, root_descriptor: int) -> dict:
+    files = _collect_files_from_fd(root_descriptor)
+
     def read(relative: str) -> str:
-        return _read_text_checked(root, relative)
+        return _read_text_from_fd(root_descriptor, relative, strict=True)
 
     readme = first_match(
         files,
@@ -3520,7 +4034,9 @@ def scan(root: Path) -> dict:
         if is_test_file(path, read(path)):
             test_file = path
             break
-    readme_tests = bool(TEST_COMMAND.search(readme_text))
+    readme_tests = bool(
+        TEST_COMMAND.search(_strip_html_comments(readme_text))
+    )
     if test_file or readme_tests:
         evidence = test_file or f"{readme}: documented test command"
         add("verification", "Proof", "Verification path", "pass", 10, 10, evidence, "")
@@ -3610,8 +4126,9 @@ def scan(root: Path) -> dict:
 
     # 12. Release evidence (5)
     changelog = first_match(files, is_release_evidence_file)
-    tags, tag_metadata_unavailable = git_tag_metadata(
+    tags, tag_metadata_unavailable = _git_tag_metadata_from_fd(
         root,
+        root_descriptor,
         reader=lambda _root, path: read(path),
         checked=True,
     )

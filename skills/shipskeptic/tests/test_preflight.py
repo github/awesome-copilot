@@ -345,19 +345,99 @@ class ScanTests(unittest.TestCase):
             write(root, "linked/test_inside.py", "repository content\n")
             write(outside, "test_external.py", "external content\n")
             real_open = os.open
+            swapped = False
 
             def swap_directory(path, flags, *args, **kwargs):
+                nonlocal swapped
                 if os.fspath(path) == "linked":
+                    swapped = True
                     shutil.rmtree(root / "linked")
                     os.symlink(outside, root / "linked")
                 return real_open(path, flags, *args, **kwargs)
 
             with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ), mock.patch.object(
                 preflight.os, "open", side_effect=swap_directory
             ):
                 files = preflight.collect_files(root)
 
+        self.assertTrue(swapped)
         self.assertEqual(files, [])
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "root directory symlink fixture needs Windows privileges",
+    )
+    def test_scan_keeps_using_pinned_root_after_path_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            pinned = Path(directory) / "pinned"
+            outside = Path(directory) / "outside"
+            root.mkdir()
+            outside.mkdir()
+            write(
+                root,
+                "README.md",
+                "# Pinned Fixture\n\n"
+                "Pinned Fixture checks the anchored root used for every report "
+                "read after discovery.\n\n"
+                "## Quickstart\n\n"
+                "```bash\npython3 inside-command.py\n```\n",
+            )
+            write(
+                outside,
+                "README.md",
+                "# Outside Fixture\n\n"
+                "Outside Fixture contains an unreviewed command that must never "
+                "appear in the report.\n\n"
+                "## Quickstart\n\n"
+                "```bash\npython3 outside-secret-command.py\n```\n",
+            )
+            real_collect = preflight._collect_files_from_fd
+
+            def collect_then_swap(root_descriptor: int) -> list[str]:
+                files = real_collect(root_descriptor)
+                os.rename(root, pinned)
+                os.symlink(outside, root)
+                return files
+
+            with mock.patch.object(
+                preflight,
+                "_collect_files_from_fd",
+                side_effect=collect_then_swap,
+            ):
+                report = preflight.scan(root)
+
+        runnable = next(
+            signal for signal in report["signals"] if signal["id"] == "runnable_command"
+        )
+        self.assertIn("python3 inside-command.py", runnable["evidence"])
+        self.assertNotIn("outside-secret-command.py", runnable["evidence"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX descriptor limit fixture")
+    def test_collect_files_handles_three_hundred_sibling_directories(self) -> None:
+        import resource
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index in range(300):
+                write(root, f"dir-{index:03d}/file.txt", "content\n")
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            restore_limit = soft > 64 and (
+                hard == resource.RLIM_INFINITY or hard >= 64
+            )
+            if restore_limit:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+            try:
+                files = preflight.collect_files(root)
+            finally:
+                if restore_limit:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+        self.assertEqual(len(files), 300)
+        self.assertEqual(files[0], "dir-000/file.txt")
+        self.assertEqual(files[-1], "dir-299/file.txt")
 
     def test_command_evidence_redacts_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
@@ -500,6 +580,160 @@ class ScanTests(unittest.TestCase):
             ),
             "[REDACTED] | [REDACTED]",
         )
+
+    def test_secret_pattern_boundaries_exclude_embedded_underscores(self) -> None:
+        self.assertIsNone(
+            preflight.SECRET_ARGUMENT_PREFIX.match("a_token=fixture", 2)
+        )
+        self.assertIsNone(
+            preflight.SECRET_PATTERNS[4][0].match("a_token=fixture", 2)
+        )
+        self.assertIsNotNone(
+            preflight.SECRET_ARGUMENT_PREFIX.match("_TOKEN=fixture")
+        )
+
+        noisy = ("a_" * 20_000) + "TOKEN=fixture-secret"
+        evidence = preflight.sanitize_evidence(noisy, 500)
+        redacted = preflight._redact_secret_arguments(noisy)
+        self.assertNotIn("fixture-secret", evidence)
+        self.assertTrue(redacted.endswith("[REDACTED]"))
+
+    def test_npm_scoped_auth_token_is_redacted_for_arbitrary_registry_host(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "npm config set //artifacts.example.com/:_authToken fixture-token",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "npm config set //artifacts.example.com/:_authToken [REDACTED]",
+        )
+        self.assertNotIn("fixture-token", evidence)
+
+    def test_repeated_option_redaction_advances_quote_context(self) -> None:
+        real_advance = preflight._advance_shell_quote_context
+        starts: list[int] = []
+
+        def tracked_advance(
+            text: str,
+            start: int,
+            end: int,
+            quote: str = "",
+            depth: int = 0,
+        ) -> str:
+            starts.append(start)
+            return real_advance(text, start, end, quote, depth)
+
+        command = "curl -u one -u two -u three -u four"
+        with mock.patch.object(
+            preflight,
+            "_advance_shell_quote_context",
+            side_effect=tracked_advance,
+        ):
+            evidence = preflight._redact_option_values(
+                command, preflight.CURL_CREDENTIAL_OPTION
+            )
+
+        self.assertEqual(
+            evidence,
+            "curl -u [REDACTED] -u [REDACTED] -u [REDACTED] -u [REDACTED]",
+        )
+        self.assertEqual(starts.count(0), 2)
+        self.assertTrue(
+            all(left <= right for left, right in zip(starts, starts[1:]))
+        )
+
+    def test_exec_wrapper_redacts_curl_credentials(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "exec curl -u alice:fixture-password https://example.invalid",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "exec curl -u [REDACTED] https://example.invalid",
+        )
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_decoded_sensitive_environment_assignment_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "env API_TOK'EN'=fixture-password python3 app.py",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "env API_TOK'EN'=[REDACTED] python3 app.py",
+        )
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_mysql_decoded_attached_password_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "mysql -'p'syntheticValue database",
+            500,
+        )
+
+        self.assertEqual(evidence, "mysql -'p'[REDACTED] database")
+        self.assertNotIn("syntheticValue", evidence)
+
+    def test_sshpass_password_option_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "sshpass -p fixture-password ssh alice@example.invalid",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "sshpass -p [REDACTED] ssh alice@example.invalid",
+        )
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_unresolved_pipeline_sink_redacts_connected_producer(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "echo synthetic-pipeline-password | "
+            "env -S 'docker login --password-stdin'",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("synthetic-pipeline-password", evidence)
+
+    def test_gh_auth_login_redacts_connected_token_pipeline(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' 'example-secret' | gh auth login --with-token",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("example-secret", evidence)
+
+    def test_grouped_password_stdin_consumer_redacts_all_connected_segments(
+        self,
+    ) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' fixture-password | "
+            "{ echo ready; docker login --password-stdin; }",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | { [REDACTED]; [REDACTED]; }")
+        self.assertNotIn("fixture-password", evidence)
+
+    def test_shell_wrapper_stdin_sensitivity_propagates_to_pipeline_source(
+        self,
+    ) -> None:
+        commands = (
+            "echo opaque-stdin-value | sh -c 'docker login --password-stdin'",
+            "echo opaque-stdin-value | timeout 10 sh "
+            "-c 'docker login --password-stdin'",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+                self.assertNotIn("opaque-stdin-value", evidence)
 
     def test_npm_auth_token_settings_are_redacted(self) -> None:
         cases = (
@@ -1037,6 +1271,135 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(headings, ["a" + (" " * 20_000) + "z", "Title"])
         self.assertEqual(preflight.quickstart_sections(noisy), [])
 
+    def test_markdown_setext_headings_and_quickstart_boundaries(self) -> None:
+        text = (
+            "Project\n"
+            "=======\n\n"
+            "Quickstart\n"
+            "----------\n\n"
+            "```bash\n"
+            "python3 demo.py\n"
+            "```\n\n"
+            "---\n\n"
+            "- list item\n"
+            "---\n\n"
+            "    indented text\n"
+            "---\n\n"
+            "> block quote\n"
+            "---\n\n"
+            "~~~~~~~~text\n"
+            "Hidden\n"
+            "======\n"
+            "~~~~~~~~\n\n"
+            "Visible\n"
+            "-------\n"
+        )
+
+        self.assertEqual(
+            preflight.markdown_headings(text),
+            ["Project", "Quickstart", "Visible"],
+        )
+        self.assertEqual(
+            preflight.quickstart_sections(text),
+            [("Quickstart", ["python3 demo.py"])],
+        )
+
+    def test_readme_overview_excludes_fenced_body_without_prose(self) -> None:
+        readme = (
+            "# Code-only fixture\n\n"
+            "```bash\n"
+            + ("python3 generate_fixture.py --quiet --check\n" * 12)
+            + "```\n"
+        )
+        self.assertEqual(preflight.first_paragraph(readme), "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", readme)
+            report = preflight.scan(root)
+
+        overview = next(
+            signal for signal in report["signals"] if signal["id"] == "readme_overview"
+        )
+        self.assertEqual(overview["status"], "warn")
+        self.assertEqual(overview["points"], 5)
+
+    def test_hidden_comments_and_fences_do_not_supply_visible_proof(self) -> None:
+        files = ["docs/demo.svg"]
+        hidden = (
+            "<!--\n"
+            "![Hidden output](docs/demo.svg)\n"
+            "https://demo.example.com\n"
+            "-->\n"
+            "```markdown\n"
+            "![Fenced output](docs/demo.svg)\n"
+            "https://demo.example.com\n"
+            "```\n"
+        )
+
+        self.assertFalse(preflight.has_non_badge_visual(hidden, files))
+        self.assertFalse(preflight.has_demo_url(hidden))
+        self.assertFalse(
+            preflight.TEST_COMMAND.search(
+                preflight._strip_html_comments("<!-- pytest -->")
+            )
+        )
+        self.assertTrue(
+            preflight.TEST_COMMAND.search(
+                preflight._strip_html_comments("```bash\npytest\n```")
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Hidden-only fixture\n\n"
+                "This paragraph is long enough to explain the fixture, but the "
+                "visuals and test command are hidden from a visitor.\n\n"
+                + hidden,
+            )
+            report = preflight.scan(root)
+
+        signals = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(signals["visible_proof"]["status"], "fail")
+        self.assertEqual(signals["verification"]["status"], "fail")
+
+    def test_unclosed_comments_and_fences_hide_following_evidence(self) -> None:
+        self.assertFalse(
+            preflight.has_demo_url(
+                "# Fixture\n<!--\nhttps://demo.example.com\n"
+            )
+        )
+        self.assertFalse(
+            preflight.has_demo_url(
+                "# Fixture\n```markdown\nhttps://demo.example.com\n"
+            )
+        )
+        self.assertEqual(
+            preflight.first_paragraph(
+                "# Fixture\n\n~~~text\n"
+                + ("unfinished fenced body " * 10)
+            ),
+            "",
+        )
+
+    def test_rst_image_and_figure_remain_visible_proof(self) -> None:
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/demo.svg\n   :alt: Actual product output\n",
+                ["docs/demo.svg"],
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                ".. figure:: https://example.com/output.png\n"
+                "   :alt: Actual product output\n",
+                [],
+            )
+        )
+
     def test_demo_url_detection_accepts_short_youtu_be_and_repeated_prefixes(self) -> None:
         self.assertTrue(preflight.has_demo_url("Watch https://youtu.be/abc"))
         self.assertFalse(preflight.has_demo_url("https://" * 10_000))
@@ -1390,6 +1753,26 @@ Run ``python3 -m unittest discover -s tests -v``.
         verification = next(
             signal for signal in report["signals"] if signal["id"] == "verification"
         )
+        self.assertEqual(verification["status"], "fail")
+        self.assertEqual(verification["points"], 0)
+
+    def test_test_evidence_rejects_test_plan_and_results_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Fixture\n\nA project without an executable verification path.\n",
+            )
+            write(root, "tests/test_plan.md", "A test plan, not executable code.\n")
+            write(root, "test_results.json", '{"passed": true}\n')
+            report = preflight.scan(root)
+
+        verification = next(
+            signal for signal in report["signals"] if signal["id"] == "verification"
+        )
+        self.assertFalse(preflight.is_test_file("tests/test_plan.md"))
+        self.assertFalse(preflight.is_test_file("test_results.json"))
         self.assertEqual(verification["status"], "fail")
         self.assertEqual(verification["points"], 0)
 
@@ -2125,6 +2508,23 @@ Run ``python3 -m unittest discover -s tests -v``.
 
         self.assertIsNone(preflight.command_line('A="x y"\n', False))
         self.assertIsNone(preflight.command_line("A=pro\\ duction\n", False))
+
+    def test_toml_whitespace_only_lines_are_parsed_linearly(self) -> None:
+        whitespace = " " * 100_000
+        self.assertFalse(
+            preflight.toml_has_nonempty_field(
+                whitespace + "\n",
+                "name",
+                {"project"},
+            )
+        )
+        self.assertTrue(
+            preflight.toml_has_nonempty_field(
+                "[project]\n" + whitespace + '\nname = "fixture"\n',
+                "name",
+                {"project"},
+            )
+        )
 
     def test_markdown_fences_ignore_headings_and_track_info_language(self) -> None:
         text = (

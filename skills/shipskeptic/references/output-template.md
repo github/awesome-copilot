@@ -12,6 +12,39 @@ Keep the final report focused. Replace instructions in brackets with evidence.
 **Verdict:** GO | GO WITH FIXES | NO-GO
 **Surface score:** N/100 ([verdict phrase])
 
+## Surface scoring
+
+Use the mechanical score when the bundled scanner runs. When scanning is
+unavailable, score only evidence inspected in this review and follow the same
+rules as `references/rubric.md`.
+
+| Signal | Points |
+| --- | ---: |
+| README overview | 10 if README exists with length >= 300 and first paragraph >= 40; 5 if README exists but misses a threshold; 0 if absent |
+| Scannable structure | 6 for >= 3 headings; 3 for 2; 0 otherwise |
+| Quickstart with command | 8 for matching heading plus runnable command; 4 for heading or shell block only; 0 otherwise |
+| Runnable command | 8 in README; 4 for `examples/`, `example/`, or `samples/` file; 0 otherwise |
+| Visible proof | 10 for visible visual/demo; 5 for `assets/`, `examples/`, or `docs/` media file only; 0 otherwise |
+| Verification path | 10 for executable tests or a visible documented test command; 0 otherwise |
+| CI workflow | 8 for runnable workflow; 4 for workflow without an executable step; 0 otherwise |
+| License | 10 if recognized; 5 if a project license file exists but is unrecognized; 0 if absent |
+| Metadata | 8 for complete name and description; 4 for an incomplete supported manifest; 0 otherwise |
+| Contribution path | 6 if present; 0 otherwise |
+| Support/security route | 6 if present; 0 otherwise |
+| Release evidence | 5 for changelog or git tag; 0 otherwise, including unreadable external gitdir |
+| Hygiene | 5 if both files exist; 2 if one exists; 0 otherwise |
+
+| Surface score | Verdict phrase |
+| ---: | --- |
+| 90-100 | Launch-ready surface |
+| 75-89 | Close; proof gaps remain visible |
+| 55-74 | Useful project, weak launch surface |
+| 0-54 | Not ready for a cold visitor |
+
+If a key artifact or behavior cannot be accessed, write `not verified` and
+explain what would verify it. Do not invent a score or award `pass` without
+evidence. The surface score does not measure product quality or launch safety.
+
 ## 30-second replay
 
 | Question | What a stranger sees | Assessment |
