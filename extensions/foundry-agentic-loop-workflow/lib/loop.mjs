@@ -10,6 +10,7 @@ import { FOUNDATION_SCHEMA, REPORT_SCHEMA, TASKS, buildPrompt, label, retryPromp
 import { MAX_ITEMS, clean, createRecord, endpoints, missing, normalize, planWorkstreams, recordFile, reduce, sha256, union, writeRecord } from "./record.mjs";
 import { latestRecord, rerunPlan } from "./rerun.mjs";
 import { missingSkills, resolveSkills, skillDrift, skillProvenance } from "./skills.mjs";
+import { enforceHostChecks, runVerifyHooks } from "./verify-hooks.mjs";
 
 // The run status names the last phase it ran: verified is the skipDeploy outcome, deployed the full loop.
 const OUTCOMES = Object.freeze({ Specify: "specified", Implement: "implemented", Verify: "verified", Deploy: "deployed" });
@@ -279,10 +280,26 @@ class Run {
         throw new Error(`${phase} did not pass its gate in ${MAX_ROUNDS} rounds. Fix the root cause from the gate issues, then start a new run.`);
     }
 
+    async hostVerify(round, step) {
+        if (!this.args.verifyConfig) return null;
+        const event = await this.event(`verify-hooks-r${round}-${step}-v1`, async at => {
+            const result = await runVerifyHooks(this.args.verifyConfig, { cwd: this.cwd });
+            const summary = result.checks.map(check => {
+                if (check.name === "holdoutDir") return check.passed ? `holdoutDir ok (${check.fileCount} files, sha256 ${check.digest.slice(0, 12)})` : "holdoutDir failed";
+                const code = check.timedOut ? "timeout" : `exit ${check.exitCode ?? "error"}`;
+                return `${check.name} ${code} (sha256 ${check.outputSha256.slice(0, 12)})`;
+            }).join("; ");
+            this.ctx.log(clean(`Host verify hooks (${result.passed ? "passed" : "failed"}): ${summary}`, 300));
+            return { type: "verify-hooks", phase: "Verify", round, step, passed: result.passed, checks: result.checks, issues: result.issues, evidence: result.evidence, at };
+        });
+        return { passed: event.passed, checks: event.checks, issues: event.issues, evidence: event.evidence };
+    }
+
     async round(phase, round, previous) {
         const attempts = [];
         const { maxFixLoops } = this.args;
         let fixes = 0;
+        let lastHostChecks = null;
         const track = async (attempt, onPass = "") => {
             attempts.push(attempt);
             await this.ctx.step(`note-${phase.toLowerCase()}-r${round}-${attempts.length}-v1`, () => {
@@ -294,16 +311,22 @@ class Run {
         };
         const tasks = TASKS[phase];
         // Each review first re-checks the issues that were just addressed, so reviews converge instead of resampling.
-        const review = (name, recheck) => this.call({ phase, round, role: "review", name, task: tasks.review, recheck });
+        // When verifyConfig is supplied, host checks run before each Verify review and fail Verify programmatically on non-zero exit.
+        const review = async (name, recheck, stepTag) => {
+            const hostChecks = phase === "Verify" && this.args.verifyConfig ? await this.hostVerify(round, stepTag) : null;
+            if (hostChecks) lastHostChecks = hostChecks;
+            const attempt = await this.call({ phase, round, role: "review", name, task: tasks.review, recheck, hostChecks });
+            return hostChecks ? { ...attempt, report: enforceHostChecks(attempt.report, hostChecks) } : attempt;
+        };
         let verdict = await this.make(phase, round, previous, track);
-        if (verdict.status === "passed") verdict = await track(await review("review", previous && { from: `the round ${round - 1} gate`, issues: previous.issues }));
+        if (verdict.status === "passed") verdict = await track(await review("review", previous && { from: `the round ${round - 1} gate`, issues: previous.issues }, "review"));
         for (let fix = 1; verdict.status === "failed" && fix <= maxFixLoops; fix += 1) {
             fixes = fix;
             const { issues } = verdict;
             const fixed = await track(await this.call({ phase, round, role: "fix", name: `fix ${fix}`, task: tasks.fix, fix: { attempt: fix, max: maxFixLoops, issues } }), `Next: review ${fix + 1}.`);
-            verdict = fixed.status === "passed" ? await track(await review(`review ${fix + 1}`, { from: `fix ${fix}`, issues })) : fixed;
+            verdict = fixed.status === "passed" ? await track(await review(`review ${fix + 1}`, { from: `fix ${fix}`, issues }, `review-${fix + 1}`)) : fixed;
         }
-        return { verdict, attempts };
+        return { verdict, attempts, hostChecks: lastHostChecks };
     }
 
     async make(phase, round, previous, track) {
@@ -341,7 +364,7 @@ class Run {
         return track(await this.call({ phase, round, role: "lead", name: "integration", task: tasks.integration, results, unowned }), review);
     }
 
-    async gate(phase, round, { verdict, attempts }) {
+    async gate(phase, round, { verdict, attempts, hostChecks = null }) {
         const reports = attempts.map(attempt => attempt.report);
         const { entry } = await this.event(`gate-${phase.toLowerCase()}-r${round}-v1`, async at => {
             const entry = {
@@ -355,6 +378,7 @@ class Run {
                 attempts: attempts.map(({ role, who, report, retried }) => ({ role, label: who, status: report.status, summary: report.summary, issues: report.issues, ...(retried && { retried }) })),
                 issues: verdict.issues,
                 evidence: verdict.evidence ?? [],
+                ...(hostChecks && { hostChecks: { passed: hostChecks.passed, checks: hostChecks.checks } }),
                 lessons: union(reports.map(report => report.lessons)),
                 assumptions: union(reports.map(report => report.assumptions)),
                 artifacts: union(reports.map(report => report.artifacts), 300),

@@ -3,6 +3,7 @@ import { LESSONS } from "./args.mjs";
 import { TARGET_KEYS } from "./approval.mjs";
 import { MAX_EVIDENCE, MAX_ITEMS, SHARED_PHRASE } from "./record.mjs";
 import { phaseGuide } from "./skills.mjs";
+import { formatHostChecksForPrompt } from "./verify-hooks.mjs";
 
 const text = { type: "string" };
 const list = { type: "array", items: text };
@@ -130,7 +131,7 @@ const sublist = (title, items) => (items.length ? `\n  ${title}:\n${bullets(item
 // Every input comes from validated args, the journaled setup step or journaled agent reports,
 // so a resumed run rebuilds identical prompts and replays completed subagents.
 // The attempt label keeps each prompt unique within a run.
-export function buildPrompt({ base, phase, round, role, who, task, previous, fix, recheck, workstream, results, unowned, waivers, approval }) {
+export function buildPrompt({ base, phase, round, role, who, task, previous, fix, recheck, workstream, results, unowned, waivers, approval, hostChecks }) {
     const { runId, cwd, record, skills, args } = base;
     const sections = [
         `You are the ${ROLES[role].title} (${who ?? label(phase, role, round)}) for the ${phase} phase of Agentic Loop run ${runId}, round ${round}. Workspace: ${cwd}. Run every command from it. Flight record (read-only): ${record}.`,
@@ -162,6 +163,9 @@ export function buildPrompt({ base, phase, round, role, who, task, previous, fix
     // The fixer's own report is left out so the review stays independent.
     if (recheck?.issues?.length) {
         sections.push(`Re-review after ${recheck.from}. First confirm, with evidence, that each of these issues is resolved and that the changes broke nothing nearby; report any that persist as issues:\n${bullets(recheck.issues)}\nThen finish the remaining checks.`);
+    }
+    if (hostChecks?.checks?.length) {
+        sections.push(formatHostChecksForPrompt(hostChecks));
     }
     sections.push(`Rules:\n${bullets([...COMMON, ...(PHASE_RULES[phase] ?? []), ...ROLES[role].rules])}`, REPORT);
     return sections.join("\n\n");

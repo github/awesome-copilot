@@ -178,6 +178,7 @@ export function createRecord({ runId, args, setup }) {
         specApproval: null,
         deployApproval: null,
         ownership: [],
+        verifyHooks: [],
         endpoints: [],
         outcome: null,
         error: null,
@@ -216,6 +217,9 @@ export function reduce(record, event) {
             break;
         case "ownership":
             next.ownership = [...(record.ownership ?? []), { phase: event.phase, round: event.round, checked: event.checked, unowned: event.unowned, at: event.at }];
+            break;
+        case "verify-hooks":
+            next.verifyHooks = [...(record.verifyHooks ?? []), { phase: event.phase, round: event.round, step: event.step, passed: event.passed, checks: event.checks, at: event.at }].slice(-MAX_ITEMS);
             break;
         case "done":
             next.status = event.status;
