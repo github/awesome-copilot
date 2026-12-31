@@ -1,0 +1,337 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import preflight  # noqa: E402
+
+
+def write(root: Path, relative: str, content: str) -> Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def make_complete_repo(root: Path) -> None:
+    write(
+        root,
+        "README.md",
+        """# Complete Fixture
+
+Complete Fixture helps maintainers check whether a new repository presents a
+clear, safe, and reproducible first-use path to a busy visitor.
+
+![Real output from the fixture](docs/demo.svg)
+
+## Quickstart
+
+```bash
+python3 fixture.py --check
+```
+
+## Verification
+
+Run `python3 -m unittest discover -s tests -v`.
+
+## Contributing
+
+Read CONTRIBUTING.md before opening a pull request.
+
+## Security and support
+
+Use the private security route for vulnerabilities and issues for usage help.
+""",
+    )
+    write(
+        root,
+        "docs/demo.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>\n',
+    )
+    write(root, "tests/test_fixture.py", "import unittest\n")
+    write(
+        root,
+        ".github/workflows/ci.yml",
+        "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: python3 -m unittest discover -s tests -v\n",
+    )
+    write(
+        root,
+        "LICENSE",
+        "MIT License\n\nPermission is hereby granted, free of charge, to any person "
+        "obtaining a copy of this software.\n",
+    )
+    write(
+        root,
+        "SKILL.md",
+        "---\nname: complete-fixture\ndescription: Review a repository before launch.\n---\n",
+    )
+    write(root, "CONTRIBUTING.md", "# Contributing\n")
+    write(root, "SECURITY.md", "# Security\n")
+    write(root, "CHANGELOG.md", "# Changelog\n\n## 0.1.0\n")
+    write(root, ".gitignore", "__pycache__/\n")
+    write(root, ".editorconfig", "root = true\n")
+
+
+class ScanTests(unittest.TestCase):
+    def test_empty_repository_scores_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = preflight.scan(Path(directory))
+
+        self.assertEqual(report["score"], 0)
+        self.assertEqual(report["counts"], {"pass": 0, "warn": 0, "fail": 13})
+
+    def test_complete_repository_scores_one_hundred(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_complete_repo(root)
+            report = preflight.scan(root)
+
+        self.assertEqual(report["score"], 100)
+        self.assertEqual(report["counts"], {"pass": 13, "warn": 0, "fail": 0})
+        self.assertEqual(report["verdict"], "Launch-ready surface")
+
+    def test_partial_signals_receive_partial_credit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Partial Project\n\n"
+                "Partial Project explains its purpose in a short paragraph that is "
+                "intended to describe a real user outcome clearly.\n\n"
+                "## Setup\n\nInstructions appear here without a shell example.\n\n"
+                "## Notes\n\nMore context.\n",
+            )
+            write(root, "package.json", '{"name": "partial-project"}\n')
+            write(root, "LICENSE", "Custom license text without a standard marker.\n")
+            write(root, ".gitignore", "*.tmp\n")
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["readme_structure"]["points"], 6)
+        self.assertEqual(by_id["quickstart"]["status"], "warn")
+        self.assertEqual(by_id["quickstart"]["points"], 4)
+        self.assertEqual(by_id["metadata"]["status"], "warn")
+        self.assertEqual(by_id["metadata"]["points"], 4)
+        self.assertEqual(by_id["license"]["status"], "warn")
+        self.assertEqual(by_id["license"]["points"], 5)
+        self.assertEqual(by_id["hygiene"]["status"], "warn")
+        self.assertEqual(by_id["hygiene"]["points"], 2)
+
+    def test_scan_does_not_modify_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_complete_repo(root)
+
+            def snapshot():
+                result = {}
+                for path in sorted(root.rglob("*")):
+                    if not path.is_file():
+                        continue
+                    relative = path.relative_to(root).as_posix()
+                    stat = path.stat()
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    result[relative] = (stat.st_size, stat.st_mtime_ns, digest)
+                return result
+
+            before = snapshot()
+            preflight.scan(root)
+            after = snapshot()
+
+        self.assertEqual(before, after)
+
+    def test_symlinks_are_not_collected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root.parent / (root.name + "-outside.txt")
+            outside.write_text("external content", encoding="utf-8")
+            try:
+                os.symlink(outside, root / "README.md")
+                files = preflight.collect_files(root)
+                report = preflight.scan(root)
+            finally:
+                outside.unlink(missing_ok=True)
+
+        self.assertNotIn("README.md", files)
+        self.assertEqual(report["signals"][0]["points"], 0)
+
+    def test_command_evidence_redacts_secret_like_values(self) -> None:
+        token = "ghp_" + ("A" * 24)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Secret Fixture\n\n"
+                "A sufficiently long opening paragraph explains the repository and "
+                "its intended audience without relying on claims.\n\n"
+                "## Quickstart\n\n"
+                f"```bash\npython3 demo.py --token={token}\n```\n",
+            )
+            report = preflight.scan(root)
+
+        runnable = next(s for s in report["signals"] if s["id"] == "runnable_command")
+        self.assertNotIn(token, runnable["evidence"])
+        self.assertIn("[REDACTED]", runnable["evidence"])
+
+    def test_missing_local_visual_does_not_count_as_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Broken Visual\n\n"
+                "This paragraph is long enough to describe the project for a cold "
+                "visitor and includes a local image reference that does not exist.\n\n"
+                "![Claimed output](docs/missing.svg)\n",
+            )
+            report = preflight.scan(root)
+
+        visual = next(s for s in report["signals"] if s["id"] == "visible_proof")
+        self.assertEqual(visual["status"], "fail")
+        self.assertEqual(visual["points"], 0)
+
+    def test_markdown_and_json_have_expected_shapes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_complete_repo(root)
+            report = preflight.scan(root)
+            markdown = preflight.to_markdown(report)
+            encoded = json.loads(json.dumps(report))
+
+        self.assertIn("**Mechanical score:** **100/100**", markdown)
+        self.assertEqual(encoded["tool"], "shipskeptic-preflight")
+        self.assertEqual(len(encoded["signals"]), 13)
+
+
+class HelperTests(unittest.TestCase):
+    def test_license_kinds(self) -> None:
+        cases = {
+            "permission is hereby granted, free of charge": "MIT",
+            "Apache License Version 2.0": "Apache-2.0",
+            "GNU GENERAL PUBLIC LICENSE": "GPL",
+            "Redistribution and use in source and binary forms": "BSD",
+            "Mozilla Public License Version 2.0": "MPL-2.0",
+            "This is free and unencumbered software released into the public domain": "Unlicense",
+        }
+        for text, expected in cases.items():
+            with self.subTest(expected=expected):
+                self.assertEqual(preflight.license_kind(text), expected)
+        self.assertIsNone(preflight.license_kind("All rights reserved."))
+
+    def test_fenced_block_parser_tracks_languages(self) -> None:
+        blocks = preflight.fenced_blocks(
+            "```bash\npython3 tool.py\n```\n\n```json\n{\"ok\": true}\n```\n"
+        )
+        self.assertEqual(blocks[0][0], "bash")
+        self.assertIn("python3", blocks[0][1])
+        self.assertEqual(blocks[1][0], "json")
+
+    def test_frontmatter(self) -> None:
+        metadata = preflight.frontmatter(
+            "---\nname: demo\ndescription: \"A useful description\"\n---\n# Body\n"
+        )
+        self.assertEqual(metadata["name"], "demo")
+        self.assertEqual(metadata["description"], "A useful description")
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *arguments: str, env=None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "preflight.py"), *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_json_output_is_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_complete_repo(root)
+            result = self.run_cli(str(root), "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["score"], 100)
+        self.assertEqual(payload["max_score"], 100)
+
+    def test_min_score_controls_exit_status(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            failed = self.run_cli(str(root), "--min-score", "1")
+            make_complete_repo(root)
+            passed = self.run_cli(str(root), "--min-score", "100")
+
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(passed.returncode, 0)
+
+    def test_non_directory_is_a_usage_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "does-not-exist"
+            result = self.run_cli(str(missing))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not a directory", result.stderr)
+
+    def test_min_score_must_be_between_zero_and_one_hundred(self) -> None:
+        negative = self.run_cli(".", "--min-score", "-1")
+        too_high = self.run_cli(".", "--min-score", "101")
+
+        self.assertEqual(negative.returncode, 2)
+        self.assertEqual(too_high.returncode, 2)
+        self.assertIn("between 0 and 100", too_high.stderr)
+
+    def test_github_summary_and_outputs_use_runner_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "fixture"
+            root.mkdir()
+            make_complete_repo(root)
+            summary = Path(directory) / "summary.md"
+            output = Path(directory) / "output.txt"
+            env = os.environ.copy()
+            env["GITHUB_STEP_SUMMARY"] = str(summary)
+            env["GITHUB_OUTPUT"] = str(output)
+            result = self.run_cli(
+                str(root),
+                "--min-score",
+                "100",
+                "--github-summary",
+                "--github-output",
+                env=env,
+            )
+            summary_text = summary.read_text(encoding="utf-8")
+            output_text = output.read_text(encoding="utf-8")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("**Mechanical score:** **100/100**", summary_text)
+        self.assertIn("**Target:** `.`", summary_text)
+        self.assertNotIn(str(root), summary_text)
+        self.assertNotIn(str(root), result.stdout)
+        self.assertEqual(output_text, "score=100\nverdict=Launch-ready surface\n")
+
+    def test_github_flags_require_runner_environment(self) -> None:
+        env = os.environ.copy()
+        env.pop("GITHUB_STEP_SUMMARY", None)
+        env.pop("GITHUB_OUTPUT", None)
+        summary = self.run_cli(".", "--github-summary", env=env)
+        output = self.run_cli(".", "--github-output", env=env)
+
+        self.assertEqual(summary.returncode, 2)
+        self.assertEqual(output.returncode, 2)
+        self.assertIn("requires GITHUB_STEP_SUMMARY", summary.stderr)
+        self.assertIn("requires GITHUB_OUTPUT", output.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
