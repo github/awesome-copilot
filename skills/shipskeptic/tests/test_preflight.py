@@ -3848,7 +3848,7 @@ Run ``python3 -m unittest discover -s tests -v``.
             self.assertEqual(verification["points"], 10)
             self.assertEqual(verification["evidence"], expected_evidence)
 
-    def test_inline_quickstart_rejects_version_prose_and_accepts_commands(
+    def test_inline_command_candidate_rejects_version_prose_and_accepts_commands(
         self,
     ) -> None:
         self.assertIsNone(preflight._inline_command_candidate("python 3.9"))
@@ -3864,6 +3864,10 @@ Run ``python3 -m unittest discover -s tests -v``.
             "curl -u alice:inline-password https://example.invalid",
         )
 
+    @requires_anchored_reads
+    def test_inline_quickstart_rejects_version_prose_and_accepts_commands(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write(
