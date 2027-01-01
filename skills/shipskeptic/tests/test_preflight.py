@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -2581,9 +2582,15 @@ Run ``python3 -m unittest discover -s tests -v``.
 
     @requires_anchored_reads
     def test_standard_java_and_kotlin_test_roots_are_recognized(self) -> None:
-        for relative in (
-            "src/test/java/com/example/FooTest.java",
-            "src/test/kotlin/com/example/FooTest.kt",
+        for relative, content in (
+            (
+                "src/test/java/com/example/FooTest.java",
+                "class FooTest { void testAdds() { assert 1 + 1 == 2; } }\n",
+            ),
+            (
+                "src/test/kotlin/com/example/FooTest.kt",
+                "@Test fun adds() { assertTrue(1 + 1 == 2) }\n",
+            ),
         ):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -2592,7 +2599,7 @@ Run ``python3 -m unittest discover -s tests -v``.
                     "README.md",
                     "# Fixture\n\nA project with a conventional source test.\n",
                 )
-                write(root, relative, "class FooTest {}\n")
+                write(root, relative, content)
                 report = preflight.scan(root)
                 verification = next(
                     signal
@@ -3299,11 +3306,15 @@ Run ``python3 -m unittest discover -s tests -v``.
         for path, content in (
             (
                 "MyLib.Tests/CalculatorTests.cs",
-                "public class CalculatorTests {}\n",
+                "public class CalculatorTests {\n"
+                "  [Fact] public void Adds() { Assert.Equal(2, 1 + 1); }\n"
+                "}\n",
             ),
             (
                 "Tests/MyLibTests/FooTests.swift",
-                "final class FooTests {}",
+                "final class FooTests {\n"
+                "  func testExample() { XCTAssertTrue(true) }\n"
+                "}",
             ),
         ):
             with self.subTest(path=path):
@@ -3525,6 +3536,317 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertIn("**Mechanical score:** **100/100**", markdown)
         self.assertEqual(encoded["tool"], "shipskeptic-preflight")
         self.assertEqual(len(encoded["signals"]), 13)
+
+    def test_long_secret_like_option_scans_linearly(self) -> None:
+        noisy = "python3 app.py --" + ("a" * 15_000)
+        started = time.monotonic()
+        evidence = preflight.sanitize_evidence(noisy, 500)
+        elapsed = time.monotonic() - started
+
+        self.assertLess(elapsed, 0.75)
+        self.assertEqual(evidence, noisy[:497] + "...")
+
+    def test_quoted_sensitive_header_redacts_the_full_operand_value(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            'git -c "http.extraHeader=Authorization: Basic fixture-credential" '
+            "clone https://example.invalid/repo.git",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            'git -c "http.extraHeader=Authorization:[REDACTED]" '
+            "clone https://example.invalid/repo.git",
+        )
+        self.assertNotIn("fixture-credential", evidence)
+
+    def test_negation_and_windows_command_wrappers_fail_closed(self) -> None:
+        negated = preflight.sanitize_evidence(
+            "curl --version && ! curl -u alice:fixture-negation-pass "
+            "https://example.invalid",
+            500,
+        )
+        self.assertEqual(negated, "curl --version && [REDACTED]")
+        self.assertNotIn("fixture-negation-pass", negated)
+
+        for command in (
+            'cmd /c "curl -u alice:fixtureCredential https://example.invalid"',
+            'powershell -Command "curl -u alice:fixtureCredential '
+            'https://example.invalid"',
+            'pwsh -Command "curl -u alice:fixtureCredential '
+            'https://example.invalid"',
+        ):
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, "[REDACTED]")
+                self.assertNotIn("fixture", evidence.lower())
+
+        for wrapper in ("cmd /c", "powershell -Command", "pwsh -Command"):
+            connected = preflight.sanitize_evidence(
+                "printf 'fixture-stdin-secret' | "
+                f'{wrapper} "docker login --password-stdin"',
+                500,
+            )
+            with self.subTest(wrapper=wrapper):
+                self.assertEqual(connected, "[REDACTED] | [REDACTED]")
+
+    def test_versioned_python_module_credentials_are_redacted(self) -> None:
+        cases = (
+            (
+                "python3.11 -m twine upload -p sunshine47 dist/*",
+                "python3.11 -m twine upload -p [REDACTED] dist/*",
+                "sunshine47",
+            ),
+            (
+                "python3.12.1 -m az login -p azure-secret",
+                "python3.12.1 -m az login -p [REDACTED]",
+                "azure-secret",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+        self.assertEqual(
+            preflight._documented_test_command(
+                "python3.11 -m unittest discover -s tests"
+            ),
+            "python3.11 -m unittest discover -s tests",
+        )
+
+    def test_httpie_mongodb_and_kubernetes_credentials_are_redacted(self) -> None:
+        cases = (
+            (
+                "http -a alice:httppass https://example.invalid",
+                "http -a [REDACTED] https://example.invalid",
+                "httppass",
+            ),
+            (
+                "mongosh -p mongopass mongodb://example.invalid",
+                "mongosh -p [REDACTED] mongodb://example.invalid",
+                "mongopass",
+            ),
+            (
+                "kubectl create secret generic demo "
+                "--from-literal=username=alice "
+                "--from-literal=password=kubepass",
+                "kubectl create secret generic demo "
+                "--from-literal=[REDACTED] "
+                "--from-literal=[REDACTED]",
+                "kubepass",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence("https httpie.io/hello", 500),
+            "https httpie.io/hello",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "kubectl create configmap demo --from-literal=name=value",
+                500,
+            ),
+            "kubectl create configmap demo --from-literal=name=value",
+        )
+
+    def test_stdin_credential_consumers_cover_docker_gh_and_openssl(self) -> None:
+        cases = (
+            (
+                "printf '%s' 'pipe-secret' | "
+                "docker secret create app-credentials -",
+                "[REDACTED] | [REDACTED]",
+                "pipe-secret",
+            ),
+            (
+                "printf '%s' 'example-secret' | "
+                "gh auth login --with-token=true",
+                "[REDACTED] | [REDACTED]",
+                "example-secret",
+            ),
+            (
+                "printf 'opaquevalue123' | "
+                "openssl enc -aes-256-cbc -pass stdin",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'attachedvalue123' | "
+                "openssl enc -aes-256-cbc -pass=stdin",
+                "[REDACTED] | [REDACTED]",
+                "attachedvalue123",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+    def test_cmd_caret_escape_keeps_credentials_in_the_redacted_value(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "curl -u alice:Alpha^&Omega https://example.invalid",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "curl -u [REDACTED] https://example.invalid",
+        )
+        self.assertNotIn("Alpha", evidence)
+        self.assertNotIn("Omega", evidence)
+
+    @requires_anchored_reads
+    def test_inline_shell_comments_cannot_supply_verification_claims(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Comment Fixture\n\n"
+                "This project explains its intended outcome and first verification "
+                "route in a complete opening paragraph for a prospective visitor.\n\n"
+                "## Verification\n\n"
+                "```bash\n"
+                "echo ready # TODO; pytest\n"
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        verification = next(
+            signal for signal in report["signals"] if signal["id"] == "verification"
+        )
+        self.assertEqual(verification["status"], "fail")
+        self.assertEqual(verification["points"], 0)
+        self.assertFalse(
+            preflight.readme_has_test_command(
+                "```bash\necho ready # TODO; pytest\n```"
+            )
+        )
+
+    def test_empty_language_test_classes_do_not_earn_verification_evidence(self) -> None:
+        for path in (
+            "src/test/java/com/example/FooTest.java",
+            "src/test/kotlin/com/example/FooTest.kt",
+            "MyLib.Tests/CalculatorTests.cs",
+            "Tests/MyLibTests/FooTests.swift",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(preflight.is_test_file(path, "class FooTest {}\n"))
+
+    def test_contributing_predicate_requires_documentation_extensions(self) -> None:
+        for path in (
+            "contributing.py",
+            "contributing_stats.json",
+            "docs/contributing.py",
+            ".github/contributing.json",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(preflight.is_contributing_file(path))
+        for path in (
+            "CONTRIBUTING",
+            "CONTRIBUTING.md",
+            ".github/CONTRIBUTING.rst",
+            "docs/CONTRIBUTING.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(preflight.is_contributing_file(path))
+
+    @requires_anchored_reads
+    def test_inline_quickstart_command_counts_and_is_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Inline Fixture\n\n"
+                "Inline Fixture gives a complete visitor a short, honest path to "
+                "its first result with a command shown directly in the quickstart.\n\n"
+                "## Quickstart\n\n"
+                "Run `curl -u alice:inline-password https://example.invalid`.\n",
+            )
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["quickstart"]["status"], "pass")
+        self.assertEqual(by_id["quickstart"]["points"], 8)
+        self.assertEqual(by_id["runnable_command"]["status"], "pass")
+        self.assertEqual(by_id["runnable_command"]["points"], 8)
+        for signal_id in ("quickstart", "runnable_command"):
+            with self.subTest(signal_id=signal_id):
+                evidence = by_id[signal_id]["evidence"]
+                self.assertNotIn("inline-password", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    @requires_anchored_reads
+    def test_inline_command_outside_quickstart_does_not_supply_first_win(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Boundary Fixture\n\n"
+                "This project explains the intended visitor outcome in a complete "
+                "opening paragraph without hiding its quickstart behind a link.\n\n"
+                "## Quickstart\n\n"
+                "Read the notes before choosing an installation route.\n\n"
+                "## Reference\n\n"
+                "Run `python3 demo.py` when needed.\n",
+            )
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["quickstart"]["status"], "warn")
+        self.assertEqual(by_id["quickstart"]["points"], 4)
+        self.assertEqual(by_id["runnable_command"]["status"], "fail")
+        self.assertEqual(by_id["runnable_command"]["points"], 0)
+
+    @requires_anchored_reads
+    def test_oversized_test_candidate_uses_bounded_prefix(self) -> None:
+        cases = (
+            (
+                "def test_large_prefix(): assert True\n",
+                "tests/test_a_large.py",
+            ),
+            (
+                "import unittest\n",
+                "tests/test_z_small.py",
+            ),
+        )
+        for prefix, expected_evidence in cases:
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Oversized Test Fixture\n\n"
+                    "A project whose conventional test files verify the main path.\n",
+                )
+                write(
+                    root,
+                    "tests/test_a_large.py",
+                    prefix + ("x" * (preflight.MAX_TEXT_BYTES + 1)),
+                )
+                write(
+                    root,
+                    "tests/test_z_small.py",
+                    "def test_small(): assert True\n",
+                )
+                report = preflight.scan(root)
+
+            verification = next(
+                signal
+                for signal in report["signals"]
+                if signal["id"] == "verification"
+            )
+            self.assertEqual(verification["status"], "pass")
+            self.assertEqual(verification["points"], 10)
+            self.assertEqual(verification["evidence"], expected_evidence)
 
 
 class HelperTests(unittest.TestCase):

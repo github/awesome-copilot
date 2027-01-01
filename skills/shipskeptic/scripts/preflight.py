@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from bisect import bisect_right
 import errno
 import html
 import json
@@ -25,7 +26,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.19"
+VERSION = "0.4.20"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -98,9 +99,11 @@ SECRET_NAMES = (
     r"""api[-_]?key|openai[-_]?key|access[-_]?key|private[-_]?key|"""
     r"""signing[-_]?key|encryption[-_]?key|oauth2[-_]?bearer|token|"""
     r"""auth(?![A-Za-z0-9_-])|"""
-    r"""(?:[A-Za-z0-9-]+[_-])?(?:pass|pwd|otp))"""
+    r"""(?:pass|pwd|otp))"""
 )
 SECRET_NAME_ONLY = re.compile(rf"(?i)^{SECRET_NAMES}$")
+PYTHON_COMMAND_NAME = re.compile(r"python(?:\d+(?:\.\d+)*)?")
+CMD_CARET_ESCAPED_CHARACTERS = " \t\r\n;&|<>()^"
 REDIRECTION_OPERATORS = ("&>>", "&>", ">>", ">|", ">&", "<&", "<<<", "<<-", "<<", "<", ">")
 SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
@@ -530,6 +533,18 @@ def _shell_buffer_requires_continuation(text: str) -> bool:
     return unfinished_escape or _shell_continuation_state_requires_more(state)
 
 
+def _is_cmd_caret_escape(text: str, index: int) -> bool:
+    return (
+        index + 1 < len(text)
+        and text[index] == "^"
+        and text[index + 1] in CMD_CARET_ESCAPED_CHARACTERS
+    )
+
+
+def _is_python_command(command: str) -> bool:
+    return PYTHON_COMMAND_NAME.fullmatch(command) is not None
+
+
 def _consume_quoted_shell(
     text: str,
     start: int,
@@ -656,6 +671,9 @@ def _consume_shell_argument_checked(
             if not complete:
                 return length, False
             continue
+        if not outer_quote and _is_cmd_caret_escape(text, index):
+            index += 2
+            continue
         if character in " \t\r\n;&|<>()":
             break
         if outer_quote and character == outer_quote:
@@ -729,6 +747,36 @@ def _redact_secret_arguments_impl(text: str, depth: int = 0) -> str:
                 search_cursor = end
                 continue
         value_start = match.end()
+        if outer_quote and not text.startswith("[REDACTED]", value_start):
+            value_end = value_start
+            next_search = len(text)
+            while value_end < len(text):
+                character = text[value_end]
+                if outer_quote == '"' and character == "\\":
+                    if value_end + 1 >= len(text):
+                        value_end = len(text)
+                        break
+                    value_end += 2
+                    continue
+                if outer_quote == '"' and character == "$" and text.startswith("$(", value_end):
+                    value_end, complete = _consume_command_substitution(
+                        text, value_end, depth + 1
+                    )
+                    if not complete:
+                        break
+                    continue
+                if character == outer_quote:
+                    next_search = value_end + 1
+                    break
+                value_end += 1
+            if value_end <= value_start:
+                search_cursor = next_search
+                continue
+            pieces.append(text[cursor:value_start])
+            pieces.append("[REDACTED]")
+            cursor = value_end
+            search_cursor = next_search
+            continue
         value_end, complete = _consume_shell_argument_checked(
             text, value_start, outer_quote, depth=depth + 1
         )
@@ -781,6 +829,9 @@ def _advance_shell_quote_context(
             index += 1
             continue
         if character == "\\":
+            index += 2
+            continue
+        if _is_cmd_caret_escape(text, index):
             index += 2
             continue
         if character in {"'", '"'}:
@@ -905,6 +956,10 @@ def _decode_shell_word_with_positions(
 
     while index < len(raw):
         character = raw[index]
+        if _is_cmd_caret_escape(raw, index):
+            emit(raw[index + 1], index)
+            index += 2
+            continue
         if character == "'":
             closing = raw.find("'", index + 1)
             if closing < 0:
@@ -1268,6 +1323,7 @@ def _command_token(
     shell_keywords = {
         "if", "then", "elif", "else", "fi", "for", "while", "until",
         "do", "done", "case", "esac", "function", "select", "eval",
+        "!", "cmd", "powershell", "pwsh",
     }
     env_arguments = {
         "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
@@ -1909,6 +1965,23 @@ def _redact_sshpass_command(
     return _apply_text_edits(command_text, edits)
 
 
+def _redact_kubectl_secret_literals(
+    command_text: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(command_text, depth)
+    if records is None:
+        return None
+    words = [record[2].lower() for record in records]
+    if "create" not in words or "secret" not in words:
+        return command_text
+    return _redact_option_word_values(
+        command_text,
+        {"--from-literal"},
+        set(),
+        depth=depth + 1,
+    )
+
+
 def _redact_command_segment(segment: str, depth: int = 0) -> str:
     if depth >= MAX_SHELL_DEPTH:
         return _whole_segment_redaction(segment)
@@ -1964,6 +2037,33 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         redacted = _redact_option_values(
             redacted, WGET_CREDENTIAL_OPTION, depth + 1
         )
+        return prefix + redacted
+    if command in {"http", "https"}:
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            {"--auth"},
+            {"a"},
+            depth=depth + 1,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command == "mongosh":
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            {"--password"},
+            {"p"},
+            depth=depth + 1,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command == "kubectl":
+        redacted = _redact_kubectl_secret_literals(
+            generic_redacted, depth + 1
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
         return prefix + redacted
     if command in {"docker", "podman"}:
         login_records = _shell_word_records(generic_redacted, depth + 1)
@@ -2055,7 +2155,7 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         )
     python_module = (
         _python_module_name(command_text, depth + 1)
-        if command in {"python", "python3"}
+        if _is_python_command(command)
         else None
     )
     if command in {"twine", "az"} or python_module in {"twine", "az"}:
@@ -2106,14 +2206,21 @@ def _uses_password_stdin(
         return True
     words = [record[2].lower() for record in records]
     if command in {"docker", "podman"}:
-        if "login" not in words:
-            return False
-        for word in words:
-            if word == "--password-stdin":
-                return True
-            if word.startswith("--password-stdin="):
-                if word.split("=", 1)[1] in {"true", "1", "yes", "on", "t"}:
+        if "login" in words:
+            for word in words:
+                if word == "--password-stdin":
                     return True
+                if word.startswith("--password-stdin="):
+                    if word.split("=", 1)[1] in {
+                        "true", "1", "yes", "on", "t"
+                    }:
+                        return True
+        if (
+            "secret" in words
+            and "create" in words
+            and any(word == "-" for word in words)
+        ):
+            return True
         return False
     if command == "helm":
         return (
@@ -2163,8 +2270,29 @@ def _uses_password_stdin(
         return (
             "auth" in words
             and "login" in words
-            and "--with-token" in words
+            and any(
+                word == "--with-token"
+                or (
+                    word.startswith("--with-token=")
+                    and word.split("=", 1)[1]
+                    in {"true", "1", "yes", "on", "t"}
+                )
+                for word in words
+            )
         )
+    if command == "openssl":
+        for index, word in enumerate(words):
+            if re.fullmatch(r"-pass(?:in|out)?=stdin", word):
+                return True
+            if re.fullmatch(r"-pass(?:in|out)?stdin", word):
+                return True
+            if (
+                word in {"-pass", "-passin", "-passout"}
+                and index + 1 < len(words)
+                and words[index + 1] == "stdin"
+            ):
+                return True
+        return False
     return False
 
 
@@ -2178,12 +2306,18 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
     separators = ";&|\r\n"
     grouping = "{}()"
     delimiters = " \t\r\n;&|()"
+    word_boundary = True
     while index < length:
         character = text[index]
         if character == "\\":
             if index + 1 >= length:
                 break
             index += 2
+            word_boundary = False
+            continue
+        if _is_cmd_caret_escape(text, index):
+            index += 2
+            word_boundary = False
             continue
         if character == "$" and text.startswith("$'", index):
             index, complete = _consume_quoted_shell(
@@ -2191,6 +2325,7 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character == "$" and text.startswith("$(", index):
             index, complete = _consume_command_substitution(
@@ -2198,6 +2333,7 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character in {"'", '"'}:
             index, complete = _consume_quoted_shell(
@@ -2205,6 +2341,7 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character == "`":
             # Shell dialects disagree on whether a backtick opens a
@@ -2217,6 +2354,17 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
             )
             if not complete:
                 break
+            word_boundary = False
+            continue
+        if character == "#" and word_boundary:
+            if index > start and text[start:index].strip():
+                segments.append((start, index))
+            newline = text.find("\n", index)
+            if newline < 0:
+                break
+            index = newline + 1
+            start = index
+            word_boundary = True
             continue
         is_redirection_ampersand = character == "&" and (
             (index > 0 and text[index - 1] in "<>")
@@ -2250,7 +2398,9 @@ def _command_segments(text: str, depth: int = 0) -> list[tuple[int, int]]:
                 segments.append((start, index))
             index += 1
             start = index
+            word_boundary = True
             continue
+        word_boundary = character in delimiters or character in "<>"
         index += 1
     if start < length:
         segments.append((start, length))
@@ -2267,12 +2417,18 @@ def _shell_group_records(
     delimiters = " \t\r\n;&|()"
     index = 0
     length = len(text)
+    word_boundary = True
     while index < length:
         character = text[index]
         if character == "\\":
             if index + 1 >= length:
                 break
             index += 2
+            word_boundary = False
+            continue
+        if _is_cmd_caret_escape(text, index):
+            index += 2
+            word_boundary = False
             continue
         if character == "$" and text.startswith("$'", index):
             index, complete = _consume_quoted_shell(
@@ -2280,6 +2436,7 @@ def _shell_group_records(
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character == "$" and text.startswith("$(", index):
             index, complete = _consume_command_substitution(
@@ -2287,6 +2444,7 @@ def _shell_group_records(
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character in {"'", '"'}:
             index, complete = _consume_quoted_shell(
@@ -2294,6 +2452,7 @@ def _shell_group_records(
             )
             if not complete:
                 break
+            word_boundary = False
             continue
         if character == "`":
             break
@@ -2303,6 +2462,14 @@ def _shell_group_records(
             )
             if not complete:
                 break
+            word_boundary = False
+            continue
+        if character == "#" and word_boundary:
+            newline = text.find("\n", index)
+            if newline < 0:
+                break
+            index = newline + 1
+            word_boundary = True
             continue
         is_group_open = False
         if character == "{":
@@ -2326,6 +2493,7 @@ def _shell_group_records(
             group_id = len(groups)
             groups.append([index, None, parent])
             stack.append((character, group_id))
+            word_boundary = True
             index += 1
             continue
         if character in {"}", ")"} and stack:
@@ -2333,6 +2501,7 @@ def _shell_group_records(
             if stack[-1][0] == expected:
                 _, group_id = stack.pop()
                 groups[group_id][1] = index
+        word_boundary = character in delimiters or character in "<>{}"
         index += 1
     for _, group_id in stack:
         groups[group_id][1] = length
@@ -2376,11 +2545,13 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
     index = 0
     quote = ""
     length = len(text)
+    word_boundary = True
     while index < length:
         character = text[index]
         if quote == "'":
             if character == "'":
                 quote = ""
+                word_boundary = False
             index += 1
             continue
         if quote == '"':
@@ -2388,21 +2559,36 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
                 if index + 1 >= length:
                     return "[REDACTED]"
                 index += 2
+                word_boundary = False
                 continue
             if character == '"':
                 quote = ""
                 index += 1
+                word_boundary = False
                 continue
             if character == "`":
                 return "[REDACTED]"
         elif character in {"'", '"'}:
             quote = character
             index += 1
+            word_boundary = False
             continue
         elif character == "\\":
             if index + 1 >= length:
                 return "[REDACTED]"
             index += 2
+            word_boundary = False
+            continue
+        elif _is_cmd_caret_escape(text, index):
+            index += 2
+            word_boundary = False
+            continue
+        elif character == "#" and word_boundary:
+            newline = text.find("\n", index)
+            if newline < 0:
+                break
+            index = newline + 1
+            word_boundary = True
             continue
         elif character == "`":
             return "[REDACTED]"
@@ -2413,6 +2599,9 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
             character in {"<", ">"} and text.startswith(character + "(", index)
         )
         if not starts_substitution:
+            word_boundary = (
+                character in " \t\r\n;&|(){}<>"
+            )
             index += 1
             continue
         end, complete = _consume_command_substitution(text, index, depth + 1)
@@ -2425,6 +2614,7 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
         pieces.append(")")
         cursor = end
         index = end
+        word_boundary = False
     if cursor == 0:
         return text
     pieces.append(text[cursor:])
@@ -3062,6 +3252,18 @@ def is_contributing_file(path: str) -> bool:
     parts = path.lower().split("/")
     if not parts or not parts[-1].startswith("contributing"):
         return False
+    _, extension = posixpath.splitext(parts[-1])
+    if extension not in {
+        "",
+        ".adoc",
+        ".asciidoc",
+        ".md",
+        ".markdown",
+        ".org",
+        ".rst",
+        ".txt",
+    }:
+        return False
     return len(parts) == 1 or (
         len(parts) == 2 and parts[0] in {".github", "docs"}
     )
@@ -3093,11 +3295,13 @@ TEST_CONTENT = re.compile(
     r"""(?ix)(?:
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
-        (?:^|\s)class[ \t]+(?:Test|\w*Tests?)\b
+        \b(?:void|fun)[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
-        @(?:Test|ParameterizedTest)\b
+        @(?:Test|ParameterizedTest|TestMethod)\b
         |
         \#\[test\]
+        |
+        \[(?:Fact|Theory|TestMethod|Test)\]
         |
         \b(?:describe|it|test)[ \t]*\(
         |
@@ -4035,24 +4239,55 @@ def _markdown_quickstart_block_sections(
         sections.append((start, section_end, heading_end, title))
         covered_until = section_end
 
+    line_starts = [0]
+    for index, character in enumerate(text):
+        if character == "\n":
+            line_starts.append(index + 1)
+    inline_entries: list[tuple[int, int, str, str]] = []
+    for start, end, body in _inline_code_span_records(
+        text, [(block_start, block_end) for block_start, block_end, _, _ in blocks]
+    ):
+        if not body.strip():
+            continue
+        start_line = bisect_right(line_starts, start) - 1
+        end_line = bisect_right(line_starts, max(start, end - 1)) - 1
+        inline_entries.append((start_line, end_line, "", body))
+
     result: list[tuple[str, list[tuple[str, str]]]] = []
     block_index = 0
+    inline_index = 0
     for _, section_end, heading_end, title in sections:
         while (
             block_index < len(blocks)
             and blocks[block_index][0] < heading_end
         ):
             block_index += 1
-        entries: list[tuple[str, str]] = []
+        while (
+            inline_index < len(inline_entries)
+            and inline_entries[inline_index][0] < heading_end
+        ):
+            inline_index += 1
+        entries: list[tuple[int, str, str]] = []
         while (
             block_index < len(blocks)
             and blocks[block_index][0] < section_end
         ):
-            _, _, language, body = blocks[block_index]
+            block_start, _, language, body = blocks[block_index]
             if language in SHELL_LANGS:
-                entries.append((language, body))
+                entries.append((block_start, language, body))
             block_index += 1
-        result.append((title, entries))
+        while (
+            inline_index < len(inline_entries)
+            and inline_entries[inline_index][0] < section_end
+        ):
+            start_line, end_line, language, body = inline_entries[inline_index]
+            inline_index += 1
+            if end_line < section_end:
+                entries.append((start_line, language, body))
+        entries.sort(key=lambda entry: entry[0])
+        result.append(
+            (title, [(language, body) for _, language, body in entries])
+        )
     return result
 
 
@@ -4799,10 +5034,7 @@ def _documented_test_command(
     if token is None:
         return None
     command, command_start, _ = token
-    if command not in TEST_COMMAND_HEADS and command not in {
-        "python",
-        "python3",
-    }:
+    if command not in TEST_COMMAND_HEADS and not _is_python_command(command):
         return None
     command_text = segment[command_start:]
     records = _shell_word_records(command_text, depth + 1)
@@ -4815,7 +5047,7 @@ def _documented_test_command(
     argument_start = 1
     if command == "pytest":
         matched = True
-    elif command in {"python", "python3"}:
+    elif _is_python_command(command):
         if (
             len(words) >= 3
             and words[1] == "-m"
@@ -5257,12 +5489,14 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     # 3. Obvious quickstart (8)
     quick_heading = quick_sections[0][0] if quick_sections else None
     quick_runnable = None
+    quick_command = None
     for heading, blocks_in_section in quick_block_sections:
-        quick_command = first_runnable_command(blocks_in_section)
-        if quick_command:
+        candidate_command = first_runnable_command(blocks_in_section)
+        if candidate_command:
+            quick_command = candidate_command
             quick_runnable = (
                 heading,
-                sanitize_evidence(quick_command, 500),
+                sanitize_evidence(candidate_command, 500),
             )
             break
     if quick_runnable:
@@ -5292,6 +5526,8 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 4. Runnable command (8)
     runnable_command = first_runnable_command(shell_blocks)
+    if runnable_command is None and quick_command is not None:
+        runnable_command = quick_command
     examples_file = first_match(files, lambda p: p.lower().startswith(("examples/", "example/", "samples/")) and not p.endswith("/"))
     if runnable_command:
         add(
@@ -5330,7 +5566,10 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     for path in files:
         if not is_test_file(path):
             continue
-        if is_test_file(path, read(path)):
+        content, _ = _read_text_from_fd_status(
+            root_descriptor, path, strict=True
+        )
+        if is_test_file(path, content):
             test_file = path
             break
     readme_tests = readme_has_test_command(readme_visible, readme_kind)
