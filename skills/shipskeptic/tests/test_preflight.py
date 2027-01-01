@@ -5568,6 +5568,206 @@ Requires ``python 3.9`` or later.
         self.assertLessEqual(lookup_count, repetitions)
         self.assertLess(elapsed, 15.0)
 
+    def test_azure_query_code_is_redacted(self) -> None:
+        command = (
+            "curl 'https://example.invalid/callback?code=AzureCanary42'"
+        )
+
+        evidence = preflight.sanitize_evidence(command, 500)
+
+        self.assertEqual(
+            evidence,
+            "curl 'https://example.invalid/callback?code=[REDACTED]'",
+        )
+        self.assertNotIn("AzureCanary42", evidence)
+
+    def test_xargs_marker_probe_limit_fails_closed(self) -> None:
+        markers = " ".join(
+            f"-I M{index}"
+            for index in range(preflight.MAX_XARGS_MARKER_PROBES + 1)
+        )
+        command = (
+            "printf '%s' 'XargsCanary42' | "
+            f"xargs {markers} curl -u M0 https://example.invalid"
+        )
+
+        evidence = preflight.sanitize_evidence(command, 1_000)
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("XargsCanary42", evidence)
+
+    def test_redis_quoted_input_does_not_hide_credentials(self) -> None:
+        direct = preflight.sanitize_evidence(
+            "redis-cli --quoted-input AUTH 'RedisCanary42'",
+            500,
+        )
+        piped = preflight.sanitize_evidence(
+            "printf '%s' 'RedisCanary42' | "
+            "redis-cli --quoted-input -x AUTH",
+            500,
+        )
+
+        self.assertEqual(
+            direct, "redis-cli --quoted-input AUTH [REDACTED]"
+        )
+        self.assertEqual(piped, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("RedisCanary42", direct)
+        self.assertNotIn("RedisCanary42", piped)
+
+    def test_httpie_clustered_auth_option_detects_stdin(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            'http -va "$(cat)" https://example.invalid',
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED]")
+        self.assertNotIn("cat", evidence)
+
+    def test_read_here_string_redacts_assignments_and_uses(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "read -r LOGIN <<< 'alice:ReadCanary42'; "
+            'curl -u "$LOGIN" https://example.invalid',
+            1_000,
+        )
+
+        self.assertEqual(
+            evidence,
+            "read -r LOGIN <<< [REDACTED]; curl -u [REDACTED] "
+            "https://example.invalid",
+        )
+        self.assertNotIn("ReadCanary42", evidence)
+
+    def test_declarations_redact_assignments_after_leading_operands(
+        self,
+    ) -> None:
+        cases = (
+            "export EXISTING LOGIN=alice:ExportCanary42",
+            "readonly EXISTING LOGIN=alice:ReadonlyCanary42",
+            "declare EXISTING LOGIN=alice:DeclareCanary42",
+            "typeset EXISTING LOGIN=alice:TypesetCanary42",
+        )
+        for declaration in cases:
+            command = (
+                f"{declaration}; "
+                'curl -u "$LOGIN" https://example.invalid'
+            )
+            with self.subTest(declaration=declaration):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(
+                    evidence,
+                    f"{declaration.split(' LOGIN=', 1)[0]} "
+                    "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                    "https://example.invalid",
+                )
+                self.assertNotIn("Canary42", evidence)
+
+    def test_url_credentials_redact_variable_sources(self) -> None:
+        cases = (
+            (
+                'LOGIN=alice:UrlUserCanary42; '
+                'curl "https://$LOGIN@example.invalid"',
+                'LOGIN=[REDACTED]; '
+                'curl "https://[REDACTED]@example.invalid"',
+                "UrlUserCanary42",
+            ),
+            (
+                'VALUE=UrlQueryCanary42; '
+                'curl "https://example.invalid/?token=$VALUE"',
+                'VALUE=[REDACTED]; '
+                'curl "https://example.invalid/?token=[REDACTED]"',
+                "UrlQueryCanary42",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+    def test_indirect_shell_variable_reference_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "LOGIN=alice:IndirectCanary42; NAME=LOGIN; "
+            'curl -u "${!NAME}" https://example.invalid',
+            1_000,
+        )
+
+        self.assertEqual(
+            evidence,
+            "LOGIN=[REDACTED]; NAME=[REDACTED]; curl -u [REDACTED] "
+            "https://example.invalid",
+        )
+        self.assertNotIn("IndirectCanary42", evidence)
+
+    def test_declare_nameref_propagates_credential_taint(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "LOGIN=alice:NamerefCanary42; declare -n ALIAS=LOGIN; "
+            'curl -u "$ALIAS" https://example.invalid',
+            1_000,
+        )
+
+        self.assertEqual(
+            evidence,
+            "LOGIN=[REDACTED]; declare -n ALIAS=[REDACTED]; "
+            "curl -u [REDACTED] https://example.invalid",
+        )
+        self.assertNotIn("NamerefCanary42", evidence)
+
+    def test_empty_quickstart_sections_skip_unneeded_context_redaction(
+        self,
+    ) -> None:
+        sections = [("bash", "")] * 500 + [
+            ("bash", f"VALUE_{index}=ordinary") for index in range(500)
+        ]
+        context = [
+            ("bash", f"CONTEXT_{index}=ordinary") for index in range(2_000)
+        ]
+        started = time.perf_counter()
+        with mock.patch.object(
+            preflight,
+            "_redact_command_credentials",
+            wraps=preflight._redact_command_credentials,
+        ) as redact:
+            for section in sections:
+                self.assertIsNone(
+                    preflight._first_runnable_command_with_context(
+                        [section], context
+                    )
+                )
+        elapsed = time.perf_counter() - started
+
+        redact.assert_not_called()
+        self.assertLess(elapsed, 3.0)
+
+    def test_ruby_parenthesis_free_test_definition_is_detected(self) -> None:
+        content = "def test_adds\n  assert_equal 4, 2 + 2\nend\n"
+
+        self.assertTrue(
+            preflight.is_test_file("test_math.rb", content)
+        )
+        self.assertFalse(
+            preflight.is_test_file(
+                "test_math.rb",
+                "# def test_adds\nputs 'def test_other'\n",
+            )
+        )
+
+    def test_documented_verification_rejects_requirement_prose(self) -> None:
+        self.assertFalse(
+            preflight.readme_has_test_command(
+                "Requires `pytest` for development."
+            )
+        )
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "Run `python3 -m pytest`."
+            )
+        )
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "Run ``python3 -m pytest``."
+            )
+        )
+
 
 class HelperTests(unittest.TestCase):
     def test_license_kinds(self) -> None:

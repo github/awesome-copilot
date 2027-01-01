@@ -30,9 +30,11 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.33"
+VERSION = "0.4.34"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
+MAX_XARGS_MARKER_PROBES = 16
+MAX_XARGS_PROBE_WORK = 1_000_000
 SKIP_DIRS = {
     ".git",
     ".hg",
@@ -126,6 +128,24 @@ SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
     r"""[^\s"'\\;&|<>()])+)"""
 )
+SENSITIVE_URL_QUERY_PATTERNS = (
+    (
+        re.compile(
+            r"""(?i)([?&](?:access_token|code|token|key|secret|password)=)"""
+            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"""(?i)([?&](?:sig|signature|x-amz-signature|x-amz-credential|"""
+            r"""x-amz-security-token|x-goog-signature|x-goog-credential|"""
+            r"""x-goog-security-token)=)"""
+            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+        ),
+        r"\1[REDACTED]",
+    ),
+)
 SECRET_PATTERNS = (
     (
         re.compile(
@@ -191,20 +211,12 @@ SECRET_PATTERNS = (
         r"\1[REDACTED]",
     ),
     (
-        re.compile(
-            r"""(?i)([?&](?:access_token|token|key|secret|password)=)"""
-            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
-        ),
-        r"\1[REDACTED]",
+        SENSITIVE_URL_QUERY_PATTERNS[0][0],
+        SENSITIVE_URL_QUERY_PATTERNS[0][1],
     ),
     (
-        re.compile(
-            r"""(?i)([?&](?:sig|signature|x-amz-signature|x-amz-credential|"""
-            r"""x-amz-security-token|x-goog-signature|x-goog-credential|"""
-            r"""x-goog-security-token)=)"""
-            r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
-        ),
-        r"\1[REDACTED]",
+        SENSITIVE_URL_QUERY_PATTERNS[1][0],
+        SENSITIVE_URL_QUERY_PATTERNS[1][1],
     ),
     (
         re.compile(
@@ -228,6 +240,15 @@ SECRET_PATTERNS = (
 URI_USERINFO = re.compile(
     r"""(?i)((?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://)[^/?#\s]*@"""
 )
+
+
+def _redact_url_credentials(text: str) -> str:
+    text = URI_USERINFO.sub(r"\1[REDACTED]@", text)
+    for pattern, replacement in SENSITIVE_URL_QUERY_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 CONTROL_CHARACTERS = re.compile(
     "[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
@@ -243,7 +264,7 @@ SECRET_ARGUMENT_PREFIX = re.compile(
         |
         (?<![A-Za-z0-9_-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
-        [?&](?:access_token|token|key|secret|password|auth|sig|signature|
+        [?&](?:access_token|code|token|key|secret|password|auth|sig|signature|
         x-amz-signature|x-amz-credential|x-amz-security-token|
         x-goog-signature|x-goog-credential|x-goog-security-token)=
     )
@@ -1554,15 +1575,24 @@ def _xargs_uses_stdin_credentials(
             markers.append(word.split("=", 1)[1])
         elif lowered.startswith("-i") and len(word) > 2:
             markers.append(word[2:])
+    unique_markers = dict.fromkeys(markers)
+    if len(unique_markers) > MAX_XARGS_MARKER_PROBES:
+        return True
     sentinel = "LOGICAL_XARGS_STDIN_SENTINEL"
-    for marker in dict.fromkeys(markers):
+    probe_work = 0
+    for marker in unique_markers:
         if not marker or marker not in command_text:
             continue
         transformed = command_text.replace(marker, sentinel)
+        probe_work += len(transformed)
+        if probe_work > MAX_XARGS_PROBE_WORK:
+            return True
         redacted = _redact_command_segment(transformed, depth + 1)
         if redacted.count(sentinel) < transformed.count(sentinel):
             return True
     appended = command_text + " " + sentinel
+    if probe_work + len(appended) > MAX_XARGS_PROBE_WORK:
+        return True
     redacted = _redact_command_segment(appended, depth + 1)
     return sentinel not in redacted
 
@@ -1802,7 +1832,6 @@ def _redact_redis_cli_auth(
     value_long_options = {
         "--user",
         "--pass",
-        "--quoted-input",
     }
     value_short_options = {"h", "p", "s", "a", "u", "n", "r", "i"}
     index = 1
@@ -2735,6 +2764,7 @@ def _httpie_auth_operand_uses_stdin(value: str) -> bool:
 def _httpie_uses_stdin_auth(
     records: list[tuple[int, int, str]],
 ) -> bool:
+    short_value_options = {"A", "a", "o", "p", "P", "s", "S"}
     index = 1
     while index < len(records):
         decoded = records[index][2]
@@ -2754,20 +2784,32 @@ def _httpie_uses_stdin_auth(
                 return True
             index += 1
             continue
-        if decoded == "-a":
-            if index + 1 >= len(records):
-                return True
-            if _httpie_auth_operand_uses_stdin(records[index + 1][2]):
-                return True
-            index += 2
-            continue
-        if decoded.startswith("-a") and len(decoded) > 2:
-            value = decoded[2:]
-            if value.startswith("="):
-                value = value[1:]
-            if _httpie_auth_operand_uses_stdin(value):
-                return True
-            index += 1
+        if decoded.startswith("-") and decoded != "-":
+            offset = 1
+            consumes_next = False
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option == "a":
+                    if offset + 1 < len(decoded):
+                        value = decoded[offset + 1 :]
+                        if value.startswith("="):
+                            value = value[1:]
+                        if _httpie_auth_operand_uses_stdin(value):
+                            return True
+                    else:
+                        if index + 1 >= len(records):
+                            return True
+                        consumes_next = True
+                        if _httpie_auth_operand_uses_stdin(
+                            records[index + 1][2]
+                        ):
+                            return True
+                    break
+                if option in short_value_options:
+                    consumes_next = offset + 1 == len(decoded)
+                    break
+                offset += 1
+            index += 2 if consumes_next else 1
             continue
         index += 1
     return False
@@ -2870,7 +2912,7 @@ def _docker_secret_create_uses_stdin(words: list[str]) -> bool:
 def _redis_cli_uses_stdin_auth(
     records: list[tuple[int, int, str]],
 ) -> bool:
-    value_long_options = {"--user", "--pass", "--quoted-input"}
+    value_long_options = {"--user", "--pass"}
     value_short_options = {"h", "p", "s", "a", "u", "n", "r", "i"}
     uses_stdin = False
     has_auth = False
@@ -3516,6 +3558,7 @@ def _redact_command_credentials_segments(text: str, depth: int = 0) -> str:
 def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
     if depth >= MAX_SHELL_DEPTH:
         return "[REDACTED]"
+    text = _redact_url_credentials(text)
     text = _redact_command_credentials_segments(text, depth)
     if text == "[REDACTED]":
         return text
@@ -3539,72 +3582,282 @@ OPENSSL_ENV_VARIABLE_REFERENCE = re.compile(
 SHELL_VARIABLE_PROBE_PREFIX = "LOGICAL_SHELL_VARIABLE_VALUE_SENTINEL"
 SHELL_VARIABLE_PROBE_ATTEMPTS = 16
 MAX_SHELL_VARIABLE_REFERENCES = 4096
+SHELL_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+READ_ARGUMENT_OPTIONS = {"a", "d", "i", "n", "N", "p", "t", "u"}
+READ_FLAG_OPTIONS = {"e", "r", "s"}
+SHELL_DECLARATION_COMMANDS = {
+    "export",
+    "readonly",
+    "declare",
+    "typeset",
+    "local",
+}
+
+
+@dataclass(frozen=True)
+class _ShellVariableAssignment:
+    name: str
+    start: int
+    end: int
+    replacement: str
+    literal_value: str
+    nameref_target: Optional[str] = None
+
+
+def _shell_read_targets(
+    records: list[tuple[int, int, str]], command_index: int
+) -> Optional[list[str]]:
+    targets: list[str] = []
+    index = command_index + 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            index += 1
+            break
+        if decoded == "-" or not decoded.startswith("-"):
+            break
+        if decoded.startswith("--"):
+            return None
+        offset = 1
+        consumes_next = False
+        while offset < len(decoded):
+            option = decoded[offset]
+            if option in READ_ARGUMENT_OPTIONS:
+                if offset + 1 < len(decoded):
+                    value = decoded[offset + 1 :]
+                else:
+                    if index + 1 >= len(records):
+                        return None
+                    value = records[index + 1][2]
+                    consumes_next = True
+                if option == "a":
+                    if SHELL_IDENTIFIER.fullmatch(value) is None:
+                        return None
+                    targets.append(value)
+                offset = len(decoded)
+                break
+            if option in READ_FLAG_OPTIONS:
+                offset += 1
+                continue
+            return None
+        index += 2 if consumes_next else 1
+    while index < len(records):
+        word = records[index][2]
+        if SHELL_IDENTIFIER.fullmatch(word) is None:
+            return None
+        targets.append(word)
+        index += 1
+    if not targets:
+        targets.append("REPLY")
+    return targets
+
+
+def _shell_here_string_operand_ranges(
+    segment: str, depth: int = 0
+) -> Optional[list[tuple[int, int]]]:
+    if depth >= MAX_SHELL_DEPTH:
+        return None
+    ranges: list[tuple[int, int]] = []
+    index = 0
+    length = len(segment)
+    while index < length and segment[index] in " \t":
+        index += 1
+    if (
+        index + 1 < length
+        and segment[index] in {"$", ">"}
+        and segment[index + 1] in " \t"
+    ):
+        index += 1
+    while index < length:
+        while index < length and segment[index] in " \t":
+            index += 1
+        if index >= length:
+            break
+        if segment.startswith(("<(", ">("), index):
+            end, complete = _consume_shell_argument_checked(
+                segment, index, depth=depth + 1
+            )
+            if not complete or end <= index:
+                return None
+            index = end
+            continue
+        operator_start = index
+        cursor = index
+        if cursor < length and (segment[cursor].isdigit() or segment[cursor] == "*"):
+            while cursor < length and segment[cursor].isdigit():
+                cursor += 1
+            if cursor < length and segment[cursor] == "*":
+                cursor += 1
+        operator = next(
+            (
+                item
+                for item in REDIRECTION_OPERATORS
+                if segment.startswith(item, cursor)
+            ),
+            None,
+        )
+        if operator is not None:
+            if operator == "<<<":
+                operand_start = cursor + len(operator)
+                while (
+                    operand_start < length
+                    and segment[operand_start] in " \t"
+                ):
+                    operand_start += 1
+                if (
+                    operand_start >= length
+                    or segment[operand_start] in ";&|<>()"
+                ):
+                    return None
+                operand_end, complete = _consume_shell_argument_checked(
+                    segment,
+                    operand_start,
+                    depth=depth + 1,
+                )
+                if not complete or operand_end <= operand_start:
+                    return None
+                ranges.append((operand_start, operand_end))
+                index = operand_end
+                continue
+            redirection_end = _skip_redirection(
+                segment, operator_start, depth + 1
+            )
+            if redirection_end is None:
+                return None
+            index = redirection_end
+            continue
+        if segment[index] in "|;(){}<>":
+            index += 1
+            continue
+        end, complete = _consume_shell_argument_checked(
+            segment, index, depth=depth + 1
+        )
+        if not complete or end <= index:
+            return None
+        index = end
+    return ranges
 
 
 def _shell_assignment_records(
     text: str, depth: int = 0
-) -> Optional[list[tuple[str, int, int, str]]]:
-    assignments: list[tuple[str, int, int, str]] = []
+) -> Optional[list[_ShellVariableAssignment]]:
+    assignments: list[_ShellVariableAssignment] = []
     for segment_start, segment_end in _command_segments(text, depth + 1):
         segment = text[segment_start:segment_end]
-        if "=" not in segment:
+        if "=" not in segment and re.search(
+            r"(?<![A-Za-z0-9_])read(?![A-Za-z0-9_])", segment
+        ) is None:
             continue
         assignments_before_segment = len(assignments)
         records = _shell_word_records(segment, depth + 1)
         if records is None:
             return None
         words = [record[2] for record in records]
+        consumed_assignments: set[int] = set()
+        parse_failed = False
+
+        def add_assignment(
+            record_index: int, nameref: bool = False
+        ) -> None:
+            nonlocal parse_failed
+            start, end, decoded = records[record_index]
+            name, value = decoded.split("=", 1)
+            consumed_assignments.add(record_index)
+            if not value:
+                return
+            nameref_target: Optional[str] = None
+            if nameref:
+                if SHELL_IDENTIFIER.fullmatch(value) is None:
+                    parse_failed = True
+                    return
+                nameref_target = value
+            raw = segment[start:end]
+            span_start, span_end, replacement = (
+                _redaction_span_for_word_value(
+                    raw, len(name) + 1
+                )
+            )
+            assignments.append(
+                _ShellVariableAssignment(
+                    name=name,
+                    start=segment_start + start + span_start,
+                    end=segment_start + start + span_end,
+                    replacement=replacement,
+                    literal_value=value,
+                    nameref_target=nameref_target,
+                )
+            )
 
         def collect_assignments(index: int) -> int:
             while index < len(records) and _is_shell_assignment(
                 records[index][2]
             ):
-                start, end, decoded = records[index]
-                name, value = decoded.split("=", 1)
+                add_assignment(index)
                 index += 1
-                if not value:
-                    continue
-                raw = segment[start:end]
-                span_start, span_end, replacement = (
-                    _redaction_span_for_word_value(
-                        raw, len(name) + 1
-                    )
-                )
-                assignments.append(
-                    (
-                        name,
-                        segment_start + start + span_start,
-                        segment_start + start + span_end,
-                        replacement,
-                    )
-                )
             return index
 
         index = collect_assignments(0)
         while index < len(words):
+            if parse_failed:
+                return None
             command = _command_basename(words[index])
             if command is None:
                 break
-            if command in {
-                "export",
-                "readonly",
-                "declare",
-                "typeset",
-                "local",
-            }:
+            if command in SHELL_DECLARATION_COMMANDS:
+                nameref = False
                 index += 1
                 while index < len(records):
                     word = records[index][2]
-                    if _is_shell_assignment(word):
-                        break
                     if word == "--":
                         index += 1
-                        break
+                        continue
                     if word.startswith(("-", "+")) and word != "-":
+                        if command in {"declare", "typeset", "local"}:
+                            if word.startswith("-") and "n" in word[1:]:
+                                nameref = True
+                            elif word.startswith("+") and "n" in word[1:]:
+                                nameref = False
                         index += 1
                         continue
-                    break
-                index = collect_assignments(index)
+                    if _is_shell_assignment(word):
+                        add_assignment(index, nameref)
+                    index += 1
+                break
+            if command == "read":
+                targets = _shell_read_targets(records, index)
+                if targets is None:
+                    return None
+                operand_ranges = _shell_here_string_operand_ranges(
+                    segment, depth + 1
+                )
+                if operand_ranges is None:
+                    return None
+                if not operand_ranges:
+                    for target in targets:
+                        assignments.append(
+                            _ShellVariableAssignment(
+                                name=target,
+                                start=-1,
+                                end=-1,
+                                replacement="[REDACTED]",
+                                literal_value="",
+                            )
+                        )
+                for operand_start, operand_end in operand_ranges:
+                    operand = segment[operand_start:operand_end]
+                    literal_value = _decode_shell_word(operand)
+                    if literal_value is None:
+                        return None
+                    for target in targets:
+                        assignments.append(
+                            _ShellVariableAssignment(
+                                name=target,
+                                start=segment_start + operand_start,
+                                end=segment_start + operand_end,
+                                replacement="[REDACTED]",
+                                literal_value=literal_value,
+                            )
+                        )
                 break
             if command not in SHELL_WRAPPER_NAMES:
                 break
@@ -3614,9 +3867,12 @@ def _shell_assignment_records(
             if next_index is None or next_index >= len(words):
                 return None
             index = collect_assignments(next_index)
+        if parse_failed:
+            return None
         if len(assignments) > assignments_before_segment and any(
-            _is_shell_assignment(record[2])
-            for record in records[index:]
+            _is_shell_assignment(records[record_index][2])
+            and record_index not in consumed_assignments
+            for record_index in range(len(records))
         ):
             return None
     return assignments
@@ -3651,8 +3907,8 @@ def _is_shell_identifier_continue(character: str) -> bool:
 
 def _shell_variable_references(
     text: str,
-) -> list[tuple[int, int, str]]:
-    references: list[tuple[int, int, str]] = []
+) -> list[tuple[int, int, str, bool]]:
+    references: list[tuple[int, int, str, bool]] = []
     brace_positions = [
         index for index, character in enumerate(text) if character == "}"
     ]
@@ -3664,6 +3920,32 @@ def _shell_variable_references(
             continue
         start = index
         if index + 1 < length and text[index + 1] == "{":
+            if index + 2 < length and text[index + 2] == "!":
+                name_start = index + 3
+                cursor = name_start
+                if cursor < length and _is_shell_identifier_start(
+                    text[cursor]
+                ):
+                    cursor += 1
+                    while (
+                        cursor < length
+                        and _is_shell_identifier_continue(text[cursor])
+                    ):
+                        cursor += 1
+                    if cursor < length:
+                        brace_index = bisect_left(brace_positions, cursor)
+                        if brace_index < len(brace_positions):
+                            close = brace_positions[brace_index]
+                            references.append(
+                                (
+                                    start,
+                                    close + 1,
+                                    text[name_start:cursor],
+                                    True,
+                                )
+                            )
+                            index = cursor
+                            continue
             name_start = index + 2
             cursor = name_start
             if cursor < length and _is_shell_identifier_start(text[cursor]):
@@ -3677,7 +3959,12 @@ def _shell_variable_references(
                     if brace_index < len(brace_positions):
                         close = brace_positions[brace_index]
                         references.append(
-                            (start, close + 1, text[name_start:cursor])
+                            (
+                                start,
+                                close + 1,
+                                text[name_start:cursor],
+                                False,
+                            )
                         )
                         index = cursor
                         continue
@@ -3690,7 +3977,9 @@ def _shell_variable_references(
                 text[cursor]
             ):
                 cursor += 1
-            references.append((start, cursor, text[index + 1 : cursor]))
+            references.append(
+                (start, cursor, text[index + 1 : cursor], False)
+            )
             index = cursor
             continue
         index = start + 1
@@ -3705,22 +3994,30 @@ def _redact_shell_variable_assignments(
         return "[REDACTED]"
     if not assignments:
         return text
-    names = sorted({name for name, _, _, _ in assignments})
+    names = sorted({assignment.name for assignment in assignments})
     if len(names) > 128:
         return "[REDACTED]"
     reserved: set[str] = set()
     text_digest = hashlib.sha256(
         text.encode("utf-8", "surrogatepass")
     ).hexdigest()[:16]
-    assignment_ranges = [
-        (start, end) for _, start, end, _ in assignments
-    ]
+    assignment_ranges = sorted(
+        (assignment.start, assignment.end)
+        for assignment in assignments
+        if assignment.start >= 0
+    )
     assignment_starts = [start for start, _ in assignment_ranges]
     name_set = set(names)
     references_by_name: dict[str, list[tuple[int, int]]] = {}
-    for reference_start, reference_end, source_name in (
-        _shell_variable_references(text)
-    ):
+    indirect_reference_names: set[str] = set()
+    for (
+        reference_start,
+        reference_end,
+        source_name,
+        is_indirect,
+    ) in _shell_variable_references(text):
+        if is_indirect:
+            indirect_reference_names.add(source_name)
         if source_name in name_set:
             references_by_name.setdefault(source_name, []).append(
                 (reference_start, reference_end)
@@ -3796,17 +4093,34 @@ def _redact_shell_variable_assignments(
         }
 
     related_variables: dict[str, set[str]] = {}
-    for target_name, start, end, _ in assignments:
-        assigned_value = text[start:end]
+    for assignment in assignments:
+        target_name = assignment.name
+        assigned_value = (
+            text[assignment.start : assignment.end]
+            if assignment.start >= 0
+            else ""
+        )
         references = _shell_variable_references(assigned_value)
         if SECRET_NAME_ONLY.fullmatch(target_name) is not None:
-            for _, _, source_name in references:
+            sensitive_names.add(target_name)
+            for _, _, source_name, _ in references:
                 sensitive_names.add(source_name)
             for match in OPENSSL_ENV_VARIABLE_REFERENCE.finditer(
                 assigned_value
             ):
                 sensitive_names.add(match.group(1))
-        for _, _, source_name in references:
+        for _, _, source_name, _ in references:
+            related_variables.setdefault(source_name, set()).add(target_name)
+            related_variables.setdefault(target_name, set()).add(source_name)
+        if (
+            target_name in indirect_reference_names
+            and SHELL_IDENTIFIER.fullmatch(assignment.literal_value)
+        ):
+            source_name = assignment.literal_value
+            related_variables.setdefault(source_name, set()).add(target_name)
+            related_variables.setdefault(target_name, set()).add(source_name)
+        if assignment.nameref_target is not None:
+            source_name = assignment.nameref_target
             related_variables.setdefault(source_name, set()).add(target_name)
             related_variables.setdefault(target_name, set()).add(source_name)
         for match in OPENSSL_ENV_VARIABLE_REFERENCE.finditer(
@@ -3823,10 +4137,16 @@ def _redact_shell_variable_assignments(
                 sensitive_names.add(related_name)
                 pending.append(related_name)
 
+    edits_by_range: dict[tuple[int, int], str] = {}
+    for assignment in assignments:
+        if assignment.name not in sensitive_names or assignment.start < 0:
+            continue
+        edits_by_range[(assignment.start, assignment.end)] = (
+            assignment.replacement
+        )
     edits = [
         (start, end, replacement)
-        for name, start, end, replacement in assignments
-        if name in sensitive_names
+        for (start, end), replacement in edits_by_range.items()
     ]
     redacted = _apply_text_edits(text, edits)
     return "[REDACTED]" if redacted is None else redacted
@@ -4423,7 +4743,6 @@ def sanitize_evidence(text: object, limit: int = 140) -> str:
     value = "\n".join(_shell_continuation_lines(str(text)))
     value = CONTROL_CHARACTERS_PRESERVING_NEWLINES.sub(" ", value)
     try:
-        value = URI_USERINFO.sub(r"\1[REDACTED]@", value)
         value = _redact_command_credentials(value)
         value = _redact_secret_arguments(value)
         for pattern, replacement in SECRET_PATTERNS:
@@ -4575,6 +4894,8 @@ def is_release_evidence_file(path: str) -> bool:
 TEST_CONTENT = re.compile(
     r"""(?ix)(?:
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
+        |
+        (?:^|\s)def[ \t]+test[_A-Za-z0-9]*[ \t]*(?=[ \t]*(?:\r?\n|$))
         |
         \b(?:void|fun)[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
@@ -7094,6 +7415,35 @@ def _first_runnable_command_with_context(
 
     entries = normalized_entries(blocks)
     context_entries = normalized_entries(credential_context)
+
+    def find_candidate(
+        language: Optional[str], body: str
+    ) -> Optional[str]:
+        if language == INLINE_CODE_LANGUAGE:
+            return _inline_command_candidate(body)
+        if language is None or language in PERMISSIVE_SHELL_LANGS:
+            return command_line(body, require_known_command=False)
+        return command_line(
+            body, require_known_command=False, prompt_only=True
+        )
+
+    detected: Optional[tuple[int, str, str]] = None
+    for index, (language, body) in enumerate(entries):
+        if language == INLINE_CODE_LANGUAGE:
+            continue
+        found = command_line(body, require_known_command=True)
+        if found:
+            detected = (index, body, found)
+            break
+    if detected is None:
+        for index, (language, body) in enumerate(entries):
+            found = find_candidate(language, body)
+            if found:
+                detected = (index, body, found)
+                break
+    if detected is None:
+        return None
+
     normalized_bodies = [
         body.replace("\r\n", "\n").replace("\r", "\n")
         for _, body in [*entries, *context_entries]
@@ -7159,29 +7509,8 @@ def _first_runnable_command_with_context(
         ).strip()
         return re.sub(r"^(?:\$\s+|>\s+)", "", candidate_text)
 
-    for index, (language, body) in enumerate(entries):
-        if language == INLINE_CODE_LANGUAGE:
-            continue
-        found = command_line(body, require_known_command=True)
-        if found:
-            return redact_candidate(
-                body, redacted_target_bodies[index], found
-            )
-
-    for index, (language, body) in enumerate(entries):
-        if language == INLINE_CODE_LANGUAGE:
-            found = _inline_command_candidate(body)
-        elif language is None or language in PERMISSIVE_SHELL_LANGS:
-            found = command_line(body, require_known_command=False)
-        else:
-            found = command_line(
-                body, require_known_command=False, prompt_only=True
-            )
-        if found:
-            return redact_candidate(
-                body, redacted_target_bodies[index], found
-            )
-    return None
+    index, body, found = detected
+    return redact_candidate(body, redacted_target_bodies[index], found)
 
 
 TEST_COMMAND_HEADS = {
@@ -7337,11 +7666,16 @@ def readme_has_test_command(
     for _, body in blocks:
         if _shell_text_has_test_command(body, trust_prose=True):
             return True
-    inline_spans = _inline_code_span_records(visible, block_ranges)
-    for _, _, body in inline_spans:
-        if _shell_text_has_test_command(body):
+    inline_delimiter_length = 2 if format_kind == "rst" else None
+    inline_entries = _inline_command_entries(
+        visible,
+        block_ranges,
+        delimiter_length=inline_delimiter_length,
+    )
+    for _, _, _, body in inline_entries:
+        if _shell_text_has_test_command(body, trust_prose=True):
             return True
-    for line in _masked_readme_code(visible).split("\n"):
+    for line in _masked_readme_code(visible, format_kind).split("\n"):
         if line.strip():
             candidate = line.strip()
             if PROMPT_PREFIX.match(candidate):
