@@ -30,7 +30,7 @@ rules as `references/rubric.md`.
 | License | 10 if recognized; 5 if a project license file exists but is unrecognized; 0 if absent |
 | Metadata | 8 for complete name and description; 4 for an incomplete supported manifest; 0 otherwise |
 | Contribution path | 6 if present; 0 otherwise |
-| Support/security route | 6 if present; 0 otherwise |
+| Support/security route | 6 for a SECURITY/SUPPORT file, issue template, README heading (`Support`, `Security`, `Help`, `FAQ`/`FAQs`, or `Getting Help`), or supported manifest destination; 0 otherwise |
 | Release evidence | 5 for changelog or git tag; 0 otherwise, including unreadable external gitdir |
 | Hygiene | 5 if both files exist; 2 if one exists; 0 otherwise |
 

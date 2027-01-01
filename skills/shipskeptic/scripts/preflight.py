@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.34"
+VERSION = "0.4.35"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
@@ -128,6 +128,45 @@ SECRET_VALUE = (
     r"""(?:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\\[^\r\n]|"""
     r"""[^\s"'\\;&|<>()])+)"""
 )
+SENSITIVE_URL_QUERY_KEYS = frozenset(
+    {
+        "access_token",
+        "auth",
+        "code",
+        "key",
+        "password",
+        "secret",
+        "sig",
+        "signature",
+        "token",
+        "x-amz-credential",
+        "x-amz-security-token",
+        "x-amz-signature",
+        "x-goog-credential",
+        "x-goog-security-token",
+        "x-goog-signature",
+    }
+)
+PERCENT_ENCODED_URL_KEY = (
+    r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*"
+    r"%[0-9A-Fa-f]{2}(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*"
+)
+PERCENT_ENCODED_URL_QUERY_PATTERN = re.compile(
+    rf"""(?i)(?P<prefix>[?&](?P<key>{PERCENT_ENCODED_URL_KEY})=)"""
+    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
+)
+
+
+def _redact_percent_encoded_url_query(match: re.Match[str]) -> str:
+    try:
+        key = unquote(match.group("key")).casefold()
+    except UnicodeError:
+        return "[REDACTED]"
+    if key not in SENSITIVE_URL_QUERY_KEYS:
+        return match.group(0)
+    return match.group("prefix") + "[REDACTED]"
+
+
 SENSITIVE_URL_QUERY_PATTERNS = (
     (
         re.compile(
@@ -144,6 +183,10 @@ SENSITIVE_URL_QUERY_PATTERNS = (
             r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
         ),
         r"\1[REDACTED]",
+    ),
+    (
+        PERCENT_ENCODED_URL_QUERY_PATTERN,
+        _redact_percent_encoded_url_query,
     ),
 )
 SECRET_PATTERNS = (
@@ -217,6 +260,10 @@ SECRET_PATTERNS = (
     (
         SENSITIVE_URL_QUERY_PATTERNS[1][0],
         SENSITIVE_URL_QUERY_PATTERNS[1][1],
+    ),
+    (
+        SENSITIVE_URL_QUERY_PATTERNS[2][0],
+        SENSITIVE_URL_QUERY_PATTERNS[2][1],
     ),
     (
         re.compile(
@@ -303,7 +350,8 @@ WGET_CREDENTIAL_OPTION = re.compile(
     )"""
 )
 NPM_AUTH_TOKEN_OPTION = re.compile(
-    r"""(?ix)(?<![\w:/-])(//[^\s"'`]*:(?:_authToken|_password|_auth))"""
+    r"""(?ix)(?<![A-Za-z0-9_.:/-])"""
+    r"""(//[^\s"'`:]*:(?:_authToken|_password|_auth))"""
     r"""(?![A-Za-z0-9_-])(?:[ \t]*=[ \t]*|[ \t]+)"""
 )
 DOCKER_PASSWORD_OPTION = re.compile(
@@ -1231,16 +1279,17 @@ def _redact_decoded_sensitive_assignments(
         return None
     edits: list[tuple[int, int, str]] = []
     for start, end, decoded in records:
-        if "=" not in decoded:
+        parts = _shell_assignment_parts(decoded)
+        if parts is None:
             continue
-        name, value = decoded.split("=", 1)
-        if not value or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        name, value, value_index = parts
+        if not value:
             continue
         if not SECRET_NAME_ONLY.fullmatch(name):
             continue
         raw = segment[start:end]
         span_start, span_end, replacement = _redaction_span_for_word_value(
-            raw, len(name) + 1
+            raw, value_index
         )
         edits.append((start + span_start, start + span_end, replacement))
     if not edits:
@@ -1346,8 +1395,17 @@ def _shell_word_records(
     return words
 
 
+def _shell_assignment_parts(
+    word: str,
+) -> Optional[tuple[str, str, int]]:
+    match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(\+?=)", word)
+    if match is None:
+        return None
+    return match.group(1), word[match.end() :], match.end()
+
+
 def _is_shell_assignment(word: str) -> bool:
-    return bool(re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word))
+    return _shell_assignment_parts(word) is not None
 
 
 def _skip_wrapper_options(
@@ -3086,6 +3144,18 @@ def _uses_password_stdin(
         return _httpie_uses_stdin_auth(records)
     if command == "htpasswd":
         return _htpasswd_uses_stdin_password(records)
+    if command == "chpasswd":
+        return True
+    if command == "passwd":
+        return any(
+            word == "--stdin"
+            or (
+                word.startswith("--stdin=")
+                and word.split("=", 1)[1]
+                in {"true", "1", "yes", "on", "t"}
+            )
+            for word in words
+        )
     return False
 
 
@@ -3573,7 +3643,7 @@ def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
 SHELL_ASSIGNMENT_SEGMENT = re.compile(
     r"^[ \t]*(?:(?:\$[ \t]+|>[ \t]+))?"
     r"(?:(?:export|readonly|declare|typeset|local|env)(?:[ \t]+|$)|"
-    r"[A-Za-z_][A-Za-z0-9_]*=)"
+    r"[A-Za-z_][A-Za-z0-9_]*\+?=)"
 )
 OPENSSL_ENV_VARIABLE_REFERENCE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])env:([A-Za-z_][A-Za-z0-9_]*)"
@@ -3761,7 +3831,11 @@ def _shell_assignment_records(
         ) -> None:
             nonlocal parse_failed
             start, end, decoded = records[record_index]
-            name, value = decoded.split("=", 1)
+            parts = _shell_assignment_parts(decoded)
+            if parts is None:
+                parse_failed = True
+                return
+            name, value, value_index = parts
             consumed_assignments.add(record_index)
             if not value:
                 return
@@ -3774,7 +3848,7 @@ def _shell_assignment_records(
             raw = segment[start:end]
             span_start, span_end, replacement = (
                 _redaction_span_for_word_value(
-                    raw, len(name) + 1
+                    raw, value_index
                 )
             )
             assignments.append(
@@ -4139,8 +4213,10 @@ def _redact_shell_variable_assignments(
 
     edits_by_range: dict[tuple[int, int], str] = {}
     for assignment in assignments:
-        if assignment.name not in sensitive_names or assignment.start < 0:
+        if assignment.name not in sensitive_names:
             continue
+        if assignment.start < 0:
+            return "[REDACTED]"
         edits_by_range[(assignment.start, assignment.end)] = (
             assignment.replacement
         )
@@ -4895,9 +4971,9 @@ TEST_CONTENT = re.compile(
     r"""(?ix)(?:
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
-        (?:^|\s)def[ \t]+test[_A-Za-z0-9]*[ \t]*(?=[ \t]*(?:\r?\n|$))
+        (?:^|\s)def[ \t]+test[_A-Za-z0-9]*[ \t]*(?:\r?\n|$)
         |
-        \b(?:void|fun)[ \t]+test[_A-Za-z0-9]*[ \t]*\(
+        \b(?:void|fun|function)[ \t]+test[_A-Za-z0-9]*[ \t]*\(
         |
         @(?:Test|ParameterizedTest|TestMethod)\b
         |
@@ -4915,14 +4991,6 @@ TEST_CONTENT = re.compile(
 PYTHON_TEST_CONTENT = re.compile(
     r"""(?ix)(?:
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
-        |
-        (?:^|\s)class[ \t]+
-        (?:Test[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*Tests?)
-        [ \t]*(?:\(|:)
-        |
-        (?:^|\s)class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([ \t]*
-        unittest[ \t]*\.[ \t]*
-        (?:TestCase|IsolatedAsyncioTestCase)(?![A-Za-z0-9_])
     )"""
 )
 
@@ -5040,7 +5108,43 @@ def _cpp_raw_string_end(text: str, index: int) -> Optional[int]:
     return len(text) if end < 0 else end + len(closing)
 
 
-def _source_without_comments_and_strings(path: str, content: str) -> str:
+def _javascript_regex_literal_end(
+    content: str, index: int
+) -> Optional[int]:
+    cursor = index + 1
+    length = len(content)
+    in_character_class = False
+    while cursor < length:
+        character = content[cursor]
+        if character in "\r\n":
+            return None
+        if character == "\\":
+            if cursor + 1 >= length or content[cursor + 1] in "\r\n":
+                return None
+            cursor += 2
+            continue
+        if character == "[":
+            in_character_class = True
+            cursor += 1
+            continue
+        if character == "]" and in_character_class:
+            in_character_class = False
+            cursor += 1
+            continue
+        if character == "/" and not in_character_class:
+            cursor += 1
+            while cursor < length and content[cursor].isalpha():
+                cursor += 1
+            return cursor
+        cursor += 1
+    return None
+
+
+def _source_without_comments_and_strings(
+    path: str,
+    content: str,
+    php_doc_blocks: Optional[list[tuple[int, int]]] = None,
+) -> str:
     extension = posixpath.splitext(path.lower())[1]
     if extension == ".py":
         return _python_without_comments_and_strings(content)
@@ -5081,6 +5185,21 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
     pieces: list[str] = []
     cursor = 0
     length = len(content)
+    regex_allowed = True
+    javascript_regex_prefix_keywords = {
+        "await",
+        "case",
+        "delete",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "return",
+        "throw",
+        "typeof",
+        "void",
+        "yield",
+    }
     while cursor < length:
         if (
             ruby_source
@@ -5127,6 +5246,7 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
             None,
         )
         if block_comment is not None:
+            comment_start = cursor
             if nested_block_comments:
                 opening, closing = block_comment
                 depth = 1
@@ -5145,9 +5265,28 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
                     block_comment[1], cursor + len(block_comment[0])
                 )
                 end = length if end < 0 else end + len(block_comment[1])
+            if (
+                php_source
+                and content.startswith("/**", comment_start)
+                and php_doc_blocks is not None
+            ):
+                php_doc_blocks.append((comment_start, end))
             pieces.append(_mask_source_chunk(content[cursor:end]))
             cursor = end
             continue
+        if (
+            javascript_source
+            and content[cursor] == "/"
+            and regex_allowed
+        ):
+            regex_end = _javascript_regex_literal_end(content, cursor)
+            if regex_end is not None:
+                pieces.append(
+                    _mask_source_chunk(content[cursor:regex_end])
+                )
+                cursor = regex_end
+                regex_allowed = False
+                continue
         if (
             rust_source
             and (cursor == 0 or not content[cursor - 1].isalnum())
@@ -5199,6 +5338,8 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
             )
             pieces.append(_mask_source_chunk(content[cursor:end]))
             cursor = end
+            if javascript_source:
+                regex_allowed = False
             continue
         if powershell_source and content.startswith(("@'", '@"'), cursor):
             closing = content.find(content[cursor + 1] + "@", cursor + 2)
@@ -5237,13 +5378,80 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
                 )
             pieces.append(_mask_source_chunk(content[cursor:end]))
             cursor = end
+            if javascript_source:
+                regex_allowed = False
             continue
+        if javascript_source and content[cursor].isalpha():
+            end = cursor + 1
+            while end < length and content[end].isalnum():
+                end += 1
+            token = content[cursor:end]
+            pieces.append(token)
+            cursor = end
+            regex_allowed = token.casefold() in (
+                javascript_regex_prefix_keywords
+            )
+            continue
+        if javascript_source and (
+            content[cursor] == "_"
+            or content[cursor] == "$"
+            or ord(content[cursor]) > 127
+        ):
+            end = cursor + 1
+            while end < length and (
+                content[end].isalnum()
+                or content[end] in "_$"
+                or ord(content[end]) > 127
+            ):
+                end += 1
+            pieces.append(content[cursor:end])
+            cursor = end
+            regex_allowed = False
+            continue
+        if javascript_source and (
+            content[cursor].isdigit()
+            or (
+                content[cursor] == "."
+                and cursor + 1 < length
+                and content[cursor + 1].isdigit()
+            )
+        ):
+            end = cursor + 1
+            while end < length and (
+                content[end].isalnum() or content[end] in "._"
+            ):
+                end += 1
+            pieces.append(content[cursor:end])
+            cursor = end
+            regex_allowed = False
+            continue
+        if javascript_source:
+            character = content[cursor]
+            if character in "([{":
+                regex_allowed = True
+            elif character in ")]}":
+                regex_allowed = False
+            elif character in " \t\r\n":
+                pass
+            elif character == ".":
+                regex_allowed = False
+            elif (
+                character in "+-"
+                and content.startswith(character * 2, cursor)
+            ):
+                pieces.append(character * 2)
+                cursor += 2
+                regex_allowed = False
+                continue
+            else:
+                regex_allowed = True
         pieces.append(content[cursor])
         cursor += 1
     return "".join(pieces)
 
 
 def is_test_file(path: str, content: Optional[str] = None) -> bool:
+    original_name = path.rsplit("/", 1)[-1]
     parts = [part.lower() for part in path.split("/")]
     if not parts or any(
         part
@@ -5288,11 +5496,24 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
     if not name.endswith(code_extensions):
         return False
     if content is not None:
-        visible_code = _source_without_comments_and_strings(path, content)
+        php_doc_blocks: list[tuple[int, int]] = []
+        visible_code = _source_without_comments_and_strings(
+            path, content, php_doc_blocks if name.endswith(".php") else None
+        )
         if not visible_code.strip():
             return False
         if name.endswith(".py"):
             return PYTHON_TEST_CONTENT.search(visible_code) is not None
+        if name.endswith(".php") and any(
+            re.search(
+                r"@test(?![A-Za-z0-9_])",
+                content[start:end],
+                re.IGNORECASE,
+            )
+            is not None
+            for start, end in php_doc_blocks
+        ):
+            return True
         return TEST_CONTENT.search(visible_code) is not None
     if (
         name.startswith("test_")
@@ -5301,6 +5522,10 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         or re.search(r"tests?\.(?:cs|swift)$", name)
         or re.search(r"_spec\.rb$", name)
         or name.endswith(".bats")
+        or (
+            original_name.endswith(".php")
+            and re.search(r"Tests?\.php$", original_name) is not None
+        )
     ):
         return True
     test_directories = {"test", "tests", "__tests__", "spec", "specs"}
@@ -8500,7 +8725,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     visible_report = {**report, "target": "."} if args.github_summary else report
     if args.json:
-        print(json.dumps(visible_report, indent=2, ensure_ascii=True))
+        output = json.dumps(visible_report, indent=2, ensure_ascii=True)
+        print(output.replace("::", r"\u003a\u003a"))
     else:
         print(to_markdown(visible_report), end="")
     if args.min_score and report["score"] < args.min_score:

@@ -1104,6 +1104,29 @@ class ScanTests(unittest.TestCase):
                 self.assertEqual(evidence, expected)
                 self.assertNotIn("fixture", evidence)
 
+    def test_npm_auth_token_pattern_respects_option_boundaries(self) -> None:
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "npm config set //registry.example.com/:_authToken "
+                "fixture-token",
+                500,
+            ),
+            "npm config set //registry.example.com/:_authToken [REDACTED]",
+        )
+        for command in (
+            "npm config set safe_//registry.example.com/:_authToken "
+            "fixture-token",
+            "npm config set https://registry.example.com/:_authToken "
+            "fixture-token",
+            "npm config set //registry.example.com:443/:_authToken "
+            "fixture-token",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    command,
+                )
+
     def test_command_substitutions_redact_nested_credentials(self) -> None:
         evidence = preflight.sanitize_evidence(
             "npm install $(curl -u user:fixture-password "
@@ -1238,6 +1261,26 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
         self.assertNotIn("fixture-password", evidence)
+
+    def test_password_stdin_tools_redact_only_sensitive_forms(self) -> None:
+        for command in (
+            "echo fixture-password | chpasswd",
+            "echo fixture-password | passwd --stdin",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    "[REDACTED] | [REDACTED]",
+                )
+        for command in (
+            "echo fixture-password | passwd",
+            "echo fixture-password | passwd --stdin=false",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    command,
+                )
 
     def test_grouped_intermediate_stage_keeps_pipeline_redaction_connected(
         self,
@@ -1611,6 +1654,29 @@ class ScanTests(unittest.TestCase):
                 evidence = preflight.sanitize_evidence(command, 500)
                 self.assertNotIn(secret, evidence)
                 self.assertIn("[REDACTED]", evidence)
+
+    def test_percent_encoded_sensitive_url_query_keys_are_redacted(self) -> None:
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "curl 'https://example.invalid/?%74oken=fixture-encoded'",
+                500,
+            ),
+            "curl 'https://example.invalid/?%74oken=[REDACTED]'",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "curl 'https://example.invalid/?token=fixture-plain'",
+                500,
+            ),
+            "curl 'https://example.invalid/?token=[REDACTED]'",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "curl 'https://example.invalid/?%76iew=fixture-visible'",
+                500,
+            ),
+            "curl 'https://example.invalid/?%76iew=fixture-visible'",
+        )
 
     def test_curl_option_clusters_redact_separate_and_attached_credentials(
         self,
@@ -4270,6 +4336,26 @@ Requires ``python 3.9`` or later.
             with self.subTest(path=path):
                 self.assertFalse(preflight.is_test_file(path, "class FooTest {}\n"))
 
+    def test_python_test_classes_require_real_test_methods(self) -> None:
+        for content in (
+            "class ExampleTest:\n    pass\n",
+            "import unittest\n"
+            "class ExampleTests(unittest.TestCase):\n"
+            "    pass\n",
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.py", content)
+                )
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.py",
+                "class ExampleTests:\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+            )
+        )
+
     def test_contributing_predicate_requires_documentation_extensions(self) -> None:
         for path in (
             "contributing.py",
@@ -4551,6 +4637,53 @@ Requires ``python 3.9`` or later.
                 "func TestReal(t *testing.T) { t.Log(\"ok\") }\n",
             )
         )
+
+    def test_test_file_markers_ignore_javascript_regex_literals(self) -> None:
+        hidden = (
+            "const bracket = /[/]test\\(/gi;\n"
+            "const escaped = /test\\/\\(/g;\n"
+        )
+        self.assertFalse(preflight.is_test_file("tests/helper.js", hidden))
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.js",
+                "const total = 10; const result = total / test();\n",
+            )
+        )
+
+    def test_php_tests_require_methods_docblocks_or_test_filenames(self) -> None:
+        cases = (
+            ("src/ExampleTest.php", "class ExampleTest {}\n", False),
+            (
+                "src/ExampleTest.php",
+                "class ExampleTest { public function test_real() {} }\n",
+                True,
+            ),
+            (
+                "src/ExampleTest.php",
+                "class ExampleTest { "
+                "/** @test */ public function works() {} }\n",
+                True,
+            ),
+        )
+        for path, content, expected in cases:
+            with self.subTest(path=path, content=content):
+                self.assertEqual(
+                    preflight.is_test_file(path, content),
+                    expected,
+                )
+        self.assertTrue(preflight.is_test_file("src/ExampleTest.php"))
+        self.assertTrue(preflight.is_test_file("src/ExampleTests.php"))
+        self.assertFalse(preflight.is_test_file("src/Exampletest.php"))
+
+    def test_python_test_marker_parsing_is_linear_on_trailing_space(self) -> None:
+        source = "def test_value" + (" " * 200_000)
+        started = time.perf_counter()
+        is_test = preflight.is_test_file("tests/helper.rb", source)
+        elapsed = time.perf_counter() - started
+
+        self.assertTrue(is_test)
+        self.assertLess(elapsed, 3.0)
 
     def test_nested_block_comments_hide_test_markers_in_nested_languages(
         self,
@@ -5089,6 +5222,36 @@ Requires ``python 3.9`` or later.
                 1_000,
             ),
             'LOGIN=ordinary; echo "${LOGIN_SUFFIX:-fallback}"',
+        )
+
+    def test_append_assignments_and_sourceless_reads_fail_closed(self) -> None:
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'TOKEN+=fixture-secret; echo "$TOKEN"',
+                500,
+            ),
+            'TOKEN+=[REDACTED]; echo "$TOKEN"',
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'TOKEN=first-value; TOKEN+=second-value; echo "$TOKEN"',
+                500,
+            ),
+            'TOKEN=[REDACTED]; TOKEN+=[REDACTED]; echo "$TOKEN"',
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'read TOKEN; echo "$TOKEN"',
+                500,
+            ),
+            "[REDACTED]",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'read ITEM; echo "$ITEM"',
+                500,
+            ),
+            'read ITEM; echo "$ITEM"',
         )
 
     def test_shell_variable_sentinel_generation_is_bounded_and_fails_closed(
@@ -6033,6 +6196,30 @@ class CliTests(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(payload["score"], 100)
         self.assertEqual(payload["max_score"], 100)
+
+    @requires_anchored_reads
+    def test_json_stdout_escapes_workflow_command_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Raw JSON\n\n"
+                "This project explains a raw JSON evidence path to a visitor "
+                "with enough words in the overview paragraph.\n\n"
+                "## Quickstart\n\n"
+                "```bash\necho example::raw\n```\n",
+            )
+            result = self.run_cli(str(root), "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("::", result.stdout)
+        payload = json.loads(result.stdout)
+        quickstart = next(
+            signal for signal in payload["signals"]
+            if signal["id"] == "quickstart"
+        )
+        self.assertIn("example::raw", quickstart["evidence"])
 
     def test_root_entrypoint_reaches_packaged_cli(self) -> None:
         result = subprocess.run(
