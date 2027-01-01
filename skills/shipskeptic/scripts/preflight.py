@@ -5291,6 +5291,7 @@ PYTHON_TEST_CONTENT = re.compile(
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
     )"""
 )
+RUST_TEST_CONTENT = re.compile(r"\#\[test\]")
 
 
 def _mask_source_chunk(chunk: str) -> str:
@@ -5486,6 +5487,11 @@ def _source_without_comments_and_strings(
     regex_allowed = True
     pending_control_paren = False
     paren_regex_stack: list[bool] = []
+    brace_regex_stack: list[bool] = []
+    pending_block_statement = False
+    pending_declaration_block = False
+    statement_start = True
+    declaration_context = True
     control_paren_keywords = {
         "catch",
         "for",
@@ -5594,6 +5600,10 @@ def _source_without_comments_and_strings(
                 )
                 cursor = regex_end
                 regex_allowed = False
+                pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
                 continue
         if (
             rust_source
@@ -5648,6 +5658,10 @@ def _source_without_comments_and_strings(
             cursor = end
             if javascript_source:
                 regex_allowed = False
+                pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
             continue
         if powershell_source and content.startswith(("@'", '@"'), cursor):
             closing = content.find(content[cursor + 1] + "@", cursor + 2)
@@ -5688,6 +5702,10 @@ def _source_without_comments_and_strings(
             cursor = end
             if javascript_source:
                 regex_allowed = False
+                pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
             continue
         if javascript_source and content[cursor].isalpha():
             end = cursor + 1
@@ -5697,13 +5715,35 @@ def _source_without_comments_and_strings(
             pieces.append(token)
             cursor = end
             folded = token.casefold()
+            declaration_position = declaration_context
+            statement_start = False
+            pending_block_statement = False
             regex_allowed = folded in javascript_regex_prefix_keywords
             if folded in control_paren_keywords:
                 pending_control_paren = True
+                declaration_context = False
+            elif folded in {"else", "do", "finally", "try"}:
+                regex_allowed = True
+                statement_start = True
+                pending_block_statement = True
+                declaration_context = True
+            elif (
+                declaration_position
+                and folded in {"async", "default", "export"}
+            ):
+                declaration_context = True
+            elif (
+                declaration_position
+                and folded in {"class", "function"}
+            ):
+                pending_declaration_block = True
+                declaration_context = False
             elif folded == "await" and pending_control_paren:
                 regex_allowed = True
+                declaration_context = False
             else:
                 pending_control_paren = False
+                declaration_context = False
             continue
         if javascript_source and (
             content[cursor] == "_"
@@ -5720,6 +5760,10 @@ def _source_without_comments_and_strings(
             pieces.append(content[cursor:end])
             cursor = end
             regex_allowed = False
+            pending_control_paren = False
+            pending_block_statement = False
+            statement_start = False
+            declaration_context = False
             continue
         if javascript_source and (
             content[cursor].isdigit()
@@ -5737,31 +5781,93 @@ def _source_without_comments_and_strings(
             pieces.append(content[cursor:end])
             cursor = end
             regex_allowed = False
+            pending_control_paren = False
+            pending_block_statement = False
+            statement_start = False
+            declaration_context = False
             continue
         if javascript_source:
             character = content[cursor]
             if character == "(":
                 paren_regex_stack.append(pending_control_paren)
                 pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
                 regex_allowed = True
             elif character == ")":
-                regex_allowed = (
+                closes_control_paren = (
                     paren_regex_stack.pop()
                     if paren_regex_stack
                     else False
                 )
+                regex_allowed = closes_control_paren
+                statement_start = closes_control_paren
+                declaration_context = closes_control_paren
+                if (
+                    pending_declaration_block
+                    and not paren_regex_stack
+                ):
+                    pending_block_statement = True
+                    pending_declaration_block = False
+                else:
+                    pending_block_statement = closes_control_paren
                 pending_control_paren = False
-            elif character in "[{":
+            elif character == "[":
                 regex_allowed = True
                 pending_control_paren = False
-            elif character in "]}":
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
+            elif character == "{":
+                is_block = (
+                    pending_block_statement
+                    or pending_control_paren
+                    or (
+                        pending_declaration_block
+                        and not paren_regex_stack
+                    )
+                    or statement_start
+                )
+                brace_regex_stack.append(is_block)
+                regex_allowed = True
+                pending_control_paren = False
+                pending_block_statement = False
+                if pending_declaration_block and not paren_regex_stack:
+                    pending_declaration_block = False
+                statement_start = is_block
+                declaration_context = is_block
+            elif character == "]":
                 regex_allowed = False
                 pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
+            elif character == "}":
+                is_block = (
+                    brace_regex_stack.pop()
+                    if brace_regex_stack
+                    else False
+                )
+                regex_allowed = is_block
+                pending_control_paren = False
+                pending_block_statement = False
+                statement_start = is_block
+                declaration_context = is_block
             elif character in " \t\r\n":
                 pass
             elif character == ".":
                 regex_allowed = False
                 pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
+            elif character == ";":
+                regex_allowed = True
+                pending_control_paren = False
+                pending_block_statement = False
+                statement_start = True
+                declaration_context = True
             elif (
                 character in "+-"
                 and content.startswith(character * 2, cursor)
@@ -5770,10 +5876,16 @@ def _source_without_comments_and_strings(
                 cursor += 2
                 regex_allowed = False
                 pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
                 continue
             else:
                 regex_allowed = True
                 pending_control_paren = False
+                pending_block_statement = False
+                statement_start = False
+                declaration_context = False
         pieces.append(content[cursor])
         cursor += 1
     return "".join(pieces)
@@ -5833,6 +5945,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
             return False
         if name.endswith(".py"):
             return PYTHON_TEST_CONTENT.search(visible_code) is not None
+        if name.endswith(".rs"):
+            return RUST_TEST_CONTENT.search(visible_code) is not None
         if name.endswith(".php") and any(
             re.search(
                 r"@test(?![A-Za-z0-9_])",
@@ -5844,6 +5958,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         ):
             return True
         return TEST_CONTENT.search(visible_code) is not None
+    if name.endswith(".rs"):
+        return True
     if (
         name.startswith("test_")
         or re.search(r"_test\.[^.]+$", name)
@@ -6283,16 +6399,6 @@ def _masked_readme_code(
     )
 
 
-MARKDOWN_RENDERED_LINK_START = re.compile(
-    r"(!?)\[([^\]\r\n]*)\]\("
-)
-MARKDOWN_RENDERED_REFERENCE_LINK = re.compile(
-    r"(!?)\[([^\]\r\n]+)\]\[[^\]\r\n]*\]"
-)
-MARKDOWN_RENDERED_SHORTCUT_LINK = re.compile(
-    r"(!?)\[([^\]\r\n]+)\]"
-)
-HTML_RENDERED_TAG = re.compile(r"</?[A-Za-z][^>\r\n]*>")
 RST_RENDERED_INTERPRETED_LINK = re.compile(
     r"`([^`\r\n]+)`_+"
 )
@@ -6335,19 +6441,152 @@ def _strip_markdown_link_destinations(text: str) -> str:
     pieces: list[str] = []
     cursor = 0
     search = 0
-    while search < len(text):
-        match = MARKDOWN_RENDERED_LINK_START.search(text, search)
-        if match is None:
+    length = len(text)
+    while search < length:
+        opening = text.find("[", search)
+        if opening < 0:
             break
-        destination_end = _markdown_link_destination_end(text, match.end())
-        if destination_end is None:
-            newline = text.find("\n", match.end())
-            search = len(text) if newline < 0 else newline + 1
+        closing = text.find("]", opening + 1)
+        if closing < 0:
+            break
+        line_break = text.find("\n", opening + 1)
+        carriage_return = text.find("\r", opening + 1)
+        if carriage_return >= 0 and (
+            line_break < 0 or carriage_return < line_break
+        ):
+            line_break = carriage_return
+        if line_break >= 0 and line_break < closing:
+            search = line_break + 1
+            if (
+                text[line_break] == "\r"
+                and search < length
+                and text[search] == "\n"
+            ):
+                search += 1
             continue
-        pieces.append(text[cursor : match.start()])
-        pieces.append(match.group(2))
+        if closing + 1 >= length or text[closing + 1] != "(":
+            search = closing + 1
+            continue
+        destination_end = _markdown_link_destination_end(
+            text, closing + 2
+        )
+        if destination_end is None:
+            newline = text.find("\n", closing + 2)
+            if newline < 0:
+                carriage = text.find("\r", closing + 2)
+                newline = carriage
+            search = length if newline < 0 else newline + 1
+            continue
+        match_start = opening
+        if opening > cursor and text[opening - 1] == "!":
+            match_start = opening - 1
+        pieces.append(text[cursor:match_start])
+        pieces.append(text[opening + 1 : closing])
         cursor = destination_end
         search = destination_end
+    if not pieces:
+        return text
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _strip_markdown_reference_and_shortcut_links(text: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    search = 0
+    length = len(text)
+    while search < length:
+        opening = text.find("[", search)
+        if opening < 0:
+            break
+        closing = text.find("]", opening + 1)
+        if closing < 0:
+            break
+        line_break = text.find("\n", opening + 1)
+        carriage_return = text.find("\r", opening + 1)
+        if carriage_return >= 0 and (
+            line_break < 0 or carriage_return < line_break
+        ):
+            line_break = carriage_return
+        if line_break >= 0 and line_break < closing:
+            search = line_break + 1
+            if (
+                text[line_break] == "\r"
+                and search < length
+                and text[search] == "\n"
+            ):
+                search += 1
+            continue
+        if closing == opening + 1:
+            search = closing + 1
+            continue
+        match_end = closing + 1
+        if (
+            match_end < length
+            and text[match_end] == "["
+        ):
+            destination_close = text.find("]", match_end + 1)
+            if destination_close >= 0:
+                destination_line_break = text.find(
+                    "\n", match_end + 1
+                )
+                destination_carriage = text.find(
+                    "\r", match_end + 1
+                )
+                if destination_carriage >= 0 and (
+                    destination_line_break < 0
+                    or destination_carriage < destination_line_break
+                ):
+                    destination_line_break = destination_carriage
+                if (
+                    destination_line_break < 0
+                    or destination_close < destination_line_break
+                ):
+                    match_end = destination_close + 1
+        match_start = opening
+        if opening > cursor and text[opening - 1] == "!":
+            match_start = opening - 1
+        pieces.append(text[cursor:match_start])
+        pieces.append(text[opening + 1 : closing])
+        cursor = match_end
+        search = match_end
+    if not pieces:
+        return text
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _strip_html_render_tags(text: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    search = 0
+    length = len(text)
+    while search < length:
+        opening = text.find("<", search)
+        if opening < 0:
+            break
+        letter = opening + 1
+        if letter < length and text[letter] == "/":
+            letter += 1
+        if (
+            letter >= length
+            or not (
+                "A" <= text[letter] <= "Z"
+                or "a" <= text[letter] <= "z"
+            )
+        ):
+            search = opening + 1
+            continue
+        end = letter + 1
+        while end < length and text[end] not in ">\r\n":
+            end += 1
+        if end < length and text[end] == ">":
+            pieces.append(text[cursor:opening])
+            pieces.append(" ")
+            cursor = end + 1
+            search = cursor
+        else:
+            search = end
     if not pieces:
         return text
     pieces.append(text[cursor:])
@@ -6411,9 +6650,8 @@ def _rendered_readme_text(
     text = _rendered_code_masked(text, format_kind)
     if format_kind != "rst":
         text = _strip_markdown_link_destinations(text)
-        text = MARKDOWN_RENDERED_REFERENCE_LINK.sub(r"\2", text)
-        text = MARKDOWN_RENDERED_SHORTCUT_LINK.sub(r"\2", text)
-    text = HTML_RENDERED_TAG.sub(" ", text)
+        text = _strip_markdown_reference_and_shortcut_links(text)
+    text = _strip_html_render_tags(text)
     lines: list[str] = []
     for line in text.split("\n"):
         if format_kind == "rst":
@@ -8574,6 +8812,70 @@ def git_tag_metadata(
         os.close(root_descriptor)
 
 
+def _loose_git_tag_paths_from_fd(
+    root_descriptor: int,
+) -> tuple[list[str], Optional[str]]:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    current_descriptor = root_descriptor
+    owns_descriptor = False
+    try:
+        for component in (".git", "refs", "tags"):
+            try:
+                before = os.stat(
+                    component,
+                    dir_fd=current_descriptor,
+                    follow_symlinks=False,
+                )
+            except OSError as error:
+                if error.errno in {errno.ENOENT, errno.ENOTDIR}:
+                    return [], None
+                return [], "loose tag metadata cannot be inspected safely"
+            if stat.S_ISLNK(before.st_mode):
+                return (
+                    [],
+                    "loose tag metadata path is a symlink and is not followed",
+                )
+            if not stat.S_ISDIR(before.st_mode):
+                return [], "loose tag metadata path is not a directory"
+            next_descriptor = -1
+            try:
+                next_descriptor = os.open(
+                    component, flags, dir_fd=current_descriptor
+                )
+                after = os.fstat(next_descriptor)
+            except OSError as error:
+                if next_descriptor >= 0:
+                    os.close(next_descriptor)
+                if error.errno in {errno.ENOENT, errno.ENOTDIR}:
+                    return [], None
+                return [], "loose tag metadata cannot be opened safely"
+            if not stat.S_ISDIR(after.st_mode) or (
+                after.st_dev,
+                after.st_ino,
+            ) != (before.st_dev, before.st_ino):
+                os.close(next_descriptor)
+                return [], "loose tag metadata changed while it was inspected"
+            if owns_descriptor:
+                os.close(current_descriptor)
+            current_descriptor = next_descriptor
+            owns_descriptor = True
+        try:
+            return (
+                list(
+                    _walk_regular_files_fd(
+                        current_descriptor, (), strict=True
+                    )
+                ),
+                None,
+            )
+        except RepositoryAccessError:
+            return [], "loose tag metadata could not be read safely"
+    finally:
+        if owns_descriptor:
+            os.close(current_descriptor)
+
+
 def _git_tag_metadata_from_fd(
     root: Path,
     root_descriptor: int,
@@ -8619,6 +8921,7 @@ def _git_tag_metadata_from_fd(
     tags: set[str] = set()
     packed_refs_truncated = False
     packed_refs_unavailable = False
+    loose_refs_warning: Optional[str] = None
     if reader is None:
         try:
             packed_refs, packed_refs_truncated = _read_text_from_fd_status(
@@ -8647,23 +8950,22 @@ def _git_tag_metadata_from_fd(
             if valid_tag_name(name):
                 tags.add(name)
 
-    prefix = (".git", "refs", "tags")
-    prefix_text = "/".join(prefix) + "/"
-    for relative in _walk_regular_files_from_fd(
-        root_descriptor, ".git/refs/tags", checked=checked
-    ):
-        if relative.startswith(prefix_text):
-            name = relative[len(prefix_text) :]
-            if valid_tag_name(name):
-                tags.add(name)
+    loose_paths, loose_refs_warning = _loose_git_tag_paths_from_fd(
+        root_descriptor
+    )
+    for name in loose_paths:
+        if valid_tag_name(name):
+            tags.add(name)
+    warnings: list[str] = []
     if packed_refs_truncated:
-        warning = (
+        warnings.append(
             f"packed-refs exceeds the {MAX_TEXT_BYTES}-byte read limit"
         )
-    elif packed_refs_unavailable:
-        warning = "packed-refs cannot be read safely"
-    else:
-        warning = None
+    if packed_refs_unavailable:
+        warnings.append("packed-refs cannot be read safely")
+    if loose_refs_warning:
+        warnings.append(loose_refs_warning)
+    warning = "; ".join(warnings) if warnings else None
     return sorted(tags), warning
 
 
@@ -8842,10 +9144,8 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         )
         if candidate_command:
             quick_command = candidate_command
-            quick_runnable = (
-                heading,
-                sanitize_evidence(candidate_command, 500),
-            )
+            quick_heading = heading
+            quick_runnable = True
             break
     if quick_runnable:
         add(
@@ -8855,7 +9155,8 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             "pass",
             8,
             8,
-            f"{readme}: {quick_runnable[0]}: {quick_runnable[1]}",
+            f"{readme}: {quick_heading or 'Quickstart'}: "
+            "copy-paste command present",
             "",
         )
     elif quick_heading or shell_blocks:
@@ -8891,7 +9192,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             "pass",
             8,
             8,
-            f"{readme}: {sanitize_evidence(runnable_command, 500)}",
+            f"{readme}: copy-paste command present",
             "",
         )
     elif examples_file:
