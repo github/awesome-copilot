@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: "The manual review workflow is cross-platform. The bundled Python 3.9+ scanner requires root-anchored no-follow reads via dir_fd, O_DIRECTORY, and O_NOFOLLOW; on unsupported hosts it exits with status `2` and uses the manual rubric."
 metadata:
-  version: "0.4.26"
+  version: "0.4.27"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 

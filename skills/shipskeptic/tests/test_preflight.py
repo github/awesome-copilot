@@ -436,6 +436,75 @@ class ScanTests(unittest.TestCase):
         self.assertIn("python3 inside-command.py", runnable["evidence"])
         self.assertNotIn("outside-secret-command.py", runnable["evidence"])
 
+    @requires_anchored_reads
+    def test_strict_collection_fails_when_a_directory_disappears(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            write(root, "linked/note.txt", "repository content\n")
+            real_open = os.open
+            vanished = False
+
+            def remove_before_open(path, flags, *args, **kwargs):
+                nonlocal vanished
+                if os.fspath(path) == "linked":
+                    vanished = True
+                    shutil.rmtree(root / "linked")
+                return real_open(path, flags, *args, **kwargs)
+
+            with mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ), mock.patch.object(
+                preflight.os, "open", side_effect=remove_before_open
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight._collect_files_checked(root)
+
+        self.assertTrue(vanished)
+
+    @requires_anchored_reads
+    def test_strict_collection_fails_when_a_directory_identity_changes(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            outside = Path(directory) / "outside"
+            write(root, "linked/note.txt", "repository content\n")
+            write(outside, "external.txt", "outside content\n")
+            real_open = os.open
+            real_subdirectory_open = preflight._open_anchored_subdirectory
+
+            def open_replacement(root_descriptor, parts):
+                if parts == ("linked",):
+                    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                    return real_open(outside, flags)
+                return real_subdirectory_open(root_descriptor, parts)
+
+            with mock.patch.object(
+                preflight,
+                "_open_anchored_subdirectory",
+                side_effect=open_replacement,
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight._collect_files_checked(root)
+
+    @requires_anchored_reads
+    def test_strict_scan_fails_when_a_discovered_file_is_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Original fixture\n")
+            real_collect = preflight._collect_files_from_fd
+
+            def collect_then_replace(root_descriptor: int) -> list[str]:
+                files = real_collect(root_descriptor)
+                os.rename(root / "README.md", root / "README.md.discovered")
+                write(root, "README.md", "# Replacement fixture\n")
+                return files
+
+            with mock.patch.object(
+                preflight,
+                "_collect_files_from_fd",
+                side_effect=collect_then_replace,
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight.scan(root)
+
     @unittest.skipIf(os.name == "nt", "POSIX descriptor limit fixture")
     def test_collect_files_handles_three_hundred_sibling_directories(self) -> None:
         import resource
@@ -1844,6 +1913,55 @@ class ScanTests(unittest.TestCase):
             [("Quickstart", ["python3 demo.py"])],
         )
 
+    def test_quickstart_heading_terms_do_not_match_uninstall_variants(
+        self,
+    ) -> None:
+        markdown_titles = (
+            "Uninstall",
+            "Uninstallation",
+            "Installation",
+            "Installing",
+            "Setup",
+            "First run",
+            "Getting Started",
+            "Quickstart",
+        )
+        markdown_parts = ["# Project"]
+        for index, title in enumerate(markdown_titles):
+            markdown_parts.extend(
+                [
+                    "",
+                    f"## {title}",
+                    "",
+                    "```bash",
+                    f"python3 demo_{index}.py",
+                    "```",
+                ]
+            )
+        self.assertEqual(
+            [title for title, _ in preflight.quickstart_sections(
+                "\n".join(markdown_parts)
+            )],
+            list(markdown_titles[2:]),
+        )
+
+        rst_readme = (
+            "Project\n"
+            "=======\n\n"
+            "Uninstallation\n"
+            "--------------\n\n"
+            ".. code-block:: bash\n\n"
+            "   python3 remove.py\n\n"
+            "Installing\n"
+            "----------\n\n"
+            ".. code-block:: bash\n\n"
+            "   python3 install.py\n"
+        )
+        self.assertEqual(
+            preflight.rst_quickstart_sections(rst_readme),
+            [("Installing", ["python3 install.py"])],
+        )
+
     def test_inline_code_pairs_respect_run_lengths_and_protected_blocks(self) -> None:
         sample = "`a` ``b`c`` ```d``` `unclosed"
         self.assertEqual(
@@ -2173,6 +2291,103 @@ class ScanTests(unittest.TestCase):
                 "![Actual output](https://example.com/output.png)", []
             )
         )
+
+    @requires_anchored_reads
+    def test_markdown_reference_images_supply_verified_visual_proof(
+        self,
+    ) -> None:
+        local_reference = (
+            "![Actual output][shot]\n\n"
+            "[shot]: docs/screenshot.png\n"
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                local_reference, ["docs/screenshot.png"]
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Actual output][shot]\n\n"
+                "[shot]: https://example.com/output.png\n",
+                [],
+            )
+        )
+        self.assertFalse(preflight.has_non_badge_visual(local_reference, []))
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![build status][status]\n\n"
+                "[status]: https://example.com/output.png\n",
+                [],
+            )
+        )
+        reference_files = [
+            "docs/screenshot.png",
+            "docs/demo.svg",
+            "docs/shot image.png",
+        ]
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Actual output][]\n\n"
+                "[actual output]: <docs/shot image.png>\n",
+                reference_files,
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![hero]\n\n[HERO]: docs/demo.svg\n",
+                reference_files,
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![hero][  HERO   IMAGE ]\n\n"
+                "[hero image]: docs/demo.svg\n",
+                reference_files,
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![Output](missing.png)\n\n"
+                "[Output]: docs/demo.svg\n",
+                reference_files,
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![Output][shot]\n\n"
+                "[shot]: docs/missing.png\n"
+                "[SHOT]: docs/demo.svg\n",
+                reference_files,
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "`![Output][shot]`\n\n"
+                "[shot]: docs/demo.svg\n",
+                reference_files,
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Reference Fixture\n\n"
+                "Reference Fixture explains its purpose and audience for a "
+                "visitor before showing the real output below.\n\n"
+                + local_reference,
+            )
+            write(root, "docs/screenshot.png", "image fixture")
+            report = preflight.scan(root)
+
+        proof = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "visible_proof"
+        )
+        self.assertEqual(proof["status"], "pass")
+        self.assertEqual(proof["points"], 10)
 
     @requires_anchored_reads
     def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
@@ -2543,6 +2758,50 @@ Run ``python3 -m unittest discover -s tests -v``.
             preflight.rst_quickstart_sections(malformed),
             [("Quickstart", [])],
         )
+
+    @requires_anchored_reads
+    def test_rst_inline_quickstart_commands_are_filtered_and_redacted(
+        self,
+    ) -> None:
+        readme = """Inline RST Fixture
+===================
+
+Inline RST Fixture gives a visitor a concise path to its first useful result
+with prose that explains the intended audience and boundary.
+
+Quickstart
+----------
+
+Run ``curl -u alice:rst-inline-secret https://example.invalid``.
+Requires ``python 3.9`` or later.
+"""
+        self.assertEqual(
+            preflight.rst_quickstart_sections(readme),
+            [
+                (
+                    "Quickstart",
+                    [
+                        "curl -u alice:rst-inline-secret "
+                        "https://example.invalid"
+                    ],
+                )
+            ],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.rst", readme)
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["quickstart"]["status"], "pass")
+        self.assertEqual(by_id["quickstart"]["points"], 8)
+        self.assertEqual(by_id["runnable_command"]["status"], "pass")
+        for signal_id in ("quickstart", "runnable_command"):
+            with self.subTest(signal_id=signal_id):
+                self.assertNotIn(
+                    "rst-inline-secret", by_id[signal_id]["evidence"]
+                )
+                self.assertIn("[REDACTED]", by_id[signal_id]["evidence"])
 
     @requires_anchored_reads
     def test_nested_workflow_directory_is_not_direct_ci_evidence(self) -> None:
@@ -4040,6 +4299,44 @@ Run ``python3 -m unittest discover -s tests -v``.
             )
         )
 
+    def test_nested_block_comments_hide_test_markers_in_nested_languages(
+        self,
+    ) -> None:
+        hidden = "/* outer /* inner */ #[test] */\nfn helper() {}\n"
+        visible_test = hidden + "#[test]\nfn real_test() {}\n"
+        for extension in ("rs", "kt", "kts", "swift"):
+            with self.subTest(extension=extension):
+                self.assertFalse(
+                    preflight.is_test_file(
+                        f"tests/helper.{extension}", hidden
+                    )
+                )
+                self.assertTrue(
+                    preflight.is_test_file(
+                        f"tests/helper.{extension}", visible_test
+                    )
+                )
+
+    def test_rust_lifetime_scanning_does_not_slice_remaining_source(self) -> None:
+        class RejectLargeSlice(str):
+            def __getitem__(self, key):
+                if isinstance(key, slice) and (
+                    key.stop is None
+                    or key.stop - key.start > 1
+                ):
+                    raise AssertionError("source must not be sliced")
+                return super().__getitem__(key)
+
+        source = RejectLargeSlice(
+            "fn borrow<'a, 'b>(left: &'a str, right: &'b str) -> &'a str "
+            "{ left }\n"
+        )
+
+        self.assertEqual(
+            preflight._source_without_comments_and_strings("lib.rs", source),
+            source,
+        )
+
     @requires_anchored_reads
     def test_readme_overview_ignores_large_html_comment_for_short_content(
         self,
@@ -4242,6 +4539,28 @@ Run ``python3 -m unittest discover -s tests -v``.
                     command,
                 )
 
+    def test_curl_stdin_config_aliases_and_attached_forms_are_redacted(
+        self,
+    ) -> None:
+        for operand in ("-", "/dev/stdin", "/dev/fd/0"):
+            for option in (
+                f"--config {operand}",
+                f"--config={operand}",
+                f"-K {operand}",
+                f"-K{operand}",
+                f"-K={operand}",
+            ):
+                command = (
+                    "printf '%s' 'alias-config-secret' | "
+                    f"curl {option} https://example.invalid"
+                )
+                with self.subTest(option=option):
+                    evidence = preflight.sanitize_evidence(command, 1_000)
+                    self.assertEqual(
+                        evidence, "[REDACTED] | [REDACTED]"
+                    )
+                    self.assertNotIn("alias-config-secret", evidence)
+
     def test_sqlcmd_password_options_are_redacted_only_when_sensitive(
         self,
     ) -> None:
@@ -4422,6 +4741,35 @@ Run ``python3 -m unittest discover -s tests -v``.
                 1_000,
             ),
             'DIR=build; cd "$DIR"',
+        )
+
+    def test_shell_parameter_modifiers_preserve_credential_redaction(
+        self,
+    ) -> None:
+        for reference in (
+            "${LOGIN:-fallback}",
+            "${LOGIN:0}",
+            "${LOGIN-default}",
+        ):
+            command = (
+                "LOGIN=alice:modifier-secret; "
+                f"curl -u {reference} https://example.invalid"
+            )
+            with self.subTest(reference=reference):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(
+                    evidence,
+                    "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                    "https://example.invalid",
+                )
+                self.assertNotIn("modifier-secret", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'LOGIN=ordinary; echo "${LOGIN_SUFFIX:-fallback}"',
+                1_000,
+            ),
+            'LOGIN=ordinary; echo "${LOGIN_SUFFIX:-fallback}"',
         )
 
     def test_shell_variable_sentinel_generation_is_bounded_and_fails_closed(

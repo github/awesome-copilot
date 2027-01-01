@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.26"
+VERSION = "0.4.27"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -96,6 +96,16 @@ WORKFLOW_KEY = re.compile(
 )
 BLOCK_SCALAR = re.compile(
     r"^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)[^\S\r\n]*(?:#.*)?$"
+)
+RUST_CHARACTER_LITERAL = re.compile(
+    r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)"
+    r"|[^'\\\r\n])'"
+)
+QUICKSTART_HEADING = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:"
+    r"quick\s*start|getting\s+started|installation|installing|installer|"
+    r"install|set\s*up|setup|first\s+run"
+    r")(?![A-Za-z0-9_])"
 )
 SECRET_NAMES = (
     r"""[A-Za-z0-9_-]*(?:authorization|auth[-_]?token|secret[-_]?key|"""
@@ -2234,6 +2244,9 @@ def _command_has_value_option(
 def _curl_uses_stdin_config(
     records: list[tuple[int, int, str]],
 ) -> bool:
+    def is_stdin_config(value: str) -> bool:
+        return value in {"-", "/dev/stdin", "/dev/fd/0"}
+
     index = 1
     while index < len(records):
         decoded = records[index][2]
@@ -2241,13 +2254,13 @@ def _curl_uses_stdin_config(
             return False
         if decoded == "--config":
             if index + 1 < len(records):
-                if records[index + 1][2] == "-":
+                if is_stdin_config(records[index + 1][2]):
                     return True
                 index += 2
                 continue
             return False
         if decoded.startswith("--config="):
-            if decoded.split("=", 1)[1] == "-":
+            if is_stdin_config(decoded.split("=", 1)[1]):
                 return True
             index += 1
             continue
@@ -2260,13 +2273,13 @@ def _curl_uses_stdin_config(
                         value = decoded[offset + 1 :]
                         if value.startswith("="):
                             value = value[1:]
-                        if value == "-":
+                        if is_stdin_config(value):
                             return True
                         index += 1
                         break
                     if (
                         index + 1 < len(records)
-                        and records[index + 1][2] == "-"
+                        and is_stdin_config(records[index + 1][2])
                     ):
                         return True
                     index += 2
@@ -3066,7 +3079,8 @@ def _probe_shell_variable_sentinel(
 def _shell_variable_reference_pattern(name: str) -> re.Pattern[str]:
     escaped = re.escape(name)
     return re.compile(
-        rf"\$(?:{escaped}(?![A-Za-z0-9_])|\{{{escaped}\}})"
+        rf"\$(?:{escaped}(?![A-Za-z0-9_])|"
+        rf"\{{{escaped}(?![A-Za-z0-9_])[^}}]*\}})"
     )
 
 
@@ -3329,9 +3343,52 @@ def _walk_regular_files_checked(
     if descriptor < 0:
         return []
     try:
-        return _walk_regular_files_fd(descriptor, parts)
+        prefix_identity = _anchored_prefix_identity(descriptor, parts)
+        return _walk_regular_files_fd(
+            descriptor,
+            parts,
+            strict=True,
+            allow_missing_prefix=True,
+            prefix_identity=prefix_identity,
+        )
     finally:
         os.close(descriptor)
+
+
+def _anchored_prefix_identity(
+    root_descriptor: int, parts: tuple[str, ...]
+) -> Optional[tuple[int, int]]:
+    if not parts:
+        return None
+    if len(parts) == 1:
+        parent_descriptor = root_descriptor
+        close_parent = False
+    else:
+        parent_descriptor = _open_anchored_subdirectory(
+            root_descriptor, parts[:-1]
+        )
+        close_parent = True
+    if parent_descriptor < 0:
+        return None
+    try:
+        try:
+            info = os.stat(
+                parts[-1],
+                dir_fd=parent_descriptor,
+                follow_symlinks=False,
+            )
+        except OSError as error:
+            if _is_transient_repository_error(error):
+                return None
+            raise _repository_access_error(
+                "cannot inspect repository subdirectory", error
+            ) from error
+        if not stat.S_ISDIR(info.st_mode):
+            return None
+        return info.st_dev, info.st_ino
+    finally:
+        if close_parent:
+            os.close(parent_descriptor)
 
 
 def _walk_regular_files_from_fd(
@@ -3345,7 +3402,18 @@ def _walk_regular_files_from_fd(
 
     def walk() -> list[str]:
         _require_anchored_reads()
-        return _walk_regular_files_fd(root_descriptor, parts)
+        prefix_identity = (
+            _anchored_prefix_identity(root_descriptor, parts)
+            if checked
+            else None
+        )
+        return _walk_regular_files_fd(
+            root_descriptor,
+            parts,
+            strict=checked,
+            allow_missing_prefix=checked,
+            prefix_identity=prefix_identity,
+        )
 
     if checked:
         return walk()
@@ -3355,44 +3423,85 @@ def _walk_regular_files_from_fd(
         return []
 
 
+class DiscoveredFiles(list[str]):
+    def __init__(
+        self,
+        values: Iterable[str] = (),
+        identities: Optional[dict[str, tuple[int, int]]] = None,
+    ) -> None:
+        super().__init__(values)
+        self.identities = dict(identities or {})
+
+
 def _walk_regular_files_fd(
     root_descriptor: int,
     prefix: tuple[str, ...],
     skip_dirs: bool = False,
-) -> list[str]:
-    found: list[str] = []
+    strict: bool = False,
+    allow_missing_prefix: bool = False,
+    prefix_identity: Optional[tuple[int, int]] = None,
+) -> DiscoveredFiles:
+    found = DiscoveredFiles()
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     pending: list[
         tuple[bool, tuple[str, ...], bool, Optional[tuple[int, int]]]
-    ] = [(False, prefix, skip_dirs, None)]
+    ] = [(False, prefix, skip_dirs, prefix_identity)]
 
     while pending:
         emit_file, current_prefix, current_skip_dirs, expected = pending.pop()
         if emit_file:
-            found.append("/".join(current_prefix))
+            relative = "/".join(current_prefix)
+            found.append(relative)
+            if expected is not None:
+                found.identities[relative] = expected
             continue
         if current_prefix:
             current = _open_anchored_subdirectory(
                 root_descriptor, current_prefix
             )
             if current < 0:
+                if strict and not (
+                    allow_missing_prefix and expected is None
+                ):
+                    raise RepositoryAccessError(
+                        "cannot open repository subdirectory: path changed "
+                        "or disappeared during collection"
+                    )
                 continue
         else:
             current = root_descriptor
         try:
-            opened = os.fstat(current)
+            try:
+                opened = os.fstat(current)
+            except OSError as error:
+                raise _repository_access_error(
+                    "cannot inspect repository directory", error
+                ) from error
             if expected is not None and (
                 opened.st_dev,
                 opened.st_ino,
             ) != expected:
+                if strict:
+                    raise RepositoryAccessError(
+                        "repository directory changed during collection"
+                    )
                 continue
             if not stat.S_ISDIR(opened.st_mode):
+                if strict:
+                    raise RepositoryAccessError(
+                        "cannot collect repository entries: path is not a "
+                        "directory"
+                    )
                 continue
             try:
                 names = sorted(os.listdir(current))
             except OSError as error:
-                if current_prefix and _is_transient_repository_error(error):
+                if (
+                    not strict
+                    and current_prefix
+                    and _is_transient_repository_error(error)
+                ):
                     continue
                 raise _repository_access_error(
                     "cannot list repository directory", error
@@ -3414,7 +3523,10 @@ def _walk_regular_files_fd(
                         name, dir_fd=current, follow_symlinks=False
                     )
                 except OSError as error:
-                    if _is_transient_repository_error(error):
+                    if (
+                        not strict
+                        and _is_transient_repository_error(error)
+                    ):
                         continue
                     raise _repository_access_error(
                         "cannot inspect repository entry", error
@@ -3430,7 +3542,14 @@ def _walk_regular_files_fd(
                         )
                     )
                 elif stat.S_ISREG(info.st_mode):
-                    entries.append((True, child, current_skip_dirs, None))
+                    entries.append(
+                        (
+                            True,
+                            child,
+                            current_skip_dirs,
+                            (info.st_dev, info.st_ino),
+                        )
+                    )
         finally:
             if current_prefix:
                 os.close(current)
@@ -3438,9 +3557,11 @@ def _walk_regular_files_fd(
     return found
 
 
-def _collect_files_from_fd(root_descriptor: int) -> list[str]:
+def _collect_files_from_fd(root_descriptor: int) -> DiscoveredFiles:
     _require_anchored_reads()
-    return _walk_regular_files_fd(root_descriptor, (), skip_dirs=True)
+    return _walk_regular_files_fd(
+        root_descriptor, (), skip_dirs=True, strict=True
+    )
 
 
 def _collect_files_checked(root: Path) -> list[str]:
@@ -3452,11 +3573,12 @@ def _collect_files_checked(root: Path) -> list[str]:
         os.close(descriptor)
 
 
-def _read_text_from_fd_status(
+def _read_text_from_fd_status_verified(
     root_descriptor: int,
     relative: Union[str, Path],
     limit: int = MAX_TEXT_BYTES,
     strict: bool = False,
+    expected_identity: Optional[tuple[int, int]] = None,
 ) -> tuple[str, bool]:
     parts = _relative_parts(relative)
     if parts is None:
@@ -3499,6 +3621,15 @@ def _read_text_from_fd_status(
             if strict:
                 raise RepositoryAccessError(
                     "cannot read repository file: path is not a regular file"
+                )
+            return "", False
+        if expected_identity is not None and (
+            before.st_dev,
+            before.st_ino,
+        ) != expected_identity:
+            if strict:
+                raise RepositoryAccessError(
+                    "repository file changed since discovery"
                 )
             return "", False
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
@@ -3556,6 +3687,20 @@ def _read_text_from_fd_status(
     return (
         data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n"),
         truncated,
+    )
+
+
+def _read_text_from_fd_status(
+    root_descriptor: int,
+    relative: Union[str, Path],
+    limit: int = MAX_TEXT_BYTES,
+    strict: bool = False,
+) -> tuple[str, bool]:
+    return _read_text_from_fd_status_verified(
+        root_descriptor,
+        relative,
+        limit=limit,
+        strict=strict,
     )
 
 
@@ -3890,6 +4035,11 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
     powershell_source = extension == ".ps1"
     php_source = extension == ".php"
     rust_source = extension == ".rs"
+    nested_block_comments = rust_source or extension in {
+        ".kt",
+        ".kts",
+        ".swift",
+    }
     cpp_source = extension in {".c", ".cc", ".cpp"}
     csharp_source = extension == ".cs"
     go_source = extension == ".go"
@@ -3963,10 +4113,24 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
             None,
         )
         if block_comment is not None:
-            end = content.find(
-                block_comment[1], cursor + len(block_comment[0])
-            )
-            end = length if end < 0 else end + len(block_comment[1])
+            if nested_block_comments:
+                opening, closing = block_comment
+                depth = 1
+                end = cursor + len(opening)
+                while end < length and depth:
+                    if content.startswith(opening, end):
+                        depth += 1
+                        end += len(opening)
+                    elif content.startswith(closing, end):
+                        depth -= 1
+                        end += len(closing)
+                    else:
+                        end += 1
+            else:
+                end = content.find(
+                    block_comment[1], cursor + len(block_comment[0])
+                )
+                end = length if end < 0 else end + len(block_comment[1])
             pieces.append(_mask_source_chunk(content[cursor:end]))
             cursor = end
             continue
@@ -4034,16 +4198,12 @@ def _source_without_comments_and_strings(path: str, content: str) -> str:
                 closing = content.find("'", cursor + 1)
                 end = length if closing < 0 else closing + 1
             elif rust_source and quote == "'":
-                character = re.match(
-                    r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)"
-                    r"|[^'\\\r\n])'",
-                    content[cursor:],
-                )
+                character = RUST_CHARACTER_LITERAL.match(content, cursor)
                 if character is None:
                     pieces.append(quote)
                     cursor += 1
                     continue
-                end = cursor + character.end()
+                end = character.end()
             else:
                 end = _quoted_source_end(
                     content,
@@ -4346,7 +4506,9 @@ def _line_mask(text: str, ranges: Iterable[tuple[int, int]]) -> bytearray:
 
 
 def _inline_code_pairs(
-    text: str, protected: bytearray
+    text: str,
+    protected: bytearray,
+    delimiter_length: Optional[int] = None,
 ) -> list[tuple[int, int, int, int]]:
     runs: list[tuple[int, int, int, int]] = []
     index = 0
@@ -4364,7 +4526,9 @@ def _inline_code_pairs(
         run_end = index + 1
         while run_end < length and text[run_end] == "`":
             run_end += 1
-        runs.append((index, run_end, run_end - index, segment))
+        run_length = run_end - index
+        if delimiter_length is None or run_length == delimiter_length:
+            runs.append((index, run_end, run_length, segment))
         index = run_end
 
     nearest: dict[tuple[int, int], int] = {}
@@ -4467,6 +4631,7 @@ def _masked_readme_code(
 def _inline_code_span_records(
     text: str,
     block_ranges: Iterable[tuple[int, int]],
+    delimiter_length: Optional[int] = None,
 ) -> list[tuple[int, int, str]]:
     protected = _line_mask(text, block_ranges)
     return [
@@ -4476,7 +4641,7 @@ def _inline_code_span_records(
             text[opening_end:closing_start],
         )
         for _, opening_end, closing_start, _ in _inline_code_pairs(
-            text, protected
+            text, protected, delimiter_length=delimiter_length
         )
     ]
 
@@ -4910,13 +5075,28 @@ def _rst_quickstart_block_sections(
 ) -> list[tuple[str, list[tuple[str, str]]]]:
     heading_records = _rst_heading_records(text)
     code_records = _rst_code_block_records(text)
+    line_starts = [0]
+    for index, character in enumerate(text):
+        if character == "\n":
+            line_starts.append(index + 1)
+    inline_entries: list[tuple[int, int, str, str]] = []
+    for start, end, body in _inline_code_span_records(
+        text,
+        [(block_start, block_end) for block_start, block_end, _, _ in code_records],
+        delimiter_length=2,
+    ):
+        candidate = _inline_command_candidate(body)
+        if candidate is None:
+            continue
+        start_line = bisect_right(line_starts, start) - 1
+        end_line = bisect_right(line_starts, max(start, end - 1)) - 1
+        inline_entries.append(
+            (start_line, end_line, INLINE_CODE_LANGUAGE, candidate)
+        )
     selected: list[tuple[int, int, int, str]] = []
     covered_until = -1
     for start, heading_end, section_end, _, title in heading_records:
-        if not re.search(
-            r"(?i)quick\s*start|getting started|install|setup|first run",
-            title,
-        ):
+        if QUICKSTART_HEADING.search(title) is None:
             continue
         if start < covered_until:
             continue
@@ -4924,22 +5104,39 @@ def _rst_quickstart_block_sections(
         covered_until = section_end
     result: list[tuple[str, list[tuple[str, str]]]] = []
     block_index = 0
+    inline_index = 0
     for start, section_end, heading_end, title in selected:
         while (
             block_index < len(code_records)
             and code_records[block_index][0] < heading_end
         ):
             block_index += 1
-        entries: list[tuple[str, str]] = []
+        while (
+            inline_index < len(inline_entries)
+            and inline_entries[inline_index][0] < heading_end
+        ):
+            inline_index += 1
+        entries: list[tuple[int, str, str]] = []
         while (
             block_index < len(code_records)
             and code_records[block_index][0] < section_end
         ):
-            _, _, language, body = code_records[block_index]
+            block_start, _, language, body = code_records[block_index]
             if language in SHELL_LANGS:
-                entries.append((language, body))
+                entries.append((block_start, language, body))
             block_index += 1
-        result.append((title, entries))
+        while (
+            inline_index < len(inline_entries)
+            and inline_entries[inline_index][0] < section_end
+        ):
+            start_line, end_line, language, body = inline_entries[inline_index]
+            inline_index += 1
+            if end_line < section_end:
+                entries.append((start_line, language, body))
+        entries.sort(key=lambda entry: entry[0])
+        result.append(
+            (title, [(language, body) for _, language, body in entries])
+        )
     return result
 
 
@@ -4986,10 +5183,7 @@ def _markdown_quickstart_block_sections(
     sections: list[tuple[int, int, int, str]] = []
     covered_until = -1
     for heading_index, (start, heading_end, level, title) in enumerate(headings):
-        if not re.search(
-            r"(?i)quick\s*start|getting started|install|setup|first run",
-            title,
-        ):
+        if QUICKSTART_HEADING.search(title) is None:
             continue
         if start < covered_until:
             continue
@@ -5308,6 +5502,27 @@ def _rst_visual_images(text: str) -> list[tuple[str, str]]:
     return images
 
 
+MARKDOWN_REFERENCE_DEFINITION = re.compile(
+    r"^[ ]{0,3}\[([^\]\r\n]+)\]:[ \t]*"
+    r"(?:<([^<>\r\n]+)>|([^ \t\r\n<>]+))"
+    r"(?:[ \t]+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*$",
+    flags=re.MULTILINE,
+)
+MARKDOWN_REFERENCE_IMAGE = re.compile(
+    r"!\[([^\[\]\r\n]*)\](?:\[([^\[\]\r\n]*)\])?(?![(\[])"
+)
+
+
+def _markdown_reference_destinations(visible: str) -> dict[str, str]:
+    destinations: dict[str, str] = {}
+    for match in MARKDOWN_REFERENCE_DEFINITION.finditer(visible):
+        label = re.sub(r"\s+", " ", match.group(1)).strip().casefold()
+        if not label or label in destinations:
+            continue
+        destinations[label] = match.group(2) or match.group(3)
+    return destinations
+
+
 def has_non_badge_visual(
     text: str,
     files: Iterable[str],
@@ -5315,6 +5530,7 @@ def has_non_badge_visual(
 ) -> bool:
     local_files = set(files)
     visible = _visible_readme_evidence(text, format_hint)
+    reference_destinations = _markdown_reference_destinations(visible)
 
     def usable(url: str) -> bool:
         trimmed = url.split("#", 1)[0].split("?", 1)[0]
@@ -5350,6 +5566,16 @@ def has_non_badge_visual(
     for alt, angle_url, plain_url in markdown_images:
         url = angle_url or plain_url
         marker = alt + " " + url
+        if not _is_badge_or_status_url(url, marker) and usable(url):
+            return True
+    for match in MARKDOWN_REFERENCE_IMAGE.finditer(visible):
+        alt, explicit_label = match.groups()
+        label = explicit_label if explicit_label else alt
+        normalized = re.sub(r"\s+", " ", label).strip().casefold()
+        url = reference_destinations.get(normalized)
+        if url is None:
+            continue
+        marker = f"{alt} {label} {url}"
         if not _is_badge_or_status_url(url, marker) and usable(url):
             return True
     for tag in re.findall(
@@ -6238,11 +6464,23 @@ def scan(root: Path) -> dict:
 
 def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     files = _collect_files_from_fd(root_descriptor)
+    discovered_identities = getattr(files, "identities", {})
 
-    def read(relative: str) -> str:
-        text, truncated = _read_text_from_fd_status(
+    def read_status(relative: str) -> tuple[str, bool]:
+        expected_identity = discovered_identities.get(relative)
+        if expected_identity is not None:
+            return _read_text_from_fd_status_verified(
+                root_descriptor,
+                relative,
+                strict=True,
+                expected_identity=expected_identity,
+            )
+        return _read_text_from_fd_status(
             root_descriptor, relative, strict=True
         )
+
+    def read(relative: str) -> str:
+        text, truncated = read_status(relative)
         if truncated:
             display_path = strip_control_characters(relative)[:240]
             raise RepositoryAccessError(
@@ -6425,9 +6663,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     for path in files:
         if not is_test_file(path):
             continue
-        content, _ = _read_text_from_fd_status(
-            root_descriptor, path, strict=True
-        )
+        content, _ = read_status(path)
         if is_test_file(path, content):
             test_file = path
             break
