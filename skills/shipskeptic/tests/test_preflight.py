@@ -1186,6 +1186,28 @@ class ScanTests(unittest.TestCase):
             "echo fixture-unconnected; [REDACTED]",
         )
 
+    def test_nested_stdin_consumers_keep_producers_redacted(self) -> None:
+        commands = (
+            "printf '%s' 'ReviewCanary42' | "
+            "tee >(docker login --password-stdin)",
+            "printf '%s' 'ReviewCanary42' | "
+            "tee $(docker login --password-stdin)",
+            "printf '%s' 'ReviewCanary42' | "
+            "tee >(sh -c 'docker login --password-stdin')",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+                self.assertNotIn("ReviewCanary42", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "printf '%s' 'VisibleValue' | tee >(cat)", 500
+            ),
+            "printf '%s' 'VisibleValue' | tee >(cat)",
+        )
+
     def test_secret_redaction_handles_authorization_and_auth_assignments(self) -> None:
         evidence = preflight.sanitize_evidence(
             'AUTHORIZATION="Bearer authorization-secret" '

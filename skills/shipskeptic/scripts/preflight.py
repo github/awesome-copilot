@@ -29,7 +29,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.22"
+VERSION = "0.4.23"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -2736,11 +2736,12 @@ def _is_pipeline_separator(gap: str) -> bool:
     return bool(prefix) and all(character in ";})" for character in prefix)
 
 
-def _redact_command_substitutions(text: str, depth: int = 0) -> str:
+def _command_substitution_spans(
+    text: str, depth: int = 0
+) -> Optional[list[tuple[int, int]]]:
     if depth >= MAX_SHELL_DEPTH:
-        return "[REDACTED]"
-    pieces: list[str] = []
-    cursor = 0
+        return None
+    spans: list[tuple[int, int]] = []
     index = 0
     quote = ""
     length = len(text)
@@ -2756,7 +2757,7 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
         if quote == '"':
             if character == "\\":
                 if index + 1 >= length:
-                    return "[REDACTED]"
+                    return None
                 index += 2
                 word_boundary = False
                 continue
@@ -2766,7 +2767,7 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
                 word_boundary = False
                 continue
             if character == "`":
-                return "[REDACTED]"
+                return None
         elif character in {"'", '"'}:
             quote = character
             index += 1
@@ -2774,7 +2775,7 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
             continue
         elif character == "\\":
             if index + 1 >= length:
-                return "[REDACTED]"
+                return None
             index += 2
             word_boundary = False
             continue
@@ -2790,7 +2791,7 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
             word_boundary = True
             continue
         elif character == "`":
-            return "[REDACTED]"
+            return None
 
         starts_substitution = (
             character == "$" and text.startswith("$(", index)
@@ -2798,22 +2799,64 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
             character in {"<", ">"} and text.startswith(character + "(", index)
         )
         if not starts_substitution:
-            word_boundary = (
-                character in " \t\r\n;&|(){}<>"
-            )
+            word_boundary = character in " \t\r\n;&|(){}<>"
             index += 1
             continue
         end, complete = _consume_command_substitution(text, index, depth + 1)
         if not complete:
-            return "[REDACTED]"
+            return None
+        spans.append((index, end))
+        index = end
+        word_boundary = False
+    return spans
+
+
+def _shell_text_uses_stdin_credentials(text: str, depth: int = 0) -> bool:
+    if depth >= MAX_SHELL_DEPTH:
+        return True
+    spans = _command_substitution_spans(text, depth + 1)
+    if spans is None:
+        return True
+    for start, end in spans:
+        if _shell_text_uses_stdin_credentials(
+            text[start + 2 : end - 1], depth + 1
+        ):
+            return True
+    for start, end in _command_segments(text, depth + 1):
+        if _uses_password_stdin(text[start:end], depth=depth + 1):
+            return True
+    return False
+
+
+def _command_substitutions_use_stdin_credentials(
+    text: str, depth: int = 0
+) -> bool:
+    spans = _command_substitution_spans(text, depth + 1)
+    if spans is None:
+        return True
+    return any(
+        _shell_text_uses_stdin_credentials(
+            text[start + 2 : end - 1], depth + 1
+        )
+        for start, end in spans
+    )
+
+
+def _redact_command_substitutions(text: str, depth: int = 0) -> str:
+    spans = _command_substitution_spans(text, depth)
+    if spans is None:
+        return "[REDACTED]"
+    if not spans:
+        return text
+    pieces: list[str] = []
+    cursor = 0
+    for index, end in spans:
         inner = text[index + 2 : end - 1]
         pieces.append(text[cursor:index])
         pieces.append(text[index : index + 2])
         pieces.append(_redact_command_credentials(inner, depth + 1))
         pieces.append(")")
         cursor = end
-        index = end
-        word_boundary = False
     if cursor == 0:
         return text
     pieces.append(text[cursor:])
@@ -2867,7 +2910,11 @@ def _redact_command_credentials_segments(text: str, depth: int = 0) -> str:
 
     for index, (start, end) in enumerate(segments):
         segment = text[start:end]
-        if _uses_password_stdin(segment, depth=depth + 1):
+        if _uses_password_stdin(
+            segment, depth=depth + 1
+        ) or _command_substitutions_use_stdin_credentials(
+            segment, depth + 1
+        ):
             add_redaction(index)
 
     while pending_cursor < len(pending):
@@ -2917,6 +2964,9 @@ def _redact_command_credentials_segments(text: str, depth: int = 0) -> str:
 def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
     if depth >= MAX_SHELL_DEPTH:
         return "[REDACTED]"
+    text = _redact_command_credentials_segments(text, depth)
+    if text == "[REDACTED]":
+        return text
     text = _redact_command_substitutions(text, depth + 1)
     if text == "[REDACTED]":
         return text
