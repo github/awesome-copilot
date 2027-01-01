@@ -1118,14 +1118,21 @@ class ScanTests(unittest.TestCase):
             "fixture-token",
             "npm config set https://registry.example.com/:_authToken "
             "fixture-token",
-            "npm config set //registry.example.com:443/:_authToken "
-            "fixture-token",
         ):
             with self.subTest(command=command):
                 self.assertEqual(
                     preflight.sanitize_evidence(command, 500),
                     command,
                 )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "npm config set //registry.example.com:443/:_authToken "
+                "fixture-token",
+                500,
+            ),
+            "npm config set //registry.example.com:443/:_authToken "
+            "[REDACTED]",
+        )
 
     def test_command_substitutions_redact_nested_credentials(self) -> None:
         evidence = preflight.sanitize_evidence(
@@ -2013,6 +2020,36 @@ class ScanTests(unittest.TestCase):
                 evidence = preflight.sanitize_evidence(raw, 500)
                 self.assertEqual(evidence, expected)
 
+    def test_decoded_shell_url_credentials_are_redacted(self) -> None:
+        cases = (
+            (
+                "curl 'https'://alice:fixture-decoded-secret@example.invalid/x",
+                "curl 'https://[REDACTED]@example.invalid/x'",
+            ),
+            (
+                "curl \"ht\"\"tps://bob:fixture-split-secret@example.invalid/x\"",
+                'curl "ht""tps://[REDACTED]@example.invalid/x"',
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 500)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-", evidence)
+
+    def test_repeated_percent_encoded_url_key_scan_is_linear(self) -> None:
+        command = (
+            "curl 'https://example.invalid/?"
+            + ("%25" * 40_000)
+            + "x=fixture-value'"
+        )
+        started = time.perf_counter()
+        evidence = preflight.sanitize_evidence(command, 200)
+        elapsed = time.perf_counter() - started
+
+        self.assertIn("curl", evidence)
+        self.assertLess(elapsed, 3.0)
+
     def test_uri_redaction_handles_apostrophes_repeated_at_and_long_schemes(self) -> None:
         cases = {
             "postgres://alice:p'ass@db.example/app": (
@@ -2619,6 +2656,26 @@ class ScanTests(unittest.TestCase):
 
         self.assertNotIn("\x1b", markdown)
         self.assertNotIn("\x07", markdown)
+
+    @requires_anchored_reads
+    def test_markdown_target_cannot_emit_workflow_command_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = preflight.scan(root)
+            report["target"] = "owner::repo::::secret"
+            markdown = preflight.to_markdown(report)
+
+        self.assertNotIn("::", markdown)
+        self.assertIn(r"owner:\u003arepo", markdown)
+
+    def test_malformed_markdown_link_destinations_scan_linearly(self) -> None:
+        text = "[x](" * 12_000
+        started = time.perf_counter()
+        stripped = preflight._strip_markdown_link_destinations(text)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(stripped, text)
+        self.assertLess(elapsed, 3.0)
 
     @unittest.skipIf(os.name == "nt", "Windows forbids control characters in filenames")
     def test_posix_control_character_filenames_are_removed_from_rendered_output(self) -> None:
@@ -4794,6 +4851,8 @@ Requires ``python 3.9`` or later.
             "const bracket = /[/]test\\(/gi;\n"
             "const escaped = /test\\/\\(/g;\n"
             "const method = object.test(value);\n"
+            "if (true) /assert\\(/.test(value);\n"
+            "while (ready) /expect\\(/.test(value);\n"
         )
         self.assertFalse(preflight.is_test_file("tests/helper.js", hidden))
         self.assertTrue(
@@ -5345,6 +5404,72 @@ Requires ``python 3.9`` or later.
             'DIR=build; cd "$DIR"',
         )
 
+    def test_bash_array_and_positional_assignments_propagate_secret_taint(
+        self,
+    ) -> None:
+        cases = (
+            (
+                'LOGIN=(alice:fixture-array-secret); '
+                'curl -u "$LOGIN" https://example.invalid',
+                'LOGIN=[REDACTED]; curl -u [REDACTED] https://example.invalid',
+            ),
+            (
+                'LOGIN=(alice:fixture-indexed-secret); '
+                'curl -u "${LOGIN[0]}" https://example.invalid',
+                'LOGIN=[REDACTED]; curl -u [REDACTED] https://example.invalid',
+            ),
+            (
+                "set -- alice:fixture-positional-secret bob:second; "
+                'curl -u "$1" https://example.invalid',
+                "set -- [REDACTED] bob:second; "
+                "curl -u [REDACTED] https://example.invalid",
+            ),
+            (
+                "set -- bob:first alice:fixture-brace-secret; "
+                'curl -u "${2:-fallback}" https://example.invalid',
+                "set -- bob:first [REDACTED]; "
+                "curl -u [REDACTED] https://example.invalid",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "ITEMS=(first second); echo \"${ITEMS[0]}\"",
+                1_000,
+            ),
+            "ITEMS=(first second); echo \"${ITEMS[0]}\"",
+        )
+
+    def test_alias_definitions_recursively_redact_embedded_credentials(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "alias deploy='curl -u alice:fixture-alias-secret "
+                "https://example.invalid'",
+                "alias deploy='curl -u [REDACTED] https://example.invalid'",
+            ),
+            (
+                'alias inspect="mongosh -p fixture-mongo-alias-secret"',
+                "alias inspect='mongosh -p [REDACTED]'",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence("alias deploy", 1_000),
+            "alias deploy",
+        )
+
     def test_shell_parameter_modifiers_preserve_credential_redaction(
         self,
     ) -> None:
@@ -5510,6 +5635,64 @@ Requires ``python 3.9`` or later.
                 self.assertEqual(evidence, expected)
                 for secret in secrets:
                     self.assertNotIn(secret, evidence)
+
+    def test_additional_package_and_cloud_credentials_are_redacted(self) -> None:
+        cases = (
+            (
+                "mongo --password fixture-mongo-secret mongodb://example.invalid",
+                "mongo --password [REDACTED] mongodb://example.invalid",
+            ),
+            (
+                "mongosh --password=fixture-mongosh-secret mongodb://example.invalid",
+                "mongosh --password=[REDACTED] mongodb://example.invalid",
+            ),
+            (
+                "oc login https://cluster.example.invalid -u admin "
+                "-p fixture-oc-secret",
+                "oc login https://cluster.example.invalid -u admin "
+                "-p [REDACTED]",
+            ),
+            (
+                "cqlsh db.example.invalid --password fixture-cql-secret",
+                "cqlsh db.example.invalid --password [REDACTED]",
+            ),
+            (
+                "7z x archive.7z -pfixture-7z-secret",
+                "7z x archive.7z -p[REDACTED]",
+            ),
+            (
+                "rar x archive.rar -p fixture-rar-secret",
+                "rar x archive.rar -p [REDACTED]",
+            ),
+            (
+                "aws ssm put-parameter --name /demo/token "
+                "--value fixture-ssm-secret --type SecureString",
+                "aws ssm put-parameter --name /demo/token "
+                "--value [REDACTED] --type SecureString",
+            ),
+            (
+                "az keyvault secret set --vault-name demo --name token "
+                "--value fixture-az-secret",
+                "az keyvault secret set --vault-name demo --name token "
+                "--value [REDACTED]",
+            ),
+            (
+                "python3 -m az keyvault secret set --vault-name demo "
+                "--name token --value fixture-module-az-secret",
+                "python3 -m az keyvault secret set --vault-name demo "
+                "--name token --value [REDACTED]",
+            ),
+            (
+                "curl --credentials fixture-credentials-secret "
+                "https://example.invalid",
+                "curl --credentials [REDACTED] https://example.invalid",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-", evidence)
 
     def test_stdin_aliases_and_unresolved_sources_redact_pipelines(
         self,
@@ -6438,6 +6621,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("not a directory", result.stderr)
         self.assertNotIn("\x1b", result.stderr)
+
+    def test_invalid_target_stderr_escapes_workflow_command_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "bad::value"
+            result = self.run_cli(str(missing))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(r"bad\u003a\u003avalue", result.stderr)
+        self.assertNotIn("::", result.stderr)
         self.assertNotIn("\x07", result.stderr)
 
     def test_min_score_must_be_between_zero_and_one_hundred(self) -> None:
