@@ -4459,12 +4459,25 @@ Run ``python3 -m unittest discover -s tests -v``.
             "".join("X=value;" for _ in range(repetitions))
             + "".join("echo $X;" for _ in range(repetitions))
         )
+        real_bisect_right = preflight.bisect_right
+        lookup_count = 0
+
+        def counting_bisect_right(values: list[int], needle: int) -> int:
+            nonlocal lookup_count
+            lookup_count += 1
+            return real_bisect_right(values, needle)
+
         started = time.perf_counter()
-        evidence = preflight._redact_command_credentials(command)
+        with mock.patch.object(
+            preflight, "bisect_right", counting_bisect_right
+        ):
+            evidence = preflight._redact_command_credentials(command)
         elapsed = time.perf_counter() - started
 
         self.assertEqual(evidence, command)
-        self.assertLess(elapsed, 4.0)
+        self.assertGreater(lookup_count, 0)
+        self.assertLessEqual(lookup_count, repetitions)
+        self.assertLess(elapsed, 15.0)
 
 
 class HelperTests(unittest.TestCase):

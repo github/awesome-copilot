@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.24"
+VERSION = "0.4.25"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -2980,10 +2980,12 @@ def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
     text = _redact_command_credentials_segments(text, depth)
     if text == "[REDACTED]":
         return text
-    text = _redact_command_substitutions(text, depth + 1)
-    if text == "[REDACTED]":
+    substituted = _redact_command_substitutions(text, depth + 1)
+    if substituted == "[REDACTED]":
+        return substituted
+    if substituted == text:
         return text
-    return _redact_command_credentials_segments(text, depth)
+    return _redact_command_credentials_segments(substituted, depth)
 
 
 SHELL_ASSIGNMENT_SEGMENT = re.compile(
