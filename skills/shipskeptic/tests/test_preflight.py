@@ -2362,6 +2362,44 @@ class ScanTests(unittest.TestCase):
         self.assertNotIn("packed-secret-marker", markdown)
 
     @requires_anchored_reads
+    def test_unreadable_packed_refs_reports_unverified_metadata(self) -> None:
+        original_reader = preflight._read_text_from_fd_status
+
+        def fail_packed_refs(
+            descriptor: int,
+            relative: object,
+            limit: int = preflight.MAX_TEXT_BYTES,
+            strict: bool = False,
+        ) -> tuple[str, bool]:
+            if str(relative) == ".git/packed-refs":
+                raise preflight.RepositoryAccessError(
+                    "cannot read repository file: permission denied",
+                    error_number=errno.EACCES,
+                )
+            return original_reader(descriptor, relative, limit, strict)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Fixture\n")
+            (root / ".git").mkdir()
+            with mock.patch.object(
+                preflight,
+                "_read_text_from_fd_status",
+                side_effect=fail_packed_refs,
+            ):
+                report = preflight.scan(root)
+                metadata = preflight.git_tag_metadata(root)
+
+        release = next(
+            signal for signal in report["signals"] if signal["id"] == "release"
+        )
+        self.assertEqual(metadata, ([], True))
+        self.assertEqual(release["status"], "warn")
+        self.assertEqual(release["points"], 0)
+        self.assertIn("cannot be read safely", release["evidence"])
+        self.assertNotIn("permission denied", release["evidence"])
+
+    @requires_anchored_reads
     def test_oversized_readme_fails_closed_without_a_false_report(self) -> None:
         marker = "README-SECRET-MARKER"
         with tempfile.TemporaryDirectory() as directory:
@@ -2648,6 +2686,9 @@ Run ``python3 -m unittest discover -s tests -v``.
                 "src/main/SecurityConfig.java",
                 "final class SecurityConfig {}\n",
             )
+            write(root, "security.json", '{"policy": "private"}\n')
+            write(root, "security_groups.tf", 'resource "x" "y" {}\n')
+            write(root, "support.yml", "support: true\n")
             report = preflight.scan(root)
 
         support = next(
@@ -2655,6 +2696,14 @@ Run ``python3 -m unittest discover -s tests -v``.
         )
         self.assertEqual(support["status"], "fail")
         self.assertEqual(support["points"], 0)
+        for path in (
+            "SECURITY",
+            "SECURITY.md",
+            ".github/SUPPORT.rst",
+            "docs/security-policy.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(preflight.is_support_policy_path(path))
 
     @requires_anchored_reads
     def test_support_heading_detection_uses_word_boundaries(self) -> None:
@@ -3387,6 +3436,18 @@ Run ``python3 -m unittest discover -s tests -v``.
                 "![output](https://badge.fury.io/py/demo.svg)", []
             )
         )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Output](docs/screen%20shot.png)",
+                ["docs/screen shot.png"],
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![Secret](%2e%2e/secret.png)",
+                ["secret.png"],
+            )
+        )
         self.assertFalse(
             preflight.has_non_badge_visual(
                 "![output](https://dev.azure.com/acme/demo/_apis/build/status/123)",
@@ -3920,6 +3981,12 @@ Run ``python3 -m unittest discover -s tests -v``.
         )
 
         self.assertFalse(preflight.is_test_file("tests/helper.py", content))
+        self.assertFalse(
+            preflight.is_test_file(
+                "tests/helper.py",
+                "def validate(x):\n    assert x\n",
+            )
+        )
         self.assertTrue(
             preflight.is_test_file(
                 "tests/helper.py",
@@ -4091,6 +4158,12 @@ Run ``python3 -m unittest discover -s tests -v``.
                 "example-secret",
             ),
             (
+                "printf '%s' 'fixture-value' | "
+                "gh secret set KEY --env production",
+                "[REDACTED] | [REDACTED]",
+                "fixture-value",
+            ),
+            (
                 "printf '%s' 'pipe-secret' | "
                 "docker secret create app-credentials",
                 "[REDACTED] | [REDACTED]",
@@ -4159,8 +4232,6 @@ Run ``python3 -m unittest discover -s tests -v``.
 
         for command in (
             "printf '%s' 'nonstdin-value' | "
-            "gh secret set TOKEN --env production",
-            "printf '%s' 'nonstdin-value' | "
             "gh secret set TOKEN --env-file .env",
             "printf '%s' 'nonstdin-value' | "
             "docker secret create app-config ./config.dat",
@@ -4216,6 +4287,59 @@ Run ``python3 -m unittest discover -s tests -v``.
         self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
         self.assertNotIn("collision-secret", evidence)
 
+    def test_xargs_shared_replacement_redacts_connected_pipeline(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' opaqueCredential | xargs -I{} "
+            "curl -u {} https://example.invalid/{}",
+            1_000,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("opaqueCredential", evidence)
+
+    def test_additional_command_secret_forms_are_redacted(self) -> None:
+        cases = (
+            (
+                "openssl enc -aes-256-cbc -k fixture-enc-secret "
+                "-in data.bin -out data.enc",
+                "openssl enc -aes-256-cbc -k [REDACTED] "
+                "-in data.bin -out data.enc",
+                "fixture-enc-secret",
+            ),
+            (
+                "az storage blob list --connection-string "
+                "fixture-connection-secret",
+                "az storage blob list --connection-string [REDACTED]",
+                "fixture-connection-secret",
+            ),
+            (
+                "python3 -m az storage blob list --connection-string="
+                "fixture-module-secret",
+                "python3 -m az storage blob list --connection-string="
+                "[REDACTED]",
+                "fixture-module-secret",
+            ),
+            (
+                "cargo login fixture-cargo-token",
+                "[REDACTED]",
+                "fixture-cargo-token",
+            ),
+            (
+                "snyk auth fixture-snyk-token",
+                "[REDACTED]",
+                "fixture-snyk-token",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+        self.assertEqual(
+            preflight.sanitize_evidence("cargo test --offline", 1_000),
+            "cargo test --offline",
+        )
+
     def test_credential_variables_redact_assignments_and_references(
         self,
     ) -> None:
@@ -4256,12 +4380,41 @@ Run ``python3 -m unittest discover -s tests -v``.
                 "sh -c 'LOGIN=[REDACTED]; curl -u [REDACTED] "
                 "https://example.invalid'",
             ),
+            (
+                "export LOGIN=alice:fixture-export-secret; "
+                'curl -u "$LOGIN" https://example.invalid',
+                "export LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                'LOGIN=alice:fixture-mixed-secret; echo "$LOGIN"; '
+                'curl -u "$LOGIN" https://example.invalid',
+                'LOGIN=[REDACTED]; echo "$LOGIN"; curl -u [REDACTED] '
+                "https://example.invalid",
+            ),
         )
         for command, expected in cases:
             with self.subTest(command=command):
                 evidence = preflight.sanitize_evidence(command, 1_000)
                 self.assertEqual(evidence, expected)
                 self.assertNotIn("fixture-variable", evidence)
+
+        self.assertNotIn(
+            "fixture-export-secret",
+            preflight.sanitize_evidence(
+                "export LOGIN=alice:fixture-export-secret; "
+                'curl -u "$LOGIN" https://example.invalid',
+                1_000,
+            ),
+        )
+        self.assertNotIn(
+            "fixture-mixed-secret",
+            preflight.sanitize_evidence(
+                'LOGIN=alice:fixture-mixed-secret; echo "$LOGIN"; '
+                'curl -u "$LOGIN" https://example.invalid',
+                1_000,
+            ),
+        )
 
         self.assertEqual(
             preflight.sanitize_evidence(
@@ -4270,6 +4423,48 @@ Run ``python3 -m unittest discover -s tests -v``.
             ),
             'DIR=build; cd "$DIR"',
         )
+
+    def test_shell_variable_sentinel_generation_is_bounded_and_fails_closed(
+        self,
+    ) -> None:
+        prefix = preflight.SHELL_VARIABLE_PROBE_PREFIX
+        digest = hashlib.sha256(b"sentinel-fixture").hexdigest()[:16]
+        text = "sentinel-fixture" + "".join(
+            f"{prefix}_{digest}_0_{attempt}"
+            for attempt in range(preflight.SHELL_VARIABLE_PROBE_ATTEMPTS)
+        )
+        self.assertIsNone(
+            preflight._probe_shell_variable_sentinel(
+                text, digest, set(), 0
+            )
+        )
+
+        command = (
+            f"LOGIN=fixture-long-sentinel; echo {prefix}_"
+            + ("_" * 50_000)
+            + '; curl -u "$LOGIN" https://example.invalid'
+        )
+        started = time.perf_counter()
+        evidence = preflight._redact_command_credentials(command)
+        elapsed = time.perf_counter() - started
+
+        self.assertNotIn("fixture-long-sentinel", evidence)
+        self.assertLess(elapsed, 3.0)
+
+    def test_ordered_assignment_ranges_handle_many_references_quickly(
+        self,
+    ) -> None:
+        repetitions = 3_500
+        command = (
+            "".join("X=value;" for _ in range(repetitions))
+            + "".join("echo $X;" for _ in range(repetitions))
+        )
+        started = time.perf_counter()
+        evidence = preflight._redact_command_credentials(command)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(evidence, command)
+        self.assertLess(elapsed, 4.0)
 
 
 class HelperTests(unittest.TestCase):
@@ -4509,13 +4704,17 @@ class CliTests(unittest.TestCase):
             with mock.patch.object(
                 preflight, "_supports_anchored_reads", return_value=False
             ):
-                with self.assertRaises(preflight.AnchoredReadUnsupportedError):
+                with self.assertRaises(
+                    preflight.AnchoredReadUnsupportedError
+                ) as unsupported:
                     preflight.scan(root)
                 with redirect_stderr(stderr):
                     status = preflight.main([str(root)])
 
         self.assertEqual(status, 2)
         self.assertIn("manual rubric", stderr.getvalue())
+        self.assertIn("references/rubric.md", str(unsupported.exception))
+        self.assertNotIn("skills/shipskeptic/SKILL.md", str(unsupported.exception))
 
     @unittest.skipUnless(
         not preflight._supports_anchored_reads(),

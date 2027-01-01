@@ -12,6 +12,7 @@ import argparse
 import ast
 from bisect import bisect_right
 import errno
+import hashlib
 import heapq
 import html
 import io
@@ -26,10 +27,10 @@ import tokenize
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Union
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.23"
+VERSION = "0.4.24"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -262,7 +263,11 @@ DOCKER_PASSWORD_OPTION = re.compile(
     )"""
 )
 OPENSSL_PASSWORD_OPTION = re.compile(
-    r"""(?ix)(?<![\w-])-pass(?:in|out)?(?=[\s=]|[^\s-])"""
+    r"""(?ix)(?<![\w-])(?:
+        -pass(?:in|out)?(?=[\s=]|[^\s-])
+        |
+        -k(?=[\s=])
+    )"""
 )
 SSH_KEYGEN_PASSWORD_OPTION = re.compile(
     r"""(?ix)(?<![\w-])-N(?=[\s=]|[^\s-])"""
@@ -1493,7 +1498,7 @@ def _xargs_uses_stdin_credentials(
             continue
         transformed = command_text.replace(marker, sentinel)
         redacted = _redact_command_segment(transformed, depth + 1)
-        if sentinel not in redacted:
+        if redacted.count(sentinel) < transformed.count(sentinel):
             return True
     appended = command_text + " " + sentinel
     redacted = _redact_command_segment(appended, depth + 1)
@@ -2187,6 +2192,15 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         return prefix + _redact_option_values(
             generic_redacted, SSH_KEYGEN_PASSWORD_OPTION, depth + 1
         )
+    if command in {"cargo", "snyk"}:
+        auth_records = _shell_word_records(command_text, depth + 1)
+        if auth_records is None:
+            return _whole_segment_redaction(segment)
+        auth_word = "login" if command == "cargo" else "auth"
+        if any(
+            record[2].lower() == auth_word for record in auth_records[1:]
+        ):
+            return prefix + _whole_segment_redaction(command_text)
     python_module = (
         _python_module_name(command_text, depth + 1)
         if _is_python_command(command)
@@ -2195,7 +2209,7 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
     if command in {"twine", "az"} or python_module in {"twine", "az"}:
         redacted = _redact_option_word_values(
             generic_redacted,
-            {"--password"},
+            {"--password", "--connection-string"},
             {"p"},
             depth=depth + 1,
         )
@@ -2483,7 +2497,6 @@ def _uses_password_stdin(
                 _command_has_value_option(words, long_option, short_option)
                 for long_option, short_option in (
                     ("--body", "b"),
-                    ("--env", "e"),
                     ("--env-file", "f"),
                 )
             )
@@ -2974,12 +2987,14 @@ def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
 
 
 SHELL_ASSIGNMENT_SEGMENT = re.compile(
-    r"^[ \t]*[A-Za-z_][A-Za-z0-9_]*="
+    r"^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*="
 )
 SHELL_VARIABLE_REFERENCE_NAME = re.compile(
     r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|([A-Za-z_][A-Za-z0-9_]*))"
 )
 SHELL_VARIABLE_PROBE_PREFIX = "LOGICAL_SHELL_VARIABLE_VALUE_SENTINEL"
+SHELL_VARIABLE_PROBE_ATTEMPTS = 16
+MAX_SHELL_VARIABLE_REFERENCES = 4096
 
 
 def _shell_assignment_records(
@@ -2988,15 +3003,28 @@ def _shell_assignment_records(
     assignments: list[tuple[str, int, int, str]] = []
     for segment_start, segment_end in _command_segments(text, depth + 1):
         segment = text[segment_start:segment_end]
-        if SHELL_ASSIGNMENT_SEGMENT.match(segment) is None:
+        stripped = segment.lstrip(" \t")
+        if (
+            SHELL_ASSIGNMENT_SEGMENT.match(segment) is None
+            and re.match(r"export(?:[ \t]|$)", stripped) is None
+        ):
             continue
         records = _shell_word_records(segment, depth + 1)
         if records is None:
             return None
-        for start, end, decoded in records:
+        index = 0
+        if records and records[0][2] == "export":
+            index = 1
+            while index < len(records) and records[index][2] in {"-n", "--"}:
+                index += 1
+        elif not records or not _is_shell_assignment(records[0][2]):
+            continue
+        while index < len(records):
+            start, end, decoded = records[index]
             if not _is_shell_assignment(decoded):
                 break
             name, value = decoded.split("=", 1)
+            index += 1
             if not value:
                 continue
             raw = segment[start:end]
@@ -3011,17 +3039,26 @@ def _shell_assignment_records(
                     replacement,
                 )
             )
+        if any(_is_shell_assignment(record[2]) for record in records[index:]):
+            return None
     return assignments
 
 
 def _probe_shell_variable_sentinel(
-    text: str, reserved: set[str]
-) -> str:
-    candidate = SHELL_VARIABLE_PROBE_PREFIX
-    while candidate in text or candidate in reserved:
-        candidate += "_"
-    reserved.add(candidate)
-    return candidate
+    text: str,
+    text_digest: str,
+    reserved: set[str],
+    marker_index: int,
+) -> Optional[str]:
+    for attempt in range(SHELL_VARIABLE_PROBE_ATTEMPTS):
+        candidate = (
+            f"{SHELL_VARIABLE_PROBE_PREFIX}_{text_digest}_"
+            f"{marker_index}_{attempt}"
+        )
+        if candidate not in text and candidate not in reserved:
+            reserved.add(candidate)
+            return candidate
+    return None
 
 
 def _shell_variable_reference_pattern(name: str) -> re.Pattern[str]:
@@ -3042,25 +3079,39 @@ def _redact_shell_variable_assignments(
     names = sorted({name for name, _, _, _ in assignments})
     if len(names) > 128:
         return "[REDACTED]"
-    sentinels: dict[str, str] = {}
     reserved: set[str] = set()
-    for name in names:
-        sentinels[name] = _probe_shell_variable_sentinel(text, reserved)
+    text_digest = hashlib.sha256(
+        text.encode("utf-8", "surrogatepass")
+    ).hexdigest()[:16]
     assignment_ranges = [
         (start, end) for _, start, end, _ in assignments
     ]
+    assignment_starts = [start for start, _ in assignment_ranges]
+    reference_sentinels: list[tuple[str, str]] = []
+
+    def inside_assignment(position: int) -> bool:
+        index = bisect_right(assignment_starts, position) - 1
+        return index >= 0 and position < assignment_ranges[index][1]
 
     probe_edits: list[tuple[int, int, str]] = []
     for name in names:
         for match in _shell_variable_reference_pattern(name).finditer(text):
-            if any(
-                start <= match.start() < end
-                for start, end in assignment_ranges
-            ):
+            if inside_assignment(match.start()):
                 continue
-            probe_edits.append(
-                (match.start(), match.end(), sentinels[name])
+            if len(reference_sentinels) >= MAX_SHELL_VARIABLE_REFERENCES:
+                return "[REDACTED]"
+            sentinel = _probe_shell_variable_sentinel(
+                text,
+                text_digest,
+                reserved,
+                len(reference_sentinels),
             )
+            if sentinel is None:
+                return "[REDACTED]"
+            probe_edits.append(
+                (match.start(), match.end(), sentinel)
+            )
+            reference_sentinels.append((name, sentinel))
     transformed = _apply_text_edits(text, probe_edits)
     if transformed is None:
         return "[REDACTED]"
@@ -3070,11 +3121,11 @@ def _redact_shell_variable_assignments(
     else:
         sensitive_names = {
             name
-            for name in names
-            if sentinels[name] not in probed
+            for name, sentinel in reference_sentinels
+            if sentinel not in probed
         }
 
-    dependents: dict[str, set[str]] = {}
+    related_variables: dict[str, set[str]] = {}
     for target_name, start, end, _ in assignments:
         assigned_value = text[start:end]
         if SECRET_NAME_ONLY.fullmatch(target_name) is not None:
@@ -3087,14 +3138,15 @@ def _redact_shell_variable_assignments(
             assigned_value
         ):
             source_name = match.group(1) or match.group(2)
-            dependents.setdefault(source_name, set()).add(target_name)
+            related_variables.setdefault(source_name, set()).add(target_name)
+            related_variables.setdefault(target_name, set()).add(source_name)
     pending = list(sensitive_names)
     while pending:
-        source_name = pending.pop()
-        for dependent in dependents.get(source_name, ()):
-            if dependent not in sensitive_names:
-                sensitive_names.add(dependent)
-                pending.append(dependent)
+        variable_name = pending.pop()
+        for related_name in related_variables.get(variable_name, ()):
+            if related_name not in sensitive_names:
+                sensitive_names.add(related_name)
+                pending.append(related_name)
 
     edits = [
         (start, end, replacement)
@@ -3140,18 +3192,24 @@ class AnchoredReadUnsupportedError(RuntimeError):
 class RepositoryAccessError(RuntimeError):
     """Raised when the repository cannot be read completely and safely."""
 
+    def __init__(self, message: str, error_number: Optional[int] = None):
+        super().__init__(message)
+        self.error_number = error_number
+
 
 def _require_anchored_reads() -> None:
     if not _supports_anchored_reads():
         raise AnchoredReadUnsupportedError(
             "root-anchored no-follow file reads are unavailable on this "
-            "platform; use the manual rubric in skills/shipskeptic/SKILL.md"
+            "platform; use the manual rubric in references/rubric.md"
         )
 
 
 def _repository_access_error(action: str, error: OSError) -> RepositoryAccessError:
     detail = strip_control_characters(error.strerror or str(error))
-    return RepositoryAccessError(f"{action}: {detail}")
+    return RepositoryAccessError(
+        f"{action}: {detail}", error_number=error.errno
+    )
 
 
 def _is_transient_repository_error(error: OSError) -> bool:
@@ -3623,27 +3681,17 @@ def is_support_policy_path(path: str) -> bool:
     name = parts[-1]
     if not re.match(r"^(?:security|support)(?:$|[-._])", name):
         return False
-    if name.endswith(
-        (
-            ".c",
-            ".cc",
-            ".cpp",
-            ".cs",
-            ".go",
-            ".java",
-            ".js",
-            ".jsx",
-            ".kt",
-            ".kts",
-            ".php",
-            ".py",
-            ".rb",
-            ".rs",
-            ".swift",
-            ".ts",
-            ".tsx",
-        )
-    ):
+    _, extension = posixpath.splitext(name)
+    if extension not in {
+        "",
+        ".adoc",
+        ".asciidoc",
+        ".md",
+        ".markdown",
+        ".org",
+        ".rst",
+        ".txt",
+    }:
         return False
     if len(parts) == 1:
         return True
@@ -3715,8 +3763,6 @@ TEST_CONTENT = re.compile(
         \b(?:describe|it|test)[ \t]*\(
         |
         \b(?:assert[A-Za-z_]*|expect)[ \t]*\(
-        |
-        \bassert\b
         |
         (?:^|\s)func[ \t]+Test[A-Za-z0-9_]*[ \t]*\(
     )"""
@@ -5274,7 +5320,13 @@ def has_non_badge_visual(
             return True
         if trimmed.startswith(("data:", "mailto:")):
             return False
-        relative = posixpath.normpath(trimmed.lstrip("/"))
+        try:
+            decoded = unquote(trimmed, errors="strict")
+        except UnicodeDecodeError:
+            return False
+        if "\x00" in decoded:
+            return False
+        relative = posixpath.normpath(decoded.lstrip("/"))
         return (
             not relative.startswith("../")
             and relative not in {".", ".."}
@@ -6088,12 +6140,13 @@ def git_tag_metadata(
             raise
         return [], False
     try:
-        return _git_tag_metadata_from_fd(
+        tags, warning = _git_tag_metadata_from_fd(
             root,
             root_descriptor,
             reader=reader,
             checked=checked,
         )
+        return tags, warning is not None
     finally:
         os.close(root_descriptor)
 
@@ -6103,25 +6156,35 @@ def _git_tag_metadata_from_fd(
     root_descriptor: int,
     reader: Optional[Callable[[Path, str], str]] = None,
     checked: bool = False,
-) -> tuple[list[str], bool]:
+) -> tuple[list[str], Optional[str]]:
     try:
         git_info = os.stat(
             ".git", dir_fd=root_descriptor, follow_symlinks=False
         )
     except OSError:
-        return [], False
+        return [], None
     if stat.S_ISREG(git_info.st_mode):
-        return [], True
-    if stat.S_ISLNK(git_info.st_mode) or not stat.S_ISDIR(git_info.st_mode):
-        return [], True
+        return [], "external gitdir is not followed"
+    if stat.S_ISLNK(git_info.st_mode):
+        return [], ".git symlink is not followed"
+    if not stat.S_ISDIR(git_info.st_mode):
+        return [], ".git metadata cannot be read safely"
     tags: set[str] = set()
     packed_refs_truncated = False
+    packed_refs_unavailable = False
     if reader is None:
-        packed_refs, packed_refs_truncated = _read_text_from_fd_status(
-            root_descriptor,
-            ".git/packed-refs",
-            strict=False,
-        )
+        try:
+            packed_refs, packed_refs_truncated = _read_text_from_fd_status(
+                root_descriptor,
+                ".git/packed-refs",
+                strict=True,
+            )
+        except RepositoryAccessError as error:
+            if error.error_number == errno.ENOENT:
+                packed_refs = ""
+            else:
+                packed_refs = ""
+                packed_refs_unavailable = True
     else:
         packed_refs = reader(root, ".git/packed-refs")
     for raw_line in packed_refs.splitlines():
@@ -6146,7 +6209,15 @@ def _git_tag_metadata_from_fd(
             name = relative[len(prefix_text) :]
             if name:
                 tags.add(name)
-    return sorted(tags), packed_refs_truncated
+    if packed_refs_truncated:
+        warning = (
+            f"packed-refs exceeds the {MAX_TEXT_BYTES}-byte read limit"
+        )
+    elif packed_refs_unavailable:
+        warning = "packed-refs cannot be read safely"
+    else:
+        warning = None
+    return sorted(tags), warning
 
 
 def git_tags(root: Path) -> list[str]:
@@ -6459,7 +6530,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 12. Release evidence (5)
     changelog = first_match(files, is_release_evidence_file)
-    tags, tag_metadata_unavailable = _git_tag_metadata_from_fd(
+    tags, tag_metadata_warning = _git_tag_metadata_from_fd(
         root,
         root_descriptor,
         checked=True,
@@ -6467,7 +6538,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     if changelog or tags:
         evidence = changelog or f"git tags: {', '.join(tags[:3])}"
         add("release", "Trust", "Release evidence", "pass", 5, 5, evidence, "")
-    elif tag_metadata_unavailable:
+    elif tag_metadata_warning:
         add(
             "release",
             "Trust",
@@ -6475,11 +6546,10 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             "warn",
             0,
             5,
-            "Git tag metadata unavailable: external gitdir is not followed or "
-            f"packed-refs exceeds the {MAX_TEXT_BYTES}-byte read limit",
+            f"Git tag metadata unavailable: {tag_metadata_warning}",
             "Add a CHANGELOG or RELEASES file; worktree/submodule gitdir "
-            "pointers are intentionally not followed and oversized tag "
-            "metadata is treated as unverified.",
+            "pointers are intentionally not followed and unreadable or "
+            "oversized tag metadata is treated as unverified.",
         )
     else:
         add("release", "Trust", "Release evidence", "fail", 0, 5, "No changelog or git tags detected", "Tag the first usable release and record what changed.")
