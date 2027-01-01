@@ -16,7 +16,7 @@ must inspect the evidence and run the safest available first-use check.
 | Trust | Recognized license | 10 | 10: a project license file is recognized as a common license. 5: a project license file exists but its text is not recognized. 0: no license file. |
 | Clarity | Project metadata | 8 | 8: a supported root manifest or skill frontmatter has non-empty name and description. 4: a supported manifest exists but is incomplete. 0: no supported manifest. |
 | Trust | Contribution path | 6 | 6: a CONTRIBUTING file or README contribution section exists. 0: neither. |
-| Trust | Support/security route | 6 | 6: a SECURITY/SUPPORT file, issue template, or README support/security section exists. 0: none. |
+| Trust | Support/security route | 6 | 6: a SECURITY/SUPPORT file, issue template, README support/security section, or explicit `pyproject.toml`, `package.json`, or `composer.json` support destination exists. 0: none. Report only the manifest path and section/field name, not the URL. |
 | Trust | Release evidence | 5 | 5: a changelog/releases file or at least one git tag exists. 0: neither; an external gitdir that cannot be read safely remains 0 with a warning. |
 | Trust | Repository hygiene | 5 | 5: both `.gitignore` and `.editorconfig` exist. 2: exactly one exists. 0: neither. |
 
