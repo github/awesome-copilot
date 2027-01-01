@@ -1655,6 +1655,79 @@ class ScanTests(unittest.TestCase):
                 self.assertNotIn(secret, evidence)
                 self.assertIn("[REDACTED]", evidence)
 
+    def test_auth_and_subscription_key_url_values_are_redacted(self) -> None:
+        cases = (
+            (
+                "curl 'https://example.invalid/?auth=fixture-auth'",
+                "curl 'https://example.invalid/?auth=[REDACTED]'",
+            ),
+            (
+                "curl 'https://example.invalid/?subscription-key=fixture-key'",
+                "curl 'https://example.invalid/?subscription-key=[REDACTED]'",
+            ),
+            (
+                "curl 'https://example.invalid/?auth=$VALUE'",
+                "curl 'https://example.invalid/?auth=[REDACTED]'",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    expected,
+                )
+
+    def test_dotnet_user_secrets_set_is_fully_redacted(self) -> None:
+        for command in (
+            "dotnet user-secrets set Token fixture-value",
+            "dotnet user-secrets set Token fixture-value --project demo.csproj",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    "[REDACTED]",
+                )
+        for command in (
+            "dotnet user-secrets list",
+            "dotnet user-secrets list --project demo.csproj",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    command,
+                )
+
+    def test_gh_secret_set_stdin_and_body_matrix(self) -> None:
+        fully_redacted = (
+            "gh secret set TOKEN --body -",
+            "gh secret set TOKEN --body=-",
+            "gh secret set TOKEN -b -",
+            "gh secret set TOKEN -b-",
+            'gh secret set TOKEN --body "$VALUE"',
+            "gh secret set TOKEN --body <(printf %s secret)",
+        )
+        for command in fully_redacted:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 500),
+                    "[REDACTED]",
+                )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "printf 'p' | gh secret set TOKEN --body=literal", 500
+            ),
+            "printf 'p' | gh secret set TOKEN --body=[REDACTED]",
+        )
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "gh secret set TOKEN --body literal --repo owner/repo "
+                "--env-file .env",
+                500,
+            ),
+            "gh secret set TOKEN --body [REDACTED] --repo owner/repo "
+            "--env-file .env",
+        )
+
     def test_percent_encoded_sensitive_url_query_keys_are_redacted(self) -> None:
         self.assertEqual(
             preflight.sanitize_evidence(
@@ -3108,14 +3181,22 @@ Requires ``python 3.9`` or later.
                 self.assertTrue(preflight.is_support_policy_path(path))
 
     @requires_anchored_reads
-    def test_support_heading_detection_uses_word_boundaries(self) -> None:
-        for title, expected in (
+    def test_support_heading_detection_requires_exact_route_titles(self) -> None:
+        cases = (
+            ("Support", "pass"),
+            ("Security", "pass"),
+            ("Help", "pass"),
+            ("FAQ", "pass"),
+            ("FAQs", "pass"),
+            ("Getting Help", "pass"),
+            ("Support and security", "fail"),
             ("Supported Python versions", "fail"),
             ("Helpers", "fail"),
-            ("Support", "pass"),
-            ("FAQs", "pass"),
-            ("Security", "pass"),
-        ):
+            ("Need help", "fail"),
+            ("Security policy", "fail"),
+            ("FAQ archive", "fail"),
+        )
+        for title, expected in cases:
             with self.subTest(title=title), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 write(
@@ -4401,7 +4482,7 @@ Requires ``python 3.9`` or later.
                 self.assertIn("[REDACTED]", evidence)
 
     @requires_anchored_reads
-    def test_inline_command_outside_quickstart_does_not_supply_first_win(self) -> None:
+    def test_inline_command_outside_quickstart_still_counts_as_runnable(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write(
@@ -4420,8 +4501,78 @@ Requires ``python 3.9`` or later.
         by_id = {signal["id"]: signal for signal in report["signals"]}
         self.assertEqual(by_id["quickstart"]["status"], "warn")
         self.assertEqual(by_id["quickstart"]["points"], 4)
-        self.assertEqual(by_id["runnable_command"]["status"], "fail")
-        self.assertEqual(by_id["runnable_command"]["points"], 0)
+        self.assertEqual(by_id["runnable_command"]["status"], "pass")
+        self.assertEqual(by_id["runnable_command"]["points"], 8)
+        self.assertIn("python3 demo.py", by_id["runnable_command"]["evidence"])
+
+    @requires_anchored_reads
+    def test_cmd_fenced_block_evidence_is_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# CMD Fixture\n\n"
+                "CMD Fixture gives a careful visitor a clear, honest path to "
+                "a first useful result without requiring hidden setup steps.\n\n"
+                "## Quickstart\n\n"
+                "```cmd\n"
+                'curl -H "Authorization: Bearer cmd-fixture-secret" '
+                "https://example.invalid\n"
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["quickstart"]["status"], "pass")
+        self.assertEqual(by_id["runnable_command"]["status"], "pass")
+        for signal_id in ("quickstart", "runnable_command"):
+            with self.subTest(signal_id=signal_id):
+                evidence = by_id[signal_id]["evidence"]
+                self.assertNotIn("cmd-fixture-secret", evidence)
+                self.assertIn("[REDACTED]", evidence)
+
+    @requires_anchored_reads
+    def test_rendered_link_destinations_do_not_inflate_readme_overview(
+        self,
+    ) -> None:
+        body = (
+            "This project explains the visitor outcome in plain language "
+            "and keeps its setup honest and short."
+        )
+        long_destination = "https://example.invalid/" + ("x" * 400)
+        cases = (
+            (
+                "README.md",
+                "# Link Fixture\n\n"
+                f"{body}\n\n"
+                f"[guide]({long_destination})\n",
+            ),
+            (
+                "README.rst",
+                "Link Fixture\n============\n\n"
+                f"{body}\n\n"
+                f"Clear guidance: `guide <{long_destination}>`_.\n",
+            ),
+        )
+        for readme_name, content in cases:
+            with self.subTest(readme=readme_name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, readme_name, content)
+                rendered = preflight._rendered_readme_text(
+                    content, "rst" if readme_name.endswith(".rst") else "md"
+                )
+                report = preflight.scan(root)
+
+            self.assertGreater(len(content), 300)
+            self.assertLess(len(rendered), 300)
+            self.assertNotIn("x" * 400, rendered)
+            signal = next(
+                item for item in report["signals"]
+                if item["id"] == "readme_overview"
+            )
+            self.assertEqual(signal["status"], "warn")
+            self.assertEqual(signal["points"], 5)
 
     @requires_anchored_reads
     def test_oversized_test_candidate_uses_bounded_prefix(self) -> None:
@@ -4642,6 +4793,7 @@ Requires ``python 3.9`` or later.
         hidden = (
             "const bracket = /[/]test\\(/gi;\n"
             "const escaped = /test\\/\\(/g;\n"
+            "const method = object.test(value);\n"
         )
         self.assertFalse(preflight.is_test_file("tests/helper.js", hidden))
         self.assertTrue(
@@ -6220,6 +6372,23 @@ class CliTests(unittest.TestCase):
             if signal["id"] == "quickstart"
         )
         self.assertIn("example::raw", quickstart["evidence"])
+
+    def test_cli_repository_access_error_escapes_workflow_markers(self) -> None:
+        stderr = io.StringIO()
+        with mock.patch.object(
+            preflight,
+            "scan",
+            side_effect=preflight.RepositoryAccessError(
+                "bad::value\x1b"
+            ),
+        ), redirect_stderr(stderr):
+            status = preflight.main(["."])
+
+        self.assertEqual(status, 2)
+        output = stderr.getvalue()
+        self.assertIn(r"bad\u003a\u003avalue", output)
+        self.assertNotIn("::", output)
+        self.assertNotIn("\x1b", output)
 
     def test_root_entrypoint_reaches_packaged_cli(self) -> None:
         result = subprocess.run(

@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.35"
+VERSION = "0.4.36"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
@@ -138,6 +138,7 @@ SENSITIVE_URL_QUERY_KEYS = frozenset(
         "secret",
         "sig",
         "signature",
+        "subscription-key",
         "token",
         "x-amz-credential",
         "x-amz-security-token",
@@ -170,7 +171,8 @@ def _redact_percent_encoded_url_query(match: re.Match[str]) -> str:
 SENSITIVE_URL_QUERY_PATTERNS = (
     (
         re.compile(
-            r"""(?i)([?&](?:access_token|code|token|key|secret|password)=)"""
+            r"""(?i)([?&](?:access_token|auth|code|token|key|secret|password|"""
+            r"""subscription-key)=)"""
             r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&\s"']+)"""
         ),
         r"\1[REDACTED]",
@@ -312,6 +314,7 @@ SECRET_ARGUMENT_PREFIX = re.compile(
         (?<![A-Za-z0-9_-])[\"']?{SECRET_NAMES}[\"']?(?:\s*[:=]\s*)
         |
         [?&](?:access_token|code|token|key|secret|password|auth|sig|signature|
+        subscription-key|
         x-amz-signature|x-amz-credential|x-amz-security-token|
         x-goog-signature|x-goog-credential|x-goog-security-token)=
     )
@@ -2411,6 +2414,14 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
                 return _whole_segment_redaction(segment)
             return prefix + redacted
         return prefix + generic_redacted
+    if command == "dotnet":
+        dotnet_records = _shell_word_records(generic_redacted, depth + 1)
+        if dotnet_records is None:
+            return _whole_segment_redaction(segment)
+        dotnet_words = [record[2].lower() for record in dotnet_records]
+        if "user-secrets" in dotnet_words and "set" in dotnet_words:
+            return prefix + _whole_segment_redaction(command_text)
+        return prefix + generic_redacted
     if command in {"docker", "podman"}:
         login_records = _shell_word_records(generic_redacted, depth + 1)
         if login_records is None:
@@ -2580,26 +2591,67 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
     return prefix + generic_redacted
 
 
-def _command_has_value_option(
-    words: list[str],
-    long_option: str,
-    short_option: str,
-    short_value_options: set[str] = set(),
+GH_SECRET_SHORT_VALUE_OPTIONS = frozenset({"b", "f", "e", "o", "r", "a", "R"})
+GH_SECRET_LONG_VALUE_OPTIONS = frozenset(
+    {"--body", "--env-file", "--org", "--repo", "--app", "--repos"}
+)
+
+
+def _gh_secret_set_uses_stdin(
+    records: list[tuple[int, int, str]],
 ) -> bool:
-    for word in words:
-        if word == long_option or word.startswith(long_option + "="):
-            return True
-        if word.startswith("-") and not word.startswith("--"):
-            offset = 1
-            while offset < len(word):
-                option = word[offset]
-                if option == short_option:
+    found_body_or_env_file = False
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        lowered = decoded.lower()
+        if lowered == "--":
+            break
+        if lowered.startswith("--"):
+            option, separator, value = decoded.partition("=")
+            option = option.lower()
+            if option in {"--body", "--env-file"}:
+                found_body_or_env_file = True
+                if separator:
+                    if not value or _value_may_resolve_to_stdin(value):
+                        return True
+                    index += 1
+                    continue
+                if index + 1 >= len(records):
                     return True
-                if option in short_value_options:
-                    # A value-taking option owns the rest of this cluster.
-                    return False
+                value = records[index + 1][2]
+                if not value or _value_may_resolve_to_stdin(value):
+                    return True
+                index += 2
+                continue
+            if option in GH_SECRET_LONG_VALUE_OPTIONS and not separator:
+                index += 2
+                continue
+            index += 1
+            continue
+        if decoded.startswith("-") and len(decoded) > 1:
+            offset = 1
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option in GH_SECRET_SHORT_VALUE_OPTIONS:
+                    value = decoded[offset + 1 :]
+                    if value.startswith("="):
+                        value = value[1:]
+                    if option in {"b", "f"}:
+                        found_body_or_env_file = True
+                        if not value:
+                            if index + 1 >= len(records):
+                                return True
+                            value = records[index + 1][2]
+                            index += 1
+                        if not value or _value_may_resolve_to_stdin(value):
+                            return True
+                    elif not value and index + 1 < len(records):
+                        index += 1
+                    break
                 offset += 1
-    return False
+        index += 1
+    return not found_body_or_env_file
 
 
 def _header_value_uses_stdin(value: str) -> bool:
@@ -3115,20 +3167,7 @@ def _uses_password_stdin(
                 for word in words
             )
         if "secret" in words and "set" in words:
-            words = [record[2] for record in records]
-            gh_value_options = {"b", "f", "e", "o", "r", "a", "R"}
-            return not any(
-                _command_has_value_option(
-                    words,
-                    long_option,
-                    short_option,
-                    gh_value_options,
-                )
-                for long_option, short_option in (
-                    ("--body", "b"),
-                    ("--env-file", "f"),
-                )
-            )
+            return _gh_secret_set_uses_stdin(records)
         return False
     if command == "curl":
         return (
@@ -4981,7 +5020,7 @@ TEST_CONTENT = re.compile(
         |
         \[(?:Fact|Theory|TestMethod|Test)\]
         |
-        \b(?:describe|it|test)[ \t]*\(
+        (?<![.])\b(?:describe|it|test)[ \t]*\(
         |
         \b(?:assert[A-Za-z_]*|expect)[ \t]*\(
         |
@@ -5952,6 +5991,163 @@ def _masked_readme_code(
         else " "
         for index, character in enumerate(visible)
     )
+
+
+MARKDOWN_RENDERED_LINK_START = re.compile(
+    r"(!?)\[([^\]\r\n]*)\]\("
+)
+MARKDOWN_RENDERED_REFERENCE_LINK = re.compile(
+    r"(!?)\[([^\]\r\n]+)\]\[[^\]\r\n]*\]"
+)
+MARKDOWN_RENDERED_SHORTCUT_LINK = re.compile(
+    r"(!?)\[([^\]\r\n]+)\]"
+)
+HTML_RENDERED_TAG = re.compile(r"</?[A-Za-z][^>\r\n]*>")
+RST_RENDERED_INTERPRETED_LINK = re.compile(
+    r"`([^`\r\n]+)`_+"
+)
+RST_RENDERED_ROLE = re.compile(
+    r":([A-Za-z][A-Za-z0-9_-]*):`([^`\r\n]*)`"
+)
+
+
+def _markdown_link_destination_end(text: str, start: int) -> Optional[int]:
+    index = start
+    depth = 1
+    quote = ""
+    while index < len(text):
+        character = text[index]
+        if character in "\r\n":
+            return None
+        if character == "\\":
+            index += 2
+            continue
+        if quote:
+            if character == quote:
+                quote = ""
+            index += 1
+            continue
+        if character in {'"', "'"}:
+            quote = character
+            index += 1
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
+def _strip_markdown_link_destinations(text: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    search = 0
+    while search < len(text):
+        match = MARKDOWN_RENDERED_LINK_START.search(text, search)
+        if match is None:
+            break
+        destination_end = _markdown_link_destination_end(text, match.end())
+        if destination_end is None:
+            search = match.end()
+            continue
+        pieces.append(text[cursor : match.start()])
+        pieces.append(match.group(2))
+        cursor = destination_end
+        search = destination_end
+    if not pieces:
+        return text
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
+def _rst_interpreted_link_label(match: re.Match[str]) -> str:
+    content = match.group(1)
+    label, separator, target = content.rpartition("<")
+    if separator and target.endswith(">"):
+        return label.rstrip()
+    return content
+
+
+def _strip_rendered_reference_definitions(text: str, format_kind: str) -> str:
+    lines = text.split("\n")
+    if format_kind == "rst":
+        definition = re.compile(r"^[ \t]*\.\.[ \t]+_[^:\r\n]+:")
+    else:
+        definition = re.compile(r"^[ ]{0,3}\[[^\]\r\n]+\]:")
+    return "\n".join(
+        "" if definition.match(line) else line
+        for line in lines
+    )
+
+
+def _rendered_code_masked(text: str, format_kind: str) -> str:
+    if format_kind == "rst":
+        ranges = [
+            (start, end)
+            for start, end, _, _ in _rst_code_block_records(text)
+        ]
+        delimiter_length = 2
+    else:
+        ranges = _markdown_code_line_ranges(text)
+        delimiter_length = None
+    mask = _line_mask(text, ranges)
+    for opening_start, _, _, closing_end in _inline_code_pairs(
+        text, mask, delimiter_length=delimiter_length
+    ):
+        mask[opening_start:closing_end] = b"\x01" * (
+            closing_end - opening_start
+        )
+    return "".join(
+        character if not mask[index] or character == "\n" else " "
+        for index, character in enumerate(text)
+    )
+
+
+def _rendered_readme_text(
+    text: str, format_hint: Optional[str] = None
+) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    format_kind = format_hint or readme_format(None, text)
+    text = _strip_rendered_reference_definitions(text, format_kind)
+    if format_kind == "rst":
+        text = RST_RENDERED_ROLE.sub(r"\2", text)
+        text = RST_RENDERED_INTERPRETED_LINK.sub(
+            _rst_interpreted_link_label, text
+        )
+    text = _rendered_code_masked(text, format_kind)
+    if format_kind != "rst":
+        text = _strip_markdown_link_destinations(text)
+        text = MARKDOWN_RENDERED_REFERENCE_LINK.sub(r"\2", text)
+        text = MARKDOWN_RENDERED_SHORTCUT_LINK.sub(r"\2", text)
+    text = HTML_RENDERED_TAG.sub(" ", text)
+    lines: list[str] = []
+    for line in text.split("\n"):
+        if format_kind == "rst":
+            if RST_ADORNMENT.fullmatch(line):
+                lines.append("")
+                continue
+            line = re.sub(
+                r"^[ \t]*(?:[*+-]|[0-9]+[.)])[ \t]+", "", line
+            )
+        else:
+            line = re.sub(
+                r"^[ \t]{0,3}(?:#{1,6}[ \t]*|>[ \t]?)", "", line
+            )
+            line = re.sub(
+                r"^[ \t]*(?:(?:[*+-]|[0-9]+[.)])[ \t]+|"
+                r"\[[ xX]\][ \t]+)",
+                "",
+                line,
+            )
+        line = line.replace("*", "").replace("~", "").replace("`", "")
+        line = re.sub(
+            r"(?<![A-Za-z0-9])_+|_(?![A-Za-z0-9])", "", line
+        )
+        lines.append(line)
+    return re.sub(r"\s+", " ", "\n".join(lines)).strip()
 
 
 def _inline_code_span_records(
@@ -7605,7 +7801,7 @@ def first_runnable_command(
             continue
         found = command_line(body, require_known_command=True)
         if found:
-            return found
+            return "[REDACTED]" if language == "cmd" else found
     for language, body in entries:
         if language == INLINE_CODE_LANGUAGE:
             found = _inline_command_candidate(body)
@@ -7619,7 +7815,7 @@ def first_runnable_command(
                 body, require_known_command=False, prompt_only=True
             )
         if found:
-            return found
+            return "[REDACTED]" if language == "cmd" else found
     return None
 
 
@@ -7647,10 +7843,12 @@ def _first_runnable_command_with_context(
         if language == INLINE_CODE_LANGUAGE:
             return _inline_command_candidate(body)
         if language is None or language in PERMISSIVE_SHELL_LANGS:
-            return command_line(body, require_known_command=False)
-        return command_line(
-            body, require_known_command=False, prompt_only=True
-        )
+            found = command_line(body, require_known_command=False)
+        else:
+            found = command_line(
+                body, require_known_command=False, prompt_only=True
+            )
+        return "[REDACTED]" if found and language == "cmd" else found
 
     detected: Optional[tuple[int, str, str]] = None
     for index, (language, body) in enumerate(entries):
@@ -7658,7 +7856,11 @@ def _first_runnable_command_with_context(
             continue
         found = command_line(body, require_known_command=True)
         if found:
-            detected = (index, body, found)
+            detected = (
+                index,
+                body,
+                "[REDACTED]" if language == "cmd" else found,
+            )
             break
     if detected is None:
         for index, (language, body) in enumerate(entries):
@@ -8232,7 +8434,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     readme_text = read(readme) if readme else ""
     readme_kind = readme_format(readme, readme_text)
     readme_visible = _visible_readme(readme_text, readme_kind)
-    readme_overview = re.sub(r"\s+", " ", readme_visible).strip()
+    readme_overview = _rendered_readme_text(readme_visible, readme_kind)
     if readme_kind == "rst":
         headings = rst_headings(readme_visible)
         blocks = rst_code_blocks(readme_visible)
@@ -8245,7 +8447,9 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             )
         ]
         inline_delimiter_length = 2
-        paragraph = first_paragraph_rst(readme_visible)
+        paragraph = _rendered_readme_text(
+            first_paragraph_rst(readme_visible), readme_kind
+        )
     else:
         headings = markdown_headings(readme_visible)
         blocks = markdown_code_blocks(readme_visible)
@@ -8260,7 +8464,9 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
             )
         ]
         inline_delimiter_length = None
-        paragraph = first_paragraph(readme_visible)
+        paragraph = _rendered_readme_text(
+            first_paragraph(readme_visible), readme_kind
+        )
     shell_blocks = [
         (language, body) for language, body in blocks if language in SHELL_LANGS
     ]
@@ -8376,8 +8582,12 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         add("quickstart", "First win", "Quickstart section with command", "fail", 0, 8, readme or "No README", "Show the shortest path from arrival to a first result.")
 
     # 4. Runnable command (8)
+    inline_runnable_blocks = [
+        (language, body)
+        for _, _, language, body in inline_context
+    ]
     runnable_command = _first_runnable_command_with_context(
-        shell_blocks, credential_context
+        [*shell_blocks, *inline_runnable_blocks], credential_context
     )
     if runnable_command is None and quick_command is not None:
         runnable_command = quick_command
@@ -8415,17 +8625,32 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 6. Verification path (10)
     test_file = None
+    truncated_test_candidate = None
     for path in files:
         if not is_test_file(path):
             continue
-        content, _ = read_status(path)
+        content, truncated = read_status(path)
         if is_test_file(path, content):
             test_file = path
             break
+        if truncated and truncated_test_candidate is None:
+            truncated_test_candidate = path
     readme_tests = readme_has_test_command(readme_visible, readme_kind)
     if test_file or readme_tests:
         evidence = test_file or f"{readme}: documented test command"
         add("verification", "Proof", "Verification path", "pass", 10, 10, evidence, "")
+    elif truncated_test_candidate:
+        add(
+            "verification",
+            "Proof",
+            "Verification path",
+            "warn",
+            0,
+            10,
+            truncated_test_candidate,
+            "The test file was truncated before its markers could be checked; "
+            "review it manually or reduce its size.",
+        )
     else:
         add(
             "verification",
@@ -8516,9 +8741,17 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         files,
         reader=lambda _root, path: read(path),
     )
+    support_headings = {
+        "support",
+        "security",
+        "help",
+        "faq",
+        "faqs",
+        "getting help",
+    }
     support_section = any(
-        re.search(r"(?i)\b(?:security|support|help|faqs?|getting help)\b", h)
-        for h in headings
+        re.sub(r"\s+", " ", heading.strip()).lower() in support_headings
+        for heading in headings
     )
     support_evidence = (
         support_file
@@ -8714,8 +8947,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except RepositoryAccessError as error:
+        message = strip_control_characters(error).replace("::", r"\u003a\u003a")
         print(
-            f"error: {strip_control_characters(error)}",
+            f"error: {message}",
             file=sys.stderr,
         )
         return 2
