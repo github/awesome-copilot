@@ -6776,6 +6776,8 @@ class HelperTests(unittest.TestCase):
         )
         self.assertEqual(rendered, "Use sqlite-utils now.")
 
+    @requires_anchored_reads
+    def test_inline_literals_preserve_rendered_overview_scan(self) -> None:
         overview = (
             "This project helps maintainers inspect `sqlite-utils` safely "
             "and quickly while keeping setup simple. "

@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.38"
+VERSION = "0.4.39"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
