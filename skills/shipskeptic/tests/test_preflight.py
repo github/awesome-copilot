@@ -1910,7 +1910,7 @@ class ScanTests(unittest.TestCase):
         )
         self.assertEqual(
             preflight.quickstart_sections(text),
-            [("Quickstart", ["python3 demo.py"])],
+            [("Quickstart", ["python3 demo.py", "indented text"])],
         )
 
     def test_quickstart_heading_terms_do_not_match_uninstall_variants(
@@ -4939,6 +4939,129 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(blocks[0][0], "bash")
         self.assertIn("python3", blocks[0][1])
         self.assertEqual(blocks[1][0], "json")
+
+    @requires_anchored_reads
+    def test_markdown_indented_blocks_preserve_quickstart_boundaries(self) -> None:
+        overview = (
+            "This project explains a concrete result for a first-time visitor. "
+            * 6
+        )
+        readme = (
+            "# Indented Fixture\n\n"
+            + overview
+            + "\n\n## Installation\n\n"
+            "    pip install sqlite-utils\n\n"
+            "    brew install sqlite-utils\n"
+        )
+        self.assertEqual(
+            preflight.markdown_code_blocks(readme),
+            [
+                (
+                    "",
+                    "pip install sqlite-utils\n\n"
+                    "brew install sqlite-utils",
+                )
+            ],
+        )
+        self.assertEqual(preflight.fenced_blocks(readme), [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", readme)
+            report = preflight.scan(root)
+        signals = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(signals["quickstart"]["status"], "pass")
+        self.assertEqual(signals["quickstart"]["points"], 8)
+        self.assertEqual(signals["runnable_command"]["status"], "pass")
+        self.assertEqual(signals["runnable_command"]["points"], 8)
+
+        continuation = (
+            "This paragraph continues with an indented line\n"
+            "    pip install not-a-command\n"
+        )
+        self.assertEqual(preflight.markdown_code_blocks(continuation), [])
+        self.assertIsNone(
+            preflight.first_runnable_command(
+                preflight.markdown_code_blocks(continuation)
+            )
+        )
+        assignment = "## Quickstart\n\n    API_TOKEN=fixture\n"
+        assignment_blocks = preflight.markdown_code_blocks(assignment)
+        self.assertEqual(
+            assignment_blocks, [("", "API_TOKEN=fixture")]
+        )
+        self.assertIsNone(preflight.first_runnable_command(assignment_blocks))
+        self.assertEqual(
+            preflight.markdown_code_blocks("## Setup\n\n  pip install no\n"),
+            [],
+        )
+        tabbed_blocks = preflight.markdown_code_blocks(
+            "## Setup\n\n\tpython3 demo.py\n"
+        )
+        self.assertEqual(len(tabbed_blocks), 1)
+        self.assertEqual(
+            preflight.first_runnable_command(tabbed_blocks),
+            "python3 demo.py",
+        )
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "## Verification\n\n    pytest\n"
+            )
+        )
+        indented_comment = (
+            "    <!--\n\n"
+            "    https://demo.example.com\n"
+        )
+        self.assertIn(
+            "<!--",
+            preflight._visible_readme(indented_comment, "markdown"),
+        )
+
+    @requires_anchored_reads
+    def test_visible_proof_filters_generated_and_non_demo_html(self) -> None:
+        overview = (
+            "This project explains a concrete result for a first-time visitor. "
+            * 6
+        )
+        for asset in (
+            "docs/_templates/base.html",
+            "docs/_templates/demo.html",
+            "docs/index.html",
+        ):
+            with self.subTest(
+                rejected=asset
+            ), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, "README.md", f"# Fixture\n\n{overview}\n")
+                write(root, asset, "<html></html>\n")
+                report = preflight.scan(root)
+                visual = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "visible_proof"
+                )
+                self.assertEqual(visual["status"], "fail")
+                self.assertEqual(visual["points"], 0)
+
+        for asset in (
+            "docs/demo.html",
+            "examples/demo/index.html",
+            "docs/_templates/screenshot.png",
+        ):
+            with self.subTest(
+                accepted=asset
+            ), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, "README.md", f"# Fixture\n\n{overview}\n")
+                write(root, asset, "<html></html>\n")
+                report = preflight.scan(root)
+                visual = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "visible_proof"
+                )
+                self.assertEqual(visual["status"], "warn")
+                self.assertEqual(visual["points"], 5)
+                self.assertEqual(visual["evidence"], asset)
 
     def test_frontmatter(self) -> None:
         metadata = preflight.frontmatter(

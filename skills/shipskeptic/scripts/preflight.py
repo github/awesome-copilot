@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.27"
+VERSION = "0.4.28"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -4489,6 +4489,91 @@ def _markdown_fenced_line_ranges(text: str) -> list[tuple[int, int]]:
     return ranges
 
 
+def _markdown_indented_block_records(
+    text: str,
+    excluded_lines: Optional[set[int]] = None,
+) -> list[tuple[int, int, str, str]]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    excluded = excluded_lines or set()
+    records: list[tuple[int, int, str, str]] = []
+    paragraph_open = False
+    index = 0
+    while index < len(lines):
+        if index in excluded:
+            paragraph_open = False
+            index += 1
+            continue
+        line = lines[index]
+        if not line.strip():
+            paragraph_open = False
+            index += 1
+            continue
+        if _indent_width(line) >= 4:
+            if paragraph_open:
+                index += 1
+                continue
+            start = index
+            body: list[str] = []
+            while index < len(lines) and index not in excluded:
+                candidate = lines[index]
+                if not candidate.strip():
+                    body.append("")
+                    index += 1
+                    continue
+                expanded = candidate.expandtabs(8)
+                width = len(expanded) - len(expanded.lstrip(" "))
+                if width < 4:
+                    break
+                body.append(expanded[4:])
+                index += 1
+            while body and not body[-1].strip():
+                body.pop()
+            if body:
+                records.append((start, index, "", "\n".join(body)))
+            paragraph_open = False
+            continue
+        if (
+            _atx_heading(line) is not None
+            or MARKDOWN_SETEXT_UNDERLINE.fullmatch(line) is not None
+            or MARKDOWN_THEMATIC_BREAK.fullmatch(line) is not None
+        ):
+            paragraph_open = False
+        else:
+            paragraph_open = True
+        index += 1
+    return records
+
+
+def _markdown_code_line_ranges(text: str) -> list[tuple[int, int]]:
+    fenced_ranges = _markdown_fenced_line_ranges(text)
+    excluded_lines = {
+        line_index
+        for start, end in fenced_ranges
+        for line_index in range(start, end)
+    }
+    indented = _markdown_indented_block_records(text, excluded_lines)
+    ranges = list(fenced_ranges) + [
+        (start, end) for start, end, _, _ in indented
+    ]
+    ranges.sort(key=lambda item: (item[0], item[1]))
+    return ranges
+
+
+def _markdown_code_block_records(
+    text: str,
+) -> list[tuple[int, int, str, str]]:
+    fenced_ranges = _markdown_fenced_line_ranges(text)
+    excluded_lines = {
+        line_index
+        for start, end in fenced_ranges
+        for line_index in range(start, end)
+    }
+    indented = _markdown_indented_block_records(text, excluded_lines)
+    records = _markdown_fenced_block_records(text) + indented
+    records.sort(key=lambda item: (item[0], item[1]))
+    return records
+
+
 def _line_mask(text: str, ranges: Iterable[tuple[int, int]]) -> bytearray:
     mask = bytearray(len(text))
     starts = [0]
@@ -4572,7 +4657,7 @@ def _readme_code_mask(
             for start, end, _, _ in _rst_code_block_records(text)
         ]
     else:
-        ranges = _markdown_fenced_line_ranges(text)
+        ranges = _markdown_code_line_ranges(text)
     mask = _line_mask(text, ranges)
     _mark_inline_code_spans(text, mask)
     return mask
@@ -4759,6 +4844,15 @@ def fenced_blocks(text: str) -> list[tuple[str, str]]:
     return [
         (language, body)
         for _, _, language, body in _markdown_fenced_block_records(
+            _visible_readme(text, "markdown")
+        )
+    ]
+
+
+def markdown_code_blocks(text: str) -> list[tuple[str, str]]:
+    return [
+        (language, body)
+        for _, _, language, body in _markdown_code_block_records(
             _visible_readme(text, "markdown")
         )
     ]
@@ -5173,7 +5267,7 @@ def _markdown_quickstart_block_sections(
     text = _visible_readme(text, "markdown")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     headings = _markdown_heading_records(text)
-    blocks = _markdown_fenced_block_records(text)
+    blocks = _markdown_code_block_records(text)
     section_ends = [len(lines)] * len(headings)
     open_sections: list[int] = []
     for index, (start, _, level, _) in enumerate(headings):
@@ -5260,18 +5354,16 @@ def first_paragraph(text: str) -> str:
         for start, end, _, _ in _markdown_heading_records(visible)
         for line_index in range(start, end)
     }
+    code_lines = {
+        line_index
+        for start, end in _markdown_code_line_ranges(visible)
+        for line_index in range(start, end)
+    }
     paragraph: list[str] = []
-    fence: Optional[tuple[str, int]] = None
     for index, line in enumerate(lines):
-        if fence is not None:
-            if _markdown_fence_closes(line, *fence):
-                fence = None
-            continue
-        opening = _markdown_fence_open(line)
-        if opening is not None:
+        if index in code_lines:
             if paragraph:
                 break
-            fence = (opening[0], opening[1])
             continue
         stripped = line.strip()
         if not stripped:
@@ -5511,6 +5603,62 @@ MARKDOWN_REFERENCE_DEFINITION = re.compile(
 MARKDOWN_REFERENCE_IMAGE = re.compile(
     r"!\[([^\[\]\r\n]*)\](?:\[([^\[\]\r\n]*)\])?(?![(\[])"
 )
+PROOF_MEDIA_EXTENSIONS = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".mp4",
+    ".webm",
+)
+PROOF_HTML_INTERNAL_SEGMENTS = {
+    "_templates",
+    "_static",
+    "_build",
+    "_site",
+    "templates",
+    "themes",
+    "layouts",
+    "partials",
+    "includes",
+    "build",
+    "dist",
+    "node_modules",
+}
+PROOF_HTML_DEMO_TOKENS = {
+    "demo",
+    "example",
+    "examples",
+    "playground",
+    "preview",
+    "sample",
+    "samples",
+}
+
+
+def _is_proof_asset_path(path: str) -> bool:
+    lowered = path.lower()
+    if not lowered.startswith(("examples/", "assets/", "docs/")):
+        return False
+    if lowered.endswith(PROOF_MEDIA_EXTENSIONS):
+        return True
+    if not lowered.endswith(".html"):
+        return False
+    segments = [segment for segment in lowered.split("/") if segment]
+    if any(
+        segment in PROOF_HTML_INTERNAL_SEGMENTS
+        for segment in segments[:-1]
+    ):
+        return False
+    tokens = [
+        token
+        for segment in segments
+        for token in re.split(r"[^a-z0-9]+", segment)
+        if token
+    ]
+    return any(token in PROOF_HTML_DEMO_TOKENS for token in tokens)
 
 
 def _markdown_reference_destinations(visible: str) -> dict[str, str]:
@@ -6184,7 +6332,7 @@ def readme_has_test_command(
             if language in SHELL_LANGS
         ]
     else:
-        records = _markdown_fenced_block_records(visible)
+        records = _markdown_code_block_records(visible)
         block_ranges = [(start, end) for start, end, _, _ in records]
         blocks = [
             (language, body)
@@ -6515,7 +6663,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         paragraph = first_paragraph_rst(readme_visible)
     else:
         headings = markdown_headings(readme_visible)
-        blocks = fenced_blocks(readme_visible)
+        blocks = markdown_code_blocks(readme_visible)
         quick_sections = quickstart_sections(readme_visible)
         quick_block_sections = _markdown_quickstart_block_sections(
             readme_visible
@@ -6648,8 +6796,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     ) or has_demo_url(readme_visible, readme_kind)
     example_asset = first_match(
         files,
-        lambda p: p.lower().startswith(("examples/", "assets/", "docs/"))
-        and p.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".webm", ".html")),
+        _is_proof_asset_path,
     )
     if visual:
         add("visible_proof", "Proof", "Product visual or live demo", "pass", 10, 10, readme or "", "")
