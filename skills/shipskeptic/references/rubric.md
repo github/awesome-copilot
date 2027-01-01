@@ -54,6 +54,18 @@ only for evidence actually inspected in this review.
 - A file's presence is not proof of accurate content. Apply the P0/P1/P2
   review below before turning a surface score into a launch decision.
 
+## Verdict precedence
+
+Choose the verdict from open findings, not from the mechanical score:
+
+- Any open P0 finding means `NO-GO`.
+- With no open P0 and any open P1 finding, use `GO WITH FIXES`.
+- With no open P0 or P1 finding, use `GO`; open P2 items are optional polish.
+
+The surface score and its verdict phrase summarize presentation evidence only.
+They never override the finding-based verdict. For example, a surface score of
+`95/100` with an open P0 finding is still `NO-GO`.
+
 ## Reviewer interpretation
 
 The mechanical score never decides whether to launch. Apply judgment:

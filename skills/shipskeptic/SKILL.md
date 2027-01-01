@@ -4,7 +4,7 @@ description: Review a GitHub repository before launch as a skeptical first-time 
 license: MIT
 compatibility: "The manual review workflow is cross-platform. The bundled Python 3.9+ scanner requires root-anchored no-follow reads via dir_fd, O_DIRECTORY, and O_NOFOLLOW; on unsupported hosts it exits with status `2` and uses the manual rubric."
 metadata:
-  version: "0.4.37"
+  version: "0.4.38"
   source: "https://github.com/forrestsweet/shipskeptic"
 ---
 
@@ -147,6 +147,12 @@ Keep findings specific and few enough to act on:
 - **P1 - high leverage:** improves clarity, proof, or activation with a small
   change. Fix before a major launch.
 - **P2 - polish:** useful after P0/P1.
+
+Turn open findings into the verdict in this order: any open P0 means
+`NO-GO`; no open P0 but an open P1 means `GO WITH FIXES`; otherwise use `GO`,
+with open P2 items left as optional polish. A surface score or its verdict
+phrase never overrides the finding-based verdict. For example, `95/100` with an
+open P0 finding is still `NO-GO`.
 
 Each finding has four parts: evidence, why a visitor cares, smallest credible
 fix, and verification method. Reject cosmetic rewrites that do not improve

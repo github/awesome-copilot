@@ -12,6 +12,12 @@ Keep the final report focused. Replace instructions in brackets with evidence.
 **Verdict:** GO | GO WITH FIXES | NO-GO
 **Surface score:** N/100 ([verdict phrase])
 
+Choose the verdict from open findings: any open P0 means `NO-GO`; no open
+P0 but an open P1 means `GO WITH FIXES`; with no open P0 or P1, use `GO` and
+treat P2 findings as optional polish. The surface score and verdict phrase
+never override that finding-based verdict. A `95/100` surface score with an
+open P0 finding is still `NO-GO`.
+
 ## Surface scoring
 
 Use the mechanical score when the bundled scanner runs. When scanning is
@@ -43,7 +49,8 @@ rules as `references/rubric.md`.
 
 If a key artifact or behavior cannot be accessed, write `not verified` and
 explain what would verify it. Do not invent a score or award `pass` without
-evidence. The surface score does not measure product quality or launch safety.
+evidence. The surface score does not measure product quality or launch safety,
+and its verdict phrase cannot override the P0/P1/P2 verdict rule above.
 
 ## 30-second replay
 

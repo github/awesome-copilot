@@ -607,7 +607,7 @@ class ScanTests(unittest.TestCase):
         by_id = {signal["id"]: signal for signal in report["signals"]}
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Quickstart: copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -1606,7 +1606,7 @@ class ScanTests(unittest.TestCase):
         )
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Quickstart: copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
 
     def test_docker_and_podman_login_passwords_are_redacted(self) -> None:
@@ -2666,7 +2666,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(proof["points"], 10)
 
     @requires_anchored_reads
-    def test_heading_evidence_is_redacted_and_markdown_output_is_escaped(self) -> None:
+    def test_heading_evidence_never_reflects_untrusted_markup(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2687,10 +2687,12 @@ class ScanTests(unittest.TestCase):
             signal for signal in report["signals"] if signal["id"] == "quickstart"
         )
         self.assertNotIn(token, quickstart["evidence"])
-        self.assertIn("[REDACTED]", quickstart["evidence"])
+        self.assertEqual(
+            quickstart["evidence"],
+            "README.md: quickstart section: copy-paste command present",
+        )
         self.assertNotIn(token, markdown)
         self.assertNotIn("<img", markdown)
-        self.assertIn("&lt;img", markdown)
         self.assertNotIn("[click](https://evil.example)", markdown)
 
     @requires_anchored_reads
@@ -3151,7 +3153,7 @@ Requires ``python 3.9`` or later.
                 self.assertNotIn("curl -u", by_id[signal_id]["evidence"])
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.rst: Quickstart: copy-paste command present",
+            "README.rst: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -4333,7 +4335,7 @@ Requires ``python 3.9`` or later.
         )
         self.assertEqual(
             preflight.fenced_blocks("```python\n# unclosed\n"),
-            [],
+            [("python", "# unclosed")],
         )
         mismatched = "````python\n# hidden\n```\n# still hidden\n`````\n# Shown\n"
         self.assertEqual(preflight.markdown_headings(mismatched), ["Shown"])
@@ -4571,7 +4573,7 @@ Requires ``python 3.9`` or later.
         self.assertTrue(
             preflight.is_test_file(
                 "tests/helper.py",
-                "class ExampleTests:\n"
+                "class TestExampleTests:\n"
                 "    def test_real(self):\n"
                 "        pass\n",
             )
@@ -4622,7 +4624,7 @@ Requires ``python 3.9`` or later.
                 self.assertNotIn("curl -u", evidence)
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Quickstart: copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -4685,7 +4687,7 @@ Requires ``python 3.9`` or later.
                 self.assertNotIn("Authorization", evidence)
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Quickstart: copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -4965,6 +4967,148 @@ Requires ``python 3.9`` or later.
             )
         )
 
+    def test_powershell_pester_markers_require_real_calls(self) -> None:
+        for content in (
+            'Describe "fixture" { It "works" { $true | Should -Be $true } }\n',
+            'Context "fixture" { It "works" { $true } }\n',
+        ):
+            with self.subTest(content=content):
+                self.assertTrue(
+                    preflight.is_test_file("tests/demo.Tests.ps1", content)
+                )
+        for content in (
+            'function Describe { It "fixture" { $true } }\n',
+            'Write-Output \'Describe "fixture" { It "quoted" { } }\'\n',
+            '# Describe "fixture" { It "comment" { $true } }\n',
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.ps1", content)
+                )
+
+    def test_javascript_helpers_do_not_count_as_assertions(self) -> None:
+        for content in (
+            "const helper = () => assert(value);\n",
+            "const assert = undefined;\n",
+            "export default function expect(value) { return value; }\n",
+            "const object = { assert(value) { return value; } };\n",
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+        for content in (
+            "assert(value === expected);\n",
+            "expect(value).toBe(expected);\n",
+            "const helper = { test(value) {} };\n",
+        ):
+            with self.subTest(content=content):
+                self.assertTrue(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+
+    def test_commonjs_node_test_files_and_commands_are_recognized(self) -> None:
+        source = (
+            "const test = require('node:test');\n"
+            "test('fixture', () => {});\n"
+        )
+        self.assertTrue(preflight.is_test_file("tests/add.test.cjs", source))
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "Run `node --test tests/add.test.cjs`."
+            )
+        )
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "Run `node --test-only tests/add.test.cjs`."
+            )
+        )
+
+    def test_shell_ruby_and_php_heredoc_bodies_are_masked(self) -> None:
+        cases = (
+            ("script.sh", "cat <<'EOF'\npytest -q\nEOF\n"),
+            ("script.sh", "cat <<-EOF\n\tpytest -q\n\tEOF\n"),
+            ("script.rb", "value = <<~EOF\nrspec\nEOF\n"),
+            ("script.php", "<?php\n$value = <<<'EOF';\npytest -q\nEOF;\n"),
+            ("script.sh", "cat <<EOF\npytest -q\n"),
+            ("script.rb", "value = <<EOF\nrspec\n"),
+            ("script.php", "<?php\n$value = <<<EOF\npytest -q\n"),
+        )
+        for path, content in cases:
+            with self.subTest(path=path, content=content):
+                self.assertFalse(preflight.is_test_file(path, content))
+
+        self.assertIsNone(
+            preflight._shell_text_has_test_command(
+                "cat <<'EOF'\npytest -q\nEOF\n"
+            )
+        )
+        self.assertEqual(
+            preflight._shell_text_has_test_command(
+                "cat <<'EOF'\nquiet\nEOF\npytest -q\n"
+            ),
+            "pytest -q",
+        )
+        self.assertFalse(
+            preflight.readme_has_test_command(
+                "## Verification\n\n"
+                "```bash\ncat <<'EOF'\npytest -q\nEOF\n```\n"
+            )
+        )
+        self.assertTrue(
+            preflight.readme_has_test_command(
+                "## Verification\n\n"
+                "```bash\ncat <<'EOF'\nquiet\nEOF\npytest -q\n```\n"
+            )
+        )
+
+    def test_python_ast_test_detection_handles_inheritance_and_aliases(self) -> None:
+        cases = (
+            (
+                "class ExampleTests:\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                False,
+            ),
+            (
+                "class TestExample:\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
+                "from unittest import TestCase as Base\n"
+                "class Example(Base):\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
+                "import unittest as u\n"
+                "class Example(u.TestCase):\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
+                "import unittest\n"
+                "class Base(unittest.TestCase):\n"
+                "    def test_base(self):\n"
+                "        pass\n"
+                "class Child(Base):\n"
+                "    def test_child(self):\n"
+                "        pass\n",
+                True,
+            ),
+            ("async def test_module():\n    pass\n", True),
+            ("def testbroken(:\n    pass\n", False),
+        )
+        for content, expected in cases:
+            with self.subTest(content=content):
+                self.assertEqual(
+                    preflight._python_has_test_content(content), expected
+                )
+
     def test_javascript_regex_context_survives_block_boundaries(self) -> None:
         hidden_cases = (
             "if (ready) {} /test(value)/.exec(input);",
@@ -4992,6 +5136,17 @@ Requires ``python 3.9`` or later.
                 self.assertTrue(
                     preflight.is_test_file("src/helper.js", source)
                 )
+
+    def test_javascript_failed_regex_budget_remains_bounded(self) -> None:
+        source = "value = / [\n" * 10_000
+        started = time.perf_counter()
+        masked = preflight._source_without_comments_and_strings(
+            "src/helper.js", source
+        )
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(len(masked), len(source))
+        self.assertLess(elapsed, 3.0)
 
     def test_php_tests_require_methods_docblocks_or_test_filenames(self) -> None:
         cases = (
@@ -6041,6 +6196,46 @@ Requires ``python 3.9`` or later.
         self.assertIn("[REDACTED]", evidence)
         self.assertLess(elapsed, 3.0)
 
+    def test_sensitive_header_redaction_is_linear_and_escaped(self) -> None:
+        command = (
+            'curl -H "Authorization: Bearer EscapedHeaderCanary42\\\"tail" '
+            "https://example.invalid"
+        )
+        evidence = preflight._redact_command_credentials(command)
+        self.assertNotIn("EscapedHeaderCanary42", evidence)
+        self.assertNotIn("tail", evidence)
+
+        padded = (" " * 100_000) + "x"
+        started = time.perf_counter()
+        match = preflight.SENSITIVE_HEADER_NAME.match(padded)
+        elapsed = time.perf_counter() - started
+        self.assertIsNone(match)
+        self.assertLess(elapsed, 3.0)
+
+    def test_read_here_string_assignment_product_is_bounded(self) -> None:
+        targets = " ".join(f"VALUE_{index}" for index in range(65))
+        operands = " ".join("<<< 'ordinary'" for _ in range(65))
+        command = f"read -r {targets} {operands}"
+        started = time.perf_counter()
+        evidence = preflight._redact_command_credentials(command)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(evidence, "[REDACTED]")
+        self.assertLess(elapsed, 3.0)
+
+    def test_context_helper_can_skip_redaction_for_detection_probe(self) -> None:
+        with mock.patch.object(
+            preflight,
+            "_redact_command_credentials",
+            wraps=preflight._redact_command_credentials,
+        ) as redact:
+            detected = preflight._first_runnable_command_with_context(
+                [("bash", "python3 demo.py")], [], redact_output=False
+            )
+
+        self.assertEqual(detected, "[detected]")
+        redact.assert_not_called()
+
     def test_repeated_unclosed_shell_variable_references_are_bounded(
         self,
     ) -> None:
@@ -6085,8 +6280,7 @@ Requires ``python 3.9`` or later.
                 self.assertNotIn("ReviewCanary42", evidence)
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Tainted Quickstart Fixture: "
-            "copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -6123,7 +6317,7 @@ Requires ``python 3.9`` or later.
                 self.assertNotIn("ReviewCanary42", evidence)
         self.assertEqual(
             by_id["quickstart"]["evidence"],
-            "README.md: Quickstart: copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
         )
         self.assertEqual(
             by_id["runnable_command"]["evidence"],
@@ -6190,7 +6384,7 @@ Requires ``python 3.9`` or later.
             if quick_status == "pass":
                 self.assertEqual(
                     by_id["quickstart"]["evidence"],
-                    "README.md: Quickstart: copy-paste command present",
+                    "README.md: quickstart section: copy-paste command present",
                 )
             else:
                 self.assertEqual(
@@ -6569,6 +6763,61 @@ class HelperTests(unittest.TestCase):
         self.assertIn("python3", blocks[0][1])
         self.assertEqual(blocks[1][0], "json")
 
+    def test_atx_headings_reject_tab_indentation(self) -> None:
+        self.assertIsNone(preflight._atx_heading("\t## Support"))
+        self.assertEqual(
+            preflight._atx_heading("###\tSupport"),
+            (3, "Support"),
+        )
+
+    def test_inline_literals_remain_in_rendered_overview(self) -> None:
+        rendered = preflight._rendered_readme_text(
+            "Use `sqlite-utils` now.", "markdown"
+        )
+        self.assertEqual(rendered, "Use sqlite-utils now.")
+
+        overview = (
+            "This project helps maintainers inspect `sqlite-utils` safely "
+            "and quickly while keeping setup simple. "
+        ) * 4
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", f"# Fixture\n\n{overview}\n")
+            report = preflight.scan(root)
+        signal = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "readme_overview"
+        )
+        self.assertEqual(signal["status"], "pass")
+
+    def test_unclosed_fence_is_recorded_and_masked_when_rendered(self) -> None:
+        text = "```python\npytest -q\n"
+        self.assertEqual(
+            preflight.fenced_blocks(text),
+            [("python", "pytest -q")],
+        )
+        self.assertEqual(
+            preflight._rendered_readme_text(text, "markdown"),
+            "",
+        )
+
+    def test_html_image_attributes_use_full_name_boundaries(self) -> None:
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                '<img data-src="demo.png" data-alt="demo">',
+                ["demo.png"],
+                "markdown",
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                '<img src="demo.png" data-alt="demo">',
+                ["demo.png"],
+                "markdown",
+            )
+        )
+
     @requires_anchored_reads
     def test_markdown_indented_blocks_preserve_quickstart_boundaries(self) -> None:
         overview = (
@@ -6746,8 +6995,40 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(
             quickstart["evidence"],
-            "README.md: Quickstart example::raw: "
-            "copy-paste command present",
+            "README.md: quickstart section: copy-paste command present",
+        )
+
+    @requires_anchored_reads
+    def test_quickstart_heading_credentials_do_not_reach_json_or_markdown(
+        self,
+    ) -> None:
+        token = "ghp_" + ("H" * 24)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Heading Secret Fixture\n\n"
+                "Heading Secret Fixture explains its purpose to a visitor in "
+                "enough detail for the overview check.\n\n"
+                f"## Quickstart {token}\n\n"
+                "```bash\npython3 demo.py\n```\n",
+            )
+            result = self.run_cli(str(root), "--json")
+            report = preflight.scan(root)
+            markdown = preflight.to_markdown(report)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(token, result.stdout)
+        self.assertNotIn(token, markdown)
+        quickstart = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "quickstart"
+        )
+        self.assertEqual(
+            quickstart["evidence"],
+            "README.md: quickstart section: copy-paste command present",
         )
 
     def test_cli_repository_access_error_escapes_workflow_markers(self) -> None:
