@@ -3848,6 +3848,403 @@ Run ``python3 -m unittest discover -s tests -v``.
             self.assertEqual(verification["points"], 10)
             self.assertEqual(verification["evidence"], expected_evidence)
 
+    def test_inline_quickstart_rejects_version_prose_and_accepts_commands(
+        self,
+    ) -> None:
+        self.assertIsNone(preflight._inline_command_candidate("python 3.9"))
+        self.assertIsNone(preflight._inline_command_candidate("git"))
+        self.assertEqual(
+            preflight._inline_command_candidate("python3 demo.py"),
+            "python3 demo.py",
+        )
+        self.assertEqual(
+            preflight._inline_command_candidate(
+                "curl -u alice:inline-password https://example.invalid"
+            ),
+            "curl -u alice:inline-password https://example.invalid",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Inline Prose Fixture\n\n"
+                "This fixture explains a complete visitor experience without "
+                "treating a version requirement as a runnable command.\n\n"
+                "## Quickstart\n\n"
+                "Requires `python 3.9` or later and `git`.\n",
+            )
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        self.assertEqual(by_id["quickstart"]["status"], "warn")
+        self.assertEqual(by_id["quickstart"]["points"], 4)
+        self.assertEqual(by_id["runnable_command"]["status"], "fail")
+        self.assertEqual(by_id["runnable_command"]["points"], 0)
+
+    def test_test_file_markers_ignore_python_comments_and_strings(self) -> None:
+        content = (
+            "# def test_comment_only(): pass\n"
+            'marker = "def test_quoted_only(): assert True"\n'
+            "multiline = '''\n"
+            "def test_multiline_only():\n"
+            "    assert True\n"
+            "'''\n"
+        )
+
+        self.assertFalse(preflight.is_test_file("tests/helper.py", content))
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.py",
+                "def test_real():\n    assert True\n",
+            )
+        )
+
+    def test_test_file_markers_ignore_javascript_and_c_comments_and_strings(
+        self,
+    ) -> None:
+        javascript = (
+            '// describe("comment_only", () => {});\n'
+            '/* test("block_comment_only", () => {}); */\n'
+            "const marker = `\n"
+            'describe("string_only", () => {});\n'
+            "`;\n"
+            "const literal = 'it(\"literal_only\", () => {})';\n"
+        )
+        c_source = (
+            '/* assert(0); */\n'
+            'const char *marker = "void test_string_only() {}";\n'
+            "// test(\"line_comment_only\", () => {});\n"
+        )
+        go_source = (
+            "package fixture\n"
+            'var marker = `func TestStringOnly(t *testing.T) {}`\n'
+        )
+
+        self.assertFalse(
+            preflight.is_test_file("tests/helper.js", javascript)
+        )
+        self.assertFalse(preflight.is_test_file("tests/helper.c", c_source))
+        self.assertFalse(preflight.is_test_file("tests/helper.go", go_source))
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.js",
+                'describe("real", () => { test("case", () => {}); });\n',
+            )
+        )
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.cs",
+                "[Fact]\npublic void Works() { Assert.Equal(1, 1); }\n",
+            )
+        )
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.go",
+                "package fixture\n"
+                "func TestReal(t *testing.T) { t.Log(\"ok\") }\n",
+            )
+        )
+
+    @requires_anchored_reads
+    def test_readme_overview_ignores_large_html_comment_for_short_content(
+        self,
+    ) -> None:
+        readme = (
+            "# Short Fixture\n\n"
+            "Short visible overview.\n\n"
+            "<!--\n"
+            + ("hidden-comment-padding " * 2_000)
+            + "\n-->\n"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", readme)
+            report = preflight.scan(root)
+
+        overview = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "readme_overview"
+        )
+        self.assertEqual(overview["status"], "warn")
+        self.assertEqual(overview["points"], 5)
+
+    @requires_anchored_reads
+    def test_scan_fails_closed_when_discovered_readme_disappears(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(
+                preflight,
+                "_collect_files_from_fd",
+                return_value=["README.md"],
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight.scan(root)
+
+    @requires_anchored_reads
+    def test_scan_handles_missing_packed_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "README.md", "# Fixture\n")
+            (root / ".git").mkdir()
+            report = preflight.scan(root)
+
+        self.assertIsInstance(report, dict)
+        self.assertTrue(
+            any(signal["id"] == "release" for signal in report["signals"])
+        )
+        self.assertEqual(preflight.git_tag_metadata(root), ([], False))
+
+    def test_many_closed_shell_groups_do_not_degrade_redaction(self) -> None:
+        command = (
+            "{ true; } " * 8_000
+            + "curl -u alice:fixture-password https://example.invalid"
+        )
+        started = time.perf_counter()
+        redacted = preflight._redact_command_credentials(command)
+        elapsed = time.perf_counter() - started
+
+        self.assertTrue(
+            redacted.endswith(
+                "curl -u [REDACTED] https://example.invalid"
+            )
+        )
+        self.assertNotIn("fixture-password", redacted)
+        self.assertLess(elapsed, 4.0)
+
+    def test_stdin_consumers_cover_curl_gh_docker_sqlcmd_and_openssl(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "printf '%s' 'stdin-config-secret' | curl --config -",
+                "[REDACTED] | [REDACTED]",
+                "stdin-config-secret",
+            ),
+            (
+                "printf '%s' 'stdin-config-secret' | curl --config=-",
+                "[REDACTED] | [REDACTED]",
+                "stdin-config-secret",
+            ),
+            (
+                "printf '%s' 'stdin-config-secret' | curl -K -",
+                "[REDACTED] | [REDACTED]",
+                "stdin-config-secret",
+            ),
+            (
+                "printf '%s' 'stdin-config-secret' | curl -K-",
+                "[REDACTED] | [REDACTED]",
+                "stdin-config-secret",
+            ),
+            (
+                "printf '%s' 'stdin-config-secret' | "
+                "curl -s https://example.invalid -K -",
+                "[REDACTED] | [REDACTED]",
+                "stdin-config-secret",
+            ),
+            (
+                "gh secret set TOKEN --body fixture-body",
+                "gh secret set TOKEN --body [REDACTED]",
+                "fixture-body",
+            ),
+            (
+                "gh secret set TOKEN -b fixture-body",
+                "gh secret set TOKEN -b [REDACTED]",
+                "fixture-body",
+            ),
+            (
+                "gh secret set TOKEN --body=fixture-body",
+                "gh secret set TOKEN --body=[REDACTED]",
+                "fixture-body",
+            ),
+            (
+                "printf '%s' 'example-secret' | gh secret set TOKEN",
+                "[REDACTED] | [REDACTED]",
+                "example-secret",
+            ),
+            (
+                "printf '%s' 'pipe-secret' | "
+                "docker secret create app-credentials",
+                "[REDACTED] | [REDACTED]",
+                "pipe-secret",
+            ),
+            (
+                "printf '%s' 'pipe-secret' | "
+                "podman secret create app-credentials -",
+                "[REDACTED] | [REDACTED]",
+                "pipe-secret",
+            ),
+            (
+                "printf '%s' 'pipe-secret' | docker secret create "
+                "--label team=dev app-credentials -",
+                "[REDACTED] | [REDACTED]",
+                "pipe-secret",
+            ),
+            (
+                "printf '%s' 'pipe-secret' | "
+                "docker secret create app-credentials -- -",
+                "[REDACTED] | [REDACTED]",
+                "pipe-secret",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-pass fd:0",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-pass=fd:0",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-passout=stdin",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-passin file:/dev/stdin",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-passout file:/dev/fd/0",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+            (
+                "printf 'opaquevalue123' | openssl enc -aes-256-cbc "
+                "-passin file:/proc/self/fd/0",
+                "[REDACTED] | [REDACTED]",
+                "opaquevalue123",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+        for command in (
+            "printf '%s' 'nonstdin-value' | "
+            "gh secret set TOKEN --env production",
+            "printf '%s' 'nonstdin-value' | "
+            "gh secret set TOKEN --env-file .env",
+            "printf '%s' 'nonstdin-value' | "
+            "docker secret create app-config ./config.dat",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    preflight.sanitize_evidence(command, 1_000),
+                    command,
+                )
+
+    def test_sqlcmd_password_options_are_redacted_only_when_sensitive(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "sqlcmd -P database-secret -S db.example.invalid",
+                "sqlcmd -P [REDACTED] -S db.example.invalid",
+            ),
+            (
+                "sqlcmd -Pdatabase-secret -S db.example.invalid",
+                "sqlcmd -P[REDACTED] -S db.example.invalid",
+            ),
+            (
+                "sqlcmd --password database-secret -S db.example.invalid",
+                "sqlcmd --password [REDACTED] -S db.example.invalid",
+            ),
+            (
+                "sqlcmd --password=database-secret -S db.example.invalid",
+                "sqlcmd --password=[REDACTED] -S db.example.invalid",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("database-secret", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                "sqlcmd -p lowercase-value -S db.example.invalid",
+                1_000,
+            ),
+            "sqlcmd -p lowercase-value -S db.example.invalid",
+        )
+
+    def test_xargs_sentinel_collision_redacts_connected_pipeline(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' collision-secret | xargs -I {} "
+            "curl -u {} https://LOGICAL_XARGS_STDIN_SENTINEL",
+            1_000,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("collision-secret", evidence)
+
+    def test_credential_variables_redact_assignments_and_references(
+        self,
+    ) -> None:
+        cases = (
+            (
+                'LOGIN=alice:fixture-variable; '
+                'curl -u "$LOGIN" https://example.invalid',
+                "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                'LOGIN=alice:fixture-variable; '
+                'curl -u "${LOGIN}" https://example.invalid',
+                "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                "LOGIN='alice:fixture-variable'; "
+                'curl -u "$LOGIN" https://example.invalid',
+                "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                'LOGIN=alice:fixture-variable; ALIAS="$LOGIN"; '
+                'curl -u "$ALIAS" https://example.invalid',
+                "LOGIN=[REDACTED]; ALIAS=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                "LOGIN=$(printf 'alice:fixture-variable'); "
+                'curl -u "$LOGIN" https://example.invalid',
+                "LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid",
+            ),
+            (
+                "sh -c 'LOGIN=alice:fixture-variable; "
+                'curl -u "$LOGIN" https://example.invalid\'',
+                "sh -c 'LOGIN=[REDACTED]; curl -u [REDACTED] "
+                "https://example.invalid'",
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn("fixture-variable", evidence)
+
+        self.assertEqual(
+            preflight.sanitize_evidence(
+                'DIR=build; cd "$DIR"',
+                1_000,
+            ),
+            'DIR=build; cd "$DIR"',
+        )
+
 
 class HelperTests(unittest.TestCase):
     def test_license_kinds(self) -> None:

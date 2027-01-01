@@ -12,7 +12,9 @@ import argparse
 import ast
 from bisect import bisect_right
 import errno
+import heapq
 import html
+import io
 import json
 import os
 import posixpath
@@ -20,13 +22,14 @@ import re
 import shlex
 import stat
 import sys
+import tokenize
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
 
-VERSION = "0.4.20"
+VERSION = "0.4.21"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -69,6 +72,7 @@ SHELL_LANGS = {
 }
 PERMISSIVE_SHELL_LANGS = SHELL_LANGS - {"", "console"}
 PROMPT_PREFIX = re.compile(r"^(?:\$|>)\s+")
+INLINE_CODE_LANGUAGE = "inline"
 POSITIONAL_PARAMETER_REFERENCE = re.compile(
     r"\$(?:[0-9]+|\{(?:[0-9]+|[@*])[^}]*\}|[@*])"
 )
@@ -1458,6 +1462,8 @@ def _xargs_uses_stdin_credentials(
     command_start: int,
     depth: int = 0,
 ) -> bool:
+    if "LOGICAL_XARGS_STDIN_SENTINEL" in command_text:
+        return True
     prefix_records = _shell_word_records(segment[:command_start], depth)
     if prefix_records is None:
         return True
@@ -1532,6 +1538,7 @@ def _redact_option_word_values(
     short_value_options: set[str] = set(),
     depth: int = 0,
     short_attached_only: set[str] = set(),
+    case_sensitive: bool = False,
 ) -> Optional[str]:
     records = _shell_word_records(segment, depth)
     if records is None:
@@ -1548,11 +1555,11 @@ def _redact_option_word_values(
         if parsed is None:
             return None
         _, starts, raw_end = parsed
-        lowered = decoded.lower()
-        if lowered == "--":
+        if decoded == "--":
             break
-        if lowered.startswith("--") and len(decoded) > 2:
-            option, separator, _ = lowered.partition("=")
+        if decoded.startswith("--") and len(decoded) > 2:
+            option_text = decoded if case_sensitive else decoded.lower()
+            option, separator, _ = option_text.partition("=")
             if option in long_options:
                 if separator:
                     value_index = len(option) + 1
@@ -2065,6 +2072,22 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
         if redacted is None:
             return _whole_segment_redaction(segment)
         return prefix + redacted
+    if command == "gh":
+        gh_records = _shell_word_records(generic_redacted, depth + 1)
+        if gh_records is None:
+            return _whole_segment_redaction(segment)
+        gh_words = [record[2].lower() for record in gh_records]
+        if "secret" in gh_words and "set" in gh_words:
+            redacted = _redact_option_word_values(
+                generic_redacted,
+                {"--body"},
+                {"b"},
+                depth=depth + 1,
+            )
+            if redacted is None:
+                return _whole_segment_redaction(segment)
+            return prefix + redacted
+        return prefix + generic_redacted
     if command in {"docker", "podman"}:
         login_records = _shell_word_records(generic_redacted, depth + 1)
         if login_records is None:
@@ -2085,6 +2108,17 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
             )
             return prefix + redacted
         return prefix + generic_redacted
+    if command == "sqlcmd":
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            {"--password"},
+            {"P"},
+            depth=depth + 1,
+            case_sensitive=True,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
     if command == "helm":
         login_records = _shell_word_records(generic_redacted, depth + 1)
         if login_records is None:
@@ -2171,6 +2205,176 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
     return prefix + generic_redacted
 
 
+def _command_has_value_option(
+    words: list[str], long_option: str, short_option: str
+) -> bool:
+    for word in words:
+        if word == long_option or word.startswith(long_option + "="):
+            return True
+        if word.startswith("-") and not word.startswith("--"):
+            if short_option in word[1:]:
+                return True
+    return False
+
+
+def _curl_uses_stdin_config(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            return False
+        if decoded == "--config":
+            if index + 1 < len(records):
+                if records[index + 1][2] == "-":
+                    return True
+                index += 2
+                continue
+            return False
+        if decoded.startswith("--config="):
+            if decoded.split("=", 1)[1] == "-":
+                return True
+            index += 1
+            continue
+        if decoded.startswith("-") and decoded != "-":
+            offset = 1
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option == "K":
+                    if offset + 1 < len(decoded):
+                        value = decoded[offset + 1 :]
+                        if value.startswith("="):
+                            value = value[1:]
+                        if value == "-":
+                            return True
+                        index += 1
+                        break
+                    if (
+                        index + 1 < len(records)
+                        and records[index + 1][2] == "-"
+                    ):
+                        return True
+                    index += 2
+                    break
+                if option in CURL_SHORT_VALUE_OPTIONS:
+                    index += 1
+                    break
+                offset += 1
+            else:
+                index += 1
+            continue
+        index += 1
+    return False
+
+
+def _openssl_password_source_uses_stdin(value: str) -> bool:
+    lowered = value.lower()
+    if lowered == "stdin":
+        return True
+    if lowered == "fd:0":
+        return True
+    return bool(
+        re.fullmatch(
+            r"file:/dev/(?:stdin|fd/0)",
+            lowered,
+        )
+        or re.fullmatch(r"file:/proc/(?:self|[0-9]+)/fd/0", lowered)
+    )
+
+
+def _openssl_uses_stdin_password(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    options = ("-passout", "-passin", "-pass")
+    for index in range(1, len(records)):
+        word = records[index][2]
+        if word == "--":
+            return False
+        for option in options:
+            if word == option:
+                if (
+                    index + 1 < len(records)
+                    and _openssl_password_source_uses_stdin(
+                        records[index + 1][2]
+                    )
+                ):
+                    return True
+                break
+            if word.startswith(option + "="):
+                if _openssl_password_source_uses_stdin(
+                    word[len(option) + 1 :]
+                ):
+                    return True
+                break
+            if word.startswith(option) and len(word) > len(option):
+                if _openssl_password_source_uses_stdin(
+                    word[len(option) :]
+                ):
+                    return True
+                break
+    return False
+
+
+def _docker_secret_create_uses_stdin(words: list[str]) -> bool:
+    try:
+        create_index = next(
+            index
+            for index in range(len(words) - 1)
+            if words[index] == "secret" and words[index + 1] == "create"
+        )
+    except StopIteration:
+        return False
+    value_options = {
+        "--driver",
+        "--label",
+        "--template-driver",
+    }
+    positionals: list[str] = []
+    index = create_index + 2
+    while index < len(words):
+        word = words[index]
+        if word == "--":
+            positionals.extend(words[index + 1 :])
+            break
+        if word.startswith("--"):
+            option, separator, _ = word.partition("=")
+            if separator:
+                index += 1
+                continue
+            if option in value_options:
+                if index + 1 >= len(words):
+                    return True
+                index += 2
+                continue
+            if option == "--help":
+                index += 1
+                continue
+            return True
+        if word.startswith("-") and word != "-":
+            offset = 1
+            consumed_next = False
+            while offset < len(word):
+                option = word[offset]
+                if option in {"d", "l"}:
+                    if offset + 1 == len(word):
+                        if index + 1 >= len(words):
+                            return True
+                        consumed_next = True
+                    break
+                if option == "h":
+                    offset += 1
+                    continue
+                return True
+            index += 2 if consumed_next else 1
+            continue
+        positionals.append(word)
+        index += 1
+    if len(positionals) <= 1:
+        return True
+    return len(positionals) == 2 and positionals[1] == "-"
+
+
 def _uses_password_stdin(
     segment: str, command: Optional[str] = None, depth: int = 0
 ) -> bool:
@@ -2215,11 +2419,7 @@ def _uses_password_stdin(
                         "true", "1", "yes", "on", "t"
                     }:
                         return True
-        if (
-            "secret" in words
-            and "create" in words
-            and any(word == "-" for word in words)
-        ):
+        if _docker_secret_create_uses_stdin(words):
             return True
         return False
     if command == "helm":
@@ -2267,10 +2467,8 @@ def _uses_password_stdin(
             index += 1
         return True
     if command == "gh":
-        return (
-            "auth" in words
-            and "login" in words
-            and any(
+        if "auth" in words and "login" in words:
+            return any(
                 word == "--with-token"
                 or (
                     word.startswith("--with-token=")
@@ -2279,20 +2477,21 @@ def _uses_password_stdin(
                 )
                 for word in words
             )
-        )
-    if command == "openssl":
-        for index, word in enumerate(words):
-            if re.fullmatch(r"-pass(?:in|out)?=stdin", word):
-                return True
-            if re.fullmatch(r"-pass(?:in|out)?stdin", word):
-                return True
-            if (
-                word in {"-pass", "-passin", "-passout"}
-                and index + 1 < len(words)
-                and words[index + 1] == "stdin"
-            ):
-                return True
+        if "secret" in words and "set" in words:
+            words = [record[2] for record in records]
+            return not any(
+                _command_has_value_option(words, long_option, short_option)
+                for long_option, short_option in (
+                    ("--body", "b"),
+                    ("--env", "e"),
+                    ("--env-file", "f"),
+                )
+            )
         return False
+    if command == "curl":
+        return _curl_uses_stdin_config(records)
+    if command == "openssl":
+        return _openssl_uses_stdin_password(records)
     return False
 
 
@@ -2621,36 +2820,29 @@ def _redact_command_substitutions(text: str, depth: int = 0) -> str:
     return "".join(pieces)
 
 
-def _redact_command_credentials(text: str, depth: int = 0) -> str:
+def _redact_command_credentials_segments(text: str, depth: int = 0) -> str:
     if depth >= MAX_SHELL_DEPTH:
         return "[REDACTED]"
-    text = _redact_command_substitutions(text, depth + 1)
-    if text == "[REDACTED]":
-        return text
     segments = _command_segments(text, depth + 1)
     groups = _shell_group_records(text, depth + 1)
     segment_groups: list[list[int]] = []
     group_members: dict[int, list[int]] = {}
-    active_groups: list[int] = []
+    active_groups: set[int] = set()
+    closing_groups: list[tuple[int, int]] = []
     group_index = 0
     membership_count = 0
     for segment_index, (start, end) in enumerate(segments):
         while (
-            active_groups
-            and groups[active_groups[-1]][1] <= start
-        ):
-            active_groups.pop()
-        while (
             group_index < len(groups)
             and groups[group_index][0] < start
         ):
-            active_groups.append(group_index)
+            closed = groups[group_index][1]
+            active_groups.add(group_index)
+            heapq.heappush(closing_groups, (closed, group_index))
             group_index += 1
-        while (
-            active_groups
-            and groups[active_groups[-1]][1] <= start
-        ):
-            active_groups.pop()
+        while closing_groups and closing_groups[0][0] <= start:
+            _, group_id = heapq.heappop(closing_groups)
+            active_groups.discard(group_id)
         ancestry = [
             group_id
             for group_id in active_groups
@@ -2720,6 +2912,156 @@ def _redact_command_credentials(text: str, depth: int = 0) -> str:
         return text
     pieces.append(text[cursor:])
     return "".join(pieces)
+
+
+def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return "[REDACTED]"
+    text = _redact_command_substitutions(text, depth + 1)
+    if text == "[REDACTED]":
+        return text
+    return _redact_command_credentials_segments(text, depth)
+
+
+SHELL_ASSIGNMENT_SEGMENT = re.compile(
+    r"^[ \t]*[A-Za-z_][A-Za-z0-9_]*="
+)
+SHELL_VARIABLE_REFERENCE_NAME = re.compile(
+    r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|([A-Za-z_][A-Za-z0-9_]*))"
+)
+SHELL_VARIABLE_PROBE_PREFIX = "LOGICAL_SHELL_VARIABLE_VALUE_SENTINEL"
+
+
+def _shell_assignment_records(
+    text: str, depth: int = 0
+) -> Optional[list[tuple[str, int, int, str]]]:
+    assignments: list[tuple[str, int, int, str]] = []
+    for segment_start, segment_end in _command_segments(text, depth + 1):
+        segment = text[segment_start:segment_end]
+        if SHELL_ASSIGNMENT_SEGMENT.match(segment) is None:
+            continue
+        records = _shell_word_records(segment, depth + 1)
+        if records is None:
+            return None
+        for start, end, decoded in records:
+            if not _is_shell_assignment(decoded):
+                break
+            name, value = decoded.split("=", 1)
+            if not value:
+                continue
+            raw = segment[start:end]
+            span_start, span_end, replacement = _redaction_span_for_word_value(
+                raw, len(name) + 1
+            )
+            assignments.append(
+                (
+                    name,
+                    segment_start + start + span_start,
+                    segment_start + start + span_end,
+                    replacement,
+                )
+            )
+    return assignments
+
+
+def _probe_shell_variable_sentinel(
+    text: str, reserved: set[str]
+) -> str:
+    candidate = SHELL_VARIABLE_PROBE_PREFIX
+    while candidate in text or candidate in reserved:
+        candidate += "_"
+    reserved.add(candidate)
+    return candidate
+
+
+def _shell_variable_reference_pattern(name: str) -> re.Pattern[str]:
+    escaped = re.escape(name)
+    return re.compile(
+        rf"\$(?:{escaped}(?![A-Za-z0-9_])|\{{{escaped}\}})"
+    )
+
+
+def _redact_shell_variable_assignments(
+    text: str, depth: int = 0
+) -> str:
+    assignments = _shell_assignment_records(text, depth + 1)
+    if assignments is None:
+        return "[REDACTED]"
+    if not assignments:
+        return text
+    names = sorted({name for name, _, _, _ in assignments})
+    if len(names) > 128:
+        return "[REDACTED]"
+    sentinels: dict[str, str] = {}
+    reserved: set[str] = set()
+    for name in names:
+        sentinels[name] = _probe_shell_variable_sentinel(text, reserved)
+    assignment_ranges = [
+        (start, end) for _, start, end, _ in assignments
+    ]
+
+    probe_edits: list[tuple[int, int, str]] = []
+    for name in names:
+        for match in _shell_variable_reference_pattern(name).finditer(text):
+            if any(
+                start <= match.start() < end
+                for start, end in assignment_ranges
+            ):
+                continue
+            probe_edits.append(
+                (match.start(), match.end(), sentinels[name])
+            )
+    transformed = _apply_text_edits(text, probe_edits)
+    if transformed is None:
+        return "[REDACTED]"
+    probed = _redact_command_credentials_core(transformed, depth + 1)
+    if probed == "[REDACTED]":
+        sensitive_names = set(names)
+    else:
+        sensitive_names = {
+            name
+            for name in names
+            if sentinels[name] not in probed
+        }
+
+    dependents: dict[str, set[str]] = {}
+    for target_name, start, end, _ in assignments:
+        assigned_value = text[start:end]
+        if SECRET_NAME_ONLY.fullmatch(target_name) is not None:
+            for match in SHELL_VARIABLE_REFERENCE_NAME.finditer(
+                assigned_value
+            ):
+                source_name = match.group(1) or match.group(2)
+                sensitive_names.add(source_name)
+        for match in SHELL_VARIABLE_REFERENCE_NAME.finditer(
+            assigned_value
+        ):
+            source_name = match.group(1) or match.group(2)
+            dependents.setdefault(source_name, set()).add(target_name)
+    pending = list(sensitive_names)
+    while pending:
+        source_name = pending.pop()
+        for dependent in dependents.get(source_name, ()):
+            if dependent not in sensitive_names:
+                sensitive_names.add(dependent)
+                pending.append(dependent)
+
+    edits = [
+        (start, end, replacement)
+        for name, start, end, replacement in assignments
+        if name in sensitive_names
+    ]
+    redacted = _apply_text_edits(text, edits)
+    return "[REDACTED]" if redacted is None else redacted
+
+
+def _redact_command_credentials(text: str, depth: int = 0) -> str:
+    if depth >= MAX_SHELL_DEPTH:
+        return "[REDACTED]"
+    redacted = _redact_shell_variable_assignments(text, depth)
+    if redacted == "[REDACTED]":
+        return redacted
+    return _redact_command_credentials_core(redacted, depth)
 
 
 def _relative_parts(relative: Union[str, Path]) -> Optional[tuple[str, ...]]:
@@ -3022,6 +3364,11 @@ def _read_text_from_fd_status(
         parent_descriptor = root_descriptor
         close_parent = False
     if parent_descriptor < 0:
+        if strict:
+            raise RepositoryAccessError(
+                "cannot open repository subdirectory: path changed or "
+                "disappeared during the scan"
+            )
         return "", False
     descriptor = -1
     chunks: list[bytes] = []
@@ -3033,12 +3380,16 @@ def _read_text_from_fd_status(
                 follow_symlinks=False,
             )
         except OSError as error:
-            if strict and not _is_transient_repository_error(error):
+            if strict:
                 raise _repository_access_error(
                     "cannot inspect repository file", error
                 ) from error
             return "", False
         if not stat.S_ISREG(before.st_mode):
+            if strict:
+                raise RepositoryAccessError(
+                    "cannot read repository file: path is not a regular file"
+                )
             return "", False
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         flags |= getattr(os, "O_NONBLOCK", 0)
@@ -3051,14 +3402,22 @@ def _read_text_from_fd_status(
             if descriptor >= 0:
                 os.close(descriptor)
                 descriptor = -1
-            if strict and not _is_transient_repository_error(error):
+            if strict:
                 raise _repository_access_error(
                     "cannot open repository file", error
                 ) from error
             return "", False
         if not stat.S_ISREG(opened.st_mode):
+            if strict:
+                raise RepositoryAccessError(
+                    "cannot read repository file: path is not a regular file"
+                )
             return "", False
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            if strict:
+                raise RepositoryAccessError(
+                    "repository file changed while it was being read"
+                )
             return "", False
         byte_limit = max(0, limit)
         remaining = byte_limit + 1
@@ -3066,7 +3425,7 @@ def _read_text_from_fd_status(
             try:
                 chunk = os.read(descriptor, min(65_536, remaining))
             except OSError as error:
-                if strict and not _is_transient_repository_error(error):
+                if strict:
                     raise _repository_access_error(
                         "cannot read repository file", error
                     ) from error
@@ -3314,6 +3673,304 @@ TEST_CONTENT = re.compile(
 )
 
 
+def _mask_source_chunk(chunk: str) -> str:
+    return re.sub(r"[^\r\n]", " ", chunk)
+
+
+def _python_without_comments_and_strings(content: str) -> str:
+    hidden_types = {tokenize.COMMENT, tokenize.STRING}
+    for name in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
+        value = getattr(tokenize, name, None)
+        if isinstance(value, int):
+            hidden_types.add(value)
+    spans: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(content).readline):
+            if token.type in hidden_types:
+                spans.append((token.start, token.end))
+    except (IndentationError, SyntaxError, tokenize.TokenError):
+        return ""
+    if not spans:
+        return content
+    line_offsets = [0]
+    line_offsets.extend(
+        index + 1 for index, character in enumerate(content) if character == "\n"
+    )
+    absolute: list[tuple[int, int]] = []
+    for (start_row, start_col), (end_row, end_col) in spans:
+        if (
+            start_row <= 0
+            or end_row <= 0
+            or start_row > len(line_offsets)
+            or end_row > len(line_offsets)
+        ):
+            continue
+        start = line_offsets[start_row - 1] + start_col
+        end = line_offsets[end_row - 1] + end_col
+        absolute.append((max(0, start), min(len(content), end)))
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in sorted(absolute):
+        if end <= cursor or start >= len(content):
+            continue
+        start = max(start, cursor)
+        pieces.append(content[cursor:start])
+        pieces.append(_mask_source_chunk(content[start:end]))
+        cursor = end
+    if not pieces:
+        return content
+    pieces.append(content[cursor:])
+    return "".join(pieces)
+
+
+def _quoted_source_end(
+    text: str,
+    index: int,
+    quote: str,
+    *,
+    escape: Optional[str] = "\\",
+    doubled: bool = False,
+    multiline: bool = True,
+) -> int:
+    cursor = index + 1
+    while cursor < len(text):
+        character = text[cursor]
+        if escape is not None and character == escape:
+            if cursor + 1 >= len(text):
+                return len(text)
+            cursor += 2
+            continue
+        if character == quote:
+            if doubled and cursor + 1 < len(text) and text[cursor + 1] == quote:
+                cursor += 2
+                continue
+            return cursor + 1
+        if character in "\r\n" and not multiline:
+            return cursor
+        cursor += 1
+    return len(text)
+
+
+def _rust_raw_string_end(text: str, index: int) -> Optional[int]:
+    cursor = index
+    if cursor < len(text) and text[cursor] == "b":
+        cursor += 1
+    if cursor >= len(text) or text[cursor] != "r":
+        return None
+    cursor += 1
+    hashes = 0
+    while cursor < len(text) and text[cursor] == "#":
+        hashes += 1
+        cursor += 1
+    if cursor >= len(text) or text[cursor] != '"':
+        return None
+    closing = '"' + ("#" * hashes)
+    end = text.find(closing, cursor + 1)
+    return len(text) if end < 0 else end + len(closing)
+
+
+def _cpp_raw_string_end(text: str, index: int) -> Optional[int]:
+    if not text.startswith('R"', index):
+        return None
+    delimiter_end = text.find("(", index + 2)
+    if delimiter_end < 0 or delimiter_end - (index + 2) > 16:
+        return None
+    delimiter = text[index + 2 : delimiter_end]
+    if any(character in " \t\r\n\\()" for character in delimiter):
+        return None
+    closing = ")" + delimiter + '"'
+    end = text.find(closing, delimiter_end + 1)
+    return len(text) if end < 0 else end + len(closing)
+
+
+def _source_without_comments_and_strings(path: str, content: str) -> str:
+    extension = posixpath.splitext(path.lower())[1]
+    if extension == ".py":
+        return _python_without_comments_and_strings(content)
+    shell_source = extension in {".bats", ".sh"}
+    ruby_source = extension == ".rb"
+    powershell_source = extension == ".ps1"
+    php_source = extension == ".php"
+    rust_source = extension == ".rs"
+    cpp_source = extension in {".c", ".cc", ".cpp"}
+    csharp_source = extension == ".cs"
+    go_source = extension == ".go"
+    javascript_source = extension in {".js", ".jsx", ".mjs", ".ts", ".tsx"}
+    if shell_source:
+        line_comments = ("#",)
+        block_comments: tuple[tuple[str, str], ...] = ()
+    elif ruby_source:
+        line_comments = ("#",)
+        block_comments = ()
+    elif powershell_source:
+        line_comments = ("#",)
+        block_comments = (("<#", "#>"),)
+    elif php_source:
+        line_comments = ("//", "#")
+        block_comments = (("/*", "*/"),)
+    else:
+        line_comments = ("//",)
+        block_comments = (("/*", "*/"),)
+    triple_quoted = (
+        extension in {".java", ".kt", ".kts", ".swift"}
+        or csharp_source
+    )
+    backtick_source = javascript_source or go_source or php_source
+    pieces: list[str] = []
+    cursor = 0
+    length = len(content)
+    while cursor < length:
+        if (
+            ruby_source
+            and (cursor == 0 or content[cursor - 1] == "\n")
+            and content.startswith("=begin", cursor)
+            and (
+                cursor + 6 == length
+                or content[cursor + 6].isspace()
+            )
+        ):
+            closing = re.search(
+                r"(?m)^=end(?:[ \t].*)?(?:\r?\n|$)",
+                content[cursor + 6 :],
+            )
+            end = (
+                length
+                if closing is None
+                else cursor + 6 + closing.end()
+            )
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        line_comment = next(
+            (
+                marker
+                for marker in line_comments
+                if content.startswith(marker, cursor)
+            ),
+            None,
+        )
+        if line_comment is not None:
+            end = content.find("\n", cursor + len(line_comment))
+            if end < 0:
+                end = length
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        block_comment = next(
+            (
+                pair
+                for pair in block_comments
+                if content.startswith(pair[0], cursor)
+            ),
+            None,
+        )
+        if block_comment is not None:
+            end = content.find(
+                block_comment[1], cursor + len(block_comment[0])
+            )
+            end = length if end < 0 else end + len(block_comment[1])
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        if (
+            rust_source
+            and (cursor == 0 or not content[cursor - 1].isalnum())
+            and content[cursor - 1 : cursor] != "_"
+        ):
+            raw_end = _rust_raw_string_end(content, cursor)
+            if raw_end is not None:
+                pieces.append(_mask_source_chunk(content[cursor:raw_end]))
+                cursor = raw_end
+                continue
+        if (
+            cpp_source
+            and (cursor == 0 or not content[cursor - 1].isalnum())
+            and content[cursor - 1 : cursor] != "_"
+        ):
+            raw_end = _cpp_raw_string_end(content, cursor)
+            if raw_end is not None:
+                pieces.append(_mask_source_chunk(content[cursor:raw_end]))
+                cursor = raw_end
+                continue
+        if csharp_source and content.startswith(
+            ('@"', '$@"', '@$"'), cursor
+        ):
+            quote = content.index('"', cursor)
+            end = _quoted_source_end(
+                content,
+                quote,
+                '"',
+                escape=None,
+                doubled=True,
+                multiline=True,
+            )
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        if triple_quoted and content.startswith('"""', cursor):
+            end = content.find('"""', cursor + 3)
+            end = length if end < 0 else end + 3
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        if backtick_source and content[cursor] == "`":
+            end = _quoted_source_end(
+                content,
+                cursor,
+                "`",
+                escape="\\" if javascript_source else None,
+                multiline=True,
+            )
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        if powershell_source and content.startswith(("@'", '@"'), cursor):
+            closing = content.find(content[cursor + 1] + "@", cursor + 2)
+            end = length if closing < 0 else closing + 2
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        if content[cursor] in {"'", '"'}:
+            quote = content[cursor]
+            if shell_source and quote == "'":
+                closing = content.find("'", cursor + 1)
+                end = length if closing < 0 else closing + 1
+            elif rust_source and quote == "'":
+                character = re.match(
+                    r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)"
+                    r"|[^'\\\r\n])'",
+                    content[cursor:],
+                )
+                if character is None:
+                    pieces.append(quote)
+                    cursor += 1
+                    continue
+                end = cursor + character.end()
+            else:
+                end = _quoted_source_end(
+                    content,
+                    cursor,
+                    quote,
+                    escape="`" if powershell_source else (
+                        None if shell_source and quote == "'"
+                        else "\\"
+                    ),
+                    doubled=powershell_source,
+                    multiline=(
+                        shell_source
+                        or ruby_source
+                        or powershell_source
+                        or php_source
+                    ),
+                )
+            pieces.append(_mask_source_chunk(content[cursor:end]))
+            cursor = end
+            continue
+        pieces.append(content[cursor])
+        cursor += 1
+    return "".join(pieces)
+
+
 def is_test_file(path: str, content: Optional[str] = None) -> bool:
     parts = [part.lower() for part in path.split("/")]
     if not parts or any(
@@ -3359,7 +4016,10 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
     if not name.endswith(code_extensions):
         return False
     if content is not None:
-        return bool(content.strip() and TEST_CONTENT.search(content))
+        visible_code = _source_without_comments_and_strings(path, content)
+        return bool(
+            visible_code.strip() and TEST_CONTENT.search(visible_code)
+        )
     if (
         name.startswith("test_")
         or re.search(r"_test\.[^.]+$", name)
@@ -4251,7 +4911,9 @@ def _markdown_quickstart_block_sections(
             continue
         start_line = bisect_right(line_starts, start) - 1
         end_line = bisect_right(line_starts, max(start, end - 1)) - 1
-        inline_entries.append((start_line, end_line, "", body))
+        inline_entries.append(
+            (start_line, end_line, INLINE_CODE_LANGUAGE, body)
+        )
 
     result: list[tuple[str, list[tuple[str, str]]]] = []
     block_index = 0
@@ -4955,6 +5617,72 @@ def command_line(
     return None
 
 
+INLINE_NO_ARGUMENT_COMMANDS = {
+    "nox",
+    "phpunit",
+    "pytest",
+    "rspec",
+    "tox",
+}
+INLINE_PROSE_HEADS = {
+    "and",
+    "choose",
+    "copy",
+    "follow",
+    "install",
+    "note",
+    "open",
+    "or",
+    "read",
+    "require",
+    "requires",
+    "run",
+    "see",
+    "start",
+    "then",
+    "use",
+    "visit",
+}
+INLINE_VERSION_ARGUMENT = re.compile(
+    r"^(?:(?:[~^<>!=]=?|[vV]))?[0-9]+(?:\.[0-9A-Za-z-]+)*"
+    r"(?:\+[A-Za-z0-9.-]+)?$"
+)
+
+
+def _inline_command_candidate(body: str) -> Optional[str]:
+    found = command_line(body, require_known_command=False)
+    if found is None:
+        return None
+    records = _shell_word_records(found)
+    if records is None:
+        return None
+    command_index = 0
+    while (
+        command_index < len(records)
+        and _is_shell_assignment(records[command_index][2])
+    ):
+        command_index += 1
+    if command_index >= len(records):
+        return None
+    executable = records[command_index][2]
+    executable_lower = _command_basename(executable)
+    if executable_lower is None or executable_lower in INLINE_PROSE_HEADS:
+        return None
+    arguments = records[command_index + 1 :]
+    if not arguments:
+        if executable.startswith(("./", "../")):
+            return found
+        if executable_lower in INLINE_NO_ARGUMENT_COMMANDS:
+            return found
+        return None
+    first_argument = arguments[0][2].lower()
+    if first_argument in PROSE_CONNECTORS:
+        return None
+    if INLINE_VERSION_ARGUMENT.fullmatch(first_argument):
+        return None
+    return found
+
+
 def first_runnable_command(
     blocks: Iterable[Union[str, tuple[str, str]]],
 ) -> Optional[str]:
@@ -4964,11 +5692,18 @@ def first_runnable_command(
             entries.append((block[0], block[1]))
         else:
             entries.append((None, block))
-    for _, body in entries:
+    for language, body in entries:
+        if language == INLINE_CODE_LANGUAGE:
+            continue
         found = command_line(body, require_known_command=True)
         if found:
             return found
     for language, body in entries:
+        if language == INLINE_CODE_LANGUAGE:
+            found = _inline_command_candidate(body)
+            if found:
+                return found
+            continue
         if language is None or language in PERMISSIVE_SHELL_LANGS:
             found = command_line(body, require_known_command=False)
         else:
@@ -5335,7 +6070,7 @@ def _git_tag_metadata_from_fd(
         packed_refs, packed_refs_truncated = _read_text_from_fd_status(
             root_descriptor,
             ".git/packed-refs",
-            strict=checked,
+            strict=False,
         )
     else:
         packed_refs = reader(root, ".git/packed-refs")
@@ -5410,6 +6145,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     readme_text = read(readme) if readme else ""
     readme_kind = readme_format(readme, readme_text)
     readme_visible = _visible_readme(readme_text, readme_kind)
+    readme_overview = re.sub(r"\s+", " ", readme_visible).strip()
     if readme_kind == "rst":
         headings = rst_headings(readme_visible)
         blocks = rst_code_blocks(readme_visible)
@@ -5453,7 +6189,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         )
 
     # 1. README with a real overview (10)
-    if readme_visible and len(readme_visible) >= 300 and len(paragraph) >= 40:
+    if readme_overview and len(readme_overview) >= 300 and len(paragraph) >= 40:
         add("readme_overview", "Clarity", "README with overview", "pass", 10, 10, readme or "", "")
     elif readme:
         add(
