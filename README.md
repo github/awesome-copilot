@@ -727,6 +727,7 @@ This project follows the [all-contributors](https://github.com/all-contributors/
 - [VS Code Settings](https://code.visualstudio.com/docs/getstarted/settings) - General VS Code configuration guide
 
 [⬆ Back to Top](#-awesome-github-copilot)
+- [Grok to PDF](https://neocortexai.in/grok-to-pdf) - Privacy-first Chrome extension to export Grok AI conversations to clean PDF, Markdown, and JSON locally with zero server uploads.
 
 ## ™️ Trademarks
 
