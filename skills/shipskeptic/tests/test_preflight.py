@@ -723,6 +723,18 @@ class ScanTests(unittest.TestCase):
             "https://example.invalid",
         )
 
+    def test_prose_authorization_header_is_redacted(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "Quickstart Authorization: Bearer HeaderCanary42",
+            500,
+        )
+
+        self.assertEqual(
+            evidence,
+            "Quickstart Authorization:[REDACTED]",
+        )
+        self.assertNotIn("HeaderCanary42", evidence)
+
     def test_wrapped_commands_preserve_safe_operands_and_redact_credentials(
         self,
     ) -> None:
@@ -1637,6 +1649,15 @@ class ScanTests(unittest.TestCase):
                 self.assertNotIn("fixture-", evidence)
                 self.assertIn("[REDACTED]", evidence)
 
+    def test_redis_cli_stdin_auth_redacts_connected_producer(self) -> None:
+        evidence = preflight.sanitize_evidence(
+            "printf '%s' 'RedisCanary42' | redis-cli -x AUTH",
+            500,
+        )
+
+        self.assertEqual(evidence, "[REDACTED] | [REDACTED]")
+        self.assertNotIn("RedisCanary42", evidence)
+
     def test_twine_az_and_windows_curl_credentials_are_redacted(self) -> None:
         cases = (
             (
@@ -1997,6 +2018,20 @@ class ScanTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_many_inline_code_spans_on_one_line_are_bounded(self) -> None:
+        text = (
+            "Run "
+            + " ".join("`python3 demo.py`" for _ in range(30_000))
+            + "."
+        )
+        started = time.perf_counter()
+        entries = preflight._inline_command_entries(text, [])
+        elapsed = time.perf_counter() - started
+
+        self.assertTrue(entries)
+        self.assertEqual(entries[0][3], "python3 demo.py")
+        self.assertLess(elapsed, 3.0)
 
     def test_quickstart_section_selection_handles_many_siblings(self) -> None:
         markdown_lines = ["# Project"]
@@ -4616,12 +4651,46 @@ Requires ``python 3.9`` or later.
             write(root, "README.md", "# Fixture\n")
             (root / ".git").mkdir()
             report = preflight.scan(root)
+            missing_refs = preflight.git_tag_metadata(root)
 
         self.assertIsInstance(report, dict)
         self.assertTrue(
             any(signal["id"] == "release" for signal in report["signals"])
         )
-        self.assertEqual(preflight.git_tag_metadata(root), ([], False))
+        self.assertEqual(missing_refs, ([], False))
+
+    @requires_anchored_reads
+    def test_skipped_tool_directories_do_not_supply_verification_evidence(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Skip Fixture\n\n"
+                "Skipped dependency test folders should not supply "
+                "verification evidence.\n",
+            )
+            write(
+                root,
+                ".tox/py312/tests/test_hidden.py",
+                "def test_hidden(): assert True\n",
+            )
+            write(
+                root,
+                ".nox/tests/test_hidden.py",
+                "def test_hidden(): assert True\n",
+            )
+            report = preflight.scan(root)
+
+        verification = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "verification"
+        )
+        self.assertEqual(verification["status"], "fail")
+        self.assertEqual(verification["points"], 0)
 
     def test_many_closed_shell_groups_do_not_degrade_redaction(self) -> None:
         command = (
@@ -4998,6 +5067,8 @@ Requires ``python 3.9`` or later.
             "${LOGIN:-fallback}",
             "${LOGIN:0}",
             "${LOGIN-default}",
+            "${OTHER:-$LOGIN}",
+            "${OTHER:-${LOGIN}}",
         ):
             command = (
                 "LOGIN=alice:modifier-secret; "
@@ -5267,6 +5338,27 @@ Requires ``python 3.9`` or later.
                 "openssl enc -aes-256-cbc -pass [REDACTED]",
                 "ReviewCanary42",
             ),
+            (
+                "command env LOGIN=alice:ReviewCmdCredential42 sh -c "
+                "'curl -u \"$LOGIN\" https://example.invalid'",
+                "command env LOGIN=[REDACTED] sh -c "
+                "'curl -u [REDACTED] https://example.invalid'",
+                "ReviewCmdCredential42",
+            ),
+            (
+                "sudo env LOGIN=alice:ReviewSudoCredential42 sh -c "
+                "'curl -u \"$LOGIN\" https://example.invalid'",
+                "sudo env LOGIN=[REDACTED] sh -c "
+                "'curl -u [REDACTED] https://example.invalid'",
+                "ReviewSudoCredential42",
+            ),
+            (
+                "timeout 5 env LOGIN=alice:ReviewTimeoutCredential42 sh -c "
+                "'curl -u \"$LOGIN\" https://example.invalid'",
+                "timeout 5 env LOGIN=[REDACTED] sh -c "
+                "'curl -u [REDACTED] https://example.invalid'",
+                "ReviewTimeoutCredential42",
+            ),
         )
         for command, expected, secret in cases:
             with self.subTest(command=command):
@@ -5360,6 +5452,78 @@ Requires ``python 3.9`` or later.
                 self.assertIn("[REDACTED]", evidence)
                 self.assertIn("python3 prepare.py", evidence)
                 self.assertNotIn("ReviewCanary42", evidence)
+
+    @requires_anchored_reads
+    def test_cross_section_credential_context_redacts_fenced_and_inline_evidence(
+        self,
+    ) -> None:
+        overview = (
+            "Cross Section Fixture explains a continued shell sequence "
+            "for a reviewer checking credential handling."
+        )
+        fixtures = (
+            (
+                "fenced",
+                "# Cross Section Fixture\n\n"
+                f"{overview}\n\n"
+                "## Quickstart\n\n"
+                "```bash\n"
+                "LOGIN=alice:CrossSectionCanary42\n"
+                "```\n\n"
+                "## Reference\n\n"
+                "```bash\n"
+                'curl -u "$LOGIN" https://example.invalid\n'
+                "```\n",
+                "warn",
+                "pass",
+            ),
+            (
+                "inline",
+                "# Cross Section Fixture\n\n"
+                f"{overview}\n\n"
+                "## Setup\n\n"
+                "```bash\n"
+                "LOGIN=alice:ReverseCrossCanary42\n"
+                "```\n\n"
+                "## Quickstart\n\n"
+                'Run `curl -u "$LOGIN" https://example.invalid`.\n',
+                "pass",
+                "pass",
+            ),
+        )
+        for name, readme, quick_status, run_status in fixtures:
+            canary = (
+                "CrossSectionCanary42"
+                if name == "fenced"
+                else "ReverseCrossCanary42"
+            )
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, "README.md", readme)
+                report = preflight.scan(root)
+
+            by_id = {signal["id"]: signal for signal in report["signals"]}
+            self.assertEqual(by_id["quickstart"]["status"], quick_status)
+            self.assertEqual(by_id["runnable_command"]["status"], run_status)
+            self.assertEqual(
+                by_id["runnable_command"]["evidence"],
+                "README.md: curl -u [REDACTED] https://example.invalid",
+            )
+            for signal in report["signals"]:
+                self.assertNotIn(canary, signal["evidence"])
+
+        self.assertEqual(
+            preflight._first_runnable_command_with_context(
+                [
+                    (
+                        preflight.INLINE_CODE_LANGUAGE,
+                        'curl -u "$LOGIN" https://example.invalid',
+                    )
+                ],
+                [("bash", "LOGIN=alice:DirectHelperCanary42")],
+            ),
+            "curl -u [REDACTED] https://example.invalid",
+        )
 
     def test_documented_verification_accepts_additional_test_runners(
         self,

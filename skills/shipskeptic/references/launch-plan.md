@@ -6,7 +6,7 @@ and try. Keep the plan proportional to the maintainer's available time.
 
 ## Before day one
 
-1. Write one sentence: "ShipSkeptic helps [specific audience] get [specific
+1. Write one sentence: "<Project name> helps [specific audience] get [specific
    result] by [simple mechanism]."
 2. Ask three people from that audience to explain the README back to you.
 3. Record a baseline: repository views if available, clones/downloads,

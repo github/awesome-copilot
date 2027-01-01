@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.32"
+VERSION = "0.4.33"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -47,6 +47,8 @@ SKIP_DIRS = {
     "__pycache__",
     ".next",
     ".cache",
+    ".tox",
+    ".nox",
 }
 NESTED_MANIFEST_NAMES = {
     "skill.md",
@@ -204,6 +206,24 @@ SECRET_PATTERNS = (
         ),
         r"\1[REDACTED]",
     ),
+    (
+        re.compile(
+            r"""(?i)(?P<quote>["'])(?P<prefix>[^"'\r\n]{0,128}?"""
+            r"""(?:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key|"""
+            r"""x-auth-token|ocp-apim-subscription-key)[ \t]*:)"""
+            r"""(?:\\[^\r\n]|(?!(?P=quote))[^\r\n])*?(?P=quote)"""
+        ),
+        r"\g<quote>\g<prefix>[REDACTED]\g<quote>",
+    ),
+    (
+        re.compile(
+            r"""(?i)(?<![\w'"-])(?P<prefix>(?:(?:proxy-)?authorization|"""
+            r"""(?:set-)?cookie|x-api-key|x-auth-token|"""
+            r"""ocp-apim-subscription-key)[ \t]*:)"""
+            r"""(?![ \t]*\[REDACTED\]["'])[^\r\n]*"""
+        ),
+        r"\g<prefix>[REDACTED]",
+    ),
 )
 URI_USERINFO = re.compile(
     r"""(?i)((?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://)[^/?#\s]*@"""
@@ -298,6 +318,53 @@ ENV_ARGUMENT_OPTIONS = {
 ENV_FLAG_OPTIONS = {
     "-i", "--ignore-environment", "-0", "--null", "-v", "--debug",
     "--list-signal-handling", "--help", "--version",
+}
+SUDO_ARGUMENT_OPTIONS = {
+    "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+    "-C", "--close-from", "-T", "--command-timeout", "-r", "--role",
+    "-t", "--type", "-U", "--other-user", "-D", "--chdir", "-R", "--chroot",
+}
+SUDO_FLAG_OPTIONS = {
+    "-A", "--askpass", "-B", "--bell", "-E", "--preserve-env",
+    "-H", "--set-home", "-i", "--login", "-K", "--remove-timestamp",
+    "-k", "--reset-timestamp", "-n", "--non-interactive", "-N",
+    "--no-update", "-P", "--preserve-groups", "-s", "--shell",
+    "-V", "--version", "-v", "--validate",
+    "--help", "--background", "--list",
+}
+TIME_ARGUMENT_OPTIONS = {"-f", "--format", "-o", "--output"}
+TIME_FLAG_OPTIONS = {
+    "-a", "--append", "-p", "--portability", "-v", "--verbose", "-q",
+    "--quiet", "--help", "--version",
+}
+TIMEOUT_ARGUMENT_OPTIONS = {"-k", "--kill-after", "-s", "--signal"}
+TIMEOUT_FLAG_OPTIONS = {
+    "--preserve-status", "--foreground", "-v", "--verbose",
+}
+COMMAND_WRAPPER_FLAG_OPTIONS = {
+    "-p", "-v", "-V", "--help", "--version",
+}
+EXEC_ARGUMENT_OPTIONS = {"-a"}
+EXEC_FLAG_OPTIONS = {"-c", "-l"}
+XARGS_ARGUMENT_OPTIONS = {
+    "-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "--eof",
+    "-I", "--replace", "-L", "--max-lines", "-n", "--max-args",
+    "-P", "--max-procs", "-s", "--max-chars", "--process-slot-var",
+}
+XARGS_FLAG_OPTIONS = {
+    "-0", "--null", "-i", "-l", "-p", "--interactive", "-r",
+    "--no-run-if-empty", "-t", "--verbose", "-x", "--exit",
+    "--show-limits", "--help", "--version",
+}
+SHELL_WRAPPER_NAMES = {
+    "sudo",
+    "env",
+    "time",
+    "timeout",
+    "command",
+    "nohup",
+    "exec",
+    "xargs",
 }
 
 
@@ -1329,6 +1396,54 @@ def _is_env_split_string_option(word: str) -> bool:
     )
 
 
+def _shell_wrapper_next_index(
+    command: str, words: list[str], index: int
+) -> Optional[int]:
+    if command == "sudo":
+        next_index = _skip_wrapper_options(
+            words, index, SUDO_ARGUMENT_OPTIONS, SUDO_FLAG_OPTIONS
+        )
+    elif command == "env":
+        next_index = _skip_wrapper_options(
+            words, index, ENV_ARGUMENT_OPTIONS, ENV_FLAG_OPTIONS
+        )
+        if next_index is not None and any(
+            _is_env_split_string_option(words[option_index])
+            for option_index in range(
+                index, max(index, min(next_index, len(words)))
+            )
+        ):
+            return None
+    elif command == "time":
+        next_index = _skip_wrapper_options(
+            words, index, TIME_ARGUMENT_OPTIONS, TIME_FLAG_OPTIONS
+        )
+    elif command == "timeout":
+        next_index = _skip_wrapper_options(
+            words,
+            index,
+            TIMEOUT_ARGUMENT_OPTIONS,
+            TIMEOUT_FLAG_OPTIONS,
+        )
+        if next_index is not None and next_index < len(words):
+            next_index += 1
+    elif command in {"command", "nohup"}:
+        next_index = _skip_wrapper_options(
+            words, index, set(), COMMAND_WRAPPER_FLAG_OPTIONS
+        )
+    elif command == "exec":
+        next_index = _skip_wrapper_options(
+            words, index, EXEC_ARGUMENT_OPTIONS, EXEC_FLAG_OPTIONS
+        )
+    elif command == "xargs":
+        next_index = _skip_wrapper_options(
+            words, index, XARGS_ARGUMENT_OPTIONS, XARGS_FLAG_OPTIONS
+        )
+    else:
+        return index
+    return next_index
+
+
 def _command_token(
     segment: str, depth: int = 0
 ) -> Optional[tuple[str, int, int]]:
@@ -1344,38 +1459,10 @@ def _command_token(
     if index >= len(words):
         return "", 0, 0
 
-    sudo_arguments = {
-        "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
-        "-C", "--close-from", "-T", "--command-timeout", "-r", "--role",
-        "-t", "--type", "-U", "--other-user", "-D", "--chdir", "-R", "--chroot",
-    }
-    sudo_flags = {
-        "-A", "--askpass", "-B", "--bell", "-E", "--preserve-env",
-        "-H", "--set-home", "-i", "--login", "-K", "--remove-timestamp",
-        "-k", "--reset-timestamp", "-n", "--non-interactive", "-N",
-        "--no-update", "-P", "--preserve-groups", "-s", "--shell",
-        "-V", "--version", "-v", "--validate",
-        "--help", "--background", "--list",
-    }
     shell_keywords = {
         "if", "then", "elif", "else", "fi", "for", "while", "until",
         "do", "done", "case", "esac", "function", "select", "eval",
         "!", "cmd", "powershell", "pwsh",
-    }
-    time_arguments = {"-f", "--format", "-o", "--output"}
-    time_flags = {
-        "-a", "--append", "-p", "--portability", "-v", "--verbose", "-q",
-        "--quiet", "--help", "--version",
-    }
-    xargs_arguments = {
-        "-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "--eof",
-        "-I", "--replace", "-L", "--max-lines", "-n", "--max-args",
-        "-P", "--max-procs", "-s", "--max-chars", "--process-slot-var",
-    }
-    xargs_flags = {
-        "-0", "--null", "-i", "-l", "-p", "--interactive", "-r",
-        "--no-run-if-empty", "-t", "--verbose", "-x", "--exit",
-        "--show-limits", "--help", "--version",
     }
 
     while index < len(words):
@@ -1384,54 +1471,9 @@ def _command_token(
             return None
         if command in shell_keywords:
             return None
-        if command == "sudo":
-            next_index = _skip_wrapper_options(
-                words, index + 1, sudo_arguments, sudo_flags
-            )
-        elif command == "env":
-            next_index = _skip_wrapper_options(
-                words, index + 1, ENV_ARGUMENT_OPTIONS, ENV_FLAG_OPTIONS
-            )
-            if next_index is not None and any(
-                _is_env_split_string_option(words[option_index])
-                for option_index in range(
-                    index + 1, max(index + 1, min(next_index, len(words)))
-                )
-            ):
-                return None
-        elif command == "time":
-            next_index = _skip_wrapper_options(
-                words, index + 1, time_arguments, time_flags
-            )
-        elif command == "timeout":
-            next_index = _skip_wrapper_options(
-                words,
-                index + 1,
-                {"-k", "--kill-after", "-s", "--signal"},
-                {"--preserve-status", "--foreground", "-v", "--verbose"},
-            )
-            if next_index is not None and next_index < len(words):
-                next_index += 1
-        elif command in {"command", "nohup"}:
-            next_index = _skip_wrapper_options(
-                words,
-                index + 1,
-                set(),
-                {"-p", "-v", "-V", "--help", "--version"},
-            )
-        elif command == "exec":
-            next_index = _skip_wrapper_options(
-                words,
-                index + 1,
-                {"-a"},
-                {"-c", "-l"},
-            )
-        elif command == "xargs":
-            next_index = _skip_wrapper_options(
-                words, index + 1, xargs_arguments, xargs_flags
-            )
-        else:
+        if command not in SHELL_WRAPPER_NAMES:
             return command, records[index][0], records[index][1]
+        next_index = _shell_wrapper_next_index(command, words, index + 1)
         if next_index is None or next_index >= len(words):
             return None
         index = next_index
@@ -2825,6 +2867,49 @@ def _docker_secret_create_uses_stdin(words: list[str]) -> bool:
     return len(positionals) == 2 and _is_stdin_alias(positionals[1])
 
 
+def _redis_cli_uses_stdin_auth(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    value_long_options = {"--user", "--pass", "--quoted-input"}
+    value_short_options = {"h", "p", "s", "a", "u", "n", "r", "i"}
+    uses_stdin = False
+    has_auth = False
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        lowered = decoded.lower()
+        if lowered == "--":
+            has_auth = has_auth or any(
+                record[2].lower() == "auth"
+                for record in records[index + 1 :]
+            )
+            break
+        if lowered.startswith("--"):
+            option, separator, _ = lowered.partition("=")
+            if option in value_long_options and not separator:
+                index += 2
+            else:
+                index += 1
+            continue
+        if decoded.startswith("-") and decoded != "-":
+            offset = 1
+            consumes_next = False
+            while offset < len(decoded):
+                option = decoded[offset]
+                if option == "x":
+                    uses_stdin = True
+                if option in value_short_options:
+                    consumes_next = offset + 1 == len(decoded)
+                    break
+                offset += 1
+            index += 2 if consumes_next else 1
+            continue
+        if lowered == "auth":
+            has_auth = True
+        index += 1
+    return uses_stdin and has_auth
+
+
 def _uses_password_stdin(
     segment: str, command: Optional[str] = None, depth: int = 0
 ) -> bool:
@@ -2886,6 +2971,8 @@ def _uses_password_stdin(
                 for word in words
             )
         )
+    if command == "redis-cli":
+        return _redis_cli_uses_stdin_auth(records)
     if command == "sshpass":
         index = 1
         while index < len(records):
@@ -3460,77 +3547,77 @@ def _shell_assignment_records(
     assignments: list[tuple[str, int, int, str]] = []
     for segment_start, segment_end in _command_segments(text, depth + 1):
         segment = text[segment_start:segment_end]
-        if SHELL_ASSIGNMENT_SEGMENT.match(segment) is None:
+        if "=" not in segment:
             continue
+        assignments_before_segment = len(assignments)
         records = _shell_word_records(segment, depth + 1)
         if records is None:
             return None
         words = [record[2] for record in records]
-        first_word = words[0] if words else ""
-        index: Optional[int] = None
-        if first_word in {
-            "export",
-            "readonly",
-            "declare",
-            "typeset",
-            "local",
-        }:
-            index = 1
-            while index < len(records):
-                word = records[index][2]
-                if _is_shell_assignment(word):
-                    break
-                if word == "--":
-                    index += 1
-                    break
-                if word.startswith(("-", "+")) and word != "-":
-                    index += 1
-                    continue
-                break
-        elif _command_basename(first_word) == "env":
-            index = _skip_wrapper_options(
-                words,
-                1,
-                ENV_ARGUMENT_OPTIONS,
-                ENV_FLAG_OPTIONS,
-            )
-            if index is None:
-                return None
-            if any(
-                _is_env_split_string_option(words[option_index])
-                for option_index in range(
-                    1, max(1, min(index, len(words)))
-                )
+
+        def collect_assignments(index: int) -> int:
+            while index < len(records) and _is_shell_assignment(
+                records[index][2]
             ):
-                continue
-        elif first_word and _is_shell_assignment(first_word):
-            index = 0
-        if index is None:
-            continue
-        option_end = index
-        while index < len(records) and _is_shell_assignment(
-            records[index][2]
-        ):
-            start, end, decoded = records[index]
-            name, value = decoded.split("=", 1)
-            index += 1
-            if not value:
-                continue
-            raw = segment[start:end]
-            span_start, span_end, replacement = _redaction_span_for_word_value(
-                raw, len(name) + 1
-            )
-            assignments.append(
-                (
-                    name,
-                    segment_start + start + span_start,
-                    segment_start + start + span_end,
-                    replacement,
+                start, end, decoded = records[index]
+                name, value = decoded.split("=", 1)
+                index += 1
+                if not value:
+                    continue
+                raw = segment[start:end]
+                span_start, span_end, replacement = (
+                    _redaction_span_for_word_value(
+                        raw, len(name) + 1
+                    )
                 )
+                assignments.append(
+                    (
+                        name,
+                        segment_start + start + span_start,
+                        segment_start + start + span_end,
+                        replacement,
+                    )
+                )
+            return index
+
+        index = collect_assignments(0)
+        while index < len(words):
+            command = _command_basename(words[index])
+            if command is None:
+                break
+            if command in {
+                "export",
+                "readonly",
+                "declare",
+                "typeset",
+                "local",
+            }:
+                index += 1
+                while index < len(records):
+                    word = records[index][2]
+                    if _is_shell_assignment(word):
+                        break
+                    if word == "--":
+                        index += 1
+                        break
+                    if word.startswith(("-", "+")) and word != "-":
+                        index += 1
+                        continue
+                    break
+                index = collect_assignments(index)
+                break
+            if command not in SHELL_WRAPPER_NAMES:
+                break
+            next_index = _shell_wrapper_next_index(
+                command, words, index + 1
             )
-        if index == option_end and first_word == "env":
-            continue
-        if any(_is_shell_assignment(record[2]) for record in records[index:]):
+            if next_index is None or next_index >= len(words):
+                return None
+            index = collect_assignments(next_index)
+        if len(assignments) > assignments_before_segment and any(
+            _is_shell_assignment(record[2])
+            for record in records[index:]
+        ):
             return None
     return assignments
 
@@ -3592,7 +3679,7 @@ def _shell_variable_references(
                         references.append(
                             (start, close + 1, text[name_start:cursor])
                         )
-                        index = close + 1
+                        index = cursor
                         continue
             index = start + 1
             continue
@@ -5339,20 +5426,75 @@ def _inline_code_span_records(
     ]
 
 
+INLINE_PROSE_PREFIX_LIMIT = 512
+INLINE_PROSE_SUFFIX_LIMIT = 512
+INLINE_CLAUSE_BREAK = re.compile(r"[.!?;]\s+")
+
+
+def _line_boundaries(text: str) -> tuple[list[int], list[int]]:
+    starts = [0]
+    ends: list[int] = []
+    for index, character in enumerate(text):
+        if character == "\n":
+            ends.append(index)
+            starts.append(index + 1)
+    ends.append(len(text))
+    return starts, ends
+
+
 def _inline_prose_context(
     text: str,
     start: int,
     end: int,
     line_starts: list[int],
-) -> tuple[str, str]:
+    line_ends: list[int],
+) -> tuple[str, str, bool]:
     line_index = bisect_right(line_starts, start) - 1
     line_start = line_starts[line_index]
-    line_end = text.find("\n", end)
-    if line_end < 0:
-        line_end = len(text)
-    prefix = text[line_start:start].rstrip("` \t")
-    suffix = text[end:line_end].lstrip("` \t")
-    return prefix, suffix
+    line_end = line_ends[line_index]
+    prefix_start = max(line_start, start - INLINE_PROSE_PREFIX_LIMIT)
+    prefix = text[prefix_start:start].rstrip("` \t")
+    prefix_truncated = (
+        prefix_start > line_start
+        and INLINE_CLAUSE_BREAK.search(prefix) is None
+    )
+    suffix_end = min(line_end, end + INLINE_PROSE_SUFFIX_LIMIT)
+    suffix = text[end:suffix_end].lstrip("` \t")
+    suffix_truncated = suffix_end < line_end and not suffix
+    return prefix, suffix[:120], prefix_truncated or suffix_truncated
+
+
+def _inline_command_entries(
+    text: str,
+    block_ranges: Iterable[tuple[int, int]],
+    delimiter_length: Optional[int] = None,
+) -> list[tuple[int, int, str, str]]:
+    line_starts, line_ends = _line_boundaries(text)
+    entries: list[tuple[int, int, str, str]] = []
+    for start, end, body in _inline_code_span_records(
+        text, block_ranges, delimiter_length=delimiter_length
+    ):
+        if not body.strip():
+            continue
+        prose_prefix, prose_suffix, context_truncated = (
+            _inline_prose_context(
+                text, start, end, line_starts, line_ends
+            )
+        )
+        candidate = _inline_command_candidate(
+            body,
+            prose_prefix=prose_prefix,
+            prose_suffix=prose_suffix,
+            context_truncated=context_truncated,
+        )
+        if candidate is None:
+            continue
+        start_line = bisect_right(line_starts, start) - 1
+        end_line = bisect_right(line_starts, max(start, end - 1)) - 1
+        entries.append(
+            (start_line, end_line, INLINE_CODE_LANGUAGE, candidate)
+        )
+    return entries
 
 
 def _strip_markdown_fenced_code(text: str) -> str:
@@ -5793,31 +5935,11 @@ def _rst_quickstart_block_sections(
 ) -> list[tuple[str, list[tuple[str, str]]]]:
     heading_records = _rst_heading_records(text)
     code_records = _rst_code_block_records(text)
-    line_starts = [0]
-    for index, character in enumerate(text):
-        if character == "\n":
-            line_starts.append(index + 1)
-    inline_entries: list[tuple[int, int, str, str]] = []
-    for start, end, body in _inline_code_span_records(
+    inline_entries = _inline_command_entries(
         text,
         [(block_start, block_end) for block_start, block_end, _, _ in code_records],
         delimiter_length=2,
-    ):
-        prose_prefix, prose_suffix = _inline_prose_context(
-            text, start, end, line_starts
-        )
-        candidate = _inline_command_candidate(
-            body,
-            prose_prefix=prose_prefix,
-            prose_suffix=prose_suffix,
-        )
-        if candidate is None:
-            continue
-        start_line = bisect_right(line_starts, start) - 1
-        end_line = bisect_right(line_starts, max(start, end - 1)) - 1
-        inline_entries.append(
-            (start_line, end_line, INLINE_CODE_LANGUAGE, candidate)
-        )
+    )
     selected: list[tuple[int, int, int, str]] = []
     covered_until = -1
     for start, heading_end, section_end, _, title in heading_records:
@@ -5916,31 +6038,9 @@ def _markdown_quickstart_block_sections(
         sections.append((start, section_end, heading_end, title))
         covered_until = section_end
 
-    line_starts = [0]
-    for index, character in enumerate(text):
-        if character == "\n":
-            line_starts.append(index + 1)
-    inline_entries: list[tuple[int, int, str, str]] = []
-    for start, end, body in _inline_code_span_records(
+    inline_entries = _inline_command_entries(
         text, [(block_start, block_end) for block_start, block_end, _, _ in blocks]
-    ):
-        if not body.strip():
-            continue
-        prose_prefix, prose_suffix = _inline_prose_context(
-            text, start, end, line_starts
-        )
-        candidate = _inline_command_candidate(
-            body,
-            prose_prefix=prose_prefix,
-            prose_suffix=prose_suffix,
-        )
-        if candidate is None:
-            continue
-        start_line = bisect_right(line_starts, start) - 1
-        end_line = bisect_right(line_starts, max(start, end - 1)) - 1
-        inline_entries.append(
-            (start_line, end_line, INLINE_CODE_LANGUAGE, candidate)
-        )
+    )
 
     result: list[tuple[str, list[tuple[str, str]]]] = []
     block_index = 0
@@ -6902,7 +7002,10 @@ def _inline_command_candidate(
     body: str,
     prose_prefix: str = "",
     prose_suffix: str = "",
+    context_truncated: bool = False,
 ) -> Optional[str]:
+    if context_truncated:
+        return None
     clause = re.split(r"[.!?;]\s+", prose_prefix)[-1]
     if INLINE_PREREQUISITE_CUE.search(clause) is not None:
         return None
@@ -6976,17 +7079,24 @@ def first_runnable_command(
 
 def _first_runnable_command_with_context(
     blocks: Iterable[Union[str, tuple[str, str]]],
+    credential_context: Iterable[Union[str, tuple[str, str]]] = (),
 ) -> Optional[str]:
-    entries: list[tuple[Optional[str], str]] = []
-    for block in blocks:
-        if isinstance(block, tuple):
-            entries.append((block[0], block[1]))
-        else:
-            entries.append((None, block))
+    def normalized_entries(
+        items: Iterable[Union[str, tuple[str, str]]],
+    ) -> list[tuple[Optional[str], str]]:
+        result: list[tuple[Optional[str], str]] = []
+        for block in items:
+            if isinstance(block, tuple):
+                result.append((block[0], block[1]))
+            else:
+                result.append((None, block))
+        return result
 
+    entries = normalized_entries(blocks)
+    context_entries = normalized_entries(credential_context)
     normalized_bodies = [
         body.replace("\r\n", "\n").replace("\r", "\n")
-        for _, body in entries
+        for _, body in [*entries, *context_entries]
     ]
     if not normalized_bodies:
         return None
@@ -7010,6 +7120,7 @@ def _first_runnable_command_with_context(
             redacted_bodies = chunks
         else:
             redacted_bodies = ["[REDACTED]"] * len(normalized_bodies)
+    redacted_target_bodies = redacted_bodies[: len(entries)]
 
     def redact_candidate(
         body: str, redacted_body: str, candidate: str
@@ -7053,7 +7164,9 @@ def _first_runnable_command_with_context(
             continue
         found = command_line(body, require_known_command=True)
         if found:
-            return redact_candidate(body, redacted_bodies[index], found)
+            return redact_candidate(
+                body, redacted_target_bodies[index], found
+            )
 
     for index, (language, body) in enumerate(entries):
         if language == INLINE_CODE_LANGUAGE:
@@ -7065,7 +7178,9 @@ def _first_runnable_command_with_context(
                 body, require_known_command=False, prompt_only=True
             )
         if found:
-            return redact_candidate(body, redacted_bodies[index], found)
+            return redact_candidate(
+                body, redacted_target_bodies[index], found
+            )
     return None
 
 
@@ -7564,6 +7679,13 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         blocks = rst_code_blocks(readme_visible)
         quick_sections = rst_quickstart_sections(readme_visible)
         quick_block_sections = _rst_quickstart_block_sections(readme_visible)
+        block_ranges = [
+            (start, end)
+            for start, end, _, _ in _rst_code_block_records(
+                readme_visible
+            )
+        ]
+        inline_delimiter_length = 2
         paragraph = first_paragraph_rst(readme_visible)
     else:
         headings = markdown_headings(readme_visible)
@@ -7572,9 +7694,28 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         quick_block_sections = _markdown_quickstart_block_sections(
             readme_visible
         )
+        block_ranges = [
+            (start, end)
+            for start, end, _, _ in _markdown_code_block_records(
+                readme_visible
+            )
+        ]
+        inline_delimiter_length = None
         paragraph = first_paragraph(readme_visible)
     shell_blocks = [
         (language, body) for language, body in blocks if language in SHELL_LANGS
+    ]
+    inline_context = _inline_command_entries(
+        readme_visible,
+        block_ranges,
+        delimiter_length=inline_delimiter_length,
+    )
+    credential_context = [
+        *shell_blocks,
+        *[
+            (language, body)
+            for _, _, language, body in inline_context
+        ],
     ]
     signals: list[Signal] = []
 
@@ -7641,7 +7782,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     quick_command = None
     for heading, blocks_in_section in quick_block_sections:
         candidate_command = _first_runnable_command_with_context(
-            blocks_in_section
+            blocks_in_section, credential_context
         )
         if candidate_command:
             quick_command = candidate_command
@@ -7676,7 +7817,9 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         add("quickstart", "First win", "Quickstart section with command", "fail", 0, 8, readme or "No README", "Show the shortest path from arrival to a first result.")
 
     # 4. Runnable command (8)
-    runnable_command = _first_runnable_command_with_context(shell_blocks)
+    runnable_command = _first_runnable_command_with_context(
+        shell_blocks, credential_context
+    )
     if runnable_command is None and quick_command is not None:
         runnable_command = quick_command
     examples_file = first_match(files, lambda p: p.lower().startswith(("examples/", "example/", "samples/")) and not p.endswith("/"))
