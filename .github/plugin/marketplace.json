@@ -3481,7 +3481,7 @@
     {
       "name": "pixelbolt",
       "description": "Pixel art and sprite animation for agents: sprites, sprite sheets, tiles, icons, effects and short animations from editable JSON recipes, exported as PNG, GIF, APNG or video frames. Local, no account, no API key.",
-      "version": "0.27.0",
+      "version": "0.28.0",
       "author": {
         "name": "skulitom",
         "url": "https://github.com/skulitom"
@@ -3502,8 +3502,8 @@
       "source": {
         "source": "github",
         "repo": "skulitom/Pixelbolt",
-        "ref": "v0.27.0",
-        "sha": "2257fa208f8ec7b274079b9325b6f5ab553b7715"
+        "ref": "v0.28.0",
+        "sha": "8e0a6eb52b024c501671c8efcbe6bccac9435ed8"
       }
     },
     {
