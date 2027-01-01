@@ -4799,6 +4799,265 @@ Requires ``python 3.9`` or later.
         self.assertNotIn("fixture-long-sentinel", evidence)
         self.assertLess(elapsed, 3.0)
 
+    def test_command_specific_password_operands_are_redacted(self) -> None:
+        cases = (
+            (
+                "ssh-keygen -p -P Cedar4731 -N Maple5821 -f id_ed25519",
+                "ssh-keygen -p -P [REDACTED] -N [REDACTED] "
+                "-f id_ed25519",
+                ("Cedar4731", "Maple5821"),
+            ),
+            (
+                "ssh-keygen -p lowercase-value -f id_ed25519",
+                "ssh-keygen -p lowercase-value -f id_ed25519",
+                (),
+            ),
+            (
+                "curl --cert client.pem:Cedar4731 https://example.invalid",
+                "curl --cert [REDACTED] https://example.invalid",
+                ("Cedar4731",),
+            ),
+            (
+                "curl --proxy-cert client.pem:Cedar4731 "
+                "https://example.invalid",
+                "curl --proxy-cert [REDACTED] https://example.invalid",
+                ("Cedar4731",),
+            ),
+            (
+                "curl -E client.pem:Cedar4731 https://example.invalid",
+                "curl -E [REDACTED] https://example.invalid",
+                ("Cedar4731",),
+            ),
+            (
+                "redis-cli AUTH ReviewCanary42",
+                "redis-cli AUTH [REDACTED]",
+                ("ReviewCanary42",),
+            ),
+            (
+                "redis-cli AUTH alice ReviewCanary42 ping",
+                "redis-cli AUTH alice [REDACTED] [REDACTED]",
+                ("ReviewCanary42",),
+            ),
+            (
+                "zip -P ReviewCanary42 out.zip f",
+                "zip -P [REDACTED] out.zip f",
+                ("ReviewCanary42",),
+            ),
+            (
+                "unzip -P ReviewCanary42 out.zip",
+                "unzip -P [REDACTED] out.zip",
+                ("ReviewCanary42",),
+            ),
+            (
+                "htpasswd -b .htpasswd alice ReviewCanary42",
+                "htpasswd -b .htpasswd alice [REDACTED]",
+                ("ReviewCanary42",),
+            ),
+            (
+                "vault login ReviewCanary42",
+                "[REDACTED]",
+                ("ReviewCanary42",),
+            ),
+            (
+                "openssl enc -aes-256-cbc -'k' ReviewCanary42",
+                "openssl enc -aes-256-cbc -'k' [REDACTED]",
+                ("ReviewCanary42",),
+            ),
+        )
+        for command, expected, secrets in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                for secret in secrets:
+                    self.assertNotIn(secret, evidence)
+
+    def test_stdin_aliases_and_unresolved_sources_redact_pipelines(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "gh secret set KEY -efoo",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "gh secret set KEY -eblue",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "CFG=/dev/stdin; printf 'user=alice:ReviewCanary42' | "
+                'curl -K "$CFG"',
+                "CFG=[REDACTED]; [REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "curl --config "
+                "<(printf 'user=alice:ReviewCanary42')",
+                "[REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf 'user=alice:ReviewCanary42' | "
+                "curl -K /proc/self/fd/0",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "SRC=stdin; printf '%s' 'ReviewCanary42' | "
+                'openssl enc -aes-256-cbc -pass "$SRC"',
+                "SRC=[REDACTED]; [REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "docker secret create auth /dev/stdin",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "podman secret create auth /dev/fd/0",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "kubectl create secret generic auth "
+                "--from-file=/dev/stdin",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'ReviewCanary42' | "
+                "kubectl create secret generic auth "
+                "--from-file=key=/dev/stdin",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf 'Authorization: Bearer %s\\n' ReviewCanary42 | "
+                "curl --header @- https://example.invalid",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf 'Authorization: Bearer %s\\n' ReviewCanary42 | "
+                "curl --proxy-header @/dev/stdin "
+                "https://example.invalid",
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+            (
+                "printf '%s' 'alice:ReviewCanary42' | "
+                'curl -u "$(cat)" https://example.invalid',
+                "[REDACTED] | [REDACTED]",
+                "ReviewCanary42",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+    def test_wrapper_assignments_propagate_credential_sensitivity(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "env LOGIN=alice:ReviewEnvCredential42 sh -c "
+                "'curl -u \"$LOGIN\" https://example.invalid'",
+                "env LOGIN=[REDACTED] sh -c "
+                "'curl -u [REDACTED] https://example.invalid'",
+                "ReviewEnvCredential42",
+            ),
+            (
+                "readonly LOGIN=alice:ReviewCanary42; "
+                'curl -u "$LOGIN" https://example.invalid',
+                "readonly LOGIN=[REDACTED]; "
+                "curl -u [REDACTED] https://example.invalid",
+                "ReviewCanary42",
+            ),
+            (
+                "declare LOGIN=alice:ReviewCanary42; "
+                'curl -u "$LOGIN" https://example.invalid',
+                "declare LOGIN=[REDACTED]; "
+                "curl -u [REDACTED] https://example.invalid",
+                "ReviewCanary42",
+            ),
+            (
+                "export LOGIN=ReviewCanary42; "
+                "openssl enc -aes-256-cbc -pass env:LOGIN",
+                "export LOGIN=[REDACTED]; "
+                "openssl enc -aes-256-cbc -pass [REDACTED]",
+                "ReviewCanary42",
+            ),
+        )
+        for command, expected, secret in cases:
+            with self.subTest(command=command):
+                evidence = preflight.sanitize_evidence(command, 1_000)
+                self.assertEqual(evidence, expected)
+                self.assertNotIn(secret, evidence)
+
+    def test_unclosed_parameter_modifier_scan_is_bounded(self) -> None:
+        command = (
+            "X='${" + ("A" * 50_000) + "'; "
+            'curl -u "$X" https://example.invalid'
+        )
+        started = time.perf_counter()
+        evidence = preflight._redact_command_credentials(command)
+        elapsed = time.perf_counter() - started
+
+        self.assertNotIn("A" * 100, evidence)
+        self.assertIn("[REDACTED]", evidence)
+        self.assertLess(elapsed, 3.0)
+
+    @requires_anchored_reads
+    def test_multiline_quickstart_taint_redacts_both_evidence_fields(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Tainted Quickstart Fixture\n\n"
+                "This fixture explains a continued command sequence for a "
+                "reviewer checking credential handling.\n\n"
+                "## Quickstart\n\n"
+                "```bash\n"
+                "LOGIN=alice:ReviewCanary42; python3 prepare.py\n"
+                'curl -u "$LOGIN" https://example.invalid\n'
+                "```\n",
+            )
+            report = preflight.scan(root)
+
+        by_id = {signal["id"]: signal for signal in report["signals"]}
+        for signal_id in ("quickstart", "runnable_command"):
+            evidence = by_id[signal_id]["evidence"]
+            with self.subTest(signal_id=signal_id):
+                self.assertIn("[REDACTED]", evidence)
+                self.assertIn("python3 prepare.py", evidence)
+                self.assertNotIn("ReviewCanary42", evidence)
+
+    def test_documented_verification_accepts_additional_test_runners(
+        self,
+    ) -> None:
+        for runner in ("rspec", "phpunit", "tox", "nox"):
+            readme = (
+                "## Verification\n\n"
+                "```bash\n"
+                f"{runner}\n"
+                "```\n"
+            )
+            with self.subTest(runner=runner):
+                self.assertTrue(
+                    preflight.readme_has_test_command(readme)
+                )
+
     def test_ordered_assignment_ranges_handle_many_references_quickly(
         self,
     ) -> None:

@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.28"
+VERSION = "0.4.29"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 SKIP_DIRS = {
@@ -272,16 +272,6 @@ DOCKER_PASSWORD_OPTION = re.compile(
         --password(?![A-Za-z0-9_-])
     )"""
 )
-OPENSSL_PASSWORD_OPTION = re.compile(
-    r"""(?ix)(?<![\w-])(?:
-        -pass(?:in|out)?(?=[\s=]|[^\s-])
-        |
-        -k(?=[\s=])
-    )"""
-)
-SSH_KEYGEN_PASSWORD_OPTION = re.compile(
-    r"""(?ix)(?<![\w-])-N(?=[\s=]|[^\s-])"""
-)
 CURL_SHORT_VALUE_OPTIONS = set("AbCdDeEFHKmoPQrTtuUwxXyYz")
 CURL_LONG_CREDENTIAL_OPTIONS = {
     "--user",
@@ -289,8 +279,10 @@ CURL_LONG_CREDENTIAL_OPTIONS = {
     "--http-password",
     "--oauth2-bearer",
     "--cookie",
+    "--cert",
+    "--proxy-cert",
 }
-CURL_SHORT_CREDENTIAL_OPTIONS = {"u", "U", "b"}
+CURL_SHORT_CREDENTIAL_OPTIONS = {"u", "U", "b", "E"}
 WGET_LONG_CREDENTIAL_OPTIONS = {
     "--user",
     "--password",
@@ -299,6 +291,32 @@ WGET_LONG_CREDENTIAL_OPTIONS = {
     "--ftp-user",
     "--ftp-password",
 }
+ENV_ARGUMENT_OPTIONS = {
+    "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
+    "--argv0", "--default-signal", "--ignore-signal", "--block-signal",
+}
+ENV_FLAG_OPTIONS = {
+    "-i", "--ignore-environment", "-0", "--null", "-v", "--debug",
+    "--list-signal-handling", "--help", "--version",
+}
+
+
+def _is_stdin_alias(value: str) -> bool:
+    return value in {
+        "-",
+        "/dev/stdin",
+        "/dev/fd/0",
+        "/proc/self/fd/0",
+    } or re.fullmatch(r"/proc/[0-9]+/fd/0", value) is not None
+
+
+def _value_may_resolve_to_stdin(value: str) -> bool:
+    return (
+        _is_stdin_alias(value)
+        or value.startswith(("<(", ">("))
+        or "$" in value
+        or "`" in value
+    )
 
 
 @dataclass
@@ -1344,14 +1362,6 @@ def _command_token(
         "do", "done", "case", "esac", "function", "select", "eval",
         "!", "cmd", "powershell", "pwsh",
     }
-    env_arguments = {
-        "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
-        "--argv0", "--default-signal", "--ignore-signal", "--block-signal",
-    }
-    env_flags = {
-        "-i", "--ignore-environment", "-0", "--null", "-v", "--debug",
-        "--list-signal-handling", "--help", "--version",
-    }
     time_arguments = {"-f", "--format", "-o", "--output"}
     time_flags = {
         "-a", "--append", "-p", "--portability", "-v", "--verbose", "-q",
@@ -1380,7 +1390,7 @@ def _command_token(
             )
         elif command == "env":
             next_index = _skip_wrapper_options(
-                words, index + 1, env_arguments, env_flags
+                words, index + 1, ENV_ARGUMENT_OPTIONS, ENV_FLAG_OPTIONS
             )
             if next_index is not None and any(
                 _is_env_split_string_option(words[option_index])
@@ -1628,6 +1638,174 @@ def _redact_option_word_values(
                 offset += 1
         index += 1
     return _apply_text_edits(segment, edits)
+
+
+def _redact_decoded_suffix(
+    segment: str, start: int, end: int, decoded_index: int
+) -> Optional[tuple[int, int, str]]:
+    raw = segment[start:end]
+    parsed = _decode_shell_word_with_positions(raw)
+    if parsed is None:
+        return None
+    decoded, starts, _ = parsed
+    if decoded_index <= 0 or decoded_index >= len(decoded) or not starts:
+        return None
+    raw_start = starts[decoded_index]
+    raw_end = starts[-1] + 1
+    if (
+        raw_end < len(raw)
+        and starts[-1] < len(raw)
+        and raw[starts[-1]] == "\\"
+    ):
+        raw_end += 1
+    if raw_start < 0 or raw_end > len(raw) or raw_end <= raw_start:
+        return None
+    return start + raw_start, start + raw_end, "[REDACTED]"
+
+
+def _redact_openssl_password_options(
+    command_text: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(command_text, depth)
+    if records is None:
+        return None
+    options = ("-passout", "-passin", "-pass", "-k")
+    edits: list[tuple[int, int, str]] = []
+    consumed: set[int] = set()
+    for index in range(1, len(records)):
+        if index in consumed:
+            continue
+        start, end, decoded = records[index]
+        if decoded == "--":
+            break
+        for option in options:
+            if decoded == option:
+                if index + 1 < len(records):
+                    next_start, next_end, _ = records[index + 1]
+                    edits.append((next_start, next_end, "[REDACTED]"))
+                    consumed.add(index + 1)
+                break
+            if decoded.startswith(option + "="):
+                edit = _redact_decoded_suffix(
+                    command_text,
+                    start,
+                    end,
+                    len(option) + 1,
+                )
+                if edit is None:
+                    return None
+                edits.append(edit)
+                break
+    return _apply_text_edits(command_text, edits)
+
+
+def _redact_htpasswd_batch_password(
+    command_text: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(command_text, depth)
+    if records is None:
+        return None
+    batch = False
+    for _, _, decoded in records[1:]:
+        if decoded == "--":
+            break
+        if decoded.startswith("--"):
+            batch = (
+                decoded.startswith("--batch")
+                or decoded.lower().startswith("--batch=")
+            )
+            if batch:
+                break
+            continue
+        if decoded.startswith("-") and decoded != "-":
+            if "b" in decoded[1:]:
+                batch = True
+                break
+    if not batch or len(records) < 2:
+        return command_text
+    start, end, _ = records[-1]
+    return _apply_text_edits(command_text, [(start, end, "[REDACTED]")])
+
+
+def _htpasswd_uses_stdin_password(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            return False
+        if decoded == "-" or not decoded.startswith("-"):
+            return False
+        consumes_next = False
+        offset = 1
+        while offset < len(decoded):
+            option = decoded[offset]
+            if option == "i":
+                return True
+            if option in {"C", "r"}:
+                consumes_next = offset + 1 == len(decoded)
+                break
+            offset += 1
+        index += 2 if consumes_next else 1
+    return False
+
+
+def _redact_redis_cli_auth(
+    command_text: str, depth: int = 0
+) -> Optional[str]:
+    records = _shell_word_records(command_text, depth)
+    if records is None:
+        return None
+    value_long_options = {
+        "--user",
+        "--pass",
+        "--quoted-input",
+    }
+    value_short_options = {"h", "p", "s", "a", "u", "n", "r", "i"}
+    index = 1
+    auth_index: Optional[int] = None
+    while index < len(records):
+        decoded = records[index][2]
+        lowered = decoded.lower()
+        if lowered == "--":
+            index += 1
+            continue
+        if lowered.startswith("--"):
+            option, separator, _ = lowered.partition("=")
+            if option in value_long_options and not separator:
+                index += 2
+            else:
+                index += 1
+            continue
+        if decoded.startswith("-") and decoded != "-":
+            offset = 1
+            consumes_next = False
+            while offset < len(decoded):
+                if decoded[offset] in value_short_options:
+                    consumes_next = offset + 1 == len(decoded)
+                    break
+                offset += 1
+            index += 2 if consumes_next else 1
+            continue
+        if lowered == "auth":
+            auth_index = index
+            break
+        index += 1
+    if auth_index is None or auth_index + 1 >= len(records):
+        return command_text
+    operands = records[auth_index + 1 :]
+    if len(operands) == 1:
+        redacted_indices = [auth_index + 1]
+    else:
+        redacted_indices = list(
+            range(auth_index + 2, len(records))
+        )
+    edits = [
+        (records[index][0], records[index][1], "[REDACTED]")
+        for index in redacted_indices
+    ]
+    return _apply_text_edits(command_text, edits)
 
 
 def _whole_segment_redaction(segment: str) -> str:
@@ -2097,6 +2275,7 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
                 generic_redacted,
                 {"--body"},
                 {"b"},
+                {"b", "f", "e", "o", "r", "a", "R"},
                 depth=depth + 1,
             )
             if redacted is None:
@@ -2173,8 +2352,12 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
             generic_redacted,
             {"--pass"},
             {"a"},
+            {"h", "p", "s", "a", "u", "n", "r", "i"},
             depth=depth + 1,
         )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        redacted = _redact_redis_cli_auth(redacted, depth + 1)
         if redacted is None:
             return _whole_segment_redaction(segment)
         return prefix + redacted
@@ -2195,13 +2378,52 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
             return _whole_segment_redaction(segment)
         return prefix + redacted
     if command == "openssl":
-        return prefix + _redact_option_values(
-            generic_redacted, OPENSSL_PASSWORD_OPTION, depth + 1
+        redacted = _redact_openssl_password_options(
+            generic_redacted, depth + 1
         )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
     if command == "ssh-keygen":
-        return prefix + _redact_option_values(
-            generic_redacted, SSH_KEYGEN_PASSWORD_OPTION, depth + 1
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            set(),
+            {"N", "P"},
+            {"b", "C", "f", "F", "I", "J", "K", "m", "n", "O", "r", "s", "t", "V", "w", "z"},
+            depth=depth + 1,
+            case_sensitive=True,
         )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command in {"zip", "unzip"}:
+        redacted = _redact_option_word_values(
+            generic_redacted,
+            {"--password"},
+            {"P"},
+            depth=depth + 1,
+            case_sensitive=True,
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command == "htpasswd":
+        redacted = _redact_htpasswd_batch_password(
+            generic_redacted, depth + 1
+        )
+        if redacted is None:
+            return _whole_segment_redaction(segment)
+        return prefix + redacted
+    if command == "vault":
+        vault_records = _shell_word_records(generic_redacted, depth + 1)
+        if vault_records is None:
+            return _whole_segment_redaction(segment)
+        if any(
+            record[2].lower() == "login"
+            for record in vault_records[1:]
+        ):
+            return prefix + _whole_segment_redaction(command_text)
+        return prefix + generic_redacted
     if command in {"cargo", "snyk"}:
         auth_records = _shell_word_records(command_text, depth + 1)
         if auth_records is None:
@@ -2230,23 +2452,137 @@ def _redact_command_segment(segment: str, depth: int = 0) -> str:
 
 
 def _command_has_value_option(
-    words: list[str], long_option: str, short_option: str
+    words: list[str],
+    long_option: str,
+    short_option: str,
+    short_value_options: set[str] = set(),
 ) -> bool:
     for word in words:
         if word == long_option or word.startswith(long_option + "="):
             return True
         if word.startswith("-") and not word.startswith("--"):
-            if short_option in word[1:]:
-                return True
+            offset = 1
+            while offset < len(word):
+                option = word[offset]
+                if option == short_option:
+                    return True
+                if option in short_value_options:
+                    # A value-taking option owns the rest of this cluster.
+                    return False
+                offset += 1
+    return False
+
+
+def _header_value_uses_stdin(value: str) -> bool:
+    if not value.startswith("@"):
+        return False
+    return _value_may_resolve_to_stdin(value[1:])
+
+
+def _curl_header_operand(records: list[tuple[int, int, str]], index: int) -> tuple[Optional[str], int]:
+    _, _, decoded = records[index]
+    lowered = decoded.lower()
+    if lowered.startswith("--"):
+        option, separator, _ = lowered.partition("=")
+        if option not in {"--header", "--proxy-header"}:
+            return None, index
+        if separator:
+            return decoded.split("=", 1)[1], index + 1
+        if index + 1 >= len(records):
+            return None, index + 1
+        return records[index + 1][2], index + 2
+    if decoded.startswith("-") and decoded != "-":
+        offset = 1
+        while offset < len(decoded):
+            option = decoded[offset]
+            if option == "H":
+                if offset + 1 < len(decoded):
+                    value = decoded[offset + 1 :]
+                    if value.startswith("="):
+                        value = value[1:]
+                    return value, index + 1
+                if index + 1 >= len(records):
+                    return None, index + 1
+                return records[index + 1][2], index + 2
+            if (
+                option in CURL_SHORT_CREDENTIAL_OPTIONS
+                or option in CURL_SHORT_VALUE_OPTIONS
+            ):
+                return None, index + 1
+            offset += 1
+    return None, index + 1
+
+
+def _curl_uses_stdin_header(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            return False
+        value, next_index = _curl_header_operand(records, index)
+        if value is not None and _header_value_uses_stdin(value):
+            return True
+        index = max(next_index, index + 1)
+    return False
+
+
+def _curl_credential_operand(
+    records: list[tuple[int, int, str]], index: int
+) -> tuple[Optional[str], int]:
+    decoded = records[index][2]
+    lowered = decoded.lower()
+    if lowered.startswith("--"):
+        option, separator, _ = lowered.partition("=")
+        if option not in CURL_LONG_CREDENTIAL_OPTIONS:
+            return None, index + 1
+        if separator:
+            return decoded.split("=", 1)[1], index + 1
+        if index + 1 >= len(records):
+            return None, index + 1
+        return records[index + 1][2], index + 2
+    if decoded.startswith("-") and decoded != "-":
+        offset = 1
+        while offset < len(decoded):
+            option = decoded[offset]
+            if option in CURL_SHORT_CREDENTIAL_OPTIONS:
+                if offset + 1 < len(decoded):
+                    value = decoded[offset + 1 :]
+                    if value.startswith("="):
+                        value = value[1:]
+                    return value, index + 1
+                if index + 1 >= len(records):
+                    return None, index + 1
+                return records[index + 1][2], index + 2
+            if option in CURL_SHORT_VALUE_OPTIONS:
+                return None, index + 1
+            offset += 1
+    return None, index + 1
+
+
+def _curl_uses_stdin_credential(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        if decoded == "--":
+            return False
+        value, next_index = _curl_credential_operand(records, index)
+        if value is not None and (
+            value.startswith(("<(", ">("))
+            or "$(" in value
+            or "`" in value
+        ):
+            return True
+        index = max(next_index, index + 1)
     return False
 
 
 def _curl_uses_stdin_config(
     records: list[tuple[int, int, str]],
 ) -> bool:
-    def is_stdin_config(value: str) -> bool:
-        return value in {"-", "/dev/stdin", "/dev/fd/0"}
-
     index = 1
     while index < len(records):
         decoded = records[index][2]
@@ -2254,13 +2590,13 @@ def _curl_uses_stdin_config(
             return False
         if decoded == "--config":
             if index + 1 < len(records):
-                if is_stdin_config(records[index + 1][2]):
+                if _value_may_resolve_to_stdin(records[index + 1][2]):
                     return True
                 index += 2
                 continue
             return False
         if decoded.startswith("--config="):
-            if is_stdin_config(decoded.split("=", 1)[1]):
+            if _value_may_resolve_to_stdin(decoded.split("=", 1)[1]):
                 return True
             index += 1
             continue
@@ -2273,13 +2609,13 @@ def _curl_uses_stdin_config(
                         value = decoded[offset + 1 :]
                         if value.startswith("="):
                             value = value[1:]
-                        if is_stdin_config(value):
+                        if _value_may_resolve_to_stdin(value):
                             return True
                         index += 1
                         break
                     if (
                         index + 1 < len(records)
-                        and is_stdin_config(records[index + 1][2])
+                        and _value_may_resolve_to_stdin(records[index + 1][2])
                     ):
                         return True
                     index += 2
@@ -2296,6 +2632,8 @@ def _curl_uses_stdin_config(
 
 
 def _openssl_password_source_uses_stdin(value: str) -> bool:
+    if _value_may_resolve_to_stdin(value):
+        return True
     lowered = value.lower()
     if lowered == "stdin":
         return True
@@ -2340,6 +2678,41 @@ def _openssl_uses_stdin_password(
                 ):
                     return True
                 break
+    return False
+
+
+def _kubectl_from_file_source_uses_stdin(value: str) -> bool:
+    if value.startswith(("<(", ">(")):
+        return True
+    path = value.split("=", 1)[1] if "=" in value else value
+    return _value_may_resolve_to_stdin(path)
+
+
+def _kubectl_uses_stdin_file(
+    records: list[tuple[int, int, str]],
+) -> bool:
+    words = [record[2].lower() for record in records]
+    if "create" not in words or "secret" not in words:
+        return False
+    index = 1
+    while index < len(records):
+        decoded = records[index][2]
+        lowered = decoded.lower()
+        if lowered == "--from-file":
+            if index + 1 >= len(records):
+                return True
+            if _kubectl_from_file_source_uses_stdin(
+                records[index + 1][2]
+            ):
+                return True
+            index += 2
+            continue
+        if lowered.startswith("--from-file="):
+            if _kubectl_from_file_source_uses_stdin(
+                decoded.split("=", 1)[1]
+            ):
+                return True
+        index += 1
     return False
 
 
@@ -2399,7 +2772,7 @@ def _docker_secret_create_uses_stdin(words: list[str]) -> bool:
         index += 1
     if len(positionals) <= 1:
         return True
-    return len(positionals) == 2 and positionals[1] == "-"
+    return len(positionals) == 2 and _is_stdin_alias(positionals[1])
 
 
 def _uses_password_stdin(
@@ -2506,8 +2879,14 @@ def _uses_password_stdin(
             )
         if "secret" in words and "set" in words:
             words = [record[2] for record in records]
+            gh_value_options = {"b", "f", "e", "o", "r", "a", "R"}
             return not any(
-                _command_has_value_option(words, long_option, short_option)
+                _command_has_value_option(
+                    words,
+                    long_option,
+                    short_option,
+                    gh_value_options,
+                )
                 for long_option, short_option in (
                     ("--body", "b"),
                     ("--env-file", "f"),
@@ -2515,9 +2894,17 @@ def _uses_password_stdin(
             )
         return False
     if command == "curl":
-        return _curl_uses_stdin_config(records)
+        return (
+            _curl_uses_stdin_config(records)
+            or _curl_uses_stdin_header(records)
+            or _curl_uses_stdin_credential(records)
+        )
+    if command == "kubectl":
+        return _kubectl_uses_stdin_file(records)
     if command == "openssl":
         return _openssl_uses_stdin_password(records)
+    if command == "htpasswd":
+        return _htpasswd_uses_stdin_password(records)
     return False
 
 
@@ -3002,10 +3389,16 @@ def _redact_command_credentials_core(text: str, depth: int = 0) -> str:
 
 
 SHELL_ASSIGNMENT_SEGMENT = re.compile(
-    r"^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*="
+    r"^[ \t]*(?:(?:export|readonly|declare|typeset|env)(?:[ \t]+|$)|"
+    r"[A-Za-z_][A-Za-z0-9_]*=)"
 )
 SHELL_VARIABLE_REFERENCE_NAME = re.compile(
-    r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|([A-Za-z_][A-Za-z0-9_]*))"
+    r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])[^}]*\}|"
+    r"([A-Za-z_][A-Za-z0-9_]*))"
+)
+OPENSSL_ENV_VARIABLE_REFERENCE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])env:([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?![A-Za-z0-9_])"
 )
 SHELL_VARIABLE_PROBE_PREFIX = "LOGICAL_SHELL_VARIABLE_VALUE_SENTINEL"
 SHELL_VARIABLE_PROBE_ATTEMPTS = 16
@@ -3018,26 +3411,52 @@ def _shell_assignment_records(
     assignments: list[tuple[str, int, int, str]] = []
     for segment_start, segment_end in _command_segments(text, depth + 1):
         segment = text[segment_start:segment_end]
-        stripped = segment.lstrip(" \t")
-        if (
-            SHELL_ASSIGNMENT_SEGMENT.match(segment) is None
-            and re.match(r"export(?:[ \t]|$)", stripped) is None
-        ):
+        if SHELL_ASSIGNMENT_SEGMENT.match(segment) is None:
             continue
         records = _shell_word_records(segment, depth + 1)
         if records is None:
             return None
-        index = 0
-        if records and records[0][2] == "export":
+        words = [record[2] for record in records]
+        first_word = words[0] if words else ""
+        index: Optional[int] = None
+        if first_word in {"export", "readonly", "declare", "typeset"}:
             index = 1
-            while index < len(records) and records[index][2] in {"-n", "--"}:
-                index += 1
-        elif not records or not _is_shell_assignment(records[0][2]):
-            continue
-        while index < len(records):
-            start, end, decoded = records[index]
-            if not _is_shell_assignment(decoded):
+            while index < len(records):
+                word = records[index][2]
+                if _is_shell_assignment(word):
+                    break
+                if word == "--":
+                    index += 1
+                    break
+                if word.startswith(("-", "+")) and word != "-":
+                    index += 1
+                    continue
                 break
+        elif _command_basename(first_word) == "env":
+            index = _skip_wrapper_options(
+                words,
+                1,
+                ENV_ARGUMENT_OPTIONS,
+                ENV_FLAG_OPTIONS,
+            )
+            if index is None:
+                return None
+            if any(
+                _is_env_split_string_option(words[option_index])
+                for option_index in range(
+                    1, max(1, min(index, len(words)))
+                )
+            ):
+                continue
+        elif first_word and _is_shell_assignment(first_word):
+            index = 0
+        if index is None:
+            continue
+        option_end = index
+        while index < len(records) and _is_shell_assignment(
+            records[index][2]
+        ):
+            start, end, decoded = records[index]
             name, value = decoded.split("=", 1)
             index += 1
             if not value:
@@ -3054,6 +3473,8 @@ def _shell_assignment_records(
                     replacement,
                 )
             )
+        if index == option_end and first_word == "env":
+            continue
         if any(_is_shell_assignment(record[2]) for record in records[index:]):
             return None
     return assignments
@@ -3125,7 +3546,28 @@ def _redact_shell_variable_assignments(
             if sentinel is None:
                 return "[REDACTED]"
             probe_edits.append(
-                (match.start(), match.end(), sentinel)
+                (match.start(), match.end(), "$" + sentinel)
+            )
+            reference_sentinels.append((name, sentinel))
+        env_pattern = re.compile(
+            rf"(?i)(?<![A-Za-z0-9_])(env:)({re.escape(name)})"
+            rf"(?![A-Za-z0-9_])"
+        )
+        for match in env_pattern.finditer(text):
+            if inside_assignment(match.start(2)):
+                continue
+            if len(reference_sentinels) >= MAX_SHELL_VARIABLE_REFERENCES:
+                return "[REDACTED]"
+            sentinel = _probe_shell_variable_sentinel(
+                text,
+                text_digest,
+                reserved,
+                len(reference_sentinels),
+            )
+            if sentinel is None:
+                return "[REDACTED]"
+            probe_edits.append(
+                (match.start(2), match.end(2), sentinel)
             )
             reference_sentinels.append((name, sentinel))
     transformed = _apply_text_edits(text, probe_edits)
@@ -3150,10 +3592,20 @@ def _redact_shell_variable_assignments(
             ):
                 source_name = match.group(1) or match.group(2)
                 sensitive_names.add(source_name)
+            for match in OPENSSL_ENV_VARIABLE_REFERENCE.finditer(
+                assigned_value
+            ):
+                sensitive_names.add(match.group(1))
         for match in SHELL_VARIABLE_REFERENCE_NAME.finditer(
             assigned_value
         ):
             source_name = match.group(1) or match.group(2)
+            related_variables.setdefault(source_name, set()).add(target_name)
+            related_variables.setdefault(target_name, set()).add(source_name)
+        for match in OPENSSL_ENV_VARIABLE_REFERENCE.finditer(
+            assigned_value
+        ):
+            source_name = match.group(1)
             related_variables.setdefault(source_name, set()).add(target_name)
             related_variables.setdefault(target_name, set()).add(source_name)
     pending = list(sensitive_names)
@@ -6193,8 +6645,78 @@ def first_runnable_command(
     return None
 
 
+def _first_runnable_command_with_context(
+    blocks: Iterable[Union[str, tuple[str, str]]],
+) -> Optional[str]:
+    entries: list[tuple[Optional[str], str]] = []
+    for block in blocks:
+        if isinstance(block, tuple):
+            entries.append((block[0], block[1]))
+        else:
+            entries.append((None, block))
+
+    def redact_candidate(body: str, candidate: str) -> str:
+        logical_lines = _shell_continuation_lines(body)
+        candidate_index = None
+        for index, raw_line in enumerate(logical_lines):
+            line = raw_line.strip()
+            if not line or line.startswith(("#", "//")):
+                continue
+            line = re.sub(r"^(?:\$\s+|>\s+)", "", line)
+            if line == candidate:
+                candidate_index = index
+                break
+        if candidate_index is None:
+            return "[REDACTED]"
+
+        prefix = "".join(
+            line + "\n" for line in logical_lines[:candidate_index]
+        )
+        redacted = _redact_command_credentials(body)
+        if redacted == "[REDACTED]":
+            return redacted
+
+        prefix_newlines = prefix.count("\n")
+        normalized_body = body.replace("\r\n", "\n").replace("\r", "\n")
+        if redacted.count("\n") != normalized_body.count("\n"):
+            return redacted.strip()
+        candidate_newlines = logical_lines[candidate_index].count("\n")
+        lines = redacted.split("\n")
+        candidate_end = prefix_newlines + candidate_newlines + 1
+        if candidate_end > len(lines):
+            return redacted.strip()
+        candidate_text = "\n".join(
+            lines[prefix_newlines:candidate_end]
+        ).strip()
+        return re.sub(r"^(?:\$\s+|>\s+)", "", candidate_text)
+
+    for language, body in entries:
+        if language == INLINE_CODE_LANGUAGE:
+            continue
+        found = command_line(body, require_known_command=True)
+        if found:
+            return redact_candidate(body, found)
+
+    for language, body in entries:
+        if language == INLINE_CODE_LANGUAGE:
+            found = _inline_command_candidate(body)
+        elif language is None or language in PERMISSIVE_SHELL_LANGS:
+            found = command_line(body, require_known_command=False)
+        else:
+            found = command_line(
+                body, require_known_command=False, prompt_only=True
+            )
+        if found:
+            return redact_candidate(body, found)
+    return None
+
+
 TEST_COMMAND_HEADS = {
     "pytest",
+    "rspec",
+    "phpunit",
+    "tox",
+    "nox",
     "npm",
     "pnpm",
     "yarn",
@@ -6258,7 +6780,7 @@ def _documented_test_command(
         return None
     matched = False
     argument_start = 1
-    if command == "pytest":
+    if command in {"pytest", "rspec", "phpunit", "tox", "nox"}:
         matched = True
     elif _is_python_command(command):
         if (
@@ -6736,7 +7258,9 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     quick_runnable = None
     quick_command = None
     for heading, blocks_in_section in quick_block_sections:
-        candidate_command = first_runnable_command(blocks_in_section)
+        candidate_command = _first_runnable_command_with_context(
+            blocks_in_section
+        )
         if candidate_command:
             quick_command = candidate_command
             quick_runnable = (
@@ -6770,7 +7294,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         add("quickstart", "First win", "Quickstart section with command", "fail", 0, 8, readme or "No README", "Show the shortest path from arrival to a first result.")
 
     # 4. Runnable command (8)
-    runnable_command = first_runnable_command(shell_blocks)
+    runnable_command = _first_runnable_command_with_context(shell_blocks)
     if runnable_command is None and quick_command is not None:
         runnable_command = quick_command
     examples_file = first_match(files, lambda p: p.lower().startswith(("examples/", "example/", "samples/")) and not p.endswith("/"))
