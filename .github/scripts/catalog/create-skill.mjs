@@ -4,7 +4,12 @@ import fs from "fs";
 import path from "path";
 import readline from "readline";
 import { dump } from "js-yaml";
-import { SKILLS_DIR } from "../lib/constants.mjs";
+import {
+  SKILLS_DIR,
+  SKILL_NAME_MAX_LENGTH,
+  SKILL_DESCRIPTION_MIN_LENGTH,
+  SKILL_DESCRIPTION_MAX_LENGTH,
+} from "../lib/constants.mjs";
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -69,6 +74,11 @@ async function createSkillTemplate() {
       process.exit(1);
     }
 
+    if (skillName.length > SKILL_NAME_MAX_LENGTH) {
+      console.error(`❌ Skill name must not exceed ${SKILL_NAME_MAX_LENGTH} characters`);
+      process.exit(1);
+    }
+
     const skillFolder = path.join(SKILLS_DIR, skillName);
 
     // Check if folder already exists
@@ -86,10 +96,15 @@ async function createSkillTemplate() {
       );
     }
 
-    if (!description || description.trim().length < 10) {
+    if (!description || description.trim().length < SKILL_DESCRIPTION_MIN_LENGTH) {
       console.error(
-        "❌ Description is required and must be at least 10 characters (max 1024)"
+        `❌ Description is required and must be at least ${SKILL_DESCRIPTION_MIN_LENGTH} characters (max ${SKILL_DESCRIPTION_MAX_LENGTH})`
       );
+      process.exit(1);
+    }
+
+    if (description.trimEnd().length > SKILL_DESCRIPTION_MAX_LENGTH) {
+      console.error(`❌ Description must not exceed ${SKILL_DESCRIPTION_MAX_LENGTH} characters`);
       process.exit(1);
     }
 
