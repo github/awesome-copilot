@@ -2495,6 +2495,46 @@ class ScanTests(unittest.TestCase):
             preflight.has_demo_url("https://example.com/playground/try")
         )
 
+    def test_unused_markdown_reference_definitions_do_not_score_as_demos(
+        self,
+    ) -> None:
+        self.assertFalse(
+            preflight.has_demo_url(
+                "[unused]: https://demo.example.com\n", "markdown"
+            )
+        )
+        self.assertFalse(
+            preflight.has_demo_url(
+                "Read [the guide][unused].\n\n"
+                "[unused]: https://demo.example.com\n",
+                "markdown",
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                "![Real output][shot]\n\n"
+                "[shot]: docs/output.png\n",
+                ["docs/output.png"],
+                "markdown",
+            )
+        )
+
+    def test_rst_single_backtick_hyperlinks_remain_visible_demo_evidence(
+        self,
+    ) -> None:
+        self.assertTrue(
+            preflight.has_demo_url(
+                "`Open the live demo <https://demo.example.com>`_",
+                "rst",
+            )
+        )
+        self.assertFalse(
+            preflight.has_demo_url(
+                "``https://demo.example.com``",
+                "rst",
+            )
+        )
+
     def test_unclosed_markdown_image_markers_do_not_count_as_visuals(self) -> None:
         self.assertFalse(preflight.has_non_badge_visual("![" * 5000, []))
 
@@ -3456,6 +3496,127 @@ Requires ``python 3.9`` or later.
                 self.assertEqual(support["points"], 0)
 
     @requires_anchored_reads
+    def test_issue_template_routes_and_contact_links_are_counted_safely(
+        self,
+    ) -> None:
+        invalid_cases = (
+            (
+                "config without contact links",
+                {
+                    ".github/ISSUE_TEMPLATE/config.yml":
+                    "blank_issues_enabled: false\n",
+                },
+            ),
+            (
+                "image asset",
+                {
+                    ".github/ISSUE_TEMPLATE/bug.png":
+                    "\x89PNG\r\n\x1a\n",
+                },
+            ),
+            (
+                "nested template",
+                {
+                    ".github/ISSUE_TEMPLATE/nested/bug.md":
+                    "---\nname: Bug\n---\n",
+                },
+            ),
+            (
+                "incomplete contact links",
+                {
+                    ".github/ISSUE_TEMPLATE/config.yml":
+                    "contact_links:\n"
+                    "  - name:\n"
+                    "    url: https://example.invalid/help\n"
+                    "  - name: Empty URL\n"
+                    "    url: \"\"\n"
+                    "  - name: Non-HTTP URL\n"
+                    "    url: javascript:alert(1)\n",
+                },
+            ),
+        )
+        for label, files in invalid_cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Issue Template Fixture\n\n"
+                    "A project with no README support route.\n",
+                )
+                for relative, content in files.items():
+                    write(root, relative, content)
+                report = preflight.scan(root)
+
+                support = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "support"
+                )
+                self.assertEqual(support["status"], "fail")
+                self.assertEqual(support["points"], 0)
+
+        template_cases = (
+            (".github/ISSUE_TEMPLATE/bug.md", "---\nname: Bug\n---\n"),
+            (".github/ISSUE_TEMPLATE/feature.yml", "name: Feature\n"),
+            (".github/ISSUE_TEMPLATE/question.yaml", "name: Question\n"),
+        )
+        for relative, content in template_cases:
+            with self.subTest(template=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Issue Template Fixture\n\n"
+                    "A project with no README support route.\n",
+                )
+                write(root, relative, content)
+                report = preflight.scan(root)
+
+                support = next(
+                    signal
+                    for signal in report["signals"]
+                    if signal["id"] == "support"
+                )
+                self.assertEqual(support["status"], "pass")
+                self.assertEqual(support["points"], 6)
+                self.assertEqual(support["evidence"], relative)
+
+        secret = "contact-link-secret"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Issue Template Fixture\n\n"
+                "A project with no README support route.\n",
+            )
+            config = ".github/ISSUE_TEMPLATE/config.yml"
+            write(
+                root,
+                config,
+                "blank_issues_enabled: false\n"
+                "contact_links:\n"
+                "  - name: Community Support\n"
+                "    url: https://example.invalid/help?token="
+                + secret
+                + "\n",
+            )
+            report = preflight.scan(root)
+            markdown = preflight.to_markdown(report)
+
+        support = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "support"
+        )
+        self.assertEqual(support["status"], "pass")
+        self.assertEqual(support["points"], 6)
+        self.assertEqual(support["evidence"], config)
+        self.assertNotIn(secret, json.dumps(report))
+        self.assertNotIn(secret, markdown)
+
+    @requires_anchored_reads
     def test_contributors_heading_does_not_credit_contribution_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4111,6 +4272,21 @@ Requires ``python 3.9`` or later.
                 'package fixture\nfunc TestAdd(t *testing.T) { t.Fatal("x") }\n',
             )
         )
+        self.assertTrue(
+            preflight.is_test_file(
+                "main_test.go",
+                "package fixture\nfunc TestMain(m *testing.M) {}\n",
+            )
+        )
+        self.assertTrue(preflight.is_test_file("foo_test.go"))
+        for content in (
+            "package fixture\nfunc testHelper() {}\n",
+            "package fixture\nfunc TestWrong() {}\n",
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("foo_test.go", content)
+                )
         for path, content in (
             (
                 "MyLib.Tests/CalculatorTests.cs",
@@ -4139,6 +4315,35 @@ Requires ``python 3.9`` or later.
                     preflight._documented_test_command(command),
                     command,
                 )
+
+    def test_repository_access_errors_sanitize_filenames(self) -> None:
+        normal = preflight._repository_access_error(
+            "cannot read",
+            OSError(errno.EACCES, "Permission denied", "docs/plain.txt"),
+        )
+        credential = "ghp_" + ("R" * 24)
+        redacted = preflight._repository_access_error(
+            "cannot read",
+            OSError(errno.EACCES, "Permission denied", credential),
+        )
+        controlled = preflight._repository_access_error(
+            "cannot read",
+            OSError(errno.EACCES, "Permission denied", "bad\x1bname"),
+        )
+        without_filename = OSError(errno.EACCES, "Permission denied")
+        without_filename.filename = None
+        unnamed = preflight._repository_access_error(
+            "cannot read", without_filename
+        )
+
+        self.assertIn("docs/plain.txt", str(normal))
+        self.assertIn("[REDACTED]", str(redacted))
+        self.assertNotIn(credential, str(redacted))
+        self.assertNotIn("\x1b", str(controlled))
+        self.assertIn("bad name", str(controlled))
+        self.assertEqual(
+            str(unnamed), "cannot read: Permission denied"
+        )
 
     def test_visual_badge_demo_and_rst_image_boundaries(self) -> None:
         for marker in ("logo", "avatar", "contributor"):
@@ -4219,6 +4424,43 @@ Requires ``python 3.9`` or later.
         ):
             with self.subTest(url=url):
                 self.assertFalse(preflight.has_demo_url(url))
+
+    def test_local_visuals_require_supported_image_extensions_in_all_formats(
+        self,
+    ) -> None:
+        non_images = (
+            ("![Real output](docs/output.txt)", "markdown"),
+            (
+                '<img alt="Real output" src="docs/output.txt">',
+                "html",
+            ),
+            (".. image:: docs/output.txt", "rst"),
+        )
+        for markup, format_hint in non_images:
+            with self.subTest(markup=markup):
+                self.assertFalse(
+                    preflight.has_non_badge_visual(
+                        markup, ["docs/output.txt"], format_hint
+                    )
+                )
+
+        encoded_images = (
+            ("![Real output](docs/screen%20shot.png)", "markdown"),
+            (
+                '<img alt="Real output" src="docs/screen%20shot.png">',
+                "html",
+            ),
+            (".. image:: docs/screen%20shot.png", "rst"),
+        )
+        for markup, format_hint in encoded_images:
+            with self.subTest(markup=markup):
+                self.assertTrue(
+                    preflight.has_non_badge_visual(
+                        markup,
+                        ["docs/screen shot.png"],
+                        format_hint,
+                    )
+                )
 
     @requires_anchored_reads
     def test_composer_metadata_and_unlicense_are_recognized(self) -> None:
@@ -4738,45 +4980,60 @@ Requires ``python 3.9`` or later.
 
     @requires_anchored_reads
     def test_oversized_test_candidate_uses_bounded_prefix(self) -> None:
-        cases = (
-            (
-                "def test_large_prefix(): assert True\n",
-                "tests/test_a_large.py",
-            ),
-            (
-                "import unittest\n",
-                "tests/test_z_small.py",
-            ),
-        )
-        for prefix, expected_evidence in cases:
-            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                write(
-                    root,
-                    "README.md",
-                    "# Oversized Test Fixture\n\n"
-                    "A project whose conventional test files verify the main path.\n",
-                )
-                write(
-                    root,
-                    "tests/test_a_large.py",
-                    prefix + ("x" * (preflight.MAX_TEXT_BYTES + 1)),
-                )
-                write(
-                    root,
-                    "tests/test_z_small.py",
-                    "def test_small(): assert True\n",
-                )
-                report = preflight.scan(root)
-
-            verification = next(
-                signal
-                for signal in report["signals"]
-                if signal["id"] == "verification"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Oversized Test Fixture\n\n"
+                "A project whose conventional test files verify the main path.\n",
             )
-            self.assertEqual(verification["status"], "pass")
-            self.assertEqual(verification["points"], 10)
-            self.assertEqual(verification["evidence"], expected_evidence)
+            write(
+                root,
+                "tests/test_a_large.py",
+                "def test_large_prefix(): assert True\n"
+                + ("x" * (preflight.MAX_TEXT_BYTES + 1)),
+            )
+            write(
+                root,
+                "tests/test_z_small.py",
+                "def test_small(): assert True\n",
+            )
+            report = preflight.scan(root)
+
+        verification = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "verification"
+        )
+        self.assertEqual(verification["status"], "pass")
+        self.assertEqual(verification["points"], 10)
+        self.assertEqual(verification["evidence"], "tests/test_z_small.py")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Oversized Test Fixture\n\n"
+                "A project whose only conventional test file is too large.\n",
+            )
+            write(
+                root,
+                "tests/test_a_large.py",
+                "def test_large_prefix(): assert True\n"
+                + ("x" * (preflight.MAX_TEXT_BYTES + 1)),
+            )
+            report = preflight.scan(root)
+
+        verification = next(
+            signal
+            for signal in report["signals"]
+            if signal["id"] == "verification"
+        )
+        self.assertEqual(verification["status"], "warn")
+        self.assertEqual(verification["points"], 0)
+        self.assertEqual(verification["evidence"], "tests/test_a_large.py")
 
     def test_inline_command_candidate_rejects_version_prose_and_accepts_commands(
         self,
@@ -4992,6 +5249,8 @@ Requires ``python 3.9`` or later.
             "const assert = undefined;\n",
             "export default function expect(value) { return value; }\n",
             "const object = { assert(value) { return value; } };\n",
+            "const helper = { test(value) {} };\n",
+            "function describe(value) { return value; }\n",
         ):
             with self.subTest(content=content):
                 self.assertFalse(
@@ -5000,7 +5259,9 @@ Requires ``python 3.9`` or later.
         for content in (
             "assert(value === expected);\n",
             "expect(value).toBe(expected);\n",
-            "const helper = { test(value) {} };\n",
+            'describe("fixture", () => {});\n',
+            'test("fixture", () => {});\n',
+            'it("fixture", () => {});\n',
         ):
             with self.subTest(content=content):
                 self.assertTrue(
@@ -5109,6 +5370,34 @@ Requires ``python 3.9`` or later.
                     preflight._python_has_test_content(content), expected
                 )
 
+    def test_python_test_inheritance_chain_is_linear(self) -> None:
+        source = [
+            "import unittest\n",
+            "class Base(unittest.TestCase):\n",
+            "    pass\n",
+        ]
+        parent = "Base"
+        for index in range(1_500):
+            name = f"Child{index}"
+            source.extend(
+                [
+                    f"class {name}({parent}):\n",
+                    "    pass\n",
+                ]
+            )
+            parent = name
+        source.extend(
+            [
+                f"class Leaf({parent}):\n",
+                "    def test_real(self):\n",
+                "        pass\n",
+            ]
+        )
+
+        self.assertTrue(
+            preflight._python_has_test_content("".join(source))
+        )
+
     def test_javascript_regex_context_survives_block_boundaries(self) -> None:
         hidden_cases = (
             "if (ready) {} /test(value)/.exec(input);",
@@ -5127,15 +5416,17 @@ Requires ``python 3.9`` or later.
                     preflight.is_test_file("src/helper.js", source)
                 )
 
-        visible_cases = (
-            "const ratio = {} / test(value);",
-            "const helper = { test(value) {} };",
-        )
+        visible_cases = ("const ratio = {} / test(value);",)
         for source in visible_cases:
             with self.subTest(source=source):
                 self.assertTrue(
                     preflight.is_test_file("src/helper.js", source)
                 )
+        self.assertFalse(
+            preflight.is_test_file(
+                "src/helper.js", "const helper = { test(value) {} };"
+            )
+        )
 
     def test_javascript_failed_regex_budget_remains_bounded(self) -> None:
         source = "value = / [\n" * 10_000
@@ -5146,6 +5437,19 @@ Requires ``python 3.9`` or later.
         elapsed = time.perf_counter() - started
 
         self.assertEqual(len(masked), len(source))
+        self.assertLess(elapsed, 3.0)
+
+    def test_javascript_arrow_depth_pruning_is_linear(self) -> None:
+        source = (
+            ("x=>(" * 100_000)
+            + (")" * 100_000)
+            + ";\nassert(ok);\n"
+        )
+        started = time.perf_counter()
+        result = preflight.is_test_file("tests/helper.js", source)
+        elapsed = time.perf_counter() - started
+
+        self.assertTrue(result)
         self.assertLess(elapsed, 3.0)
 
     def test_php_tests_require_methods_docblocks_or_test_filenames(self) -> None:
@@ -5180,6 +5484,17 @@ Requires ``python 3.9`` or later.
         elapsed = time.perf_counter() - started
 
         self.assertTrue(is_test)
+        self.assertLess(elapsed, 3.0)
+
+    def test_ruby_block_comment_scanning_is_linear(self) -> None:
+        source = "=begin\ncomment\n=end\n" * 20_000
+        started = time.perf_counter()
+        masked = preflight._source_without_comments_and_strings(
+            "src/helper.rb", source
+        )
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(len(masked), len(source))
         self.assertLess(elapsed, 3.0)
 
     def test_nested_block_comments_hide_test_markers_in_nested_languages(
@@ -6776,6 +7091,15 @@ class HelperTests(unittest.TestCase):
         )
         self.assertEqual(rendered, "Use sqlite-utils now.")
 
+    def test_rendered_overview_decodes_html_entities_after_stripping_tags(
+        self,
+    ) -> None:
+        rendered = preflight._rendered_readme_text(
+            "<p>API&nbsp;guide &amp; literal &lt;tag&gt;</p>",
+            "markdown",
+        )
+        self.assertEqual(rendered, "API guide & literal <tag>")
+
     @requires_anchored_reads
     def test_inline_literals_preserve_rendered_overview_scan(self) -> None:
         overview = (
@@ -7049,6 +7373,46 @@ class CliTests(unittest.TestCase):
         self.assertIn(r"bad\u003a\u003avalue", output)
         self.assertNotIn("::", output)
         self.assertNotIn("\x1b", output)
+
+    def test_cli_repository_access_error_redacts_credential_filename(self) -> None:
+        token = "ghp_" + ("R" * 24)
+        stderr = io.StringIO()
+        error = preflight._repository_access_error(
+            "cannot read",
+            OSError(errno.EACCES, "Permission denied", token),
+        )
+        with mock.patch.object(
+            preflight, "scan", side_effect=error
+        ), redirect_stderr(stderr):
+            status = preflight.main(["."])
+
+        self.assertEqual(status, 2)
+        output = stderr.getvalue()
+        self.assertIn("[REDACTED]", output)
+        self.assertNotIn(token, output)
+
+    @requires_anchored_reads
+    def test_credential_shaped_target_is_redacted_in_json_and_markdown(
+        self,
+    ) -> None:
+        token = "ghp_" + ("T" * 24)
+        with tempfile.TemporaryDirectory(prefix=token + "-") as directory:
+            root = Path(directory)
+            write(
+                root,
+                "README.md",
+                "# Target Fixture\n\n"
+                "This fixture checks target sanitization in every rendered form.\n",
+            )
+            json_result = self.run_cli(str(root), "--json")
+            text_result = self.run_cli(str(root))
+
+        self.assertEqual(json_result.returncode, 0, json_result.stderr)
+        self.assertEqual(text_result.returncode, 0, text_result.stderr)
+        payload = json.loads(json_result.stdout)
+        self.assertNotIn(token, json_result.stdout)
+        self.assertNotIn(token, text_result.stdout)
+        self.assertIn("[REDACTED]", payload["target"])
 
     def test_root_entrypoint_reaches_packaged_cli(self) -> None:
         result = subprocess.run(

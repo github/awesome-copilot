@@ -60,7 +60,10 @@ Choose the verdict from open findings, not from the mechanical score:
 
 - Any open P0 finding means `NO-GO`.
 - With no open P0 and any open P1 finding, use `GO WITH FIXES`.
-- With no open P0 or P1 finding, use `GO`; open P2 items are optional polish.
+- With no open P0 or P1 finding, use `GO` only when central claims and
+  first-use evidence are accessible; otherwise use `INCOMPLETE`.
+- Open P2 items are optional polish. A safe file-only review that did not
+  execute commands is not automatically blocked.
 
 The surface score and its verdict phrase summarize presentation evidence only.
 They never override the finding-based verdict. For example, a surface score of

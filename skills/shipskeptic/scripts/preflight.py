@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.39"
+VERSION = "0.4.40"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
@@ -4582,6 +4582,12 @@ def _require_anchored_reads() -> None:
 
 def _repository_access_error(action: str, error: OSError) -> RepositoryAccessError:
     detail = strip_control_characters(error.strerror or str(error))
+    if error.filename:
+        filename = sanitize_evidence(str(error.filename), 240)
+        return RepositoryAccessError(
+            f"{action} '{filename}': {detail}",
+            error_number=error.errno,
+        )
     return RepositoryAccessError(
         f"{action}: {detail}", error_number=error.errno
     )
@@ -5293,23 +5299,7 @@ TEST_CONTENT = re.compile(
     )"""
 )
 JAVASCRIPT_TEST_STRUCTURE = re.compile(
-    r"""(?ix)(?:
-        (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
-        |
-        (?:^|\s)def[ \t]+test[_A-Za-z0-9]*[ \t]*(?:\r?\n|$)
-        |
-        \b(?:void|fun|function)[ \t]+test[_A-Za-z0-9]*[ \t]*\(
-        |
-        @(?:Test|ParameterizedTest|TestMethod)\b
-        |
-        \#\[test\]
-        |
-        \[(?:Fact|Theory|TestMethod|Test)\]
-        |
-        (?<![.])\b(?:describe|it|test)[ \t]*\(
-        |
-        (?:^|\s)func[ \t]+Test[A-Za-z0-9_]*[ \t]*\(
-    )"""
+    r"(?<![.\w$])\b(?:describe|it|test)[ \t]*\("
 )
 JAVASCRIPT_TEST_ASSERTION = re.compile(
     r"""(?<![.\w$])\b(?:assert[A-Za-z0-9_]*|expect)[ \t]*\("""
@@ -5320,6 +5310,14 @@ PYTHON_TEST_CONTENT = re.compile(
     )"""
 )
 RUST_TEST_CONTENT = re.compile(r"\#\[test\]")
+GO_TEST_CONTENT = re.compile(
+    r"""(?mx)^[ \t]*func[ \t]+Test(?:
+        Main[ \t]*\([ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]+\*testing\.M[ \t]*\)
+        |
+        (?:[A-Z0-9_][A-Za-z0-9_]*)?[ \t]*\([ \t]*
+        (?:[A-Za-z_][A-Za-z0-9_]*[ \t]+)?\*testing\.T[ \t]*\)
+    )"""
+)
 POWERSHELL_TEST_CONTENT = re.compile(
     r"(?im)(?:^|[;{}\r\n])[ \t]*((?:Describe|Context|It)\b)(?=[ \t]*\{)"
 )
@@ -5350,8 +5348,34 @@ def _powershell_has_pester_tests(visible_code: str) -> bool:
     return False
 
 
+def _javascript_has_runner_call(visible_code: str) -> bool:
+    for match in JAVASCRIPT_TEST_STRUCTURE.finditer(visible_code):
+        prefix = visible_code[max(0, match.start() - 16) : match.start()]
+        if re.search(r"\bfunction[ \t]*$", prefix, re.IGNORECASE):
+            continue
+        opening = match.end() - 1
+        depth = 1
+        cursor = opening + 1
+        while cursor < len(visible_code) and depth:
+            character = visible_code[cursor]
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+            cursor += 1
+        if depth:
+            return True
+        tail = visible_code[cursor:].lstrip(" \t\r\n")
+        if tail.startswith("{"):
+            continue
+        if re.match(r":[ \t]*[^\r\n;{]+(?:\{|;)", tail):
+            continue
+        return True
+    return False
+
+
 def _javascript_has_test_content(visible_code: str) -> bool:
-    if JAVASCRIPT_TEST_STRUCTURE.search(visible_code) is not None:
+    if _javascript_has_runner_call(visible_code):
         return True
     candidates = list(JAVASCRIPT_TEST_ASSERTION.finditer(visible_code))
     if not candidates:
@@ -5407,46 +5431,30 @@ def _javascript_has_test_content(visible_code: str) -> bool:
             if arrow_waiting and arrow_waiting[-1] == depths:
                 arrow_waiting.pop()
             brace_depth += 1
-            arrow_depths = [
-                depth
-                for depth in arrow_depths
-                if depth[0] < brace_depth
-            ]
+            while arrow_depths and arrow_depths[-1][0] < brace_depth:
+                arrow_depths.pop()
         elif character == "}":
             brace_depth = max(0, brace_depth - 1)
-            arrow_depths = [
-                depth
-                for depth in arrow_depths
-                if depth[0] <= brace_depth
-            ]
-            arrow_waiting = [
-                depth
-                for depth in arrow_waiting
-                if depth[0] <= brace_depth
-            ]
+            while arrow_depths and arrow_depths[-1][0] > brace_depth:
+                arrow_depths.pop()
+            while arrow_waiting and arrow_waiting[-1][0] > brace_depth:
+                arrow_waiting.pop()
         elif character == "(":
             paren_depth += 1
         elif character == ")":
             paren_depth = max(0, paren_depth - 1)
-            arrow_depths = [
-                depth
-                for depth in arrow_depths
-                if depth[1] <= paren_depth
-            ]
+            while arrow_depths and arrow_depths[-1][1] > paren_depth:
+                arrow_depths.pop()
         elif character == "[":
             bracket_depth += 1
         elif character == "]":
             bracket_depth = max(0, bracket_depth - 1)
-            arrow_depths = [
-                depth
-                for depth in arrow_depths
-                if depth[2] <= bracket_depth
-            ]
+            while arrow_depths and arrow_depths[-1][2] > bracket_depth:
+                arrow_depths.pop()
         elif character == ";":
             current = (brace_depth, paren_depth, bracket_depth)
-            arrow_depths = [
-                depth for depth in arrow_depths if depth != current
-            ]
+            while arrow_depths and arrow_depths[-1] == current:
+                arrow_depths.pop()
         index += 1
     return False
 
@@ -5487,29 +5495,32 @@ def _python_has_test_content(content: str) -> bool:
             for statement in node.body
         )
 
-    def is_testcase_class(node: ast.ClassDef, seen: set[str]) -> bool:
-        for base in node.bases:
-            if isinstance(base, ast.Name):
-                if base.id in testcase_aliases:
-                    return True
-                parent = classes.get(base.id)
-                if parent is not None and base.id not in seen:
-                    seen.add(base.id)
-                    if is_testcase_class(parent, seen):
+    def is_testcase_class(node: ast.ClassDef) -> bool:
+        stack = [node]
+        seen = {node.name}
+        while stack:
+            current = stack.pop()
+            for base in current.bases:
+                if isinstance(base, ast.Name):
+                    if base.id in testcase_aliases:
                         return True
-            elif (
-                isinstance(base, ast.Attribute)
-                and base.attr == "TestCase"
-                and isinstance(base.value, ast.Name)
-                and base.value.id in unittest_modules
-            ):
-                return True
+                    parent = classes.get(base.id)
+                    if parent is not None and base.id not in seen:
+                        seen.add(base.id)
+                        stack.append(parent)
+                elif (
+                    isinstance(base, ast.Attribute)
+                    and base.attr == "TestCase"
+                    and isinstance(base.value, ast.Name)
+                    and base.value.id in unittest_modules
+                ):
+                    return True
         return False
 
     for node in classes.values():
         if not has_test_method(node):
             continue
-        if node.name.startswith("Test") or is_testcase_class(node, {node.name}):
+        if node.name.startswith("Test") or is_testcase_class(node):
             return True
     return False
 
@@ -5994,14 +6005,13 @@ def _source_without_comments_and_strings(
                 or content[cursor + 6].isspace()
             )
         ):
-            closing = re.search(
-                r"(?m)^=end(?:[ \t].*)?(?:\r?\n|$)",
-                content[cursor + 6 :],
-            )
+            closing = re.compile(
+                r"(?m)^=end(?:[ \t].*)?(?:\r?\n|$)"
+            ).search(content, cursor + 6)
             end = (
                 length
                 if closing is None
-                else cursor + 6 + closing.end()
+                else closing.end()
             )
             pieces.append(_mask_source_chunk(content[cursor:end]))
             cursor = end
@@ -6422,6 +6432,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
             return RUST_TEST_CONTENT.search(visible_code) is not None
         if name.endswith((".cjs", ".js", ".jsx", ".mjs", ".ts", ".tsx")):
             return _javascript_has_test_content(visible_code)
+        if name.endswith(".go"):
+            return GO_TEST_CONTENT.search(visible_code) is not None
         if name.endswith(".ps1"):
             return (
                 _powershell_has_pester_tests(visible_code)
@@ -6578,6 +6590,106 @@ def frontmatter(text: str) -> dict[str, str]:
         meta[key.strip().lower()] = _yaml_scalar_value(raw_value)
         index += 1
     return meta
+
+
+ISSUE_TEMPLATE_SUFFIXES = {".md", ".yaml", ".yml"}
+
+
+def _direct_issue_template_file(path: str, config: bool = False) -> bool:
+    lowered = path.lower()
+    prefix = ".github/issue_template/"
+    if not lowered.startswith(prefix):
+        return False
+    name = lowered[len(prefix) :]
+    if not name or "/" in name:
+        return False
+    _, extension = posixpath.splitext(name)
+    if extension not in ISSUE_TEMPLATE_SUFFIXES:
+        return False
+    is_config = name in {"config.yaml", "config.yml"}
+    return is_config if config else not is_config
+
+
+def _usable_contact_url(value: str) -> bool:
+    candidate = value.strip()
+    if not candidate or any(character.isspace() for character in candidate):
+        return False
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme.lower() in {"http", "https"}
+        and bool(parsed.hostname)
+    )
+
+
+def _issue_template_config_has_contact_link(text: str) -> bool:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    contact_indent: Optional[int] = None
+    current: dict[str, str] = {}
+    in_entry = False
+
+    def entry_is_usable() -> bool:
+        return bool(current.get("name")) and _usable_contact_url(
+            current.get("url", "")
+        )
+
+    def record_mapping(raw: str) -> None:
+        if ":" not in raw:
+            return
+        key, value = raw.split(":", 1)
+        normalized = key.strip().strip("\"'").lower()
+        if normalized in {"name", "url"}:
+            current[normalized] = _yaml_scalar_value(value)
+
+    for line in lines:
+        if contact_indent is None:
+            match = re.match(
+                r"^([ \t]*)contact_links[ \t]*:[ \t]*(?:#.*)?$",
+                line,
+            )
+            if match:
+                contact_indent = len(match.group(1).expandtabs(8))
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        expanded = line.expandtabs(8)
+        indent = len(expanded) - len(expanded.lstrip(" "))
+        if indent <= contact_indent:
+            return entry_is_usable()
+        if stripped.startswith("-"):
+            if entry_is_usable():
+                return True
+            current = {}
+            in_entry = True
+            remainder = stripped[1:].lstrip()
+            if remainder and not remainder.startswith("#"):
+                record_mapping(remainder)
+        elif in_entry:
+            record_mapping(stripped)
+    return bool(contact_indent is not None) and entry_is_usable()
+
+
+def _issue_template_evidence(
+    files: Iterable[str],
+    read_status,
+) -> Optional[str]:
+    template = first_match(
+        files, lambda path: _direct_issue_template_file(path)
+    )
+    if template is not None:
+        return template
+    for path in files:
+        if not _direct_issue_template_file(path, config=True):
+            continue
+        content, truncated = read_status(path)
+        if truncated:
+            continue
+        if _issue_template_config_has_contact_link(content):
+            return path
+    return None
 
 
 def _atx_heading(line: str) -> Optional[tuple[int, str]]:
@@ -6806,8 +6918,14 @@ def _inline_code_pairs(
     return pairs
 
 
-def _mark_inline_code_spans(text: str, mask: bytearray) -> None:
-    for opening_start, _, _, closing_end in _inline_code_pairs(text, mask):
+def _mark_inline_code_spans(
+    text: str,
+    mask: bytearray,
+    delimiter_length: Optional[int] = None,
+) -> None:
+    for opening_start, _, _, closing_end in _inline_code_pairs(
+        text, mask, delimiter_length=delimiter_length
+    ):
         mask[opening_start:closing_end] = b"\x01" * (
             closing_end - opening_start
         )
@@ -6825,7 +6943,11 @@ def _readme_code_mask(
     else:
         ranges = _markdown_code_line_ranges(text)
     mask = _line_mask(text, ranges)
-    _mark_inline_code_spans(text, mask)
+    _mark_inline_code_spans(
+        text,
+        mask,
+        delimiter_length=2 if format_kind == "rst" else None,
+    )
     return mask
 
 
@@ -7135,6 +7257,8 @@ def _rendered_readme_text(
         text = _strip_markdown_link_destinations(text)
         text = _strip_markdown_reference_and_shortcut_links(text)
     text = _strip_html_render_tags(text)
+    if format_kind != "rst":
+        text = html.unescape(text)
     lines: list[str] = []
     for line in text.split("\n"):
         if format_kind == "rst":
@@ -7989,7 +8113,12 @@ def _visible_readme_evidence(
 
 
 def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
-    visible = _visible_readme_evidence(text, format_hint)
+    format_kind = format_hint or readme_format(None, text)
+    visible = _visible_readme_evidence(text, format_kind)
+    if format_kind != "rst":
+        visible = _strip_rendered_reference_definitions(
+            visible, format_kind
+        )
     for match in re.finditer(
         r"""(?i)https?://[^\s<>"'`)\]]+""", visible
     ):
@@ -8113,6 +8242,14 @@ PROOF_MEDIA_EXTENSIONS = (
     ".mp4",
     ".webm",
 )
+VISIBLE_IMAGE_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+}
 PROOF_HTML_INTERNAL_SEGMENTS = {
     "_templates",
     "_static",
@@ -8208,6 +8345,8 @@ def has_non_badge_visual(
         except UnicodeDecodeError:
             return False
         if "\x00" in decoded:
+            return False
+        if posixpath.splitext(decoded.lower())[1] not in VISIBLE_IMAGE_EXTENSIONS:
             return False
         relative = posixpath.normpath(decoded.lstrip("/"))
         return (
@@ -9509,7 +9648,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     def read(relative: str) -> str:
         text, truncated = read_status(relative)
         if truncated:
-            display_path = strip_control_characters(relative)[:240]
+            display_path = sanitize_evidence(relative, 240)
             raise RepositoryAccessError(
                 f"{display_path} exceeds the {MAX_TEXT_BYTES}-byte read limit; "
                 "scan cannot verify it safely; reduce the file or review it "
@@ -9574,13 +9713,6 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         block_ranges,
         delimiter_length=inline_delimiter_length,
     )
-    credential_context = [
-        *shell_blocks,
-        *[
-            (language, body)
-            for _, _, language, body in inline_context
-        ],
-    ]
     signals: list[Signal] = []
 
     def add(
@@ -9647,7 +9779,6 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     for heading, blocks_in_section in quick_block_sections:
         candidate_command = _first_runnable_command_with_context(
             blocks_in_section,
-            credential_context,
             redact_output=False,
         )
         if candidate_command:
@@ -9687,7 +9818,6 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     ]
     runnable_command = _first_runnable_command_with_context(
         [*shell_blocks, *inline_runnable_blocks],
-        credential_context,
         redact_output=False,
     )
     if runnable_command is None and quick_command is not None:
@@ -9731,11 +9861,13 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         if not is_test_file(path):
             continue
         content, truncated = read_status(path)
+        if truncated:
+            if truncated_test_candidate is None:
+                truncated_test_candidate = path
+            continue
         if is_test_file(path, content):
             test_file = path
             break
-        if truncated and truncated_test_candidate is None:
-            truncated_test_candidate = path
     readme_tests = readme_has_test_command(readme_visible, readme_kind)
     if test_file or readme_tests:
         evidence = test_file or f"{readme}: documented test command"
@@ -9836,7 +9968,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
 
     # 11. Support and security (6)
     support_file = first_match(files, is_support_policy_path)
-    issue_template = first_match(files, lambda p: p.lower().startswith(".github/issue_template/"))
+    issue_template = _issue_template_evidence(files, read_status)
     manifest_support = manifest_support_evidence(
         root,
         files,
@@ -9914,7 +10046,7 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     return {
         "tool": "shipskeptic-preflight",
         "version": VERSION,
-        "target": str(root),
+        "target": sanitize_evidence(str(root), 500),
         "score": score,
         "max_score": 100,
         "verdict": verdict,

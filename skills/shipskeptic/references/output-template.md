@@ -9,14 +9,16 @@ Keep the final report focused. Replace instructions in brackets with evidence.
 **Provisional audience:** [narrow audience]
 **Outcome being promised:** [concrete result]
 
-**Verdict:** GO | GO WITH FIXES | NO-GO
+**Verdict:** GO | GO WITH FIXES | INCOMPLETE | NO-GO
 **Surface score:** N/100 ([verdict phrase])
 
 Choose the verdict from open findings: any open P0 means `NO-GO`; no open
-P0 but an open P1 means `GO WITH FIXES`; with no open P0 or P1, use `GO` and
-treat P2 findings as optional polish. The surface score and verdict phrase
-never override that finding-based verdict. A `95/100` surface score with an
-open P0 finding is still `NO-GO`.
+P0 but an open P1 means `GO WITH FIXES`; with no open P0 or P1, use `GO` only
+when central claims and first-use evidence are accessible, otherwise use
+`INCOMPLETE`. Treat P2 findings as optional polish, and do not automatically
+block a safe file-only review that did not execute commands. The surface score
+and verdict phrase never override that finding-based verdict. A `95/100`
+surface score with an open P0 finding is still `NO-GO`.
 
 ## Surface scoring
 
