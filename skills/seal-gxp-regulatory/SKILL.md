@@ -9,7 +9,22 @@ Use this skill for pharmaceutical, biotech, CDMO, 503B compounding, and medical 
 
 ## Zero-Auth Remote MCP Server
 
-Connect any MCP-compatible client (GitHub Copilot, VS Code, Claude Code, Codex, Cursor) directly to the free, read-only Streamable HTTP endpoint (no API key, OAuth, or account required; open-source MIT bridge and schemas at `https://github.com/opvia/seal-gxp-mcp`):
+Connect directly to the free, read-only Streamable HTTP endpoint (no API key, OAuth, or account required; open-source MIT bridge and schemas at `https://github.com/opvia/seal-gxp-mcp`):
+
+**VS Code / GitHub Copilot (`.vscode/mcp.json`):**
+
+```json
+{
+  "servers": {
+    "seal-gxp": {
+      "type": "http",
+      "url": "https://seal.run/api/mcp"
+    }
+  }
+}
+```
+
+**Claude Code / Cursor (client MCP JSON using `mcpServers`):**
 
 ```json
 {
@@ -77,4 +92,5 @@ Select the narrowest deterministic tool for the user's question:
 1. Always report the returned dataset snapshot date (`lastUpdated`) and primary regulatory authority URL (`fda.gov`, `openFDA`, `EudraGMDP`, `UK MHRA`, `eCFR`).
 2. Never fabricate Form 483 citations, Warning Letters, CRLs, or FEI numbers; report empty results explicitly and direct reviewers to primary agency databases.
 3. Outputs are read-only decision support and do not replace formal Quality Unit review, legal counsel, or site-specific CSA validation.
-4. Never send patient PII/PHI, unpublished clinical records, or confidential batch formulas to any public remote MCP endpoint.
+4. Never send patient PII/PHI, unpublished clinical records, or any confidential manufacturing, batch, assay, process-parameter, formulation, or validation data (including CPV measurements, ELISA plates, or bioreactor run parameters) to any public remote MCP endpoint; use only public or synthetic inputs with remote calculators.
+5. Note that `lookup_fda_company_dossier` returns up to 10 matching records per regulatory database by default (max 25 via `limit`); for large multi-site sponsors, query narrower entity/FEI strings or verify full history directly on `fda.gov` and `eudragmdp.ema.europa.eu`.
