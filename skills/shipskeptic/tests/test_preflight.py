@@ -531,6 +531,55 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(files[0], "dir-000/file.txt")
         self.assertEqual(files[-1], "dir-299/file.txt")
 
+    @requires_anchored_reads
+    def test_collect_files_opens_each_deep_directory_once(self) -> None:
+        depth = 600
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            descriptor = os.open(root, flags)
+            try:
+                for _ in range(depth):
+                    os.mkdir("d", dir_fd=descriptor)
+                    child = os.open("d", flags, dir_fd=descriptor)
+                    os.close(descriptor)
+                    descriptor = child
+                leaf = os.open(
+                    "leaf.txt",
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                    0o600,
+                    dir_fd=descriptor,
+                )
+                try:
+                    os.write(leaf, b"nested\n")
+                finally:
+                    os.close(leaf)
+            finally:
+                os.close(descriptor)
+
+            real_open = os.open
+            open_count = 0
+
+            def counted_open(*args, **kwargs):
+                nonlocal open_count
+                open_count += 1
+                return real_open(*args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    preflight.os, "open", side_effect=counted_open
+                ),
+                mock.patch.object(
+                    preflight, "_supports_anchored_reads", return_value=True
+                ),
+            ):
+                files = preflight.collect_files(root)
+
+        expected = "/".join(["d"] * depth + ["leaf.txt"])
+        self.assertEqual(files, [expected])
+        self.assertLessEqual(open_count, depth + 4)
+
     @unittest.skipUnless(
         preflight._supports_anchored_reads(),
         "requires POSIX anchored reads",
@@ -2495,7 +2544,7 @@ class ScanTests(unittest.TestCase):
             preflight.has_demo_url("https://example.com/playground/try")
         )
 
-    def test_unused_markdown_reference_definitions_do_not_score_as_demos(
+    def test_markdown_reference_links_and_definitions_scope_demo_evidence(
         self,
     ) -> None:
         self.assertFalse(
@@ -2503,10 +2552,32 @@ class ScanTests(unittest.TestCase):
                 "[unused]: https://demo.example.com\n", "markdown"
             )
         )
-        self.assertFalse(
+        self.assertTrue(
             preflight.has_demo_url(
                 "Read [the guide][unused].\n\n"
                 "[unused]: https://demo.example.com\n",
+                "markdown",
+            )
+        )
+        self.assertTrue(
+            preflight.has_demo_url(
+                "Open the [Live demo][].\n\n"
+                "[Live demo]: https://demo.example.com\n",
+                "markdown",
+            )
+        )
+        self.assertTrue(
+            preflight.has_demo_url(
+                "Try [demo].\n\n"
+                "[demo]: https://demo.example.com\n",
+                "markdown",
+            )
+        )
+        self.assertFalse(
+            preflight.has_demo_url(
+                "Read [the guide][other].\n\n"
+                "[unused]: https://demo.example.com\n"
+                "[other]: https://example.com/docs\n",
                 "markdown",
             )
         )
@@ -4272,7 +4343,7 @@ Requires ``python 3.9`` or later.
                 'package fixture\nfunc TestAdd(t *testing.T) { t.Fatal("x") }\n',
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             preflight.is_test_file(
                 "main_test.go",
                 "package fixture\nfunc TestMain(m *testing.M) {}\n",
@@ -5202,6 +5273,13 @@ Requires ``python 3.9`` or later.
         )
         self.assertTrue(
             preflight.is_test_file(
+                "tests/helper_test.go",
+                "package fixture\n"
+                "func TestReal(t *testing.T) { t.Log(\"ok\") }\n",
+            )
+        )
+        self.assertFalse(
+            preflight.is_test_file(
                 "tests/helper.go",
                 "package fixture\n"
                 "func TestReal(t *testing.T) { t.Log(\"ok\") }\n",
@@ -5243,6 +5321,18 @@ Requires ``python 3.9`` or later.
                     preflight.is_test_file("tests/helper.ps1", content)
                 )
 
+    def test_powershell_pester_scope_tracking_stays_linear(self) -> None:
+        content = (
+            ("function f {\n" * 6_000)
+            + ("Describe{ It{ $true } }\n" * 6_000)
+        )
+        started = time.perf_counter()
+        result = preflight._powershell_has_pester_tests(content)
+        elapsed = time.perf_counter() - started
+
+        self.assertFalse(result)
+        self.assertLess(elapsed, 3.0)
+
     def test_javascript_helpers_do_not_count_as_assertions(self) -> None:
         for content in (
             "const helper = () => assert(value);\n",
@@ -5267,6 +5357,19 @@ Requires ``python 3.9`` or later.
                 self.assertTrue(
                     preflight.is_test_file("tests/helper.js", content)
                 )
+
+    def test_javascript_runner_parenthesis_pairing_stays_linear(self) -> None:
+        source = (
+            ("test((() => {})")
+            + (") {}" * 20_000)
+            + ";\n"
+        )
+        started = time.perf_counter()
+        result = preflight._javascript_has_runner_call(source)
+        elapsed = time.perf_counter() - started
+
+        self.assertIsInstance(result, bool)
+        self.assertLess(elapsed, 3.0)
 
     def test_commonjs_node_test_files_and_commands_are_recognized(self) -> None:
         source = (
@@ -5338,6 +5441,23 @@ Requires ``python 3.9`` or later.
                 True,
             ),
             (
+                "def testing_helper():\n"
+                "    pass\n",
+                False,
+            ),
+            (
+                "class TestExample:\n"
+                "    def testing_helper(self):\n"
+                "        pass\n",
+                False,
+            ),
+            (
+                "class TestExample:\n"
+                "    def test_behavior(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
                 "from unittest import TestCase as Base\n"
                 "class Example(Base):\n"
                 "    def test_real(self):\n"
@@ -5358,6 +5478,22 @@ Requires ``python 3.9`` or later.
                 "        pass\n"
                 "class Child(Base):\n"
                 "    def test_child(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
+                "import unittest\n"
+                "class Cases:\n"
+                "    def test_behavior(self):\n"
+                "        pass\n"
+                "class ProductTests(unittest.TestCase, Cases):\n"
+                "    pass\n",
+                True,
+            ),
+            (
+                "import unittest\n"
+                "class Example(unittest.TestCase):\n"
+                "    def testBehavior(self):\n"
                 "        pass\n",
                 True,
             ),
@@ -5397,6 +5533,32 @@ Requires ``python 3.9`` or later.
         self.assertTrue(
             preflight._python_has_test_content("".join(source))
         )
+
+    def test_python_negative_inheritance_chain_is_linear(self) -> None:
+        source: list[str] = []
+        parent = None
+        for index in range(1_500):
+            name = f"Helper{index}"
+            declaration = (
+                f"class {name}:\n"
+                if parent is None
+                else f"class {name}({parent}):\n"
+            )
+            source.extend(
+                [
+                    declaration,
+                    "    def test_x(self):\n",
+                    "        pass\n",
+                ]
+            )
+            parent = name
+
+        started = time.perf_counter()
+        result = preflight._python_has_test_content("".join(source))
+        elapsed = time.perf_counter() - started
+
+        self.assertFalse(result)
+        self.assertLess(elapsed, 3.0)
 
     def test_javascript_regex_context_survives_block_boundaries(self) -> None:
         hidden_cases = (
@@ -6538,17 +6700,19 @@ Requires ``python 3.9`` or later.
         self.assertEqual(evidence, "[REDACTED]")
         self.assertLess(elapsed, 3.0)
 
-    def test_context_helper_can_skip_redaction_for_detection_probe(self) -> None:
+    def test_runnable_command_detection_never_echoes_or_redacts_output(
+        self,
+    ) -> None:
         with mock.patch.object(
             preflight,
             "_redact_command_credentials",
             wraps=preflight._redact_command_credentials,
         ) as redact:
-            detected = preflight._first_runnable_command_with_context(
-                [("bash", "python3 demo.py")], [], redact_output=False
+            detected = preflight._has_runnable_command(
+                [("bash", "python3 demo.py")]
             )
 
-        self.assertEqual(detected, "[detected]")
+        self.assertTrue(detected)
         redact.assert_not_called()
 
     def test_repeated_unclosed_shell_variable_references_are_bounded(
@@ -6708,19 +6872,6 @@ Requires ``python 3.9`` or later.
                 )
             for signal in report["signals"]:
                 self.assertNotIn(canary, signal["evidence"])
-
-        self.assertEqual(
-            preflight._first_runnable_command_with_context(
-                [
-                    (
-                        preflight.INLINE_CODE_LANGUAGE,
-                        'curl -u "$LOGIN" https://example.invalid',
-                    )
-                ],
-                [("bash", "LOGIN=alice:DirectHelperCanary42")],
-            ),
-            "curl -u [REDACTED] https://example.invalid",
-        )
 
     def test_documented_verification_accepts_additional_test_runners(
         self,
@@ -6909,30 +7060,20 @@ Requires ``python 3.9`` or later.
         )
         self.assertNotIn("NamerefCanary42", evidence)
 
-    def test_empty_quickstart_sections_skip_unneeded_context_redaction(
+    def test_assignment_only_shell_blocks_remain_fast_and_ignored(
         self,
     ) -> None:
         sections = [("bash", "")] * 500 + [
             ("bash", f"VALUE_{index}=ordinary") for index in range(500)
         ]
-        context = [
-            ("bash", f"CONTEXT_{index}=ordinary") for index in range(2_000)
-        ]
         started = time.perf_counter()
-        with mock.patch.object(
-            preflight,
-            "_redact_command_credentials",
-            wraps=preflight._redact_command_credentials,
-        ) as redact:
-            for section in sections:
-                self.assertIsNone(
-                    preflight._first_runnable_command_with_context(
-                        [section], context
-                    )
-                )
+        detected = [
+            preflight._has_runnable_command([section])
+            for section in sections
+        ]
         elapsed = time.perf_counter() - started
 
-        redact.assert_not_called()
+        self.assertFalse(any(detected))
         self.assertLess(elapsed, 3.0)
 
     def test_ruby_parenthesis_free_test_definition_is_detected(self) -> None:
@@ -7472,6 +7613,42 @@ class CliTests(unittest.TestCase):
         self.assertIn(r"bad\u003a\u003avalue", result.stderr)
         self.assertNotIn("::", result.stderr)
         self.assertNotIn("\x07", result.stderr)
+
+    def test_invalid_target_stderr_redacts_credential_basename(self) -> None:
+        token = "ghp_" + ("I" * 24)
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / token
+            result = self.run_cli(str(missing), "--json")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("[REDACTED]", result.stderr)
+        self.assertNotIn(token, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    @requires_anchored_reads
+    def test_github_metadata_write_errors_redact_credential_paths(self) -> None:
+        token = "ghp_" + ("O" * 24)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "fixture"
+            root.mkdir()
+            make_complete_repo(root)
+            for variable, flag in (
+                ("GITHUB_STEP_SUMMARY", "--github-summary"),
+                ("GITHUB_OUTPUT", "--github-output"),
+            ):
+                with self.subTest(variable=variable):
+                    env = os.environ.copy()
+                    env.pop("GITHUB_STEP_SUMMARY", None)
+                    env.pop("GITHUB_OUTPUT", None)
+                    env[variable] = str(
+                        Path(directory) / token / "missing-output.txt"
+                    )
+                    result = self.run_cli(str(root), flag, env=env)
+
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("[REDACTED]", result.stderr)
+                    self.assertNotIn(token, result.stderr)
+                    self.assertNotIn("::", result.stderr)
 
     def test_min_score_must_be_between_zero_and_one_hundred(self) -> None:
         negative = self.run_cli(".", "--min-score", "-1")

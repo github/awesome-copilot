@@ -30,7 +30,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.40"
+VERSION = "0.4.41"
 MAX_TEXT_BYTES = 512_000
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
@@ -4807,118 +4807,176 @@ def _walk_regular_files_fd(
     prefix_identity: Optional[tuple[int, int]] = None,
 ) -> DiscoveredFiles:
     found = DiscoveredFiles()
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    pending: list[
-        tuple[bool, tuple[str, ...], bool, Optional[tuple[int, int]]]
-    ] = [(False, prefix, skip_dirs, prefix_identity)]
+    if prefix:
+        first_descriptor = _open_anchored_subdirectory(
+            root_descriptor, prefix
+        )
+        if first_descriptor < 0:
+            if strict and not (
+                allow_missing_prefix and prefix_identity is None
+            ):
+                raise RepositoryAccessError(
+                    "cannot open repository subdirectory: path changed "
+                    "or disappeared during collection"
+                )
+            return found
+        owns_first = True
+    else:
+        first_descriptor = root_descriptor
+        owns_first = False
 
-    while pending:
-        emit_file, current_prefix, current_skip_dirs, expected = pending.pop()
-        if emit_file:
-            relative = "/".join(current_prefix)
-            found.append(relative)
-            if expected is not None:
-                found.identities[relative] = expected
-            continue
-        if current_prefix:
-            current = _open_anchored_subdirectory(
-                root_descriptor, current_prefix
+    # Each frame holds only a verified directory descriptor and the already
+    # sorted entries from that directory. Child traversal therefore uses the
+    # parent descriptor directly instead of reopening every ancestor from root.
+    frames: list[
+        list[
+            Union[
+                int,
+                bool,
+                tuple[str, ...],
+                Optional[tuple[int, int]],
+                Optional[list[tuple[bool, str, tuple[int, int]]]],
+            ]
+        ]
+    ] = [
+        [
+            first_descriptor,
+            owns_first,
+            prefix,
+            skip_dirs,
+            prefix_identity,
+            None,
+        ]
+    ]
+    indices: list[int] = [0]
+
+    def close_frame(frame: list[object]) -> None:
+        if frame[1]:
+            os.close(int(frame[0]))
+
+    try:
+        while frames:
+            frame = frames[-1]
+            current = int(frame[0])
+            current_prefix = frame[2]
+            current_skip_dirs = bool(frame[3])
+            expected = frame[4]
+            entries = frame[5]
+            if entries is None:
+                try:
+                    opened = os.fstat(current)
+                except OSError as error:
+                    raise _repository_access_error(
+                        "cannot inspect repository directory", error
+                    ) from error
+                if expected is not None and (
+                    opened.st_dev,
+                    opened.st_ino,
+                ) != expected:
+                    close_frame(frame)
+                    frames.pop()
+                    indices.pop()
+                    if strict:
+                        raise RepositoryAccessError(
+                            "repository directory changed during collection"
+                        )
+                    continue
+                if not stat.S_ISDIR(opened.st_mode):
+                    close_frame(frame)
+                    frames.pop()
+                    indices.pop()
+                    if strict:
+                        raise RepositoryAccessError(
+                            "cannot collect repository entries: path is not "
+                            "a directory"
+                        )
+                    continue
+                try:
+                    names = sorted(os.listdir(current))
+                except OSError as error:
+                    if (
+                        not strict
+                        and current_prefix
+                        and _is_transient_repository_error(error)
+                    ):
+                        close_frame(frame)
+                        frames.pop()
+                        indices.pop()
+                        continue
+                    raise _repository_access_error(
+                        "cannot list repository directory", error
+                    ) from error
+
+                collected: list[
+                    tuple[bool, str, tuple[int, int]]
+                ] = []
+                for name in names:
+                    if current_skip_dirs and name in SKIP_DIRS:
+                        continue
+                    try:
+                        info = os.stat(
+                            name, dir_fd=current, follow_symlinks=False
+                        )
+                    except OSError as error:
+                        if (
+                            not strict
+                            and _is_transient_repository_error(error)
+                        ):
+                            continue
+                        raise _repository_access_error(
+                            "cannot inspect repository entry", error
+                        ) from error
+                    if stat.S_ISDIR(info.st_mode):
+                        collected.append(
+                            (False, name, (info.st_dev, info.st_ino))
+                        )
+                    elif stat.S_ISREG(info.st_mode):
+                        collected.append(
+                            (True, name, (info.st_dev, info.st_ino))
+                        )
+                frame[5] = entries = collected
+
+            assert isinstance(entries, list)
+            index = indices[-1]
+            if index >= len(entries):
+                close_frame(frame)
+                frames.pop()
+                indices.pop()
+                continue
+
+            emit_file, name, child_identity = entries[index]
+            indices[-1] = index + 1
+            child = current_prefix + (name,)
+            if emit_file:
+                relative = "/".join(child)
+                found.append(relative)
+                found.identities[relative] = child_identity
+                continue
+
+            child_descriptor = _open_anchored_subdirectory(
+                current, (name,)
             )
-            if current < 0:
-                if strict and not (
-                    allow_missing_prefix and expected is None
-                ):
+            if child_descriptor < 0:
+                if strict:
                     raise RepositoryAccessError(
                         "cannot open repository subdirectory: path changed "
                         "or disappeared during collection"
                     )
                 continue
-        else:
-            current = root_descriptor
-        try:
-            try:
-                opened = os.fstat(current)
-            except OSError as error:
-                raise _repository_access_error(
-                    "cannot inspect repository directory", error
-                ) from error
-            if expected is not None and (
-                opened.st_dev,
-                opened.st_ino,
-            ) != expected:
-                if strict:
-                    raise RepositoryAccessError(
-                        "repository directory changed during collection"
-                    )
-                continue
-            if not stat.S_ISDIR(opened.st_mode):
-                if strict:
-                    raise RepositoryAccessError(
-                        "cannot collect repository entries: path is not a "
-                        "directory"
-                    )
-                continue
-            try:
-                names = sorted(os.listdir(current))
-            except OSError as error:
-                if (
-                    not strict
-                    and current_prefix
-                    and _is_transient_repository_error(error)
-                ):
-                    continue
-                raise _repository_access_error(
-                    "cannot list repository directory", error
-                ) from error
-
-            entries: list[
-                tuple[
-                    bool,
-                    tuple[str, ...],
-                    bool,
-                    Optional[tuple[int, int]],
+            frames.append(
+                [
+                    child_descriptor,
+                    True,
+                    child,
+                    current_skip_dirs,
+                    child_identity,
+                    None,
                 ]
-            ] = []
-            for name in names:
-                if current_skip_dirs and name in SKIP_DIRS:
-                    continue
-                try:
-                    info = os.stat(
-                        name, dir_fd=current, follow_symlinks=False
-                    )
-                except OSError as error:
-                    if (
-                        not strict
-                        and _is_transient_repository_error(error)
-                    ):
-                        continue
-                    raise _repository_access_error(
-                        "cannot inspect repository entry", error
-                    ) from error
-                child = current_prefix + (name,)
-                if stat.S_ISDIR(info.st_mode):
-                    entries.append(
-                        (
-                            False,
-                            child,
-                            current_skip_dirs,
-                            (info.st_dev, info.st_ino),
-                        )
-                    )
-                elif stat.S_ISREG(info.st_mode):
-                    entries.append(
-                        (
-                            True,
-                            child,
-                            current_skip_dirs,
-                            (info.st_dev, info.st_ino),
-                        )
-                    )
-        finally:
-            if current_prefix:
-                os.close(current)
-        pending.extend(reversed(entries))
+            )
+            indices.append(0)
+    finally:
+        for frame in reversed(frames):
+            close_frame(frame)
     return found
 
 
@@ -5311,12 +5369,9 @@ PYTHON_TEST_CONTENT = re.compile(
 )
 RUST_TEST_CONTENT = re.compile(r"\#\[test\]")
 GO_TEST_CONTENT = re.compile(
-    r"""(?mx)^[ \t]*func[ \t]+Test(?:
-        Main[ \t]*\([ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]+\*testing\.M[ \t]*\)
-        |
-        (?:[A-Z0-9_][A-Za-z0-9_]*)?[ \t]*\([ \t]*
+    r"""(?mx)^[ \t]*func[ \t]+Test(?:[A-Z0-9_][A-Za-z0-9_]*)[ \t]*\([ \t]*
         (?:[A-Za-z_][A-Za-z0-9_]*[ \t]+)?\*testing\.T[ \t]*\)
-    )"""
+    """
 )
 POWERSHELL_TEST_CONTENT = re.compile(
     r"(?im)(?:^|[;{}\r\n])[ \t]*((?:Describe|Context|It)\b)(?=[ \t]*\{)"
@@ -5328,48 +5383,70 @@ def _powershell_has_pester_tests(visible_code: str) -> bool:
     if not matches:
         return False
     stack: list[bool] = []
+    active_function_scopes = 0
     match_index = 0
     for index, character in enumerate(visible_code):
         if (
             match_index < len(matches)
             and index == matches[match_index].start(1)
         ):
-            if not any(stack):
+            if active_function_scopes == 0:
                 return True
             match_index += 1
         if character == "{":
             prefix = visible_code[max(0, index - 256) : index]
-            stack.append(
+            is_function = (
                 re.search(r"\bfunction\b[^{};]*$", prefix, re.IGNORECASE)
                 is not None
             )
+            stack.append(is_function)
+            if is_function:
+                active_function_scopes += 1
         elif character == "}" and stack:
-            stack.pop()
+            if stack.pop():
+                active_function_scopes -= 1
     return False
 
 
 def _javascript_has_runner_call(visible_code: str) -> bool:
+    matching_parens: dict[int, int] = {}
+    paren_stack: list[int] = []
+    for index, character in enumerate(visible_code):
+        if character == "(":
+            paren_stack.append(index)
+        elif character == ")" and paren_stack:
+            matching_parens[paren_stack.pop()] = index
+
+    length = len(visible_code)
     for match in JAVASCRIPT_TEST_STRUCTURE.finditer(visible_code):
         prefix = visible_code[max(0, match.start() - 16) : match.start()]
         if re.search(r"\bfunction[ \t]*$", prefix, re.IGNORECASE):
             continue
         opening = match.end() - 1
-        depth = 1
-        cursor = opening + 1
-        while cursor < len(visible_code) and depth:
-            character = visible_code[cursor]
-            if character == "(":
-                depth += 1
-            elif character == ")":
-                depth -= 1
-            cursor += 1
-        if depth:
+        closing = matching_parens.get(opening)
+        if closing is None:
             return True
-        tail = visible_code[cursor:].lstrip(" \t\r\n")
-        if tail.startswith("{"):
+        cursor = closing + 1
+        while cursor < length and visible_code[cursor] in " \t\r\n":
+            cursor += 1
+        if cursor < length and visible_code[cursor] == "{":
             continue
-        if re.match(r":[ \t]*[^\r\n;{]+(?:\{|;)", tail):
-            continue
+        if cursor < length and visible_code[cursor] == ":":
+            cursor += 1
+            while cursor < length and visible_code[cursor] in " \t":
+                cursor += 1
+            value_start = cursor
+            while (
+                cursor < length
+                and visible_code[cursor] not in "\r\n;{"
+            ):
+                cursor += 1
+            if (
+                cursor > value_start
+                and cursor < length
+                and visible_code[cursor] in "{;"
+            ):
+                continue
         return True
     return False
 
@@ -5466,7 +5543,7 @@ def _python_has_test_content(content: str) -> bool:
         return False
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("test"):
+            if node.name.startswith("test_"):
                 return True
     testcase_aliases: set[str] = set()
     unittest_modules: set[str] = set()
@@ -5488,39 +5565,55 @@ def _python_has_test_content(content: str) -> bool:
         if isinstance(node, ast.ClassDef)
     }
 
-    def has_test_method(node: ast.ClassDef) -> bool:
-        return any(
-            isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and statement.name.startswith("test")
+    children: dict[str, list[str]] = {}
+    testcase_roots: set[str] = set()
+    pytest_method_roots: set[str] = set()
+    unittest_method_roots: set[str] = set()
+    for name, node in classes.items():
+        own_methods = [
+            statement.name
             for statement in node.body
-        )
+            if isinstance(
+                statement, (ast.FunctionDef, ast.AsyncFunctionDef)
+            )
+        ]
+        if any(method.startswith("test_") for method in own_methods):
+            pytest_method_roots.add(name)
+        if any(method.startswith("test") for method in own_methods):
+            unittest_method_roots.add(name)
+        for base in node.bases:
+            if isinstance(base, ast.Name):
+                if base.id in testcase_aliases:
+                    testcase_roots.add(name)
+                parent = classes.get(base.id)
+                if parent is not None:
+                    children.setdefault(base.id, []).append(name)
+            elif (
+                isinstance(base, ast.Attribute)
+                and base.attr == "TestCase"
+                and isinstance(base.value, ast.Name)
+                and base.value.id in unittest_modules
+            ):
+                testcase_roots.add(name)
 
-    def is_testcase_class(node: ast.ClassDef) -> bool:
-        stack = [node]
-        seen = {node.name}
-        while stack:
-            current = stack.pop()
-            for base in current.bases:
-                if isinstance(base, ast.Name):
-                    if base.id in testcase_aliases:
-                        return True
-                    parent = classes.get(base.id)
-                    if parent is not None and base.id not in seen:
-                        seen.add(base.id)
-                        stack.append(parent)
-                elif (
-                    isinstance(base, ast.Attribute)
-                    and base.attr == "TestCase"
-                    and isinstance(base.value, ast.Name)
-                    and base.value.id in unittest_modules
-                ):
-                    return True
-        return False
+    def descendants(roots: set[str]) -> set[str]:
+        reached = set(roots)
+        pending = list(roots)
+        while pending:
+            current = pending.pop()
+            for child in children.get(current, ()):
+                if child not in reached:
+                    reached.add(child)
+                    pending.append(child)
+        return reached
 
-    for node in classes.values():
-        if not has_test_method(node):
-            continue
-        if node.name.startswith("Test") or is_testcase_class(node):
+    testcase_classes = descendants(testcase_roots)
+    pytest_method_classes = descendants(pytest_method_roots)
+    unittest_method_classes = descendants(unittest_method_roots)
+    for name, node in classes.items():
+        if name in testcase_classes and name in unittest_method_classes:
+            return True
+        if node.name.startswith("Test") and name in pytest_method_classes:
             return True
     return False
 
@@ -6433,6 +6526,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         if name.endswith((".cjs", ".js", ".jsx", ".mjs", ".ts", ".tsx")):
             return _javascript_has_test_content(visible_code)
         if name.endswith(".go"):
+            if not original_name.endswith("_test.go"):
+                return False
             return GO_TEST_CONTENT.search(visible_code) is not None
         if name.endswith(".ps1"):
             return (
@@ -8112,10 +8207,53 @@ def _visible_readme_evidence(
     return _masked_readme_code(text, format_hint)
 
 
+def _is_demo_evidence_url(raw: str) -> bool:
+    try:
+        parsed = urlsplit(raw)
+        host = (parsed.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if _is_badge_or_status_url(raw):
+        return False
+    if any(
+        _host_matches(host, suffix)
+        for suffix in ("github.com", "gitlab.com", "bitbucket.org")
+    ):
+        return False
+    path_segments = [
+        segment.lower()
+        for segment in parsed.path.split("/")
+        if segment
+    ]
+    if any(_host_matches(host, suffix) for suffix in MEDIA_HOSTS):
+        return True
+    if any(_host_matches(host, suffix) for suffix in HOSTING_HOSTS):
+        return True
+    if any(
+        URL_TOKEN_SEPARATOR.split(label).count("demo")
+        or URL_TOKEN_SEPARATOR.split(label).count("playground")
+        for label in host.split(".")
+    ):
+        return True
+    tokens = [
+        token
+        for part in path_segments
+        for token in URL_TOKEN_SEPARATOR.split(part.lower())
+        if token
+    ]
+    return "demo" in tokens or "playground" in tokens
+
+
 def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
     format_kind = format_hint or readme_format(None, text)
     visible = _visible_readme_evidence(text, format_kind)
     if format_kind != "rst":
+        for destination in _markdown_used_reference_destinations(visible):
+            if destination.lower().startswith(("http://", "https://")):
+                if _is_demo_evidence_url(destination):
+                    return True
         visible = _strip_rendered_reference_definitions(
             visible, format_kind
         )
@@ -8123,42 +8261,7 @@ def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
         r"""(?i)https?://[^\s<>"'`)\]]+""", visible
     ):
         raw = match.group(0).rstrip(".,;:!?")
-        try:
-            parsed = urlsplit(raw)
-            host = (parsed.hostname or "").rstrip(".").lower()
-        except ValueError:
-            continue
-        if not host:
-            continue
-        if _is_badge_or_status_url(raw):
-            continue
-        if any(
-            _host_matches(host, suffix)
-            for suffix in ("github.com", "gitlab.com", "bitbucket.org")
-        ):
-            continue
-        path_segments = [
-            segment.lower()
-            for segment in parsed.path.split("/")
-            if segment
-        ]
-        if any(_host_matches(host, suffix) for suffix in MEDIA_HOSTS):
-            return True
-        if any(_host_matches(host, suffix) for suffix in HOSTING_HOSTS):
-            return True
-        if any(
-            URL_TOKEN_SEPARATOR.split(label).count("demo")
-            or URL_TOKEN_SEPARATOR.split(label).count("playground")
-            for label in host.split(".")
-        ):
-            return True
-        tokens = [
-            token
-            for part in path_segments
-            for token in URL_TOKEN_SEPARATOR.split(part.lower())
-            if token
-        ]
-        if "demo" in tokens or "playground" in tokens:
+        if _is_demo_evidence_url(raw):
             return True
     return False
 
@@ -8231,6 +8334,10 @@ MARKDOWN_REFERENCE_DEFINITION = re.compile(
 )
 MARKDOWN_REFERENCE_IMAGE = re.compile(
     r"!\[([^\[\]\r\n]*)\](?:\[([^\[\]\r\n]*)\])?(?![(\[])"
+)
+MARKDOWN_REFERENCE_LINK = re.compile(
+    r"(?<!!)(?<!\\)\[([^\[\]\r\n]+)\]"
+    r"(?:\[([^\[\]\r\n]*)\])?(?![(\[])"
 )
 PROOF_MEDIA_EXTENSIONS = (
     ".png",
@@ -8306,6 +8413,28 @@ def _markdown_reference_destinations(visible: str) -> dict[str, str]:
             continue
         destinations[label] = match.group(2) or match.group(3)
     return destinations
+
+
+def _markdown_used_reference_destinations(visible: str) -> list[str]:
+    definitions = _markdown_reference_destinations(visible)
+    if not definitions:
+        return []
+    without_definitions = MARKDOWN_REFERENCE_DEFINITION.sub(
+        lambda match: _mask_source_chunk(match.group(0)), visible
+    )
+    used: list[str] = []
+    for match in MARKDOWN_REFERENCE_LINK.finditer(without_definitions):
+        text_label, reference_label = match.groups()
+        label = (
+            reference_label
+            if reference_label is not None and reference_label.strip()
+            else text_label
+        )
+        normalized = re.sub(r"\s+", " ", label).strip().casefold()
+        destination = definitions.get(normalized)
+        if destination is not None:
+            used.append(destination)
+    return used
 
 
 def has_non_badge_visual(
@@ -8977,128 +9106,33 @@ def first_runnable_command(
     return None
 
 
-def _first_runnable_command_with_context(
+def _has_runnable_command(
     blocks: Iterable[Union[str, tuple[str, str]]],
-    credential_context: Iterable[Union[str, tuple[str, str]]] = (),
-    redact_output: bool = True,
-) -> Optional[str]:
-    def normalized_entries(
-        items: Iterable[Union[str, tuple[str, str]]],
-    ) -> list[tuple[Optional[str], str]]:
-        result: list[tuple[Optional[str], str]] = []
-        for block in items:
-            if isinstance(block, tuple):
-                result.append((block[0], block[1]))
-            else:
-                result.append((None, block))
-        return result
-
-    entries = normalized_entries(blocks)
-
-    def find_candidate(
-        language: Optional[str], body: str
-    ) -> Optional[str]:
-        if language == INLINE_CODE_LANGUAGE:
-            return _inline_command_candidate(body)
-        if language is None or language in PERMISSIVE_SHELL_LANGS:
-            found = command_line(body, require_known_command=False)
+) -> bool:
+    entries: list[tuple[Optional[str], str]] = []
+    for block in blocks:
+        if isinstance(block, tuple):
+            entries.append((block[0], block[1]))
         else:
-            found = command_line(
-                body, require_known_command=False, prompt_only=True
-            )
-        return "[REDACTED]" if found and language == "cmd" else found
+            entries.append((None, block))
 
-    detected: Optional[tuple[int, str, str]] = None
-    for index, (language, body) in enumerate(entries):
+    for language, body in entries:
         if language == INLINE_CODE_LANGUAGE:
             continue
-        found = command_line(body, require_known_command=True)
-        if found:
-            detected = (
-                index,
-                body,
-                "[REDACTED]" if language == "cmd" else found,
-            )
-            break
-    if detected is None:
-        for index, (language, body) in enumerate(entries):
-            found = find_candidate(language, body)
-            if found:
-                detected = (index, body, found)
-                break
-    if detected is None:
-        return None
-    if not redact_output:
-        return "[detected]"
-    context_entries = normalized_entries(credential_context)
-
-    normalized_bodies = [
-        body.replace("\r\n", "\n").replace("\r", "\n")
-        for _, body in [*entries, *context_entries]
-    ]
-    if not normalized_bodies:
-        return None
-    block_digest = hashlib.sha256(
-        "\n".join(normalized_bodies).encode("utf-8", "surrogatepass")
-    ).hexdigest()[:16]
-    boundary_line = f"# LOGICAL_SHELL_BLOCK_BOUNDARY_{block_digest}"
-    while any(boundary_line in body for body in normalized_bodies):
-        boundary_line += "_"
-    boundary = "\n" + boundary_line + "\n"
-    combined = boundary.join(normalized_bodies)
-    redacted_combined = _redact_command_credentials(combined)
-    if redacted_combined == "[REDACTED]":
-        redacted_bodies = ["[REDACTED]"] * len(normalized_bodies)
-    else:
-        redacted_normalized = (
-            redacted_combined.replace("\r\n", "\n").replace("\r", "\n")
-        )
-        chunks = redacted_normalized.split(boundary)
-        if len(chunks) == len(normalized_bodies):
-            redacted_bodies = chunks
-        else:
-            redacted_bodies = ["[REDACTED]"] * len(normalized_bodies)
-    redacted_target_bodies = redacted_bodies[: len(entries)]
-
-    def redact_candidate(
-        body: str, redacted_body: str, candidate: str
-    ) -> str:
-        logical_lines = _shell_continuation_lines(body)
-        candidate_index = None
-        for index, raw_line in enumerate(logical_lines):
-            line = raw_line.strip()
-            if not line or line.startswith(("#", "//")):
-                continue
-            line = re.sub(r"^(?:\$\s+|>\s+)", "", line)
-            if line == candidate:
-                candidate_index = index
-                break
-        if candidate_index is None:
-            return "[REDACTED]"
-
-        prefix = "".join(
-            line + "\n" for line in logical_lines[:candidate_index]
-        )
-        redacted = redacted_body
-        if redacted == "[REDACTED]":
-            return redacted
-
-        prefix_newlines = prefix.count("\n")
-        normalized_body = body.replace("\r\n", "\n").replace("\r", "\n")
-        if redacted.count("\n") != normalized_body.count("\n"):
-            return redacted.strip()
-        candidate_newlines = logical_lines[candidate_index].count("\n")
-        lines = redacted.split("\n")
-        candidate_end = prefix_newlines + candidate_newlines + 1
-        if candidate_end > len(lines):
-            return redacted.strip()
-        candidate_text = "\n".join(
-            lines[prefix_newlines:candidate_end]
-        ).strip()
-        return re.sub(r"^(?:\$\s+|>\s+)", "", candidate_text)
-
-    index, body, found = detected
-    return redact_candidate(body, redacted_target_bodies[index], found)
+        if command_line(body, require_known_command=True):
+            return True
+    for language, body in entries:
+        if language == INLINE_CODE_LANGUAGE:
+            if _inline_command_candidate(body):
+                return True
+        elif language is None or language in PERMISSIVE_SHELL_LANGS:
+            if command_line(body, require_known_command=False):
+                return True
+        elif command_line(
+            body, require_known_command=False, prompt_only=True
+        ):
+            return True
+    return False
 
 
 TEST_COMMAND_HEADS = {
@@ -9775,14 +9809,8 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
     # 3. Obvious quickstart (8)
     quick_heading = quick_sections[0][0] if quick_sections else None
     quick_runnable = None
-    quick_command = None
     for heading, blocks_in_section in quick_block_sections:
-        candidate_command = _first_runnable_command_with_context(
-            blocks_in_section,
-            redact_output=False,
-        )
-        if candidate_command:
-            quick_command = candidate_command
+        if _has_runnable_command(blocks_in_section):
             quick_heading = heading
             quick_runnable = True
             break
@@ -9816,12 +9844,11 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         (language, body)
         for _, _, language, body in inline_context
     ]
-    runnable_command = _first_runnable_command_with_context(
-        [*shell_blocks, *inline_runnable_blocks],
-        redact_output=False,
+    runnable_command = _has_runnable_command(
+        [*shell_blocks, *inline_runnable_blocks]
     )
-    if runnable_command is None and quick_command is not None:
-        runnable_command = quick_command
+    if not runnable_command and quick_runnable:
+        runnable_command = True
     examples_file = first_match(files, lambda p: p.lower().startswith(("examples/", "example/", "samples/")) and not p.endswith("/"))
     if runnable_command:
         add(
@@ -10140,7 +10167,9 @@ def write_github_metadata(report: dict, summary: bool, output: bool) -> Optional
             with open(summary_path, "a", encoding="utf-8") as handle:
                 handle.write(to_markdown({**report, "target": "."}))
         except OSError as error:
-            return f"cannot write GitHub step summary: {error}"
+            return sanitize_evidence(
+                f"cannot write GitHub step summary: {error}", 500
+            )
     if output:
         output_path = os.environ.get("GITHUB_OUTPUT")
         if not output_path:
@@ -10149,7 +10178,9 @@ def write_github_metadata(report: dict, summary: bool, output: bool) -> Optional
             with open(output_path, "a", encoding="utf-8") as handle:
                 handle.write(f"score={report['score']}\nverdict={report['verdict']}\n")
         except OSError as error:
-            return f"cannot write GitHub output: {error}"
+            return sanitize_evidence(
+                f"cannot write GitHub output: {error}", 500
+            )
     return None
 
 
@@ -10169,7 +10200,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     root = Path(args.path).expanduser().resolve()
     if not root.is_dir():
-        message = strip_control_characters(root).replace(
+        message = sanitize_evidence(str(root), 500).replace(
             "::", r"\u003a\u003a"
         )
         print(
@@ -10191,7 +10222,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     integration_error = write_github_metadata(report, args.github_summary, args.github_output)
     if integration_error:
-        print(f"error: {integration_error}", file=sys.stderr)
+        message = sanitize_evidence(integration_error, 500).replace(
+            "::", r"\u003a\u003a"
+        )
+        print(f"error: {message}", file=sys.stderr)
         return 2
     visible_report = {**report, "target": "."} if args.github_summary else report
     if args.json:
