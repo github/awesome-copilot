@@ -33,7 +33,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.43"
+VERSION = "0.4.44"
 MAX_TEXT_BYTES = 512_000
 MAX_OPEN_TRAVERSAL_DESCRIPTORS = 16
 MAX_TRAVERSAL_REOPEN_COMPONENTS = 65_536
@@ -5282,6 +5282,10 @@ def strip_control_characters(value: object) -> str:
 
 
 def sanitize_evidence(text: object, limit: int = 140) -> str:
+    # Evidence also includes repository paths, scan targets, and OSError text.
+    # Those untrusted values can contain shell-shaped credentials, so redaction
+    # must understand command syntax even though README command text is not
+    # emitted directly.
     value = "\n".join(_shell_continuation_lines(str(text)))
     value = CONTROL_CHARACTERS_PRESERVING_NEWLINES.sub(" ", value)
     try:
@@ -5457,17 +5461,9 @@ TEST_CONTENT = re.compile(
 JAVASCRIPT_TEST_STRUCTURE = re.compile(
     r"(?<![.\w$])(?:describe|it|test)(?![\w$])"
 )
-JAVASCRIPT_FUNCTION_KEYWORD = re.compile(
-    r"\bfunction(?:\s*\*)?[^{};]*$"
-)
-JAVASCRIPT_METHOD_OPENING = re.compile(
-    r"""(?:^|[;{}])[ \t\r\n]*
-        (?:(?:async|static|get|set)[ \t\r\n]+)*
-        \*?[ \t\r\n]*
-        ([A-Za-z_$][A-Za-z0-9_$]*|\[[^\[\]]+\])
-        [ \t\r\n]*\([^{};]*\)[ \t\r\n]*
-        (?::[^{};]*)?$""",
-    re.VERBOSE,
+JAVASCRIPT_FUNCTION_KEYWORD = re.compile(r"\bfunction[ \t]*$")
+JAVASCRIPT_FUNCTION_KEYWORD_START = re.compile(
+    r"(?<![A-Za-z0-9_$.])function(?![A-Za-z0-9_$])"
 )
 JAVASCRIPT_CONTROL_KEYWORDS = {
     "catch",
@@ -5493,23 +5489,291 @@ RUST_TEST_CONTENT = re.compile(
     re.DOTALL | re.VERBOSE,
 )
 GO_TEST_CONTENT = re.compile(
-    r"""(?mx)^[ \t]*func[ \t]+Test(?:[A-Z0-9_][A-Za-z0-9_]*)[ \t]*\([ \t]*
+    r"""(?mx)^[ \t]*func[ \t]+Test(?:[A-Z0-9_][A-Za-z0-9_]*)?[ \t]*\([ \t]*
         (?:[A-Za-z_][A-Za-z0-9_]*[ \t]+)?\*testing\.T[ \t]*\)
     """
 )
 POWERSHELL_TEST_CONTENT = re.compile(
     r"(?im)(?:^|[;{}\r\n])[ \t]*((?:Describe|Context|It)\b)(?=[ \t]*\{)"
 )
+POWERSHELL_FUNCTION_KEYWORD = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.])function(?![A-Za-z0-9_])"
+)
+
+
+def _matching_parentheses(text: str) -> dict[int, int]:
+    matching: dict[int, int] = {}
+    stack: list[int] = []
+    for index, character in enumerate(text):
+        if character == "(":
+            stack.append(index)
+        elif character == ")" and stack:
+            matching[stack.pop()] = index
+    return matching
+
+
+def _javascript_scope_opening_braces(
+    visible_code: str, matching_parens: dict[int, int]
+) -> set[int]:
+    scopes: set[int] = set()
+    length = len(visible_code)
+
+    def skip_whitespace(cursor: int, limit: int = length) -> int:
+        while cursor < limit and visible_code[cursor] in " \t\r\n":
+            cursor += 1
+        return cursor
+
+    next_body_delimiter = array("i", [length]) * (length + 1)
+    nearest = length
+    for index in range(length - 1, -1, -1):
+        if visible_code[index] in "{;":
+            nearest = index
+        next_body_delimiter[index] = nearest
+
+    function_keywords = list(
+        JAVASCRIPT_FUNCTION_KEYWORD_START.finditer(visible_code)
+    )
+    keyword_starts = {match.start() for match in function_keywords}
+    next_keyword_start = array("i", [length]) * (length + 1)
+    nearest_keyword = length
+    for index in range(length - 1, -1, -1):
+        if index in keyword_starts:
+            nearest_keyword = index
+        next_keyword_start[index] = nearest_keyword
+
+    type_prefix_tokens = {
+        "asserts",
+        "extends",
+        "infer",
+        "is",
+        "keyof",
+        "readonly",
+        "typeof",
+    }
+
+    def identifier_character(character: str) -> bool:
+        return character.isalnum() or character in "_$"
+
+    def matching_angle_end(opening: int, limit: int) -> Optional[int]:
+        depth = 0
+        cursor = opening
+        while cursor < limit:
+            character = visible_code[cursor]
+            if character == "<":
+                depth += 1
+            elif (
+                character == ">"
+                and (cursor == opening or visible_code[cursor - 1] != "=")
+            ):
+                depth -= 1
+                if depth == 0:
+                    return cursor
+            cursor += 1
+        return None
+
+    def body_after_parameters(closing: int, limit: int) -> Optional[int]:
+        cursor = skip_whitespace(closing + 1, limit)
+        if cursor >= limit:
+            return None
+        if visible_code[cursor] == "{":
+            return cursor
+        if visible_code[cursor] != ":":
+            return None
+        cursor = skip_whitespace(cursor + 1, limit)
+        type_brace_depth = 0
+        bracket_depth = 0
+        angle_depth = 0
+        last_significant = ":"
+        while cursor < limit:
+            character = visible_code[cursor]
+            if character in " \t\r\n":
+                cursor += 1
+                continue
+            if character == "(":
+                closing_paren = matching_parens.get(cursor)
+                if closing_paren is None or closing_paren >= limit:
+                    return None
+                cursor = closing_paren + 1
+                last_significant = ")"
+                continue
+            if character == "<":
+                angle_depth += 1
+                last_significant = "<"
+                cursor += 1
+                continue
+            if character == ">" and not (
+                cursor > 0 and visible_code[cursor - 1] == "="
+            ):
+                if angle_depth:
+                    angle_depth -= 1
+                last_significant = ">"
+                cursor += 1
+                continue
+            if character == "[":
+                bracket_depth += 1
+                last_significant = "["
+                cursor += 1
+                continue
+            if character == "]" and bracket_depth:
+                bracket_depth -= 1
+                last_significant = "]"
+                cursor += 1
+                continue
+            if character == "=" and visible_code.startswith("=>", cursor):
+                cursor += 2
+                last_significant = "="
+                continue
+            if character == "{":
+                if (
+                    type_brace_depth
+                    or bracket_depth
+                    or angle_depth
+                    or last_significant in ":|&=<,?"
+                    or last_significant in type_prefix_tokens
+                ):
+                    type_brace_depth += 1
+                    last_significant = "{"
+                else:
+                    return cursor
+                cursor += 1
+                continue
+            if character == "}":
+                if not type_brace_depth:
+                    return None
+                type_brace_depth -= 1
+                last_significant = "type"
+                cursor += 1
+                continue
+            if character == ";" and not (
+                type_brace_depth or bracket_depth or angle_depth
+            ):
+                return None
+            if identifier_character(character):
+                end = cursor + 1
+                while (
+                    end < limit
+                    and identifier_character(visible_code[end])
+                ):
+                    end += 1
+                word = visible_code[cursor:end]
+                last_significant = (
+                    word if word in type_prefix_tokens else "type"
+                )
+                cursor = end
+                continue
+            last_significant = character
+            cursor += 1
+        return None
+
+    for match in function_keywords:
+        prefix_limit = next_keyword_start[match.end()]
+        cursor = skip_whitespace(match.end(), prefix_limit)
+        if cursor < prefix_limit and visible_code[cursor] == "*":
+            cursor = skip_whitespace(cursor + 1, prefix_limit)
+        if (
+            cursor < prefix_limit
+            and (
+                visible_code[cursor].isalpha()
+                or visible_code[cursor] in "_$"
+            )
+        ):
+            cursor += 1
+            while (
+                cursor < prefix_limit
+                and identifier_character(visible_code[cursor])
+            ):
+                cursor += 1
+            cursor = skip_whitespace(cursor, prefix_limit)
+        if cursor < prefix_limit and visible_code[cursor] == "<":
+            angle_end = matching_angle_end(cursor, prefix_limit)
+            if angle_end is None:
+                continue
+            cursor = skip_whitespace(angle_end + 1, prefix_limit)
+        if cursor >= prefix_limit or visible_code[cursor] != "(":
+            continue
+        closing = matching_parens.get(cursor)
+        if closing is None:
+            continue
+        body = body_after_parameters(
+            closing, next_keyword_start[closing + 1]
+        )
+        if body is not None:
+            scopes.add(body)
+
+    for opening, closing in matching_parens.items():
+        cursor = skip_whitespace(closing + 1)
+        if cursor < length and visible_code[cursor] == "{":
+            body = cursor
+        elif cursor < length and visible_code[cursor] == ":":
+            delimiter = next_body_delimiter[cursor + 1]
+            if (
+                delimiter < length
+                and visible_code[delimiter] == "{"
+            ):
+                body = delimiter
+            else:
+                continue
+        else:
+            continue
+        name_cursor = opening - 1
+        while name_cursor >= 0 and visible_code[name_cursor] in " \t\r\n":
+            name_cursor -= 1
+        if name_cursor < 0:
+            continue
+        if visible_code[name_cursor] == "]":
+            scopes.add(body)
+            continue
+        name_end = name_cursor + 1
+        while name_cursor >= 0 and (
+            visible_code[name_cursor].isalnum()
+            or visible_code[name_cursor] in "_$"
+        ):
+            name_cursor -= 1
+        name = visible_code[name_cursor + 1 : name_end]
+        if not name or name in JAVASCRIPT_CONTROL_KEYWORDS:
+            continue
+        if name == "await":
+            before = name_cursor
+            while before >= 0 and visible_code[before] in " \t\r\n":
+                before -= 1
+            keyword_end = before + 1
+            while before >= 0 and (
+                visible_code[before].isalnum()
+                or visible_code[before] in "_$"
+            ):
+                before -= 1
+            if visible_code[before + 1 : keyword_end] in (
+                JAVASCRIPT_CONTROL_KEYWORDS
+            ):
+                continue
+        scopes.add(body)
+    return scopes
 
 
 def _powershell_has_pester_tests(visible_code: str) -> bool:
     matches = list(POWERSHELL_TEST_CONTENT.finditer(visible_code))
     if not matches:
         return False
+    function_matches = list(
+        POWERSHELL_FUNCTION_KEYWORD.finditer(visible_code)
+    )
+    function_index = 0
+    pending_function = False
+    function_has_params = False
+    function_param_depth = -1
+    paren_depth = 0
     stack: list[bool] = []
     active_function_scopes = 0
     match_index = 0
     for index, character in enumerate(visible_code):
+        if (
+            function_index < len(function_matches)
+            and index == function_matches[function_index].start()
+        ):
+            pending_function = True
+            function_has_params = False
+            function_param_depth = -1
+            function_index += 1
         if (
             match_index < len(matches)
             and index == matches[match_index].start(1)
@@ -5517,12 +5781,29 @@ def _powershell_has_pester_tests(visible_code: str) -> bool:
             if active_function_scopes == 0:
                 return True
             match_index += 1
-        if character == "{":
-            prefix = visible_code[max(0, index - 256) : index]
-            is_function = (
-                re.search(r"\bfunction\b[^{};]*$", prefix, re.IGNORECASE)
-                is not None
+        if (
+            character == ";"
+            and pending_function
+            and (
+                not function_has_params
+                or paren_depth < function_param_depth
             )
+        ):
+            pending_function = False
+        elif character == "(":
+            if pending_function and not function_has_params:
+                function_has_params = True
+                function_param_depth = paren_depth + 1
+            paren_depth += 1
+        elif character == ")" and paren_depth:
+            paren_depth -= 1
+        if character == "{":
+            is_function = pending_function and (
+                not function_has_params
+                or paren_depth < function_param_depth
+            )
+            if is_function:
+                pending_function = False
             stack.append(is_function)
             if is_function:
                 active_function_scopes += 1
@@ -5532,16 +5813,17 @@ def _powershell_has_pester_tests(visible_code: str) -> bool:
     return False
 
 
-def _javascript_has_runner_call(visible_code: str) -> bool:
-    matching_parens: dict[int, int] = {}
-    paren_stack: list[int] = []
-    for index, character in enumerate(visible_code):
-        if character == "(":
-            paren_stack.append(index)
-        elif character == ")" and paren_stack:
-            matching_parens[paren_stack.pop()] = index
+def _javascript_has_runner_call(
+    visible_code: str,
+    matching_parens: Optional[dict[int, int]] = None,
+) -> bool:
+    if matching_parens is None:
+        matching_parens = _matching_parentheses(visible_code)
 
     length = len(visible_code)
+    function_braces = _javascript_scope_opening_braces(
+        visible_code, matching_parens
+    )
     next_delimiter = array("i", [length]) * (length + 1)
     nearest_delimiter = length
     for index in range(length - 1, -1, -1):
@@ -5653,18 +5935,7 @@ def _javascript_has_runner_call(visible_code: str) -> bool:
             while block_arrows and block_arrows[-1] == depths:
                 block_arrows.pop()
                 is_arrow = True
-            prefix = visible_code[max(0, index - 256) : index]
-            is_function = (
-                is_arrow
-                or JAVASCRIPT_FUNCTION_KEYWORD.search(prefix) is not None
-            )
-            if not is_function:
-                method = JAVASCRIPT_METHOD_OPENING.search(prefix)
-                if (
-                    method is not None
-                    and method.group(1) not in JAVASCRIPT_CONTROL_KEYWORDS
-                ):
-                    is_function = True
+            is_function = is_arrow or index in function_braces
             function_blocks.append(is_function)
             if is_function:
                 active_function_blocks += 1
@@ -5713,7 +5984,8 @@ def _javascript_has_runner_call(visible_code: str) -> bool:
 
 
 def _javascript_has_test_content(visible_code: str) -> bool:
-    if _javascript_has_runner_call(visible_code):
+    matching_parens = _matching_parentheses(visible_code)
+    if _javascript_has_runner_call(visible_code, matching_parens):
         return True
     candidates = list(JAVASCRIPT_TEST_ASSERTION.finditer(visible_code))
     if not candidates:
@@ -5732,6 +6004,7 @@ def _javascript_has_test_content(visible_code: str) -> bool:
             if (
                 brace_depth == 0
                 and not arrow_depths
+                and matching_parens.get(candidate.end() - 1) is not None
                 and re.search(
                     r"\bfunction[ \t]*$",
                     visible_code[max(0, index - 32) : index],
@@ -7116,10 +7389,21 @@ def _top_level_yaml_body_is_nonempty_list(text: str) -> bool:
             if closing < 0:
                 return False
             inner = raw[1:closing].strip()
-            return bool(inner and not inner.startswith("#"))
+            return (
+                re.search(
+                    r"""(?ix)(?<![A-Za-z0-9_-])type
+                    [ \t]*:[ \t]*
+                    ["']?(?:markdown|textarea|input|dropdown|checkboxes)
+                    ["']?(?![A-Za-z0-9_-])""",
+                    inner,
+                )
+                is not None
+            )
         if raw and not raw.startswith("#"):
             return False
         cursor = index + 1
+        current_dash_indent: Optional[int] = None
+        current_entry_usable = False
         while cursor < len(lines):
             candidate = lines[cursor]
             stripped = candidate.strip()
@@ -7128,12 +7412,43 @@ def _top_level_yaml_body_is_nonempty_list(text: str) -> bool:
                 continue
             if not candidate[0].isspace() and not candidate.startswith("-"):
                 return False
-            if re.match(r"^[ \t]*-(?:[ \t]+|$)", candidate):
-                return True
             if not candidate[0].isspace():
                 return False
+            expanded = candidate.expandtabs(8)
+            indent = len(expanded) - len(expanded.lstrip(" "))
+            dash = re.match(r"^[ \t]*-(?:[ \t]+(.*)|[ \t]*)$", candidate)
+            if dash is not None and (
+                current_dash_indent is None
+                or indent <= current_dash_indent
+            ):
+                if current_entry_usable:
+                    return True
+                current_dash_indent = indent
+                current_entry_usable = (
+                    re.search(
+                        r"""(?ix)(?<![A-Za-z0-9_-])type
+                        [ \t]*:[ \t]*
+                        ["']?(?:markdown|textarea|input|dropdown|checkboxes)
+                        ["']?(?![A-Za-z0-9_-])""",
+                        dash.group(1) or "",
+                    )
+                    is not None
+                )
+            elif (
+                current_dash_indent is not None
+                and indent > current_dash_indent
+                and not current_entry_usable
+                and re.search(
+                    r"""(?ix)^[ \t]*type[ \t]*:[ \t]*
+                        ["']?(?:markdown|textarea|input|dropdown|checkboxes)
+                        ["']?(?![A-Za-z0-9_-])""",
+                    candidate,
+                )
+                is not None
+            ):
+                current_entry_usable = True
             cursor += 1
-        return False
+        return current_entry_usable
     return False
 
 
@@ -7527,7 +7842,7 @@ RST_ANONYMOUS_TARGET_DEFINITION = re.compile(
 )
 RST_REFERENCE_LINK = re.compile(
     r"`(?P<phrase>[^`\r\n]+)`(?P<phrase_under>_+)"
-    r"|(?<![A-Za-z0-9_\\/:-])"
+    r"|(?<![A-Za-z0-9_\\/.:-])"
     r"(?P<simple>[A-Za-z0-9]+(?:[-.][A-Za-z0-9]+)*)"
     r"(?P<simple_under>__?)(?![A-Za-z0-9_])"
 )
@@ -7568,14 +7883,12 @@ MARKDOWN_INLINE_IMAGE_OPEN = re.compile(
 )
 
 
+LINE_BREAK = re.compile(r"[\r\n]")
+
+
 def _line_end(text: str, start: int) -> int:
-    newline = text.find("\n", start)
-    carriage = text.find("\r", start)
-    if newline < 0:
-        return len(text) if carriage < 0 else carriage
-    if carriage < 0:
-        return newline
-    return min(newline, carriage)
+    match = LINE_BREAK.search(text, start)
+    return len(text) if match is None else match.start()
 
 
 def _markdown_inline_image_destinations(
@@ -8667,42 +8980,51 @@ def _host_matches(host: str, suffix: str) -> bool:
     return host == suffix or host.endswith("." + suffix)
 
 
-def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
-    lowered_marker = marker.lower()
-    explicit_evidence = any(
-        word in lowered_marker
-        for word in (
-            "product screenshot",
-            "product visual",
-            "real output",
-            "actual output",
-            "actual product",
-        )
+VISUAL_EXPLICIT_EVIDENCE = (
+    "product screenshot",
+    "product visual",
+    "real output",
+    "actual output",
+    "actual product",
+)
+VISUAL_BADGE_MARKERS = (
+    "badge",
+    "shield",
+    "build status",
+    "build-status",
+    "pipeline status",
+    "pipeline-status",
+    "ci status",
+    "ci-status",
+    "coverage",
+    "logo",
+    "avatar",
+    "contributor",
+)
+
+
+def _visual_marker_classification(marker: str) -> tuple[bool, bool]:
+    lowered = marker.lower()
+    explicit = any(
+        word in lowered for word in VISUAL_EXPLICIT_EVIDENCE
     )
-    if any(
-        word in lowered_marker
-        for word in (
-            "badge",
-            "shield",
-            "build status",
-            "build-status",
-            "pipeline status",
-            "pipeline-status",
-            "ci status",
-            "ci-status",
-            "coverage",
-        )
-    ) and not explicit_evidence:
-        return True
-    if not explicit_evidence and any(
-        word in lowered_marker
-        for word in (
-            "logo",
-            "avatar",
-            "contributor",
-        )
+    disallowed = any(
+        word in lowered for word in VISUAL_BADGE_MARKERS
+    )
+    return explicit, disallowed and not explicit
+
+
+def _is_badge_or_status_url(url: str, marker: str = "") -> bool:
+    marker_explicit, marker_bad = _visual_marker_classification(marker)
+    url_explicit, url_bad = _visual_marker_classification(url)
+    if (marker_bad or url_bad) and not (
+        marker_explicit or url_explicit
     ):
         return True
+    return _url_has_badge_or_status(url)
+
+
+def _url_has_badge_or_status(url: str) -> bool:
     try:
         parsed = urlsplit(url.strip())
         host = (parsed.hostname or "").rstrip(".").lower()
@@ -9018,21 +9340,38 @@ def _rst_used_reference_destinations(visible: str) -> list[str]:
         for line in visible.split("\n")
     )
 
+    resolved_targets: dict[str, str] = {}
+
     def resolve_indirect(destination: str) -> str:
         current = destination
+        if not current.endswith("_") or re.match(r"(?i)^https?://", current):
+            return current
+        normalized = _normalize_rst_target(current.rstrip("_"))
+        pending: list[str] = []
         visited: set[str] = set()
-        while current.endswith("_") and not re.match(
-            r"(?i)^https?://", current
-        ):
-            normalized = _normalize_rst_target(current.rstrip("_"))
+        resolved = ""
+        while True:
+            cached = resolved_targets.get(normalized)
+            if cached is not None:
+                resolved = cached
+                break
             if not normalized or normalized in visited:
                 break
             visited.add(normalized)
+            pending.append(normalized)
             target = named.get(normalized)
             if target is None:
                 break
             current = target
-        return current
+            if not current.endswith("_") or re.match(
+                r"(?i)^https?://", current
+            ):
+                resolved = current
+                break
+            normalized = _normalize_rst_target(current.rstrip("_"))
+        for label in pending:
+            resolved_targets[label] = resolved
+        return resolved
 
     used: list[str] = []
     anonymous_index = 0
@@ -9072,8 +9411,13 @@ def has_non_badge_visual(
     format_hint: Optional[str] = None,
 ) -> bool:
     local_files = set(files)
-    visible = _visible_readme_evidence(text, format_hint)
-    reference_destinations = _markdown_reference_destinations(visible)
+    format_kind = format_hint or readme_format(None, text)
+    visible = _visible_readme_evidence(text, format_kind)
+    reference_destinations = (
+        _markdown_reference_destinations(visible)
+        if format_kind == "markdown"
+        else {}
+    )
 
     def usable(url: str) -> bool:
         trimmed = url.strip().split("#", 1)[0].split("?", 1)[0]
@@ -9113,71 +9457,107 @@ def has_non_badge_visual(
             and relative in local_files
         )
 
-    for alt, url in _markdown_inline_image_destinations(visible):
-        decoded_url = html.unescape(url)
-        marker = alt + " " + decoded_url
-        if not _is_badge_or_status_url(decoded_url, marker) and usable(
-            decoded_url
-        ):
-            return True
-    for match in MARKDOWN_REFERENCE_IMAGE.finditer(visible):
-        alt, explicit_label = match.groups()
-        label = explicit_label if explicit_label else alt
-        normalized = re.sub(r"\s+", " ", label).strip().casefold()
-        url = reference_destinations.get(normalized)
-        if url is None:
-            continue
-        decoded_url = html.unescape(url)
-        marker = f"{alt} {label} {decoded_url}"
-        if not _is_badge_or_status_url(
-            decoded_url, marker
-        ) and usable(decoded_url):
-            return True
-    for tag in re.findall(
-        r"<img\b[^<>]*>", visible, flags=re.IGNORECASE
-    ):
-        source = re.search(
-            r"""(?<![A-Za-z0-9_:\-])src(?![A-Za-z0-9_:\-])"""
-            r"""[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""",
-            tag,
-            flags=re.IGNORECASE,
-        )
-        if not source:
-            continue
-        url = next(group for group in source.groups() if group is not None)
-        decoded_url = html.unescape(url)
-        alt_match = re.search(
-            r"""(?<![A-Za-z0-9_:\-])alt(?![A-Za-z0-9_:\-])"""
-            r"""[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
-            tag,
-            flags=re.IGNORECASE,
-        )
-        alt = (
-            next(
-                (
-                    group
-                    for group in alt_match.groups()
-                    if group is not None
-                ),
-                "",
+    if format_kind == "markdown":
+        for alt, url in _markdown_inline_image_destinations(visible):
+            decoded_url = html.unescape(url)
+            marker = alt + " " + decoded_url
+            if not _is_badge_or_status_url(decoded_url, marker) and usable(
+                decoded_url
+            ):
+                return True
+        reference_cache: dict[
+            str, tuple[str, bool, bool, bool, bool]
+        ] = {}
+        for match in MARKDOWN_REFERENCE_IMAGE.finditer(visible):
+            alt, explicit_label = match.groups()
+            label = explicit_label if explicit_label else alt
+            normalized = re.sub(r"\s+", " ", label).strip().casefold()
+            url = reference_destinations.get(normalized)
+            if url is None:
+                continue
+            cached = reference_cache.get(normalized)
+            if cached is None:
+                decoded_url = html.unescape(url)
+                url_explicit, url_bad = _visual_marker_classification(
+                    decoded_url
+                )
+                cached = (
+                    decoded_url,
+                    usable(decoded_url),
+                    url_explicit,
+                    url_bad,
+                    _url_has_badge_or_status(decoded_url),
+                )
+                reference_cache[normalized] = cached
+            (
+                _,
+                destination_usable,
+                url_explicit,
+                url_bad,
+                structurally_bad,
+            ) = cached
+            marker = f"{alt} {label}"
+            marker_explicit, marker_bad = _visual_marker_classification(
+                marker
             )
-            if alt_match
-            else ""
-        )
-        if (
-            not _is_badge_or_status_url(
-                decoded_url, f"{alt} {decoded_url}"
+            if (
+                not structurally_bad
+                and not (
+                    (marker_bad or url_bad)
+                    and not (marker_explicit or url_explicit)
+                )
+                and destination_usable
+            ):
+                return True
+    if format_kind in {"markdown", "html"}:
+        for tag in re.findall(
+            r"<img\b[^<>]*>", visible, flags=re.IGNORECASE
+        ):
+            source = re.search(
+                r"""(?<![A-Za-z0-9_:\-])src(?![A-Za-z0-9_:\-])"""
+                r"""[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""",
+                tag,
+                flags=re.IGNORECASE,
             )
-            and usable(decoded_url)
-        ):
-            return True
-    for url, alt in _rst_visual_images(visible):
-        marker = f"{alt} {url}"
-        if (
-            not _is_badge_or_status_url(url, marker)
-            and usable(url)
-        ):
-            return True
+            if not source:
+                continue
+            url = next(
+                group for group in source.groups() if group is not None
+            )
+            decoded_url = html.unescape(url)
+            alt_match = re.search(
+                r"""(?<![A-Za-z0-9_:\-])alt(?![A-Za-z0-9_:\-])"""
+                r"""[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+                tag,
+                flags=re.IGNORECASE,
+            )
+            alt = (
+                next(
+                    (
+                        group
+                        for group in alt_match.groups()
+                        if group is not None
+                    ),
+                    "",
+                )
+                if alt_match
+                else ""
+            )
+            if (
+                not _is_badge_or_status_url(
+                    decoded_url, f"{alt} {decoded_url}"
+                )
+                and usable(decoded_url)
+            ):
+                return True
+    if format_kind == "rst":
+        for url, alt in _rst_visual_images(visible):
+            marker = f"{alt} {url}"
+            if (
+                not _is_badge_or_status_url(url, marker)
+                and usable(url)
+            ):
+                return True
     return False
 
 

@@ -2598,6 +2598,7 @@ class ScanTests(unittest.TestCase):
             preflight.has_non_badge_visual(
                 ".. image:: docs/demo.svg\n   :alt: Actual product output\n",
                 ["docs/demo.svg"],
+                "rst",
             )
         )
         self.assertTrue(
@@ -2605,6 +2606,7 @@ class ScanTests(unittest.TestCase):
                 ".. figure:: https://example.com/output.png\n"
                 "   :alt: Actual product output\n",
                 [],
+                "rst",
             )
         )
 
@@ -2789,6 +2791,41 @@ class ScanTests(unittest.TestCase):
                 self.assertEqual(
                     preflight.has_demo_url(readme, "rst"), expected
                 )
+
+    def test_rst_reference_scans_and_indirect_resolution_stay_linear(
+        self,
+    ) -> None:
+        dot_separated = ".".join(["alpha"] * 30_000)
+        started = time.perf_counter()
+        references = list(
+            preflight.RST_REFERENCE_LINK.finditer(dot_separated)
+        )
+        elapsed = time.perf_counter() - started
+        self.assertEqual(references, [])
+        self.assertLess(elapsed, 3.0)
+
+        chain_length = 10_000
+        definitions = "\n".join(
+            f".. _target{index}: target{index + 1}_"
+            for index in range(chain_length - 1)
+        )
+        definitions += (
+            f"\n.. _target{chain_length - 1}: "
+            "https://example.com/docs\n"
+        )
+        readme = definitions + ("target0_\n" * chain_length)
+        started = time.perf_counter()
+        result = preflight.has_demo_url(readme, "rst")
+        elapsed = time.perf_counter() - started
+        self.assertFalse(result)
+        self.assertLess(elapsed, 3.0)
+
+        cycle = (
+            ".. _first: second_\n"
+            ".. _second: first_\n"
+            + ("first_\n" * chain_length)
+        )
+        self.assertFalse(preflight.has_demo_url(cycle, "rst"))
 
     def test_unclosed_markdown_image_markers_do_not_count_as_visuals(self) -> None:
         self.assertFalse(preflight.has_non_badge_visual("![" * 5000, []))
@@ -3050,6 +3087,30 @@ class ScanTests(unittest.TestCase):
         elapsed = time.perf_counter() - started
 
         self.assertEqual(stripped, text)
+        self.assertLess(elapsed, 3.0)
+
+    def test_repeated_malformed_markdown_images_scan_linearly(self) -> None:
+        text = "![x](\n" * 20_000
+        started = time.perf_counter()
+        images = preflight._markdown_inline_image_destinations(text)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(images, [])
+        self.assertLess(elapsed, 3.0)
+
+    def test_repeated_reference_images_validate_destinations_once(self) -> None:
+        destination = "docs/" + ("segment/" * 20_000) + "output.png"
+        text = (
+            ("![Actual output][shot]\n" * 6_000)
+            + "\n[shot]: "
+            + destination
+            + "\n"
+        )
+        started = time.perf_counter()
+        result = preflight.has_non_badge_visual(text, [], "markdown")
+        elapsed = time.perf_counter() - started
+
+        self.assertFalse(result)
         self.assertLess(elapsed, 3.0)
 
     def test_malformed_markdown_and_html_stripping_scan_linearly(self) -> None:
@@ -3830,6 +3891,16 @@ Requires ``python 3.9`` or later.
                 },
             ),
             (
+                "bare issue form list marker",
+                {
+                    ".github/ISSUE_TEMPLATE/bare.yml":
+                    "name: Feature\n"
+                    "description: Suggest an improvement\n"
+                    "body:\n"
+                    "  -\n",
+                },
+            ),
+            (
                 "incomplete legacy template",
                 {
                     ".github/ISSUE_TEMPLATE/bug.md":
@@ -3969,6 +4040,29 @@ Requires ``python 3.9`` or later.
                 "contact_links:\n"
                 "- name: Help\n"
                 "blank_issues_enabled: false\n"
+            )
+        )
+
+    def test_issue_form_body_search_skips_bare_entries_for_valid_ones(
+        self,
+    ) -> None:
+        self.assertTrue(
+            preflight._top_level_yaml_body_is_nonempty_list(
+                "name: Feature\n"
+                "description: Suggest an improvement\n"
+                "body:\n"
+                "  -\n"
+                "  - type: textarea\n"
+                "    attributes:\n"
+                "      label: Proposal\n"
+            )
+        )
+        self.assertFalse(
+            preflight._top_level_yaml_body_is_nonempty_list(
+                "name: Feature\n"
+                "description: Suggest an improvement\n"
+                "body:\n"
+                "  - type: unsupported\n"
             )
         )
 
@@ -4961,6 +5055,7 @@ Requires ``python 3.9`` or later.
             preflight.has_non_badge_visual(
                 ".. image:: docs/demo.svg\n   :alt: build status\n",
                 ["docs/demo.svg"],
+                "rst",
             )
         )
         self.assertTrue(
@@ -4968,6 +5063,7 @@ Requires ``python 3.9`` or later.
                 ".. figure:: https://example.com/output.png\n"
                 "   :alt: Real output\n",
                 [],
+                "rst",
             )
         )
 
@@ -5015,6 +5111,36 @@ Requires ``python 3.9`` or later.
                         format_hint,
                     )
                 )
+
+    def test_visual_detection_is_dispatched_by_readme_format(self) -> None:
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                "![Output](docs/output.png)",
+                ["docs/output.png"],
+                "rst",
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                '<img alt="Output" src="docs/output.png">',
+                ["docs/output.png"],
+                "rst",
+            )
+        )
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/output.png\n   :alt: Real output\n",
+                ["docs/output.png"],
+                "markdown",
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/output.png\n   :alt: Real output\n",
+                ["docs/output.png"],
+                "rst",
+            )
+        )
 
     def test_markdown_and_html_image_entities_decode_before_matching(self) -> None:
         files = ["docs/a&b.png"]
@@ -5837,6 +5963,13 @@ Requires ``python 3.9`` or later.
                 "func TestReal(t *testing.T) { t.Log(\"ok\") }\n",
             )
         )
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper_test.go",
+                "package fixture\n"
+                "func Test(t *testing.T) { t.Log(\"ok\") }\n",
+            )
+        )
 
     def test_test_file_markers_ignore_javascript_regex_literals(self) -> None:
         hidden = (
@@ -5884,6 +6017,27 @@ Requires ``python 3.9`` or later.
 
         self.assertFalse(result)
         self.assertLess(elapsed, 3.0)
+
+    def test_powershell_long_function_signatures_hide_nested_pester_tests(
+        self,
+    ) -> None:
+        arguments = ", ".join(
+            f"$argument{index}" for index in range(100)
+        )
+        content = (
+            f"function Unused({arguments}) {{\n"
+            '    Describe "fixture" { It "works" { $true } }\n'
+            "}\n"
+        )
+        self.assertFalse(
+            preflight.is_test_file("tests/helper.ps1", content)
+        )
+        self.assertTrue(
+            preflight._powershell_has_pester_tests(
+                "$object.function($value);\n"
+                "Describe{ It{ $true } }\n"
+            )
+        )
 
     def test_javascript_helpers_do_not_count_as_assertions(self) -> None:
         for content in (
@@ -5938,9 +6092,26 @@ Requires ``python 3.9`` or later.
     def test_javascript_runner_calls_outside_functions_are_required(self) -> None:
         hidden = (
             "function unused() { test('example', () => {}); }\n",
+            "function unused("
+            + ", ".join(f"argument{index}" for index in range(100))
+            + ") { test('example', () => {}); }\n",
+            "function identity<T>(value: T): T { "
+            "test('example', () => {}); }\n",
+            "export default function <T>(value: T): T { "
+            "test('example', () => {}); }\n",
+            "function unused(): { value: string } { "
+            "test('example', () => {}); }\n",
+            "function outer(callback = function () {}) { "
+            "test('example', () => {}); }\n",
             "const unused = () => test('example', () => {});\n",
             "const unused = () => { test('example', () => {}); };\n",
             "const helper = { run() { test('example', () => {}); } };\n",
+            "const helper = {\n"
+            "  first(done = helper(1, 2)) {},\n"
+            "  second(done = helper(3, 4)) {\n"
+            "    test('example', () => {});\n"
+            "  },\n"
+            "};\n",
             "class Helper { run() { test('example', () => {}); } }\n",
         )
         for content in hidden:
@@ -5950,6 +6121,9 @@ Requires ``python 3.9`` or later.
                 )
         visible = (
             "function unused() {} test('top-level', () => {});\n",
+            "function identity<T>() {} test('top-level', () => {});\n",
+            "function returned(): { value: string } {} "
+            "test('top-level', () => {});\n",
             "describe('suite', () => { test('nested', () => {}); });\n",
             "if (enabled) { test('conditional', () => {}); }\n",
         )
@@ -5967,6 +6141,23 @@ Requires ``python 3.9`` or later.
 
         self.assertFalse(result)
         self.assertLess(elapsed, 3.0)
+
+    def test_javascript_assertion_fallback_requires_complete_calls(self) -> None:
+        for content in (
+            "assert(\n",
+            "expect(\n",
+            "const result = assert(value;\n",
+            "expect(value\n",
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+        self.assertTrue(
+            preflight.is_test_file(
+                "tests/helper.js", "assert(value === expected);\n"
+            )
+        )
 
     def test_javascript_runner_parenthesis_pairing_stays_linear(self) -> None:
         source = (
