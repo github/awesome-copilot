@@ -6,10 +6,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
+import {
+  SKILL_DESCRIPTION_MAX_LENGTH,
+  SKILL_NAME_MAX_LENGTH,
+} from "../lib/constants.mjs";
 
 const catalogDir = path.dirname(fileURLToPath(import.meta.url));
 
-async function createSkill(t, description) {
+async function runSkillCreator(t, name, description) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "create-skill-"));
   const modulesLink = path.join(root, "node_modules");
   const scriptDir = path.join(root, ".github", "scripts", "catalog");
@@ -29,7 +33,7 @@ async function createSkill(t, description) {
     [
       path.join(scriptDir, "create-skill.mjs"),
       "--name",
-      "yaml-roundtrip",
+      name,
       "--description",
       description,
     ],
@@ -68,10 +72,17 @@ async function createSkill(t, description) {
     child.once("error", reject);
     child.once("close", resolve);
   });
+  return { exitCode, stdout, stderr, skillFolder: path.join(root, "skills", name) };
+}
+
+async function createSkill(t, description) {
+  const { exitCode, stdout, stderr, skillFolder } = await runSkillCreator(
+    t, "yaml-roundtrip", description
+  );
   assert.equal(exitCode, 0, `${stdout}\n${stderr}`);
 
   const content = fs.readFileSync(
-    path.join(root, "skills", "yaml-roundtrip", "SKILL.md"),
+    path.join(skillFolder, "SKILL.md"),
     "utf8"
   );
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
@@ -105,3 +116,36 @@ test(
     }
   }
 );
+
+test("accepts a name and a description at the limit", { timeout: 10000 }, async (t) => {
+  const name = "a".repeat(SKILL_NAME_MAX_LENGTH);
+  const description = `${"a".repeat(SKILL_DESCRIPTION_MAX_LENGTH)}\n`;
+  const { exitCode, stdout, stderr, skillFolder } = await runSkillCreator(
+    t, name, description
+  );
+
+  assert.equal(exitCode, 0, `${stdout}\n${stderr}`);
+  assert.equal(fs.existsSync(path.join(skillFolder, "SKILL.md")), true);
+});
+
+test("rejects a name over the limit before creating a folder", { timeout: 10000 }, async (t) => {
+  const name = "a".repeat(SKILL_NAME_MAX_LENGTH + 1);
+  const { exitCode, stdout, stderr, skillFolder } = await runSkillCreator(
+    t, name, "Review API contracts"
+  );
+
+  assert.equal(exitCode, 1, `${stdout}\n${stderr}`);
+  assert.match(stderr, /Skill name must not exceed/);
+  assert.equal(fs.existsSync(skillFolder), false);
+});
+
+test("rejects a description over the limit before creating a folder", { timeout: 10000 }, async (t) => {
+  const description = "a".repeat(SKILL_DESCRIPTION_MAX_LENGTH + 1);
+  const { exitCode, stdout, stderr, skillFolder } = await runSkillCreator(
+    t, "yaml-roundtrip", description
+  );
+
+  assert.equal(exitCode, 1, `${stdout}\n${stderr}`);
+  assert.match(stderr, /Description must not exceed/);
+  assert.equal(fs.existsSync(skillFolder), false);
+});
