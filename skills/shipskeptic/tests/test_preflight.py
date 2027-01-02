@@ -614,6 +614,51 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(content, expected)
 
     @requires_anchored_reads
+    def test_collect_files_handles_deep_tree_and_siblings_under_fd_limit(
+        self,
+    ) -> None:
+        import resource
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            components: list[str] = []
+            for level in range(70):
+                write(
+                    root,
+                    "/".join(
+                        components + [f"sibling-{level:02d}.txt"]
+                    ),
+                    f"sibling {level}\n",
+                )
+                components.append("d")
+            leaf = "/".join(components + ["leaf.txt"])
+            write(root, leaf, "deep leaf\n")
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            self.assertTrue(
+                hard == resource.RLIM_INFINITY or hard >= 64,
+                "hard file-descriptor limit is below 64",
+            )
+            restore_limit = soft != 64
+            if restore_limit:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+            try:
+                files = preflight.collect_files(root)
+            finally:
+                if restore_limit:
+                    resource.setrlimit(
+                        resource.RLIMIT_NOFILE, (soft, hard)
+                    )
+
+        self.assertEqual(len(files), 71)
+        self.assertIn(leaf, files)
+        self.assertIn(
+            "/".join(
+                ["d"] * 69 + ["sibling-69.txt"]
+            ),
+            files,
+        )
+
+    @requires_anchored_reads
     def test_command_evidence_omits_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -2524,6 +2569,23 @@ class ScanTests(unittest.TestCase):
         self.assertTrue(preflight.has_demo_url("Watch https://youtu.be/abc"))
         self.assertFalse(preflight.has_demo_url("https://" * 10_000))
 
+    def test_demo_url_reference_destinations_are_checked_once(self) -> None:
+        destination = "https://example.invalid/" + ("long-path/" * 4_000)
+        readme = (
+            "[the guide][reference]\n" * 5_000
+            + "\n[reference]: "
+            + destination
+            + "\n"
+        )
+        with mock.patch.object(
+            preflight,
+            "_is_demo_evidence_url",
+            wraps=preflight._is_demo_evidence_url,
+        ) as inspect_url:
+            self.assertFalse(preflight.has_demo_url(readme, "markdown"))
+
+        inspect_url.assert_called_once_with(destination)
+
     def test_demo_url_detection_rejects_badges_status_links_and_partial_terms(
         self,
     ) -> None:
@@ -3593,6 +3655,36 @@ Requires ``python 3.9`` or later.
                 },
             ),
             (
+                "empty issue form",
+                {".github/ISSUE_TEMPLATE/empty.yml": ""},
+            ),
+            (
+                "metadata-only issue form",
+                {
+                    ".github/ISSUE_TEMPLATE/feature.yml":
+                    "name: Feature\n"
+                    "description: Suggest an improvement\n"
+                    "body: []\n",
+                },
+            ),
+            (
+                "empty issue form body block",
+                {
+                    ".github/ISSUE_TEMPLATE/empty-body.yml":
+                    "name: Feature\n"
+                    "description: Suggest an improvement\n"
+                    "body:\n"
+                    "labels: []\n",
+                },
+            ),
+            (
+                "incomplete legacy template",
+                {
+                    ".github/ISSUE_TEMPLATE/bug.md":
+                    "---\nname: Bug\nabout: Report a bug\n---\n",
+                },
+            ),
+            (
                 "incomplete contact links",
                 {
                     ".github/ISSUE_TEMPLATE/config.yml":
@@ -3628,9 +3720,32 @@ Requires ``python 3.9`` or later.
                 self.assertEqual(support["points"], 0)
 
         template_cases = (
-            (".github/ISSUE_TEMPLATE/bug.md", "---\nname: Bug\n---\n"),
-            (".github/ISSUE_TEMPLATE/feature.yml", "name: Feature\n"),
-            (".github/ISSUE_TEMPLATE/question.yaml", "name: Question\n"),
+            (
+                ".github/ISSUE_TEMPLATE/bug.md",
+                "---\n"
+                "name: Bug report\n"
+                "about: Report a reproducible problem\n"
+                "---\n\n"
+                "Describe the observed behavior.\n",
+            ),
+            (
+                ".github/ISSUE_TEMPLATE/feature.yml",
+                "name: Feature\n"
+                "description: Suggest an improvement\n"
+                "body:\n"
+                "  - type: textarea\n"
+                "    attributes:\n"
+                "      label: Proposal\n",
+            ),
+            (
+                ".github/ISSUE_TEMPLATE/question.yaml",
+                "name: Question\n"
+                "description: Ask for usage help\n"
+                "body:\n"
+                "  - type: textarea\n"
+                "    attributes:\n"
+                "      label: Question\n",
+            ),
         )
         for relative, content in template_cases:
             with self.subTest(template=relative), tempfile.TemporaryDirectory() as directory:
@@ -3686,6 +3801,62 @@ Requires ``python 3.9`` or later.
         self.assertEqual(support["evidence"], config)
         self.assertNotIn(secret, json.dumps(report))
         self.assertNotIn(secret, markdown)
+
+    @requires_anchored_reads
+    def test_issue_template_search_continues_after_invalid_or_truncated_files(
+        self,
+    ) -> None:
+        valid_yaml = (
+            "name: Feature\n"
+            "description: Suggest an improvement\n"
+            "body:\n"
+            "  - type: textarea\n"
+            "    attributes:\n"
+            "      label: Proposal\n"
+        )
+        cases = (
+            (
+                "invalid candidate",
+                {
+                    ".github/ISSUE_TEMPLATE/a-invalid.yml":
+                    "name: Feature\n"
+                    "description: Missing a body\n"
+                    "body: []\n",
+                    ".github/ISSUE_TEMPLATE/b-valid.yml": valid_yaml,
+                },
+                ".github/ISSUE_TEMPLATE/b-valid.yml",
+            ),
+            (
+                "truncated candidate",
+                {
+                    ".github/ISSUE_TEMPLATE/a-truncated.yml":
+                    valid_yaml + ("# padding\n" * 60_000),
+                    ".github/ISSUE_TEMPLATE/b-valid.yml": valid_yaml,
+                },
+                ".github/ISSUE_TEMPLATE/b-valid.yml",
+            ),
+        )
+        for label, templates, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(
+                    root,
+                    "README.md",
+                    "# Issue Template Fallback Fixture\n\n"
+                    "A project with no README support route.\n",
+                )
+                for relative, content in templates.items():
+                    write(root, relative, content)
+                report = preflight.scan(root)
+
+            support = next(
+                signal
+                for signal in report["signals"]
+                if signal["id"] == "support"
+            )
+            self.assertEqual(support["status"], "pass")
+            self.assertEqual(support["points"], 6)
+            self.assertEqual(support["evidence"], expected)
 
     @requires_anchored_reads
     def test_contributors_heading_does_not_credit_contribution_path(self) -> None:
@@ -4331,8 +4502,16 @@ Requires ``python 3.9`` or later.
             preflight.is_test_file("tests/conftest.py", "def test_a(): pass")
         )
         self.assertTrue(
+            preflight.is_test_file(
+                "tests/test_helper.py", "def test_a(): pass\n"
+            )
+        )
+        self.assertFalse(
             preflight.is_test_file("tests/helper.py", "def test_a(): pass\n")
         )
+        self.assertFalse(preflight.is_test_file("tests/helper.py"))
+        self.assertTrue(preflight.is_test_file("tests/test_helper.py"))
+        self.assertTrue(preflight.is_test_file("tests/helper_test.py"))
         self.assertFalse(preflight.is_test_file("src/foo.test.ts", ""))
         self.assertFalse(preflight.is_test_file("tests/test_example.py", ""))
 
@@ -4532,6 +4711,75 @@ Requires ``python 3.9`` or later.
                         format_hint,
                     )
                 )
+
+    def test_markdown_and_html_image_entities_decode_before_matching(self) -> None:
+        files = ["docs/a&b.png"]
+        image_markup = (
+            ("![Real output](docs/a&amp;b.png)", "markdown"),
+            (
+                "![Real output](<docs/a&amp;b.png?raw=1#preview>)",
+                "markdown",
+            ),
+            (
+                "![Real output][shot]\n\n"
+                "[shot]: docs/a&amp;b.png\n",
+                "markdown",
+            ),
+            (
+                '<img alt="Real output" '
+                'src="docs/a&amp;b.png?raw=1#preview">',
+                "html",
+            ),
+        )
+        for markup, format_hint in image_markup:
+            with self.subTest(markup=markup):
+                self.assertTrue(
+                    preflight.has_non_badge_visual(
+                        markup, files, format_hint
+                    )
+                )
+
+        self.assertFalse(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/a&amp;b.png\n"
+                "   :alt: Real output\n",
+                files,
+                "rst",
+            )
+        )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                ".. image:: docs/a&amp;b.png\n"
+                "   :alt: Real output\n",
+                ["docs/a&amp;b.png"],
+                "rst",
+            )
+        )
+
+    def test_markdown_image_openers_require_even_backslashes(self) -> None:
+        files = ["docs/output.png"]
+        for slashes in ("\\", "\\\\\\"):
+            inline = f"{slashes}![Output](docs/output.png)"
+            reference = (
+                f"{slashes}![Output][shot]\n\n"
+                "[shot]: docs/output.png\n"
+            )
+            for markup in (inline, reference):
+                with self.subTest(markup=markup):
+                    self.assertFalse(
+                        preflight.has_non_badge_visual(markup, files)
+                    )
+        for slashes in ("\\\\", "\\\\\\\\"):
+            inline = f"{slashes}![Output](docs/output.png)"
+            reference = (
+                f"{slashes}![Output][shot]\n\n"
+                "[shot]: docs/output.png\n"
+            )
+            for markup in (inline, reference):
+                with self.subTest(markup=markup):
+                    self.assertTrue(
+                        preflight.has_non_badge_visual(markup, files)
+                    )
 
     @requires_anchored_reads
     def test_composer_metadata_and_unlicense_are_recognized(self) -> None:
@@ -4885,7 +5133,7 @@ Requires ``python 3.9`` or later.
                 )
         self.assertTrue(
             preflight.is_test_file(
-                "tests/helper.py",
+                "tests/test_helper.py",
                 "class TestExampleTests:\n"
                 "    def test_real(self):\n"
                 "        pass\n",
@@ -5228,7 +5476,7 @@ Requires ``python 3.9`` or later.
         )
         self.assertTrue(
             preflight.is_test_file(
-                "tests/helper.py",
+                "tests/test_helper.py",
                 "def test_real():\n    assert True\n",
             )
         )
@@ -5357,6 +5605,64 @@ Requires ``python 3.9`` or later.
                 self.assertTrue(
                     preflight.is_test_file("tests/helper.js", content)
                 )
+
+    def test_javascript_runner_forms_require_complete_calls(self) -> None:
+        valid = (
+            "test.only('works', () => {});\n",
+            "it.only('works', () => {});\n",
+            "test.each([[1, 1]])('matches', () => {});\n",
+            "describe . each([1]) ('suite', () => {});\n",
+        )
+        for content in valid:
+            with self.subTest(content=content):
+                self.assertTrue(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+
+        invalid = (
+            "test(\n",
+            "test.only('works', () => {}\n",
+            "test.each([[1, 1]]);\n",
+            "test.each([[1, 1]])('open', () => {}\n",
+        )
+        for content in invalid:
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+
+    def test_javascript_runner_calls_outside_functions_are_required(self) -> None:
+        hidden = (
+            "function unused() { test('example', () => {}); }\n",
+            "const unused = () => test('example', () => {});\n",
+            "const unused = () => { test('example', () => {}); };\n",
+            "const helper = { run() { test('example', () => {}); } };\n",
+            "class Helper { run() { test('example', () => {}); } }\n",
+        )
+        for content in hidden:
+            with self.subTest(content=content):
+                self.assertFalse(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+        visible = (
+            "function unused() {} test('top-level', () => {});\n",
+            "describe('suite', () => { test('nested', () => {}); });\n",
+            "if (enabled) { test('conditional', () => {}); }\n",
+        )
+        for content in visible:
+            with self.subTest(content=content):
+                self.assertTrue(
+                    preflight.is_test_file("tests/helper.js", content)
+                )
+
+    def test_javascript_runner_return_type_scans_stay_linear(self) -> None:
+        source = ("test():" * 50_000) + ";\n"
+        started = time.perf_counter()
+        result = preflight._javascript_has_runner_call(source)
+        elapsed = time.perf_counter() - started
+
+        self.assertFalse(result)
+        self.assertLess(elapsed, 3.0)
 
     def test_javascript_runner_parenthesis_pairing_stays_linear(self) -> None:
         source = (
@@ -5533,6 +5839,18 @@ Requires ``python 3.9`` or later.
         self.assertTrue(
             preflight._python_has_test_content("".join(source))
         )
+
+    def test_python_ast_memory_errors_do_not_abort_test_detection(self) -> None:
+        with mock.patch.object(
+            preflight.ast,
+            "parse",
+            side_effect=MemoryError("parser budget exhausted"),
+        ):
+            self.assertFalse(
+                preflight._python_has_test_content(
+                    "def test_real():\n    pass\n"
+                )
+            )
 
     def test_python_negative_inheritance_chain_is_linear(self) -> None:
         source: list[str] = []
@@ -5720,10 +6038,29 @@ Requires ``python 3.9`` or later.
         self.assertTrue(preflight.is_test_file("src/lib.rs"))
         cases = (
             ("#[test]\nfn works() {}\n", True),
+            ("#[tokio::test]\nasync fn works() {}\n", True),
+            (
+                '#[async_std::test(flavor = "current_thread")]\n'
+                "async fn works() {}\n",
+                True,
+            ),
+            (
+                "#[tokio::test(\n"
+                '    flavor = "multi_thread"\n'
+                ")]\n"
+                "async fn works() {}\n",
+                True,
+            ),
             ("// #[test]\nfn helper() {}\n", False),
+            ("// #[tokio::test]\nasync fn helper() {}\n", False),
             ("/* #[test] */\nfn helper() {}\n", False),
             ('const LABEL: &str = "#[test]";\n', False),
+            (
+                'const LABEL: &str = "#[tokio::test]";\n',
+                False,
+            ),
             ('const LABEL: &str = r#"#[test]"#;\n', False),
+            ("#[cfg(test)]\nmod tests {}\n", False),
             ("fn helper(value: u8) { test(value); }\n", False),
         )
         for content, expected in cases:
@@ -7624,6 +7961,21 @@ class CliTests(unittest.TestCase):
         self.assertIn("[REDACTED]", result.stderr)
         self.assertNotIn(token, result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_argument_parser_errors_are_sanitized(self) -> None:
+        forged = self.run_cli(".", "--min-score", "::error::forged")
+        self.assertEqual(forged.returncode, 2)
+        self.assertNotIn("::", forged.stderr)
+        self.assertIn(r"\u003a\u003a", forged.stderr)
+
+        token = "ghp_" + ("P" * 24)
+        credential = self.run_cli(
+            ".", "--unknown-option", token
+        )
+        self.assertEqual(credential.returncode, 2)
+        self.assertIn("[REDACTED]", credential.stderr)
+        self.assertNotIn(token, credential.stderr)
+        self.assertNotIn("::", credential.stderr)
 
     @requires_anchored_reads
     def test_github_metadata_write_errors_redact_credential_paths(self) -> None:

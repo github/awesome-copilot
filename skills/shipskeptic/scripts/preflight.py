@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from array import array
 from bisect import bisect_left, bisect_right
 import errno
 import hashlib
@@ -30,8 +31,9 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.41"
+VERSION = "0.4.42"
 MAX_TEXT_BYTES = 512_000
+MAX_OPEN_TRAVERSAL_DESCRIPTORS = 16
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
 MAX_XARGS_PROBE_WORK = 1_000_000
@@ -4825,9 +4827,11 @@ def _walk_regular_files_fd(
         first_descriptor = root_descriptor
         owns_first = False
 
+    owned_descriptors = 1 if owns_first else 0
     # Each frame holds only a verified directory descriptor and the already
-    # sorted entries from that directory. Child traversal therefore uses the
-    # parent descriptor directly instead of reopening every ancestor from root.
+    # sorted entries from that directory. Deep traversal suspends the oldest
+    # owned descriptors and reopens them from the locked root only if pending
+    # siblings require the directory again.
     frames: list[
         list[
             Union[
@@ -4851,17 +4855,67 @@ def _walk_regular_files_fd(
     indices: list[int] = [0]
 
     def close_frame(frame: list[object]) -> None:
-        if frame[1]:
-            os.close(int(frame[0]))
+        nonlocal owned_descriptors
+        descriptor = int(frame[0])
+        if frame[1] and descriptor >= 0:
+            os.close(descriptor)
+            frame[0] = -1
+            owned_descriptors -= 1
+
+    def reopen_frame(frame: list[object]) -> bool:
+        nonlocal owned_descriptors
+        reopened = _open_anchored_subdirectory(
+            root_descriptor, tuple(frame[2])
+        )
+        if reopened < 0:
+            if strict:
+                raise RepositoryAccessError(
+                    "cannot open repository subdirectory: path changed "
+                    "or disappeared during collection"
+                )
+            return False
+        try:
+            opened = os.fstat(reopened)
+        except OSError as error:
+            os.close(reopened)
+            raise _repository_access_error(
+                "cannot inspect repository directory", error
+            ) from error
+        expected = frame[4]
+        if expected is not None and (
+            opened.st_dev,
+            opened.st_ino,
+        ) != expected:
+            os.close(reopened)
+            if strict:
+                raise RepositoryAccessError(
+                    "repository directory changed during collection"
+                )
+            return False
+        frame[0] = reopened
+        frame[1] = True
+        frame[4] = (opened.st_dev, opened.st_ino)
+        owned_descriptors += 1
+        return True
 
     try:
         while frames:
             frame = frames[-1]
-            current = int(frame[0])
             current_prefix = frame[2]
             current_skip_dirs = bool(frame[3])
             expected = frame[4]
             entries = frame[5]
+            index = indices[-1]
+            if entries is not None and index >= len(entries):
+                close_frame(frame)
+                frames.pop()
+                indices.pop()
+                continue
+            if int(frame[0]) < 0 and not reopen_frame(frame):
+                frames.pop()
+                indices.pop()
+                continue
+            current = int(frame[0])
             if entries is None:
                 try:
                     opened = os.fstat(current)
@@ -4891,6 +4945,7 @@ def _walk_regular_files_fd(
                             "a directory"
                         )
                     continue
+                frame[4] = (opened.st_dev, opened.st_ino)
                 try:
                     names = sorted(os.listdir(current))
                 except OSError as error:
@@ -4937,13 +4992,11 @@ def _walk_regular_files_fd(
                 frame[5] = entries = collected
 
             assert isinstance(entries, list)
-            index = indices[-1]
             if index >= len(entries):
                 close_frame(frame)
                 frames.pop()
                 indices.pop()
                 continue
-
             emit_file, name, child_identity = entries[index]
             indices[-1] = index + 1
             child = current_prefix + (name,)
@@ -4974,6 +5027,12 @@ def _walk_regular_files_fd(
                 ]
             )
             indices.append(0)
+            owned_descriptors += 1
+            if owned_descriptors > MAX_OPEN_TRAVERSAL_DESCRIPTORS:
+                for ancestor in frames[:-1]:
+                    if ancestor[1] and int(ancestor[0]) >= 0:
+                        close_frame(ancestor)
+                        break
     finally:
         for frame in reversed(frames):
             close_frame(frame)
@@ -5357,8 +5416,28 @@ TEST_CONTENT = re.compile(
     )"""
 )
 JAVASCRIPT_TEST_STRUCTURE = re.compile(
-    r"(?<![.\w$])\b(?:describe|it|test)[ \t]*\("
+    r"(?<![.\w$])(?:describe|it|test)(?![\w$])"
 )
+JAVASCRIPT_FUNCTION_KEYWORD = re.compile(
+    r"\bfunction(?:\s*\*)?[^{};]*$"
+)
+JAVASCRIPT_METHOD_OPENING = re.compile(
+    r"""(?:^|[;{}])[ \t\r\n]*
+        (?:(?:async|static|get|set)[ \t\r\n]+)*
+        \*?[ \t\r\n]*
+        ([A-Za-z_$][A-Za-z0-9_$]*|\[[^\[\]]+\])
+        [ \t\r\n]*\([^{};]*\)[ \t\r\n]*
+        (?::[^{};]*)?$""",
+    re.VERBOSE,
+)
+JAVASCRIPT_CONTROL_KEYWORDS = {
+    "catch",
+    "for",
+    "if",
+    "switch",
+    "while",
+    "with",
+}
 JAVASCRIPT_TEST_ASSERTION = re.compile(
     r"""(?<![.\w$])\b(?:assert[A-Za-z0-9_]*|expect)[ \t]*\("""
 )
@@ -5367,7 +5446,13 @@ PYTHON_TEST_CONTENT = re.compile(
         (?:^|\s)(?:async[ \t]+)?def[ \t]+test[_A-Za-z0-9]*[ \t]*\(
     )"""
 )
-RUST_TEST_CONTENT = re.compile(r"\#\[test\]")
+RUST_TEST_CONTENT = re.compile(
+    r"""\#\[[ \t\r\n]*
+        (?:(?:[A-Za-z_][A-Za-z0-9_]*[ \t\r\n]*::[ \t\r\n]*)*)
+        test(?:[ \t\r\n]*\([^\[\]]*\))?
+        [ \t\r\n]*\]""",
+    re.DOTALL | re.VERBOSE,
+)
 GO_TEST_CONTENT = re.compile(
     r"""(?mx)^[ \t]*func[ \t]+Test(?:[A-Z0-9_][A-Za-z0-9_]*)[ \t]*\([ \t]*
         (?:[A-Za-z_][A-Za-z0-9_]*[ \t]+)?\*testing\.T[ \t]*\)
@@ -5418,36 +5503,173 @@ def _javascript_has_runner_call(visible_code: str) -> bool:
             matching_parens[paren_stack.pop()] = index
 
     length = len(visible_code)
-    for match in JAVASCRIPT_TEST_STRUCTURE.finditer(visible_code):
-        prefix = visible_code[max(0, match.start() - 16) : match.start()]
-        if re.search(r"\bfunction[ \t]*$", prefix, re.IGNORECASE):
-            continue
-        opening = match.end() - 1
-        closing = matching_parens.get(opening)
-        if closing is None:
-            return True
-        cursor = closing + 1
+    next_delimiter = array("i", [length]) * (length + 1)
+    nearest_delimiter = length
+    for index in range(length - 1, -1, -1):
+        if visible_code[index] in "\r\n;{":
+            nearest_delimiter = index
+        next_delimiter[index] = nearest_delimiter
+
+    def skip_whitespace(cursor: int) -> int:
         while cursor < length and visible_code[cursor] in " \t\r\n":
             cursor += 1
+        return cursor
+
+    def actual_call(name_end: int) -> bool:
+        cursor = skip_whitespace(name_end)
+        if cursor < length and visible_code[cursor] == ".":
+            cursor = skip_whitespace(cursor + 1)
+            modifier_start = cursor
+            while cursor < length and (
+                visible_code[cursor] == "_"
+                or visible_code[cursor] == "$"
+                or visible_code[cursor].isalnum()
+            ):
+                cursor += 1
+            modifier = visible_code[modifier_start:cursor]
+            cursor = skip_whitespace(cursor)
+            if modifier == "only":
+                if cursor >= length or visible_code[cursor] != "(":
+                    return False
+                closing = matching_parens.get(cursor)
+                if closing is None:
+                    return False
+            elif modifier == "each":
+                if cursor >= length or visible_code[cursor] != "(":
+                    return False
+                builder_closing = matching_parens.get(cursor)
+                if builder_closing is None:
+                    return False
+                cursor = skip_whitespace(builder_closing + 1)
+                if cursor >= length or visible_code[cursor] != "(":
+                    return False
+                closing = matching_parens.get(cursor)
+                if closing is None:
+                    return False
+            else:
+                return False
+        else:
+            if cursor >= length or visible_code[cursor] != "(":
+                return False
+            closing = matching_parens.get(cursor)
+            if closing is None:
+                return False
+
+        cursor = skip_whitespace(closing + 1)
         if cursor < length and visible_code[cursor] == "{":
-            continue
+            return False
         if cursor < length and visible_code[cursor] == ":":
-            cursor += 1
-            while cursor < length and visible_code[cursor] in " \t":
-                cursor += 1
+            cursor = skip_whitespace(cursor + 1)
             value_start = cursor
-            while (
-                cursor < length
-                and visible_code[cursor] not in "\r\n;{"
-            ):
-                cursor += 1
+            delimiter = next_delimiter[cursor]
             if (
-                cursor > value_start
-                and cursor < length
-                and visible_code[cursor] in "{;"
+                delimiter < length
+                and visible_code[delimiter] in "{;"
             ):
-                continue
+                return False
         return True
+
+    brace_depth = 0
+    paren_depth = 0
+    bracket_depth = 0
+    function_blocks: list[bool] = []
+    active_function_blocks = 0
+    concise_arrows: list[tuple[int, int, int]] = []
+    block_arrows: list[tuple[int, int, int]] = []
+    candidates = JAVASCRIPT_TEST_STRUCTURE.finditer(visible_code)
+    candidate = next(candidates, None)
+    index = 0
+    while index < length:
+        if candidate is not None and candidate.start() == index:
+            if active_function_blocks == 0 and not concise_arrows:
+                prefix = visible_code[max(0, index - 32) : index]
+                if (
+                    JAVASCRIPT_FUNCTION_KEYWORD.search(prefix) is None
+                    and actual_call(candidate.end())
+                ):
+                    return True
+            candidate = next(candidates, None)
+
+        character = visible_code[index]
+        if character == "=" and visible_code.startswith("=>", index):
+            depths = (brace_depth, paren_depth, bracket_depth)
+            lookahead = index + 2
+            while (
+                lookahead < length
+                and visible_code[lookahead] in " \t\r\n"
+            ):
+                lookahead += 1
+            if (
+                lookahead < length
+                and visible_code[lookahead] == "{"
+            ):
+                block_arrows.append(depths)
+            else:
+                concise_arrows.append(depths)
+            index += 2
+            continue
+        if character == "{":
+            depths = (brace_depth, paren_depth, bracket_depth)
+            is_arrow = False
+            while block_arrows and block_arrows[-1] == depths:
+                block_arrows.pop()
+                is_arrow = True
+            prefix = visible_code[max(0, index - 256) : index]
+            is_function = (
+                is_arrow
+                or JAVASCRIPT_FUNCTION_KEYWORD.search(prefix) is not None
+            )
+            if not is_function:
+                method = JAVASCRIPT_METHOD_OPENING.search(prefix)
+                if (
+                    method is not None
+                    and method.group(1) not in JAVASCRIPT_CONTROL_KEYWORDS
+                ):
+                    is_function = True
+            function_blocks.append(is_function)
+            if is_function:
+                active_function_blocks += 1
+            brace_depth += 1
+        elif character == "}":
+            brace_depth = max(0, brace_depth - 1)
+            if function_blocks and function_blocks.pop():
+                active_function_blocks -= 1
+            while (
+                concise_arrows
+                and concise_arrows[-1][0] > brace_depth
+            ):
+                concise_arrows.pop()
+            while (
+                block_arrows
+                and block_arrows[-1][0] > brace_depth
+            ):
+                block_arrows.pop()
+        elif character == "(":
+            paren_depth += 1
+        elif character == ")":
+            paren_depth = max(0, paren_depth - 1)
+            while (
+                concise_arrows
+                and concise_arrows[-1][1] > paren_depth
+            ):
+                concise_arrows.pop()
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            while (
+                concise_arrows
+                and concise_arrows[-1][2] > bracket_depth
+            ):
+                concise_arrows.pop()
+        elif character in ";,":
+            current = (brace_depth, paren_depth, bracket_depth)
+            while (
+                concise_arrows
+                and concise_arrows[-1] == current
+            ):
+                concise_arrows.pop()
+        index += 1
     return False
 
 
@@ -5539,7 +5761,13 @@ def _javascript_has_test_content(visible_code: str) -> bool:
 def _python_has_test_content(content: str) -> bool:
     try:
         tree = ast.parse(content)
-    except (SyntaxError, ValueError, TypeError, RecursionError):
+    except (
+        SyntaxError,
+        ValueError,
+        TypeError,
+        MemoryError,
+        RecursionError,
+    ):
         return False
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -6520,6 +6748,11 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         if not visible_code.strip():
             return False
         if name.endswith(".py"):
+            if not (
+                name.startswith("test")
+                or name.endswith("_test.py")
+            ):
+                return False
             return _python_has_test_content(content)
         if name.endswith(".rs"):
             return RUST_TEST_CONTENT.search(visible_code) is not None
@@ -6547,6 +6780,8 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         return TEST_CONTENT.search(visible_code) is not None
     if name.endswith(".rs"):
         return True
+    if name.endswith(".py"):
+        return name.startswith("test") or name.endswith("_test.py")
     if (
         name.startswith("test_")
         or re.search(r"_test\.[^.]+$", name)
@@ -6767,16 +7002,132 @@ def _issue_template_config_has_contact_link(text: str) -> bool:
     return bool(contact_indent is not None) and entry_is_usable()
 
 
+def _top_level_yaml_scalar(text: str, key: str) -> str:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    target = key.lower()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if (
+            not line
+            or line.startswith((" ", "\t", "#"))
+            or ":" not in line
+        ):
+            index += 1
+            continue
+        raw_key, raw_value = line.split(":", 1)
+        if raw_key.strip().strip("\"'").lower() != target:
+            index += 1
+            continue
+        value = raw_value.strip()
+        if not BLOCK_SCALAR.fullmatch(value):
+            return _yaml_scalar_value(raw_value)
+        block: list[str] = []
+        index += 1
+        while index < len(lines):
+            candidate = lines[index]
+            if candidate.strip() and not candidate.startswith((" ", "\t")):
+                break
+            block.append(candidate)
+            index += 1
+        nonempty = [item for item in block if item.strip()]
+        if not nonempty:
+            return ""
+        indent = min(
+            len(item) - len(item.lstrip(" \t"))
+            for item in nonempty
+        )
+        return "\n".join(item[indent:] for item in block).strip()
+    return ""
+
+
+def _top_level_yaml_body_is_nonempty_list(text: str) -> bool:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for index, line in enumerate(lines):
+        if not line or line.startswith((" ", "\t", "#")):
+            continue
+        match = re.match(r"body[ \t]*:(.*)$", line)
+        if match is None:
+            continue
+        raw = match.group(1).strip()
+        if raw.startswith("["):
+            closing = raw.rfind("]")
+            if closing < 0:
+                return False
+            inner = raw[1:closing].strip()
+            return bool(inner and not inner.startswith("#"))
+        if raw and not raw.startswith("#"):
+            return False
+        cursor = index + 1
+        while cursor < len(lines):
+            candidate = lines[cursor]
+            stripped = candidate.strip()
+            if not stripped or stripped.startswith("#"):
+                cursor += 1
+                continue
+            if not candidate[0].isspace() and not candidate.startswith("-"):
+                return False
+            if re.match(r"^[ \t]*-(?:[ \t]+|$)", candidate):
+                return True
+            if not candidate[0].isspace():
+                return False
+            cursor += 1
+        return False
+    return False
+
+
+def _yaml_issue_form_is_usable(text: str) -> bool:
+    return bool(
+        _top_level_yaml_scalar(text, "name")
+        and _top_level_yaml_scalar(text, "description")
+        and _top_level_yaml_body_is_nonempty_list(text)
+    )
+
+
+def _markdown_issue_template_is_usable(text: str) -> bool:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines or not re.fullmatch(r"---[ \t]*", lines[0]):
+        return False
+    end = next(
+        (
+            index
+            for index in range(1, len(lines))
+            if re.fullmatch(r"---[ \t]*", lines[index])
+        ),
+        None,
+    )
+    if end is None:
+        return False
+    metadata = frontmatter(text)
+    if not metadata.get("name"):
+        return False
+    if not (
+        metadata.get("about")
+        or metadata.get("description")
+    ):
+        return False
+    return any(line.strip() for line in lines[end + 1 :])
+
+
 def _issue_template_evidence(
     files: Iterable[str],
     read_status,
 ) -> Optional[str]:
-    template = first_match(
-        files, lambda path: _direct_issue_template_file(path)
-    )
-    if template is not None:
-        return template
-    for path in files:
+    paths = list(files)
+    for path in paths:
+        if not _direct_issue_template_file(path):
+            continue
+        content, truncated = read_status(path)
+        if truncated:
+            continue
+        lowered = path.lower()
+        if lowered.endswith((".yaml", ".yml")):
+            if _yaml_issue_form_is_usable(content):
+                return path
+        elif lowered.endswith(".md"):
+            if _markdown_issue_template_is_usable(content):
+                return path
+    for path in paths:
         if not _direct_issue_template_file(path, config=True):
             continue
         content, truncated = read_status(path)
@@ -8249,8 +8600,12 @@ def _is_demo_evidence_url(raw: str) -> bool:
 def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
     format_kind = format_hint or readme_format(None, text)
     visible = _visible_readme_evidence(text, format_kind)
+    seen_destinations: set[str] = set()
     if format_kind != "rst":
         for destination in _markdown_used_reference_destinations(visible):
+            if destination in seen_destinations:
+                continue
+            seen_destinations.add(destination)
             if destination.lower().startswith(("http://", "https://")):
                 if _is_demo_evidence_url(destination):
                     return True
@@ -8261,6 +8616,9 @@ def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
         r"""(?i)https?://[^\s<>"'`)\]]+""", visible
     ):
         raw = match.group(0).rstrip(".,;:!?")
+        if raw in seen_destinations:
+            continue
+        seen_destinations.add(raw)
         if _is_demo_evidence_url(raw):
             return True
     return False
@@ -8333,7 +8691,7 @@ MARKDOWN_REFERENCE_DEFINITION = re.compile(
     flags=re.MULTILINE,
 )
 MARKDOWN_REFERENCE_IMAGE = re.compile(
-    r"!\[([^\[\]\r\n]*)\](?:\[([^\[\]\r\n]*)\])?(?![(\[])"
+    r"(?<!\\)(?:\\\\)*!\[([^\[\]\r\n]*)\](?:\[([^\[\]\r\n]*)\])?(?![(\[])"
 )
 MARKDOWN_REFERENCE_LINK = re.compile(
     r"(?<!!)(?<!\\)\[([^\[\]\r\n]+)\]"
@@ -8485,7 +8843,7 @@ def has_non_badge_visual(
         )
 
     markdown_images = re.findall(
-        r"""!\[([^\[\]]*)\]\([ \t]*
+        r"""(?<!\\)(?:\\\\)*!\[([^\[\]]*)\]\([ \t]*
         (?:
             <([^<>\r\n]+)>
             |
@@ -8498,8 +8856,11 @@ def has_non_badge_visual(
     )
     for alt, angle_url, plain_url in markdown_images:
         url = angle_url or plain_url
-        marker = alt + " " + url
-        if not _is_badge_or_status_url(url, marker) and usable(url):
+        decoded_url = html.unescape(url)
+        marker = alt + " " + decoded_url
+        if not _is_badge_or_status_url(decoded_url, marker) and usable(
+            decoded_url
+        ):
             return True
     for match in MARKDOWN_REFERENCE_IMAGE.finditer(visible):
         alt, explicit_label = match.groups()
@@ -8508,8 +8869,11 @@ def has_non_badge_visual(
         url = reference_destinations.get(normalized)
         if url is None:
             continue
-        marker = f"{alt} {label} {url}"
-        if not _is_badge_or_status_url(url, marker) and usable(url):
+        decoded_url = html.unescape(url)
+        marker = f"{alt} {label} {decoded_url}"
+        if not _is_badge_or_status_url(
+            decoded_url, marker
+        ) and usable(decoded_url):
             return True
     for tag in re.findall(
         r"<img\b[^<>]*>", visible, flags=re.IGNORECASE
@@ -8523,6 +8887,7 @@ def has_non_badge_visual(
         if not source:
             continue
         url = next(group for group in source.groups() if group is not None)
+        decoded_url = html.unescape(url)
         alt_match = re.search(
             r"""(?<![A-Za-z0-9_:\-])alt(?![A-Za-z0-9_:\-])"""
             r"""[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
@@ -8542,8 +8907,10 @@ def has_non_badge_visual(
             else ""
         )
         if (
-            not _is_badge_or_status_url(url, f"{alt} {url}")
-            and usable(url)
+            not _is_badge_or_status_url(
+                decoded_url, f"{alt} {decoded_url}"
+            )
+            and usable(decoded_url)
         ):
             return True
     for url, alt in _rst_visual_images(visible):
@@ -10137,8 +10504,17 @@ def to_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+class _SanitizedArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        sanitized = sanitize_evidence(message, 500).replace(
+            "::", r"\u003a\u003a"
+        )
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {sanitized}\n")
+
+
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
+    parser = _SanitizedArgumentParser(
         description="Read-only launch-surface preflight for a local repository."
     )
     parser.add_argument("path", nargs="?", default=".", help="repository root (default: current directory)")
