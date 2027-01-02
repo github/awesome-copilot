@@ -12,7 +12,9 @@ import argparse
 import ast
 from array import array
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 import errno
+from fnmatch import fnmatchcase
 import hashlib
 import heapq
 import html
@@ -31,9 +33,10 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.42"
+VERSION = "0.4.43"
 MAX_TEXT_BYTES = 512_000
 MAX_OPEN_TRAVERSAL_DESCRIPTORS = 16
+MAX_TRAVERSAL_REOPEN_COMPONENTS = 65_536
 MAX_SHELL_DEPTH = 32
 MAX_XARGS_MARKER_PROBES = 16
 MAX_XARGS_PROBE_WORK = 1_000_000
@@ -4828,6 +4831,9 @@ def _walk_regular_files_fd(
         owns_first = False
 
     owned_descriptors = 1 if owns_first else 0
+    live_descriptors: OrderedDict[int, list[object]] = OrderedDict()
+    next_descriptor_id = 0
+    reopen_components = 0
     # Each frame holds only a verified directory descriptor and the already
     # sorted entries from that directory. Deep traversal suspends the oldest
     # owned descriptors and reopens them from the locked root only if pending
@@ -4850,9 +4856,22 @@ def _walk_regular_files_fd(
             skip_dirs,
             prefix_identity,
             None,
+            None,
         ]
     ]
     indices: list[int] = [0]
+
+    def track_open_frame(frame: list[object]) -> None:
+        nonlocal next_descriptor_id, owned_descriptors
+        descriptor_id = next_descriptor_id
+        next_descriptor_id += 1
+        frame[6] = descriptor_id
+        live_descriptors[descriptor_id] = frame
+        owned_descriptors += 1
+
+    if owns_first:
+        owned_descriptors = 0
+        track_open_frame(frames[0])
 
     def close_frame(frame: list[object]) -> None:
         nonlocal owned_descriptors
@@ -4861,11 +4880,27 @@ def _walk_regular_files_fd(
             os.close(descriptor)
             frame[0] = -1
             owned_descriptors -= 1
+            descriptor_id = frame[6]
+            if isinstance(descriptor_id, int):
+                live_descriptors.pop(descriptor_id, None)
+                frame[6] = None
 
     def reopen_frame(frame: list[object]) -> bool:
-        nonlocal owned_descriptors
+        nonlocal reopen_components
+        reopened_prefix = tuple(frame[2])
+        reopen_cost = len(reopened_prefix)
+        if (
+            reopen_components + reopen_cost
+            > MAX_TRAVERSAL_REOPEN_COMPONENTS
+        ):
+            if strict:
+                raise RepositoryAccessError(
+                    "repository traversal reopening budget exceeded"
+                )
+            return False
+        reopen_components += reopen_cost
         reopened = _open_anchored_subdirectory(
-            root_descriptor, tuple(frame[2])
+            root_descriptor, reopened_prefix
         )
         if reopened < 0:
             if strict:
@@ -4895,7 +4930,8 @@ def _walk_regular_files_fd(
         frame[0] = reopened
         frame[1] = True
         frame[4] = (opened.st_dev, opened.st_ino)
-        owned_descriptors += 1
+        frame[6] = None
+        track_open_frame(frame)
         return True
 
     try:
@@ -4962,7 +4998,10 @@ def _walk_regular_files_fd(
                         "cannot list repository directory", error
                     ) from error
 
-                collected: list[
+                file_entries: list[
+                    tuple[bool, str, tuple[int, int]]
+                ] = []
+                directory_entries: list[
                     tuple[bool, str, tuple[int, int]]
                 ] = []
                 for name in names:
@@ -4982,13 +5021,14 @@ def _walk_regular_files_fd(
                             "cannot inspect repository entry", error
                         ) from error
                     if stat.S_ISDIR(info.st_mode):
-                        collected.append(
+                        directory_entries.append(
                             (False, name, (info.st_dev, info.st_ino))
                         )
                     elif stat.S_ISREG(info.st_mode):
-                        collected.append(
+                        file_entries.append(
                             (True, name, (info.st_dev, info.st_ino))
                         )
+                collected = file_entries + directory_entries
                 frame[5] = entries = collected
 
             assert isinstance(entries, list)
@@ -5024,18 +5064,17 @@ def _walk_regular_files_fd(
                     current_skip_dirs,
                     child_identity,
                     None,
+                    None,
                 ]
             )
             indices.append(0)
-            owned_descriptors += 1
+            track_open_frame(frames[-1])
             if owned_descriptors > MAX_OPEN_TRAVERSAL_DESCRIPTORS:
-                for ancestor in frames[:-1]:
-                    if ancestor[1] and int(ancestor[0]) >= 0:
-                        close_frame(ancestor)
-                        break
+                close_frame(next(iter(live_descriptors.values())))
     finally:
         for frame in reversed(frames):
             close_frame(frame)
+    found.sort()
     return found
 
 
@@ -5758,7 +5797,12 @@ def _javascript_has_test_content(visible_code: str) -> bool:
     return False
 
 
-def _python_has_test_content(content: str) -> bool:
+def _python_has_test_content(
+    content: str,
+    *,
+    pytest_discovery: bool = True,
+    unittest_discovery: bool = True,
+) -> bool:
     try:
         tree = ast.parse(content)
     except (
@@ -5771,7 +5815,7 @@ def _python_has_test_content(content: str) -> bool:
         return False
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("test_"):
+            if pytest_discovery and node.name.startswith("test_"):
                 return True
     testcase_aliases: set[str] = set()
     unittest_modules: set[str] = set()
@@ -5841,7 +5885,11 @@ def _python_has_test_content(content: str) -> bool:
     for name, node in classes.items():
         if name in testcase_classes and name in unittest_method_classes:
             return True
-        if node.name.startswith("Test") and name in pytest_method_classes:
+        if (
+            pytest_discovery
+            and node.name.startswith("Test")
+            and name in pytest_method_classes
+        ):
             return True
     return False
 
@@ -6748,12 +6796,17 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
         if not visible_code.strip():
             return False
         if name.endswith(".py"):
-            if not (
-                name.startswith("test")
-                or name.endswith("_test.py")
-            ):
+            pytest_discovery = fnmatchcase(
+                original_name, "test_*.py"
+            ) or fnmatchcase(original_name, "*_test.py")
+            unittest_discovery = fnmatchcase(original_name, "test*.py")
+            if not (pytest_discovery or unittest_discovery):
                 return False
-            return _python_has_test_content(content)
+            return _python_has_test_content(
+                content,
+                pytest_discovery=pytest_discovery,
+                unittest_discovery=unittest_discovery,
+            )
         if name.endswith(".rs"):
             return RUST_TEST_CONTENT.search(visible_code) is not None
         if name.endswith((".cjs", ".js", ".jsx", ".mjs", ".ts", ".tsx")):
@@ -6781,7 +6834,11 @@ def is_test_file(path: str, content: Optional[str] = None) -> bool:
     if name.endswith(".rs"):
         return True
     if name.endswith(".py"):
-        return name.startswith("test") or name.endswith("_test.py")
+        return (
+            fnmatchcase(original_name, "test_*.py")
+            or fnmatchcase(original_name, "*_test.py")
+            or fnmatchcase(original_name, "test*.py")
+        )
     if (
         name.startswith("test_")
         or re.search(r"_test\.[^.]+$", name)
@@ -6987,7 +7044,11 @@ def _issue_template_config_has_contact_link(text: str) -> bool:
             continue
         expanded = line.expandtabs(8)
         indent = len(expanded) - len(expanded.lstrip(" "))
-        if indent <= contact_indent:
+        if indent < contact_indent:
+            return entry_is_usable()
+        if indent == contact_indent and not (
+            stripped == "-" or stripped.startswith("- ")
+        ):
             return entry_is_usable()
         if stripped.startswith("-"):
             if entry_is_usable():
@@ -7453,6 +7514,23 @@ RST_RENDERED_INTERPRETED_LINK = re.compile(
 RST_RENDERED_ROLE = re.compile(
     r":([A-Za-z][A-Za-z0-9_-]*):`([^`\r\n]*)`"
 )
+RST_TARGET_DEFINITION = re.compile(
+    r"^[ \t]*\.\.[ \t]+_(?P<label>[^:\r\n]+):[ \t]*"
+    r"(?P<target><[^>\r\n]+>|[^ \t\r\n]+)"
+    r"[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
+RST_ANONYMOUS_TARGET_DEFINITION = re.compile(
+    r"^[ \t]*__[ \t]+(?P<target><[^>\r\n]+>|[^ \t\r\n]+)"
+    r"[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
+RST_REFERENCE_LINK = re.compile(
+    r"`(?P<phrase>[^`\r\n]+)`(?P<phrase_under>_+)"
+    r"|(?<![A-Za-z0-9_\\/:-])"
+    r"(?P<simple>[A-Za-z0-9]+(?:[-.][A-Za-z0-9]+)*)"
+    r"(?P<simple_under>__?)(?![A-Za-z0-9_])"
+)
 
 
 def _markdown_link_destination_end(text: str, start: int) -> Optional[int]:
@@ -7485,6 +7563,104 @@ def _markdown_link_destination_end(text: str, start: int) -> Optional[int]:
     return None
 
 
+MARKDOWN_INLINE_IMAGE_OPEN = re.compile(
+    r"(?<!\\)(?:\\\\)*!\[([^\[\]]*)\]"
+)
+
+
+def _line_end(text: str, start: int) -> int:
+    newline = text.find("\n", start)
+    carriage = text.find("\r", start)
+    if newline < 0:
+        return len(text) if carriage < 0 else carriage
+    if carriage < 0:
+        return newline
+    return min(newline, carriage)
+
+
+def _markdown_inline_image_destinations(
+    text: str,
+) -> list[tuple[str, str]]:
+    images: list[tuple[str, str]] = []
+    skip_until = 0
+    for match in MARKDOWN_INLINE_IMAGE_OPEN.finditer(text):
+        if match.start() < skip_until:
+            continue
+        paren = match.end()
+        if paren >= len(text) or text[paren] != "(":
+            continue
+        destination_end = _markdown_link_destination_end(text, paren + 1)
+        if destination_end is None:
+            skip_until = _line_end(text, paren + 1)
+            continue
+        interior_end = destination_end - 1
+        cursor = paren + 1
+        while cursor < interior_end and text[cursor] in " \t":
+            cursor += 1
+        destination_start = cursor
+        invalid = False
+        if cursor < interior_end and text[cursor] == "<":
+            closing_angle = text.find(">", cursor + 1, interior_end)
+            if (
+                closing_angle <= cursor + 1
+                or "<" in text[cursor + 1 : closing_angle]
+            ):
+                invalid = True
+                url = ""
+            else:
+                url = text[cursor + 1 : closing_angle]
+                cursor = closing_angle + 1
+        else:
+            depth = 0
+            while cursor < interior_end:
+                character = text[cursor]
+                if character in " \t\r\n":
+                    break
+                if character == "\\":
+                    cursor += 2 if cursor + 1 < interior_end else 1
+                    continue
+                if character == "(":
+                    depth += 1
+                elif character == ")":
+                    if depth == 0:
+                        invalid = True
+                        break
+                    depth -= 1
+                cursor += 1
+            if cursor == destination_start or depth != 0:
+                invalid = True
+            url = text[destination_start:cursor]
+        if not invalid:
+            title_start = cursor
+            while cursor < interior_end and text[cursor] in " \t":
+                cursor += 1
+            if cursor < interior_end:
+                quote = text[cursor]
+                if cursor == title_start or quote not in {'"', "'"}:
+                    invalid = True
+                else:
+                    closing_quote = text.find(
+                        quote, cursor + 1, interior_end
+                    )
+                    if closing_quote < 0:
+                        invalid = True
+                    else:
+                        cursor = closing_quote + 1
+                        while (
+                            cursor < interior_end
+                            and text[cursor] in " \t"
+                        ):
+                            cursor += 1
+                        if cursor != interior_end:
+                            invalid = True
+        if invalid:
+            skip_until = _line_end(text, paren + 1)
+            continue
+        images.append((match.group(1), url))
+        skip_until = destination_end
+    return images
+
+
 def _strip_markdown_link_destinations(text: str) -> str:
     pieces: list[str] = []
     cursor = 0
@@ -7497,8 +7673,8 @@ def _strip_markdown_link_destinations(text: str) -> str:
         closing = text.find("]", opening + 1)
         if closing < 0:
             break
-        line_break = text.find("\n", opening + 1)
-        carriage_return = text.find("\r", opening + 1)
+        line_break = text.find("\n", opening + 1, closing)
+        carriage_return = text.find("\r", opening + 1, closing)
         if carriage_return >= 0 and (
             line_break < 0 or carriage_return < line_break
         ):
@@ -7550,8 +7726,8 @@ def _strip_markdown_reference_and_shortcut_links(text: str) -> str:
         closing = text.find("]", opening + 1)
         if closing < 0:
             break
-        line_break = text.find("\n", opening + 1)
-        carriage_return = text.find("\r", opening + 1)
+        line_break = text.find("\n", opening + 1, closing)
+        carriage_return = text.find("\r", opening + 1, closing)
         if carriage_return >= 0 and (
             line_break < 0 or carriage_return < line_break
         ):
@@ -7576,10 +7752,10 @@ def _strip_markdown_reference_and_shortcut_links(text: str) -> str:
             destination_close = text.find("]", match_end + 1)
             if destination_close >= 0:
                 destination_line_break = text.find(
-                    "\n", match_end + 1
+                    "\n", match_end + 1, destination_close
                 )
                 destination_carriage = text.find(
-                    "\r", match_end + 1
+                    "\r", match_end + 1, destination_close
                 )
                 if destination_carriage >= 0 and (
                     destination_line_break < 0
@@ -7652,7 +7828,9 @@ def _rst_interpreted_link_label(match: re.Match[str]) -> str:
 def _strip_rendered_reference_definitions(text: str, format_kind: str) -> str:
     lines = text.split("\n")
     if format_kind == "rst":
-        definition = re.compile(r"^[ \t]*\.\.[ \t]+_[^:\r\n]+:")
+        definition = re.compile(
+            r"^[ \t]*(?:\.\.[ \t]+_[^:\r\n]+:|__[ \t]+)"
+        )
     else:
         definition = re.compile(r"^[ ]{0,3}\[[^\]\r\n]+\]:")
     return "\n".join(
@@ -8444,6 +8622,10 @@ def first_paragraph(text: str) -> str:
             if paragraph:
                 break
             continue
+        if MARKDOWN_REFERENCE_DEFINITION.fullmatch(line):
+            if paragraph:
+                break
+            continue
         if stripped.startswith(("#", "```", "~~~", "![", "<img", "[![", "---")):
             if paragraph:
                 break
@@ -8602,16 +8784,17 @@ def has_demo_url(text: str, format_hint: Optional[str] = None) -> bool:
     visible = _visible_readme_evidence(text, format_kind)
     seen_destinations: set[str] = set()
     if format_kind != "rst":
-        for destination in _markdown_used_reference_destinations(visible):
-            if destination in seen_destinations:
-                continue
-            seen_destinations.add(destination)
-            if destination.lower().startswith(("http://", "https://")):
-                if _is_demo_evidence_url(destination):
-                    return True
-        visible = _strip_rendered_reference_definitions(
-            visible, format_kind
-        )
+        destinations = _markdown_used_reference_destinations(visible)
+    else:
+        destinations = _rst_used_reference_destinations(visible)
+    for destination in destinations:
+        if destination in seen_destinations:
+            continue
+        seen_destinations.add(destination)
+        if destination.lower().startswith(("http://", "https://")):
+            if _is_demo_evidence_url(destination):
+                return True
+    visible = _strip_rendered_reference_definitions(visible, format_kind)
     for match in re.finditer(
         r"""(?i)https?://[^\s<>"'`)\]]+""", visible
     ):
@@ -8795,6 +8978,94 @@ def _markdown_used_reference_destinations(visible: str) -> list[str]:
     return used
 
 
+def _normalize_rst_target(label: str) -> str:
+    return re.sub(r"\s+", " ", label).strip().casefold()
+
+
+def _rst_target_definitions(
+    visible: str,
+) -> tuple[dict[str, str], list[str]]:
+    named: dict[str, str] = {}
+    anonymous: list[str] = []
+    for match in RST_TARGET_DEFINITION.finditer(visible):
+        label = _normalize_rst_target(match.group("label"))
+        destination = match.group("target").strip()
+        if destination.startswith("<") and destination.endswith(">"):
+            destination = destination[1:-1]
+        if label == "_":
+            anonymous.append(destination)
+        elif label:
+            named.setdefault(label, destination)
+    for match in RST_ANONYMOUS_TARGET_DEFINITION.finditer(visible):
+        destination = match.group("target").strip()
+        if destination.startswith("<") and destination.endswith(">"):
+            destination = destination[1:-1]
+        anonymous.append(destination)
+    return named, anonymous
+
+
+def _rst_used_reference_destinations(visible: str) -> list[str]:
+    named, anonymous = _rst_target_definitions(visible)
+    if not named and not anonymous:
+        return []
+    without_definitions = "\n".join(
+        _mask_source_chunk(line)
+        if (
+            RST_TARGET_DEFINITION.fullmatch(line)
+            or RST_ANONYMOUS_TARGET_DEFINITION.fullmatch(line)
+        )
+        else line
+        for line in visible.split("\n")
+    )
+
+    def resolve_indirect(destination: str) -> str:
+        current = destination
+        visited: set[str] = set()
+        while current.endswith("_") and not re.match(
+            r"(?i)^https?://", current
+        ):
+            normalized = _normalize_rst_target(current.rstrip("_"))
+            if not normalized or normalized in visited:
+                break
+            visited.add(normalized)
+            target = named.get(normalized)
+            if target is None:
+                break
+            current = target
+        return current
+
+    used: list[str] = []
+    anonymous_index = 0
+    for match in RST_REFERENCE_LINK.finditer(without_definitions):
+        phrase = match.group("phrase")
+        if phrase is not None:
+            content = phrase.strip()
+            label, separator, target = content.rpartition("<")
+            if separator and target.endswith(">"):
+                embedded = target[:-1].strip()
+                if re.match(r"(?i)^https?://", embedded):
+                    used.append(embedded)
+                    continue
+                normalized = _normalize_rst_target(
+                    embedded.rstrip("_")
+                )
+            else:
+                normalized = _normalize_rst_target(content)
+            is_anonymous = len(match.group("phrase_under")) >= 2
+        else:
+            normalized = _normalize_rst_target(match.group("simple"))
+            is_anonymous = len(match.group("simple_under")) >= 2
+        if is_anonymous:
+            if anonymous_index < len(anonymous):
+                used.append(resolve_indirect(anonymous[anonymous_index]))
+            anonymous_index += 1
+        else:
+            destination = named.get(normalized)
+            if destination is not None:
+                used.append(resolve_indirect(destination))
+    return used
+
+
 def has_non_badge_visual(
     text: str,
     files: Iterable[str],
@@ -8842,20 +9113,7 @@ def has_non_badge_visual(
             and relative in local_files
         )
 
-    markdown_images = re.findall(
-        r"""(?<!\\)(?:\\\\)*!\[([^\[\]]*)\]\([ \t]*
-        (?:
-            <([^<>\r\n]+)>
-            |
-            ([^()\s]+)
-        )
-        (?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?
-        [ \t]*\)""",
-        visible,
-        flags=re.VERBOSE,
-    )
-    for alt, angle_url, plain_url in markdown_images:
-        url = angle_url or plain_url
+    for alt, url in _markdown_inline_image_destinations(visible):
         decoded_url = html.unescape(url)
         marker = alt + " " + decoded_url
         if not _is_badge_or_status_url(decoded_url, marker) and usable(
@@ -9690,9 +9948,26 @@ def readme_has_test_command(
     return False
 
 
+def _workflow_if_is_static_false(raw: str) -> bool:
+    value = _yaml_scalar_value(raw)
+    if not value:
+        bare = raw.split("#", 1)[0].strip()
+        return bare.casefold() == "false"
+    condition = value.strip()
+    if condition.casefold() == "false":
+        return True
+    compact = re.sub(r"\s+", "", condition)
+    if compact.startswith("${{") and compact.endswith("}}"):
+        expression = compact[3:-2].casefold()
+        return expression in {"false", "!true"}
+    return False
+
+
 def workflow_has_runnable_step(text: str) -> bool:
     lines = text.splitlines()
-    stack: list[tuple[int, str]] = []
+    # Nodes are [column, key, statically_disabled, kind].
+    stack: list[list[object]] = []
+    candidates: list[tuple[list[object], ...]] = []
     block_scalar_column: Optional[int] = None
     for index, line in enumerate(lines):
         if block_scalar_column is not None:
@@ -9706,21 +9981,36 @@ def workflow_has_runnable_step(text: str) -> bool:
         key_match = WORKFLOW_KEY.match(line)
         if not key_match:
             continue
+        raw_indent = len(key_match.group("indent"))
         key_column = key_match.start("key")
-        while stack and stack[-1][0] >= key_column:
+        sequence_entry = key_column > raw_indent
+        logical_column = raw_indent if sequence_entry else key_column
+        while stack and int(stack[-1][0]) >= logical_column:
             stack.pop()
+        if sequence_entry:
+            stack.append([raw_indent, "__step__", False, "step"])
+
         key = key_match.group("key")
         raw_value = key_match.group("value").lstrip(" \t")
+        if (
+            key == "if"
+            and stack
+            and stack[-1][3] in {"step", "job"}
+            and _workflow_if_is_static_false(raw_value)
+        ):
+            stack[-1][2] = True
 
         match = WORKFLOW_RUN_KEY.match(line)
-        parents = [name for _, name in stack]
+        parents = [node[1] for node in stack]
         if (
             match
             and key == "run"
-            and parents
-            and parents[-1] == "steps"
+            and len(stack) >= 2
+            and stack[-1][3] == "step"
+            and stack[-2][1] == "steps"
             and "jobs" in parents
         ):
+            runnable = False
             if BLOCK_SCALAR.fullmatch(raw_value):
                 cursor = index + 1
                 while cursor < len(lines):
@@ -9728,22 +10018,36 @@ def workflow_has_runnable_step(text: str) -> bool:
                     if not candidate.strip():
                         cursor += 1
                         continue
-                    indent = len(candidate) - len(candidate.lstrip(" \t"))
+                    indent = len(
+                        candidate
+                    ) - len(candidate.lstrip(" \t"))
                     if indent <= key_column:
                         break
                     content = candidate.strip()
                     if content and not content.startswith("#"):
-                        return True
+                        runnable = True
+                        break
                     cursor += 1
             else:
                 scalar = _yaml_scalar_value(raw_value)
-                if scalar and not scalar.lstrip().startswith("#"):
-                    return True
+                runnable = bool(
+                    scalar and not scalar.lstrip().startswith("#")
+                )
+            if runnable:
+                candidates.append(tuple(stack))
 
-        stack.append((key_column, key))
+        kind = (
+            "job"
+            if stack and stack[-1][1] == "jobs"
+            else "mapping"
+        )
+        stack.append([key_column, key, False, kind])
         if BLOCK_SCALAR.fullmatch(raw_value):
             block_scalar_column = key_column
-    return False
+    return any(
+        all(not bool(node[2]) for node in candidate)
+        for candidate in candidates
+    )
 
 
 def license_kind(text: str) -> Optional[str]:
@@ -10310,8 +10614,17 @@ def _scan_pinned(root: Path, root_descriptor: int) -> dict:
         add("ci", "Proof", "CI workflow", "fail", 0, 8, "No GitHub Actions workflow found", "Run tests or a build on pull requests and pushes.")
 
     # 8. License (10)
-    license_file = first_match(files, is_project_license_file)
-    kind = license_kind(read(license_file)) if license_file else None
+    license_files = [
+        path for path in files if is_project_license_file(path)
+    ]
+    license_file = license_files[0] if license_files else None
+    kind = None
+    for candidate in license_files:
+        detected = license_kind(read(candidate))
+        if detected:
+            license_file = candidate
+            kind = detected
+            break
     if license_file and kind:
         add("license", "Trust", "Recognized license", "pass", 10, 10, f"{license_file} ({kind})", "")
     elif license_file:
@@ -10574,8 +10887,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.github_output and not os.environ.get("GITHUB_OUTPUT"):
         print("error: --github-output requires GITHUB_OUTPUT", file=sys.stderr)
         return 2
-    root = Path(args.path).expanduser().resolve()
-    if not root.is_dir():
+    try:
+        root = Path(args.path).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        message = sanitize_evidence(
+            "cannot resolve target directory: target path could not be "
+            "resolved",
+            500,
+        ).replace("::", r"\u003a\u003a")
+        print(f"error: {message}", file=sys.stderr)
+        return 2
+    try:
+        target_is_directory = root.is_dir()
+    except (OSError, RuntimeError, ValueError):
+        message = sanitize_evidence(
+            "cannot inspect target directory: target path could not be "
+            "inspected",
+            500,
+        ).replace("::", r"\u003a\u003a")
+        print(f"error: {message}", file=sys.stderr)
+        return 2
+    if not target_is_directory:
         message = sanitize_evidence(str(root), 500).replace(
             "::", r"\u003a\u003a"
         )

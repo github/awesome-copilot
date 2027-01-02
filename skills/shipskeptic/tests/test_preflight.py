@@ -659,6 +659,53 @@ class ScanTests(unittest.TestCase):
         )
 
     @requires_anchored_reads
+    def test_collect_files_emits_cached_files_before_descending_directories(
+        self,
+    ) -> None:
+        depth = 128
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for level in range(depth):
+                write(
+                    root,
+                    "/".join(["d"] * level + ["z.txt"]),
+                    f"level {level}\n",
+                )
+            leaf = "/".join(["d"] * depth + ["leaf.txt"])
+            write(root, leaf, "deep leaf\n")
+            real_open = os.open
+            open_count = 0
+
+            def counted_open(*args, **kwargs):
+                nonlocal open_count
+                open_count += 1
+                return real_open(*args, **kwargs)
+
+            with mock.patch.object(
+                preflight.os, "open", side_effect=counted_open
+            ), mock.patch.object(
+                preflight, "_supports_anchored_reads", return_value=True
+            ):
+                files = preflight.collect_files(root)
+
+        self.assertEqual(len(files), depth + 1)
+        self.assertIn(leaf, files)
+        self.assertLessEqual(open_count, depth + 4)
+
+    @requires_anchored_reads
+    def test_collect_files_enforces_cumulative_reopen_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "d/a/file.txt", "a\n")
+            write(root, "d/b/file.txt", "b\n")
+            with mock.patch.object(
+                preflight, "MAX_OPEN_TRAVERSAL_DESCRIPTORS", 1
+            ), mock.patch.object(
+                preflight, "MAX_TRAVERSAL_REOPEN_COMPONENTS", 0
+            ), self.assertRaises(preflight.RepositoryAccessError):
+                preflight._collect_files_checked(root)
+
+    @requires_anchored_reads
     def test_command_evidence_omits_secret_like_values(self) -> None:
         token = "ghp_" + ("A" * 24)
         with tempfile.TemporaryDirectory() as directory:
@@ -2419,6 +2466,35 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(overview["status"], "warn")
         self.assertEqual(overview["points"], 5)
 
+    def test_first_paragraph_skips_markdown_reference_definitions(self) -> None:
+        readme = (
+            "# Reference Definition Fixture\n\n"
+            "[docs]: https://example.com/docs\n"
+            "[notes]: <https://example.com/notes>\n\n"
+            "This opening paragraph explains the concrete visitor outcome.\n\n"
+            "## Quickstart\n"
+        )
+        self.assertEqual(
+            preflight.first_paragraph(readme),
+            "This opening paragraph explains the concrete visitor outcome.",
+        )
+
+    def test_single_line_markdown_link_scans_stay_linear(self) -> None:
+        repeated_links = "[x]" * 100_000
+        repeated_reference_links = "[x][y]" * 60_000
+        started = time.monotonic()
+        self.assertEqual(
+            preflight._strip_markdown_link_destinations(repeated_links),
+            repeated_links,
+        )
+        stripped_references = (
+            preflight._strip_markdown_reference_and_shortcut_links(
+                repeated_reference_links
+            )
+        )
+        self.assertEqual(len(stripped_references), 60_000)
+        self.assertLess(time.monotonic() - started, 3.0)
+
     @requires_anchored_reads
     def test_hidden_comments_and_fences_do_not_supply_visible_proof(self) -> None:
         files = ["docs/demo.svg"]
@@ -2668,6 +2744,52 @@ class ScanTests(unittest.TestCase):
             )
         )
 
+    def test_rst_demo_urls_require_used_named_or_anonymous_targets(self) -> None:
+        cases = (
+            (
+                "Read the guide.\n\n"
+                ".. _demo: https://demo.example.com\n",
+                False,
+            ),
+            (
+                "Open demo_.\n\n"
+                ".. _demo: https://demo.example.com\n",
+                True,
+            ),
+            (
+                "Open `live demo`_.\n\n"
+                ".. _live demo: <https://demo.example.com>\n",
+                True,
+            ),
+            (
+                "Open `live demo`__.\n\n"
+                ".. __: https://demo.example.com\n",
+                True,
+            ),
+            (
+                "Open demo__.\n\n"
+                "__ https://demo.example.com\n",
+                True,
+            ),
+            (
+                "Open alias_.\n\n"
+                ".. _alias: demo_\n"
+                ".. _demo: https://demo.example.com\n",
+                True,
+            ),
+            (
+                "Read other_.\n\n"
+                ".. _other: https://example.com/docs\n"
+                ".. _demo: https://demo.example.com\n",
+                False,
+            ),
+        )
+        for readme, expected in cases:
+            with self.subTest(readme=readme):
+                self.assertEqual(
+                    preflight.has_demo_url(readme, "rst"), expected
+                )
+
     def test_unclosed_markdown_image_markers_do_not_count_as_visuals(self) -> None:
         self.assertFalse(preflight.has_non_badge_visual("![" * 5000, []))
 
@@ -2713,6 +2835,36 @@ class ScanTests(unittest.TestCase):
                 "![Output](<https://exa mple.com/output.png>)", files
             )
         )
+
+    def test_markdown_inline_images_allow_balanced_destination_parentheses(
+        self,
+    ) -> None:
+        files = [
+            "docs/output(1).png",
+            "docs/output(a(b)c).png",
+            "docs/output.png",
+        ]
+        for destination in files[:2]:
+            with self.subTest(destination=destination):
+                self.assertTrue(
+                    preflight.has_non_badge_visual(
+                        f"![Real output]({destination})", files
+                    )
+                )
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                '![Real output](docs/output.png "Preview (v1)")', files
+            )
+        )
+        for malformed in (
+            "![Real output](docs/output(1.png)",
+            "![Real output](docs/output(a(b)c.png)",
+            '![Real output](docs/output.png "Preview (v1))',
+        ):
+            with self.subTest(malformed=malformed):
+                self.assertFalse(
+                    preflight.has_non_badge_visual(malformed, files)
+                )
 
     def test_ci_badge_hosts_do_not_count_as_markdown_or_html_visuals(self) -> None:
         badge_urls = (
@@ -3802,6 +3954,24 @@ Requires ``python 3.9`` or later.
         self.assertNotIn(secret, json.dumps(report))
         self.assertNotIn(secret, markdown)
 
+    def test_indentless_contact_link_sequence_stops_at_next_mapping_key(
+        self,
+    ) -> None:
+        self.assertTrue(
+            preflight._issue_template_config_has_contact_link(
+                "contact_links:\n"
+                "- name: Help\n"
+                "  url: https://example.com/help\n"
+            )
+        )
+        self.assertFalse(
+            preflight._issue_template_config_has_contact_link(
+                "contact_links:\n"
+                "- name: Help\n"
+                "blank_issues_enabled: false\n"
+            )
+        )
+
     @requires_anchored_reads
     def test_issue_template_search_continues_after_invalid_or_truncated_files(
         self,
@@ -4224,6 +4394,59 @@ Requires ``python 3.9`` or later.
         self.assertEqual(ci["status"], "pass")
         self.assertEqual(ci["evidence"], ".github/workflows/b-test.yml")
 
+    def test_static_false_disables_workflow_jobs_and_steps(self) -> None:
+        disabled_workflows = (
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - if: false\n"
+            "        run: echo ready\n",
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ready\n"
+            "        if: false\n",
+            "jobs:\n"
+            "  test:\n"
+            "    if: false\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ready\n",
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ready\n"
+            "    if: false\n",
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - if: ${{ false }}\n"
+            "        run: echo ready\n",
+        )
+        for workflow in disabled_workflows:
+            with self.subTest(workflow=workflow):
+                self.assertFalse(
+                    preflight.workflow_has_runnable_step(workflow)
+                )
+
+        self.assertTrue(
+            preflight.workflow_has_runnable_step(
+                "jobs:\n"
+                "  disabled:\n"
+                "    if: ${{ !true }}\n"
+                "    steps:\n"
+                "      - run: echo skipped\n"
+                "  enabled:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - run: echo ready\n"
+            )
+        )
+
     @requires_anchored_reads
     def test_nested_license_does_not_mask_a_missing_root_license(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -4242,6 +4465,44 @@ Requires ``python 3.9`` or later.
         self.assertEqual(license_signal["status"], "fail")
         self.assertEqual(license_signal["points"], 0)
         self.assertEqual(license_signal["evidence"], "No license file found")
+
+    def test_multiple_project_license_files_use_the_first_recognized(self) -> None:
+        mit_text = (
+            "MIT License\n\n"
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software.\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "LICENSE", "See LICENSE-MIT.\n")
+            write(root, "LICENSE-MIT", mit_text)
+            recognized = preflight.scan(root)
+
+        recognized_license = next(
+            signal
+            for signal in recognized["signals"]
+            if signal["id"] == "license"
+        )
+        self.assertEqual(recognized_license["status"], "pass")
+        self.assertEqual(recognized_license["points"], 10)
+        self.assertEqual(
+            recognized_license["evidence"], "LICENSE-MIT (MIT)"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, "LICENSE", "Custom project terms.\n")
+            write(root, "LICENSE-ALT", "Alternate custom terms.\n")
+            unrecognized = preflight.scan(root)
+
+        unrecognized_license = next(
+            signal
+            for signal in unrecognized["signals"]
+            if signal["id"] == "license"
+        )
+        self.assertEqual(unrecognized_license["status"], "warn")
+        self.assertEqual(unrecognized_license["points"], 5)
+        self.assertEqual(unrecognized_license["evidence"], "LICENSE")
 
     @requires_anchored_reads
     def test_release_evidence_requires_documentation_style_files(self) -> None:
@@ -4514,6 +4775,49 @@ Requires ``python 3.9`` or later.
         self.assertTrue(preflight.is_test_file("tests/helper_test.py"))
         self.assertFalse(preflight.is_test_file("src/foo.test.ts", ""))
         self.assertFalse(preflight.is_test_file("tests/test_example.py", ""))
+
+    def test_python_discovery_rules_do_not_mix_pytest_and_unittest(self) -> None:
+        cases = (
+            (
+                "tests/Test_example.py",
+                "class TestExample:\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                False,
+            ),
+            (
+                "tests/testhelper.py",
+                "def test_module():\n"
+                "    pass\n",
+                False,
+            ),
+            (
+                "tests/testhelper.py",
+                "class TestExample:\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                False,
+            ),
+            (
+                "tests/testhelper.py",
+                "import unittest\n"
+                "class Example(unittest.TestCase):\n"
+                "    def test_real(self):\n"
+                "        pass\n",
+                True,
+            ),
+            (
+                "foo_test.py",
+                "async def test_value():\n"
+                "    pass\n",
+                True,
+            ),
+        )
+        for path, content, expected in cases:
+            with self.subTest(path=path, content=content):
+                self.assertEqual(
+                    preflight.is_test_file(path, content), expected
+                )
 
     def test_go_and_filename_test_conventions_are_recognized(self) -> None:
         self.assertTrue(
@@ -7961,6 +8265,24 @@ class CliTests(unittest.TestCase):
         self.assertIn("[REDACTED]", result.stderr)
         self.assertNotIn(token, result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_target_resolution_failure_is_sanitized(self) -> None:
+        token = "ghp_" + ("Z" * 24)
+        stderr = io.StringIO()
+        with mock.patch.object(
+            preflight.Path,
+            "resolve",
+            side_effect=RuntimeError(f"{token} :: private-target"),
+        ), redirect_stderr(stderr):
+            status = preflight.main(["ignored"])
+
+        self.assertEqual(status, 2)
+        output = stderr.getvalue()
+        self.assertIn("cannot resolve target directory", output)
+        self.assertNotIn(token, output)
+        self.assertNotIn("private-target", output)
+        self.assertNotIn("::", output)
+        self.assertNotIn("Traceback", output)
 
     def test_argument_parser_errors_are_sanitized(self) -> None:
         forged = self.run_cli(".", "--min-score", "::error::forged")
