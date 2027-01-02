@@ -33,7 +33,7 @@ from typing import Callable, Iterable, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 
-VERSION = "0.4.44"
+VERSION = "0.4.45"
 MAX_TEXT_BYTES = 512_000
 MAX_OPEN_TRAVERSAL_DESCRIPTORS = 16
 MAX_TRAVERSAL_REOPEN_COMPONENTS = 65_536
@@ -7411,9 +7411,7 @@ def _top_level_yaml_body_is_nonempty_list(text: str) -> bool:
                 cursor += 1
                 continue
             if not candidate[0].isspace() and not candidate.startswith("-"):
-                return False
-            if not candidate[0].isspace():
-                return False
+                return current_entry_usable
             expanded = candidate.expandtabs(8)
             indent = len(expanded) - len(expanded.lstrip(" "))
             dash = re.match(r"^[ \t]*-(?:[ \t]+(.*)|[ \t]*)$", candidate)
@@ -7884,6 +7882,7 @@ MARKDOWN_INLINE_IMAGE_OPEN = re.compile(
 
 
 LINE_BREAK = re.compile(r"[\r\n]")
+MARKDOWN_LINK_TERMINATOR = re.compile(r"[\]\r\n]")
 
 
 def _line_end(text: str, start: int) -> int:
@@ -7967,7 +7966,7 @@ def _markdown_inline_image_destinations(
                         if cursor != interior_end:
                             invalid = True
         if invalid:
-            skip_until = _line_end(text, paren + 1)
+            skip_until = destination_end
             continue
         images.append((match.group(1), url))
         skip_until = destination_end
@@ -7983,24 +7982,19 @@ def _strip_markdown_link_destinations(text: str) -> str:
         opening = text.find("[", search)
         if opening < 0:
             break
-        closing = text.find("]", opening + 1)
-        if closing < 0:
+        terminator = MARKDOWN_LINK_TERMINATOR.search(text, opening + 1)
+        if terminator is None:
             break
-        line_break = text.find("\n", opening + 1, closing)
-        carriage_return = text.find("\r", opening + 1, closing)
-        if carriage_return >= 0 and (
-            line_break < 0 or carriage_return < line_break
-        ):
-            line_break = carriage_return
-        if line_break >= 0 and line_break < closing:
-            search = line_break + 1
+        if text[terminator.start()] != "]":
+            search = terminator.end()
             if (
-                text[line_break] == "\r"
+                text[terminator.start()] == "\r"
                 and search < length
                 and text[search] == "\n"
             ):
                 search += 1
             continue
+        closing = terminator.start()
         if closing + 1 >= length or text[closing + 1] != "(":
             search = closing + 1
             continue
@@ -8036,24 +8030,19 @@ def _strip_markdown_reference_and_shortcut_links(text: str) -> str:
         opening = text.find("[", search)
         if opening < 0:
             break
-        closing = text.find("]", opening + 1)
-        if closing < 0:
+        terminator = MARKDOWN_LINK_TERMINATOR.search(text, opening + 1)
+        if terminator is None:
             break
-        line_break = text.find("\n", opening + 1, closing)
-        carriage_return = text.find("\r", opening + 1, closing)
-        if carriage_return >= 0 and (
-            line_break < 0 or carriage_return < line_break
-        ):
-            line_break = carriage_return
-        if line_break >= 0 and line_break < closing:
-            search = line_break + 1
+        if text[terminator.start()] != "]":
+            search = terminator.end()
             if (
-                text[line_break] == "\r"
+                text[terminator.start()] == "\r"
                 and search < length
                 and text[search] == "\n"
             ):
                 search += 1
             continue
+        closing = terminator.start()
         if closing == opening + 1:
             search = closing + 1
             continue
@@ -8062,24 +8051,14 @@ def _strip_markdown_reference_and_shortcut_links(text: str) -> str:
             match_end < length
             and text[match_end] == "["
         ):
-            destination_close = text.find("]", match_end + 1)
-            if destination_close >= 0:
-                destination_line_break = text.find(
-                    "\n", match_end + 1, destination_close
-                )
-                destination_carriage = text.find(
-                    "\r", match_end + 1, destination_close
-                )
-                if destination_carriage >= 0 and (
-                    destination_line_break < 0
-                    or destination_carriage < destination_line_break
-                ):
-                    destination_line_break = destination_carriage
-                if (
-                    destination_line_break < 0
-                    or destination_close < destination_line_break
-                ):
-                    match_end = destination_close + 1
+            destination = MARKDOWN_LINK_TERMINATOR.search(
+                text, match_end + 1
+            )
+            if (
+                destination is not None
+                and text[destination.start()] == "]"
+            ):
+                match_end = destination.end()
         match_start = opening
         if opening > cursor and text[opening - 1] == "!":
             match_start = opening - 1
@@ -10365,7 +10344,11 @@ def workflow_has_runnable_step(text: str) -> bool:
         key_column = key_match.start("key")
         sequence_entry = key_column > raw_indent
         logical_column = raw_indent if sequence_entry else key_column
-        while stack and int(stack[-1][0]) >= logical_column:
+        while stack and int(stack[-1][0]) > logical_column:
+            stack.pop()
+        while stack and int(stack[-1][0]) == logical_column:
+            if sequence_entry and stack[-1][1] == "steps":
+                break
             stack.pop()
         if sequence_entry:
             stack.append([raw_indent, "__step__", False, "step"])

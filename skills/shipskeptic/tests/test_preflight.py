@@ -2495,6 +2495,20 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(len(stripped_references), 60_000)
         self.assertLess(time.monotonic() - started, 3.0)
 
+    def test_markdown_scans_with_late_closers_stay_linear(self) -> None:
+        text = "[x\n" * 400_000 + "]"
+        for stripper in (
+            preflight._strip_markdown_link_destinations,
+            preflight._strip_markdown_reference_and_shortcut_links,
+        ):
+            with self.subTest(stripper=stripper.__name__):
+                started = time.monotonic()
+                stripped = stripper(text)
+                elapsed = time.monotonic() - started
+
+                self.assertEqual(stripped, text)
+                self.assertLess(elapsed, 3.0)
+
     @requires_anchored_reads
     def test_hidden_comments_and_fences_do_not_supply_visible_proof(self) -> None:
         files = ["docs/demo.svg"]
@@ -3097,6 +3111,15 @@ class ScanTests(unittest.TestCase):
 
         self.assertEqual(images, [])
         self.assertLess(elapsed, 3.0)
+
+    def test_closed_invalid_image_does_not_hide_following_visual(self) -> None:
+        text = "![bad](x.png extra) ![Output](docs/output.png)"
+
+        self.assertTrue(
+            preflight.has_non_badge_visual(
+                text, ["docs/output.png"], "markdown"
+            )
+        )
 
     def test_repeated_reference_images_validate_destinations_once(self) -> None:
         destination = "docs/" + ("segment/" * 20_000) + "output.png"
@@ -4066,6 +4089,30 @@ Requires ``python 3.9`` or later.
             )
         )
 
+    def test_indentless_issue_form_body_stops_at_next_root_key(self) -> None:
+        self.assertTrue(
+            preflight._top_level_yaml_body_is_nonempty_list(
+                "name: Feature\n"
+                "description: Suggest an improvement\n"
+                "body:\n"
+                "- type: textarea\n"
+                "  attributes:\n"
+                "    label: Proposal\n"
+                "labels:\n"
+                "  - enhancement\n"
+            )
+        )
+        self.assertFalse(
+            preflight._top_level_yaml_body_is_nonempty_list(
+                "name: Feature\n"
+                "description: Suggest an improvement\n"
+                "body:\n"
+                "- type: unsupported\n"
+                "labels:\n"
+                "  - enhancement\n"
+            )
+        )
+
     @requires_anchored_reads
     def test_issue_template_search_continues_after_invalid_or_truncated_files(
         self,
@@ -4487,6 +4534,26 @@ Requires ``python 3.9`` or later.
         ci = next(signal for signal in report["signals"] if signal["id"] == "ci")
         self.assertEqual(ci["status"], "pass")
         self.assertEqual(ci["evidence"], ".github/workflows/b-test.yml")
+
+    def test_indentless_workflow_steps_are_runnable(self) -> None:
+        workflows = (
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "    - run: echo ready\n",
+            "jobs:\n"
+            "  test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "    - run: echo first\n"
+            "    - run: echo second\n",
+        )
+        for workflow in workflows:
+            with self.subTest(workflow=workflow):
+                self.assertTrue(
+                    preflight.workflow_has_runnable_step(workflow)
+                )
 
     def test_static_false_disables_workflow_jobs_and_steps(self) -> None:
         disabled_workflows = (
